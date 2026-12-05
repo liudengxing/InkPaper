@@ -1,0 +1,762 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/services/obsidian_import_contract.dart';
+import 'package:inkpaper/services/obsidian_markdown_parser.dart';
+
+const ObsidianMarkdownParserImpl _parser = ObsidianMarkdownParserImpl();
+
+ObsidianVaultFile _file(String path, {String? fingerprint}) {
+  return ObsidianVaultFile.infer(
+    relativePath: ObsidianRelativePath(path),
+    fingerprint: fingerprint ?? 'fp:$path',
+  );
+}
+
+ObsidianVaultIndex _index(List<String> paths) {
+  return ObsidianVaultIndex(paths.map(_file));
+}
+
+ObsidianParseRequest _request(
+  String markdown, {
+  String path = '笔记/测试.md',
+  List<String> vaultPaths = const <String>[],
+  ObsidianImportOptions options = const ObsidianImportOptions(),
+  String sourceId = 'src-1',
+}) {
+  final index = _index(<String>[path, ...vaultPaths]);
+  return ObsidianParseRequest(
+    markdown: markdown,
+    identity: ObsidianNoteIdentity(
+      sourceId: sourceId,
+      relativePath: ObsidianRelativePath(path),
+    ),
+    fileFingerprint: 'fp:$path',
+    index: index,
+    options: options,
+    importTime: DateTime(2026, 12, 5, 10),
+  );
+}
+
+ObsidianParseResult _parse(
+  String markdown, {
+  String path = '笔记/测试.md',
+  List<String> vaultPaths = const <String>[],
+  ObsidianImportOptions options = const ObsidianImportOptions(),
+}) {
+  return _parser.parse(
+    _request(
+      markdown,
+      path: path,
+      vaultPaths: vaultPaths,
+      options: options,
+    ),
+  );
+}
+
+ObsidianNoteDraft _draft(
+  String markdown, {
+  String path = '笔记/测试.md',
+  List<String> vaultPaths = const <String>[],
+  ObsidianImportOptions options = const ObsidianImportOptions(),
+}) {
+  final result = _parse(
+    markdown,
+    path: path,
+    vaultPaths: vaultPaths,
+    options: options,
+  );
+  final draft = result.draft;
+  expect(draft, isNotNull, reason: '解析应当产出草稿：$markdown');
+  return draft!;
+}
+
+List<ObsidianDiagnosticCode> _codes(ObsidianParseResult result) {
+  return result.diagnostics.map((item) => item.code).toList(growable: false);
+}
+
+void main() {
+  group('frontmatter', () {
+    test('OP-01 合法 YAML 提取标签别名与时间，正文不含属性块', () {
+      final draft = _draft(
+        '---\n'
+        'title: 会议记录\n'
+        'tags:\n'
+        '  - 工作/项目\n'
+        '  - 读书笔记\n'
+        'aliases: [例会, 周会]\n'
+        'created: 2026-11-20 09:30:00\n'
+        'updated: 2026-11-21\n'
+        '---\n'
+        '正文第一段\n',
+      );
+
+      expect(draft.title, '测试');
+      expect(draft.content, '正文第一段\n');
+      expect(draft.rawMarkdown, startsWith('---'));
+      expect(draft.frontmatter.present, isTrue);
+      expect(draft.frontmatter.isValid, isTrue);
+      expect(draft.frontmatter.tags, <String>['工作/项目', '读书笔记']);
+      expect(draft.frontmatter.aliases, <String>['例会', '周会']);
+      expect(draft.createdAt, DateTime(2026, 11, 20, 9, 30));
+      expect(draft.updatedAt, DateTime(2026, 11, 21));
+      expect(draft.tags, containsAll(<String>['工作/项目', '读书笔记']));
+    });
+
+    test('OP-02 非法 YAML 保留原文块且不吞正文', () {
+      final result = _parse(
+        '---\n'
+        'tags: [未闭合\n'
+        '---\n'
+        '正文还在\n',
+      );
+
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.frontmatterInvalid),
+      );
+      final draft = result.draft!;
+      expect(draft.content, '正文还在\n');
+      expect(draft.frontmatter.isValid, isFalse);
+      expect(draft.frontmatter.needsRawBlockInBody, isTrue);
+      expect(draft.frontmatter.preservedBlock, contains('tags: [未闭合'));
+    });
+
+    test('OP-03 未知属性要求原文保留', () {
+      final draft = _draft(
+        '---\n'
+        'tags: 随笔\n'
+        'rating: 5\n'
+        'source: 某处\n'
+        '---\n'
+        '正文\n',
+      );
+
+      expect(draft.frontmatter.unknownKeys, <String>['rating', 'source']);
+      expect(draft.frontmatter.needsRawBlockInBody, isTrue);
+      expect(draft.tags, <String>['随笔']);
+    });
+
+    test('OP-04 只有已知属性时不重复保留属性块', () {
+      final draft = _draft(
+        '---\n'
+        'tags: 随笔\n'
+        'created: 2026-01-02\n'
+        '---\n'
+        '正文\n',
+      );
+
+      expect(draft.frontmatter.unknownKeys, isEmpty);
+      expect(draft.frontmatter.needsRawBlockInBody, isFalse);
+      expect(draft.frontmatter.preservedBlock, isNull);
+    });
+
+    test('OP-05 非映射 YAML 视为非法但保留原文', () {
+      final result = _parse('---\n- 只是列表\n- 第二项\n---\n正文\n');
+
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.frontmatterNotMapping),
+      );
+      expect(result.draft!.content, '正文\n');
+      expect(result.draft!.frontmatter.needsRawBlockInBody, isTrue);
+    });
+
+    test('OP-06 没有闭合分隔行时按正文处理', () {
+      final draft = _draft('---\n这是正文而不是属性\n');
+
+      expect(draft.frontmatter.present, isFalse);
+      expect(draft.content, '---\n这是正文而不是属性\n');
+    });
+
+    test('OP-07 时间字段优先 created，不看 mtime', () {
+      final draft = _draft(
+        '---\n'
+        'mtime: 2026-03-03\n'
+        'created: 2026-01-01\n'
+        '---\n'
+        '正文\n',
+      );
+
+      expect(draft.createdAt, DateTime(2026));
+      expect(draft.updatedAt, DateTime(2026, 3, 3));
+    });
+
+    test('OP-08 只有 mtime 时不用它充当创建时间', () {
+      final result = _parse('---\nmtime: 2026-03-03\n---\n正文\n');
+
+      expect(result.draft!.createdAt, isNull);
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.timeMissing),
+      );
+    });
+
+    test('OP-09 时间无法识别时给出警告并留空', () {
+      final result = _parse('---\ncreated: 前天下午\n---\n正文\n');
+
+      expect(result.draft!.createdAt, isNull);
+      expect(_codes(result), contains(ObsidianDiagnosticCode.timeInvalid));
+    });
+
+    test('OP-10 preserveTime 关闭时不取属性时间', () {
+      final draft = _draft(
+        '---\ncreated: 2026-01-01\n---\n正文\n',
+        options: const ObsidianImportOptions(preserveTime: false),
+      );
+
+      expect(draft.createdAt, isNull);
+    });
+
+    test('OP-11 BOM 不影响属性识别', () {
+      final draft = _draft('\uFEFF---\ntags: 随笔\n---\n正文\n');
+
+      expect(draft.frontmatter.present, isTrue);
+      expect(draft.content, '正文\n');
+      expect(draft.tags, <String>['随笔']);
+    });
+  });
+
+  group('代码与转义保护', () {
+    test('OP-12 围栏代码里的双链与标签不被识别', () {
+      final draft = _draft(
+        '```dart\n'
+        'final a = [[不是链接]];\n'
+        '// #不是标签\n'
+        '```\n'
+        '真正的 #真标签\n',
+        vaultPaths: <String>['不是链接.md'],
+      );
+
+      expect(draft.links, isEmpty);
+      expect(draft.tags, <String>['真标签']);
+      expect(
+        draft.protectedSpans.map((span) => span.kind),
+        contains(ObsidianSpanKind.fencedCode),
+      );
+    });
+
+    test('OP-13 波浪号围栏与更长的反引号围栏都算代码', () {
+      final draft = _draft(
+        '~~~\n[[甲]]\n~~~\n'
+        '````\n[[乙]]\n````\n'
+        '#真标签\n',
+        vaultPaths: <String>['甲.md', '乙.md'],
+      );
+
+      expect(draft.links, isEmpty);
+      expect(draft.tags, <String>['真标签']);
+    });
+
+    test('OP-14 行内代码里的伪语法不被识别', () {
+      final draft = _draft(
+        '看 `[[不是链接]]` 与 `#不是标签`，还有 #真标签\n',
+        vaultPaths: <String>['不是链接.md'],
+      );
+
+      expect(draft.links, isEmpty);
+      expect(draft.tags, <String>['真标签']);
+      expect(
+        draft.protectedSpans.map((span) => span.kind),
+        contains(ObsidianSpanKind.inlineCode),
+      );
+    });
+
+    test('OP-15 缩进代码块里的伪语法不被识别', () {
+      final draft = _draft(
+        '正文\n\n'
+        '    [[不是链接]] #不是标签\n'
+        '\n'
+        '结尾 #真标签\n',
+        vaultPaths: <String>['不是链接.md'],
+      );
+
+      expect(draft.links, isEmpty);
+      expect(draft.tags, <String>['真标签']);
+      expect(
+        draft.protectedSpans.map((span) => span.kind),
+        contains(ObsidianSpanKind.indentedCode),
+      );
+    });
+
+    test('OP-16 反斜杠转义的双链与标签保持文本', () {
+      final draft = _draft(
+        r'\[[不是链接]] 与 \#不是标签',
+        vaultPaths: <String>['不是链接.md'],
+      );
+
+      expect(draft.links, isEmpty);
+      expect(draft.tags, isEmpty);
+      expect(
+        draft.protectedSpans.map((span) => span.kind),
+        contains(ObsidianSpanKind.escape),
+      );
+    });
+
+    test('OP-17 代码块内的井号标题不被当作标题', () {
+      final draft = _draft('```\n# 注释\n```\n正文\n');
+
+      expect(draft.leadingHeading, isNull);
+    });
+  });
+
+  group('链接解析', () {
+    test('OP-18 双链按名称唯一匹配并保留别名', () {
+      final draft = _draft(
+        '见 [[另一篇笔记|别名]] 与 [[另一篇笔记]]',
+        vaultPaths: <String>['另一篇笔记.md'],
+      );
+
+      expect(draft.links, hasLength(2));
+      final first = draft.links.first;
+      expect(first.kind, ObsidianLinkKind.wikilink);
+      expect(first.resolution, ObsidianLinkResolution.resolved);
+      expect(first.alias, '别名');
+      expect(first.target, '另一篇笔记');
+      expect(first.resolvedRelativePath?.value, '另一篇笔记.md');
+      expect(first.rawText, '[[另一篇笔记|别名]]');
+    });
+
+    test('OP-19 双链可用 vault 路径定位到子目录', () {
+      final draft = _draft(
+        '[[目录/深层/目标]]',
+        vaultPaths: <String>['目录/深层/目标.md'],
+      );
+
+      expect(draft.links.single.resolution, ObsidianLinkResolution.resolved);
+      expect(
+        draft.links.single.resolvedRelativePath?.value,
+        '目录/深层/目标.md',
+      );
+    });
+
+    test('OP-20 重名目标判歧义且不猜', () {
+      final result = _parse(
+        '[[重名]]',
+        vaultPaths: <String>['甲/重名.md', '乙/重名.md'],
+      );
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.ambiguous,
+      );
+      expect(
+        result.draft!.links.single.candidates,
+        <String>['乙/重名.md', '甲/重名.md'],
+      );
+      expect(_codes(result), contains(ObsidianDiagnosticCode.linkAmbiguous));
+    });
+
+    test('OP-21 同目录重名时优先同目录候选', () {
+      final draft = _draft(
+        '[[重名]]',
+        path: '甲/当前.md',
+        vaultPaths: <String>['甲/重名.md', '乙/重名.md'],
+      );
+
+      expect(draft.links.single.resolution, ObsidianLinkResolution.resolved);
+      expect(draft.links.single.resolvedRelativePath?.value, '甲/重名.md');
+    });
+
+    test('OP-22 缺失目标保留原文并给出诊断', () {
+      final result = _parse('[[不存在的笔记]]');
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+      expect(_codes(result), contains(ObsidianDiagnosticCode.linkMissing));
+      expect(result.draft!.content, contains('[[不存在的笔记]]'));
+    });
+
+    test('OP-23 仅大小写不同不静默合并', () {
+      final result = _parse(
+        '[[目标a]]',
+        vaultPaths: <String>['目标A.md'],
+      );
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+      expect(_codes(result), contains(ObsidianDiagnosticCode.linkCaseMismatch));
+    });
+
+    test('OP-24 标题与块定位只定位到笔记并提示', () {
+      final result = _parse(
+        '[[目标#小节]] 与 [[目标#^块]]',
+        vaultPaths: <String>['目标.md'],
+      );
+
+      expect(result.draft!.links, hasLength(2));
+      for (final link in result.draft!.links) {
+        expect(link.resolution, ObsidianLinkResolution.resolved);
+        expect(link.anchor, isNotEmpty);
+      }
+      expect(
+        _codes(result).where(
+          (code) => code == ObsidianDiagnosticCode.linkUnsupportedAnchor,
+        ),
+        hasLength(2),
+      );
+    });
+
+    test('OP-25 纯锚点链接不指向文件', () {
+      final draft = _draft('[[#本文小节]]');
+
+      expect(draft.links.single.resolution, ObsidianLinkResolution.selfAnchor);
+    });
+
+    test('OP-26 Markdown 相对链接按笔记目录解析', () {
+      final draft = _draft(
+        '[兄弟](./兄弟.md) 与 [上级](../上层.md)',
+        path: '目录/子/当前.md',
+        vaultPaths: <String>['目录/子/兄弟.md', '目录/上层.md'],
+      );
+
+      expect(draft.links, hasLength(2));
+      expect(draft.links[0].kind, ObsidianLinkKind.markdownLink);
+      expect(draft.links[0].resolvedRelativePath?.value, '目录/子/兄弟.md');
+      expect(draft.links[1].resolvedRelativePath?.value, '目录/上层.md');
+    });
+
+    test('OP-27 外部链接标为 external 不读取', () {
+      final draft = _draft(
+        '[官网](https://example.com/a) 与 [邮件](mailto:a@b.c)',
+      );
+
+      expect(draft.links, hasLength(2));
+      for (final link in draft.links) {
+        expect(link.resolution, ObsidianLinkResolution.external);
+        expect(link.isExternal, isTrue);
+      }
+    });
+
+    test('OP-28 越根相对路径不读取并诊断', () {
+      final result = _parse(
+        '[逃逸](../../../../etc/passwd)',
+        path: '目录/当前.md',
+      );
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.linkOutsideVault),
+      );
+    });
+
+    test('OP-29 图片嵌入解析为本地图片', () {
+      final draft = _draft(
+        '![[图片/截图 1.png|300]]',
+        vaultPaths: <String>['图片/截图 1.png'],
+      );
+
+      final link = draft.links.single;
+      expect(link.kind, ObsidianLinkKind.imageEmbed);
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, '图片/截图 1.png');
+      expect(link.isMedia, isTrue);
+    });
+
+    test('OP-30 Markdown 图片按相对路径解析', () {
+      final draft = _draft(
+        '![截图](../资源/图.png)',
+        path: '目录/当前.md',
+        vaultPaths: <String>['资源/图.png'],
+      );
+
+      final link = draft.links.single;
+      expect(link.kind, ObsidianLinkKind.markdownImage);
+      expect(link.resolvedRelativePath?.value, '资源/图.png');
+    });
+
+    test('OP-31 嵌入笔记降级为普通引用', () {
+      final result = _parse(
+        '![[另一篇]]',
+        vaultPaths: <String>['另一篇.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.kind, ObsidianLinkKind.noteEmbed);
+      expect(link.degraded, isTrue);
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.noteEmbedDegraded),
+      );
+    });
+
+    test('OP-32 不支持的附件格式保留原文', () {
+      final result = _parse(
+        '![[手册.pdf]]',
+        vaultPaths: <String>['手册.pdf'],
+      );
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.unsupported,
+      );
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.unsupportedAttachment),
+      );
+    });
+
+    test('OP-33 缺失图片单独诊断', () {
+      final result = _parse('![[没有的图.png]]');
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+      expect(_codes(result), contains(ObsidianDiagnosticCode.imageMissing));
+    });
+
+    test('OP-34 链接标签内的方括号与括号不影响配对', () {
+      final draft = _draft(
+        '[带 [嵌套] 的文字](目标.md)',
+        vaultPaths: <String>['目标.md'],
+      );
+
+      final link = draft.links.single;
+      expect(link.alias, '带 [嵌套] 的文字');
+      expect(link.resolvedRelativePath?.value, '目标.md');
+    });
+  });
+
+  group('不支持语法', () {
+    test('OP-51 插件查询块保留原文并列为不支持项', () {
+      final result = _parse(
+        '下面是个查询：\n\n'
+        '```dataview\nTABLE file.mtime\nFROM #项目\n```\n',
+      );
+
+      expect(result.draft!.content, contains('TABLE file.mtime'));
+      expect(
+        _codes(result),
+        contains(ObsidianDiagnosticCode.unsupportedSyntax),
+      );
+      expect(result.draft!.diagnostics.single.message, contains('dataview'));
+    });
+
+    test('OP-52 普通代码块不算不支持项', () {
+      final result = _parse('```dart\nfinal a = 1;\n```\n');
+
+      expect(
+        _codes(result),
+        isNot(contains(ObsidianDiagnosticCode.unsupportedSyntax)),
+      );
+    });
+
+    test('OP-53 数学块与注释保留原文并诊断', () {
+      final result = _parse('公式：\n\n\$\$\na^2 + b^2\n\$\$\n\n%%这是注释%%\n');
+
+      expect(result.draft!.content, contains('a^2 + b^2'));
+      expect(result.draft!.content, contains('%%这是注释%%'));
+      expect(
+        _codes(
+          result,
+        ).where((code) => code == ObsidianDiagnosticCode.unsupportedSyntax),
+        hasLength(2),
+      );
+    });
+
+    test('OP-54 代码块里的数学定界符与注释不误报', () {
+      final result = _parse(
+        '```text\n\$\$ 不是公式 \$\$\n%%不是注释%%\n```\n',
+      );
+
+      expect(
+        _codes(result),
+        isNot(contains(ObsidianDiagnosticCode.unsupportedSyntax)),
+      );
+    });
+  });
+
+  group('标签', () {
+    test('OP-35 正文标签与属性标签合并去重保留层级', () {
+      final draft = _draft(
+        '---\ntags: [工作, 工作/项目]\n---\n'
+        '正文 #工作 #读书/技术 #生活😀\n',
+      );
+
+      expect(draft.tags, <String>['工作', '工作/项目', '读书/技术', '生活😀']);
+      // tagHits 只记正文里真实出现的标签，`#工作` 与属性同名也要留下位置。
+      expect(
+        draft.tagHits.map((hit) => hit.tag),
+        <String>['工作', '读书/技术', '生活😀'],
+      );
+    });
+
+    test('OP-36 标签区间指向正文原文', () {
+      final draft = _draft('前缀 #标签 后缀\n');
+
+      final hit = draft.tagHits.single;
+      expect(hit.span.slice(draft.content), '#标签');
+    });
+
+    test('OP-37 URL 里的井号不是标签', () {
+      final draft = _draft('见 https://example.com/page#section 与 #真标签\n');
+
+      expect(draft.tags, <String>['真标签']);
+    });
+
+    test('OP-38 文件夹路径不自动转成标签', () {
+      final draft = _draft(
+        '正文没有标签\n',
+        path: '工作/项目/会议.md',
+      );
+
+      expect(draft.tags, isEmpty);
+    });
+  });
+
+  group('标题与可导入性', () {
+    test('OP-39 首行同名 H1 视为已有标题', () {
+      final draft = _draft('# 测试\n\n正文\n');
+
+      expect(draft.leadingHeading, '测试');
+      expect(draft.needsTitleHeading, isFalse);
+    });
+
+    test('OP-40 首行 H1 与文件名不同则仍需补标题', () {
+      final draft = _draft('# 另一个标题\n\n正文\n');
+
+      expect(draft.leadingHeading, '另一个标题');
+      expect(draft.needsTitleHeading, isTrue);
+    });
+
+    test('OP-41 标题取文件名且保留中文与 emoji', () {
+      final draft = _draft('正文\n', path: '日记/2026-12-05 周五 🎉.md');
+
+      expect(draft.title, '2026-12-05 周五 🎉');
+    });
+
+    test('OP-42 空正文无图片判为不可导入', () {
+      final result = _parse('---\ntags: 空\n---\n');
+
+      expect(result.draft, isNull);
+      expect(_codes(result), contains(ObsidianDiagnosticCode.emptyNote));
+    });
+
+    test('OP-43 纯图片笔记可导入', () {
+      final draft = _draft(
+        '![[图.png]]',
+        vaultPaths: <String>['图.png'],
+      );
+
+      expect(draft.hasImportableContent, isTrue);
+      expect(draft.isImageOnly, isTrue);
+    });
+
+    test('OP-44 关闭图片导入时纯图片笔记判为跳过并提示', () {
+      final result = _parse(
+        '![[图.png]]',
+        vaultPaths: <String>['图.png'],
+        options: const ObsidianImportOptions(importImages: false),
+      );
+
+      expect(result.draft, isNull);
+      expect(_codes(result), contains(ObsidianDiagnosticCode.emptyNote));
+      expect(
+        result.diagnostics.single.message,
+        contains('未启用图片导入'),
+      );
+    });
+  });
+
+  group('路径与编码', () {
+    test('OP-45 中文空格与百分号目标可解析', () {
+      final draft = _draft(
+        '[[资源/带 空格 的 文件.md]] 与 [[资源/百分之%20二.md]]',
+        vaultPaths: <String>['资源/带 空格 的 文件.md', '资源/百分之 二.md'],
+      );
+
+      expect(draft.links, hasLength(2));
+      expect(draft.links[0].resolvedRelativePath?.value, '资源/带 空格 的 文件.md');
+      expect(draft.links[1].resolvedRelativePath?.value, '资源/百分之 二.md');
+    });
+
+    test('OP-46 裸百分号不会让整篇解析失败', () {
+      final result = _parse('[[100%纯笔记]] 与正文\n');
+
+      expect(result.draft, isNotNull);
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+    });
+
+    test('OP-47 链接里的点段在 vault 内归一化', () {
+      final draft = _draft(
+        '[[./目录/../目标]]',
+        vaultPaths: <String>['目标.md'],
+      );
+
+      expect(draft.links.single.resolvedRelativePath?.value, '目标.md');
+    });
+  });
+
+  group('稳定性', () {
+    test('OP-48 同一输入多次解析结果一致', () {
+      final request = _request(
+        '---\ntags: [甲, 乙]\n---\n[[目标|别名]] #正文标签\n',
+        vaultPaths: <String>['目标.md'],
+      );
+
+      final first = _parser.parse(request).draft!;
+      final second = _parser.parse(request).draft!;
+
+      expect(first.content, second.content);
+      expect(first.tags, second.tags);
+      expect(first.links.length, second.links.length);
+      for (var i = 0; i < first.links.length; i++) {
+        expect(first.links[i].span.start, second.links[i].span.start);
+        expect(first.links[i].span.end, second.links[i].span.end);
+      }
+    });
+
+    test('OP-49 选项不影响正文与 sourceKey', () {
+      final base = _draft('正文 #标签\n');
+      final noImages = _draft(
+        '正文 #标签\n',
+        options: const ObsidianImportOptions(importImages: false),
+      );
+      final noTime = _draft(
+        '正文 #标签\n',
+        options: const ObsidianImportOptions(preserveTime: false),
+      );
+
+      expect(noImages.content, base.content);
+      expect(noTime.content, base.content);
+      expect(noImages.identity.sourceKey, base.identity.sourceKey);
+      expect(noTime.identity.sourceKey, base.identity.sourceKey);
+      expect(noImages.tags, base.tags);
+    });
+
+    test('OP-50 区间按半开区间且互不重叠', () {
+      final draft = _draft(
+        '`代码` 与 [[目标]] 与 #标签\n',
+        vaultPaths: <String>['目标.md'],
+      );
+
+      final spans = <ObsidianSyntaxSpan>[
+        ...draft.protectedSpans,
+        for (final link in draft.links) link.span,
+        for (final hit in draft.tagHits) hit.span,
+      ]..sort((a, b) => a.start.compareTo(b.start));
+
+      for (var i = 1; i < spans.length; i++) {
+        expect(
+          spans[i].start,
+          greaterThanOrEqualTo(spans[i - 1].end),
+          reason: '区间不应重叠：${spans[i - 1]} 与 ${spans[i]}',
+        );
+      }
+      for (final span in spans) {
+        expect(span.end, lessThanOrEqualTo(draft.content.length));
+      }
+    });
+  });
+}

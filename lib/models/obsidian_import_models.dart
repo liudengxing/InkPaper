@@ -18,6 +18,8 @@
 ///   禁止从诊断文案或计数推导失败身份。
 library;
 
+import 'dart:convert';
+
 /// 快照里一个文件的类型。
 ///
 /// 首版只导入 [markdown] 与 [image]；[attachment]（PDF、音频、视频、Canvas）
@@ -446,38 +448,55 @@ class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
   /// 单段解码：只解码一次，解码后出现分隔符或 NUL 判非法。
   ///
   /// 裸百分号（例如 `100%完成.md`）与不完整转义（`a%2.md`）一律保留原文：这不是
-  /// 错误路径，只是文件名里恰好有 `%`。刻意先自己校验转义再解码，而不是
-  /// `try/catch` —— `Uri.decodeComponent` 对非法转义抛的是 [ArgumentError]，
-  /// 那是 Error 不是 Exception，用 catch 兜住会掩盖真正的编程错误。
+  /// 错误路径，只是文件名里恰好有 `%`。这里自己按 `%XX` 收集字节再解码，而不是
+  /// 调 `Uri.decodeComponent` —— 后者遇到 `%` 后跟非十六进制字符会抛
+  /// [ArgumentError]，那是 Error 不是 Exception，`catch` 兜不住也不该兜，一条
+  /// 文件名带裸 `%` 的笔记就能让整批导入崩掉。
   static String? _decodeSegment(String segment) {
-    var decoded = segment;
-    if (segment.contains('%') && _hasCompletePercentEscapes(segment)) {
-      decoded = Uri.decodeComponent(segment);
+    if (!segment.contains('%')) {
+      return _rejectSeparators(segment);
     }
+    final result = StringBuffer();
+    final pending = <int>[];
+    void flushBytes() {
+      if (pending.isEmpty) {
+        return;
+      }
+      result.write(utf8.decode(pending, allowMalformed: true));
+      pending.clear();
+    }
+
+    var index = 0;
+    while (index < segment.length) {
+      final codeUnit = segment.codeUnitAt(index);
+      if (codeUnit == 0x25 &&
+          index + 2 < segment.length &&
+          _isHexDigit(segment.codeUnitAt(index + 1)) &&
+          _isHexDigit(segment.codeUnitAt(index + 2))) {
+        pending.add(
+          _hexValue(segment.codeUnitAt(index + 1)) * 16 +
+              _hexValue(segment.codeUnitAt(index + 2)),
+        );
+        index += 3;
+        continue;
+      }
+      // 裸 `%` 或半截转义：原样保留这个字符，不做任何替换。
+      flushBytes();
+      result.writeCharCode(codeUnit);
+      index += 1;
+    }
+    flushBytes();
+    return _rejectSeparators(result.toString());
+  }
+
+  /// 解码后的单段不允许再出现分隔符或 NUL，否则就是越界路径。
+  static String? _rejectSeparators(String decoded) {
     if (decoded.contains('/') ||
         decoded.contains(r'\') ||
         decoded.contains('\u0000')) {
       return null;
     }
     return decoded;
-  }
-
-  /// 是否每个 `%` 后面都跟着两位十六进制数。
-  static bool _hasCompletePercentEscapes(String segment) {
-    for (var index = 0; index < segment.length; index++) {
-      if (segment.codeUnitAt(index) != 0x25) {
-        continue;
-      }
-      if (index + 2 >= segment.length) {
-        return false;
-      }
-      if (!_isHexDigit(segment.codeUnitAt(index + 1)) ||
-          !_isHexDigit(segment.codeUnitAt(index + 2))) {
-        return false;
-      }
-      index += 2;
-    }
-    return true;
   }
 
   static bool _isHexDigit(int codeUnit) {
@@ -488,6 +507,16 @@ class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
       return true;
     }
     return codeUnit >= 0x61 && codeUnit <= 0x66;
+  }
+
+  static int _hexValue(int codeUnit) {
+    if (codeUnit >= 0x30 && codeUnit <= 0x39) {
+      return codeUnit - 0x30;
+    }
+    if (codeUnit >= 0x41 && codeUnit <= 0x46) {
+      return codeUnit - 0x41 + 10;
+    }
+    return codeUnit - 0x61 + 10;
   }
 
   /// 文件名（含扩展名）。
@@ -1154,14 +1183,56 @@ class ObsidianNoteDraft {
 
   /// 是否有可导入内容：有正文，或者有解析成功的图片。
   bool get hasImportableContent {
-    if (content.trim().isNotEmpty) {
+    if (hasBodyText) {
       return true;
     }
     return media.any((link) => link.isResolved);
   }
 
-  /// 是否纯图片记录（正文为空、只有图片）。
-  bool get isImageOnly => content.trim().isEmpty && media.isNotEmpty;
+  /// 去掉媒体嵌入之后是否还剩正文。
+  ///
+  /// 只写了一个 `![[图.png]]` 的笔记，[content] 里仍然留着这段嵌入语法（原文必须
+  /// 保留），但它没有任何可见文字。判断「纯图片」和「有没有正文」都得看剥掉媒体
+  /// 之后的部分，否则纯图片笔记会被当成有正文，跳过提示永远不会出现。
+  bool get hasBodyText => visibleText(content, links).trim().isNotEmpty;
+
+  /// 是否纯图片记录（除图片嵌入外没有正文）。
+  bool get isImageOnly => !hasBodyText && media.isNotEmpty;
+
+  /// 把「会被换成真正图片」的嵌入区间从 [content] 中摘掉，得到可见文字。
+  ///
+  /// 只摘解析成功的媒体嵌入，另外两种情况要保留：
+  /// - `[[另一篇]]` 是可见文字，用户能看到它；
+  /// - `![[手册.pdf]]`、`![[没有的图.png]]` 这类没解析成功的嵌入，导入时原样留在
+  ///   正文里，同样是用户看得到的文字。把它们也摘掉，会让一条只有 PDF 嵌入的笔记
+  ///   被误判成空笔记直接跳过。
+  static String visibleText(
+    String content,
+    Iterable<ObsidianLinkTarget> links,
+  ) {
+    final spans = links
+        .where((link) => link.isMedia && link.isResolved)
+        .map((link) => link.span)
+        .toList(growable: false)
+      ..sort((left, right) => left.start.compareTo(right.start));
+    if (spans.isEmpty) {
+      return content;
+    }
+    final buffer = StringBuffer();
+    var cursor = 0;
+    for (final span in spans) {
+      if (span.start > cursor) {
+        buffer.write(content.substring(cursor, span.start));
+      }
+      if (span.end > cursor) {
+        cursor = span.end;
+      }
+    }
+    if (cursor < content.length) {
+      buffer.write(content.substring(cursor));
+    }
+    return buffer.toString();
+  }
 
   /// 图片与媒体嵌入。
   List<ObsidianLinkTarget> get media =>

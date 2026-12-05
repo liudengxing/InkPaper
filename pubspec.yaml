@@ -127,6 +127,9 @@ dependencies:
   
   # HTML 解析（用于导入第三方数据）
   html: ^0.15.4
+
+  # YAML 解析（Obsidian frontmatter；lock 里已是 3.1.4 的传递依赖，这里提升为直接依赖）
+  yaml: ^3.1.2
   liquid_glass_renderer: ^1.0.0-dev.1
   image: ^4.3.0
   dart_jieba: 1.0.1

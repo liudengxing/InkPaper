@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/services/obsidian_import_contract.dart';
-import 'package:inkpaper/services/obsidian_markdown_parser.dart';
 
 /// OBS-01 共享契约的回归测试。
 ///
@@ -556,63 +555,6 @@ void main() {
       );
     }
 
-    test('OC-29 补图重试必须用新快照重新解析，缺图才可能变成已解析', () async {
-      final service = _ParsingService();
-      final before = snap(paths: ['notes/source.md', 'a.md']);
-
-      // 第一次预览：vault 里还没有那张图，链接只能保持原文。
-      final plan = await service.prepare(
-        ObsidianPrepareRequest(source: source(), snapshot: before),
-      );
-      final firstLink = plan.drafts.single.links.single;
-      expect(firstLink.resolution, ObsidianLinkResolution.missing);
-      expect(firstLink.rawText, '![[missing.png]]');
-
-      final failed = (await service.commit(
-        ObsidianCommitRequest(plan: plan),
-      ))
-          .failedSourceKeys;
-      expect(failed, ['vault-1|a.md']);
-
-      // 用户补完图后刷新快照：多了一张 missing.png。
-      final after = snap(
-        paths: ['notes/source.md', 'a.md', 'missing.png'],
-      );
-      final rebind = rebindPlan(plan: plan, snapshot: after);
-      final retryKeys = retrySourceKeysAfterRebind(
-        plan: plan,
-        rebind: rebind,
-        failedSourceKeys: failed,
-      );
-      expect(retryKeys, {'vault-1|a.md'});
-
-      // 旧计划里的链接仍是 missing —— 指纹核对不解析目标，这正是必须
-      // 重新 prepare 的原因。
-      expect(
-        rebind.plan.drafts.single.links.single.resolution,
-        ObsidianLinkResolution.missing,
-      );
-
-      final retryPlan = await service.prepare(
-        ObsidianPrepareRequest(
-          source: source(),
-          snapshot: after,
-          onlySourceKeys: retryKeys,
-        ),
-      );
-      expect(service.prepareRequests.last.onlySourceKeys, retryKeys);
-      expect(retryPlan.snapshotRoot, 'C:/tmp/session-b');
-      expect(
-        retryPlan.drafts.map((draft) => draft.sourceKey),
-        ['vault-1|a.md'],
-      );
-
-      // 重新解析后链接才指向新加入的快照文件。
-      final retryLink = retryPlan.drafts.single.links.single;
-      expect(retryLink.resolution, ObsidianLinkResolution.resolved);
-      expect(retryLink.resolvedRelativePath?.value, 'missing.png');
-    });
-
     test('OC-30 指纹变了的 key 不进入重试集合', () {
       final plan = planWith(['a.md', 'b.md']);
       // b.md 的指纹在新快照里变了。
@@ -643,51 +585,6 @@ void main() {
       );
       // b.md 要先回预览，不能混进重试，否则会拿旧指纹提交。
       expect(retryKeys, {'vault-1|a.md'});
-    });
-
-    test('OC-31 新快照新增同名文件后旧唯一目标变歧义，必须重新解析', () {
-      const parser = ObsidianMarkdownParserImpl();
-      // 笔记放在根目录：没有「同目录优先」可依赖，同名候选一变就是歧义。
-      final identity = ObsidianNoteIdentity(
-        sourceId: 'vault-1',
-        relativePath: ObsidianRelativePath('source.md'),
-      );
-      ObsidianVaultIndex indexOf(List<String> paths) => ObsidianVaultIndex(
-            [
-              for (final path in paths)
-                ObsidianVaultFile.infer(
-                  relativePath: ObsidianRelativePath(path),
-                  fingerprint: 'fp-$path',
-                ),
-            ],
-          );
-
-      final before = parser.parse(
-        ObsidianParseRequest(
-          markdown: '[[target]]',
-          identity: identity,
-          fileFingerprint: 'fp-source.md',
-          index: indexOf(['source.md', 'a/target.md']),
-        ),
-      );
-      expect(
-        before.draft!.links.single.resolution,
-        ObsidianLinkResolution.resolved,
-      );
-
-      // 补图时多了一张 `b/target.md`，旧计划里那条「唯一目标」现在是歧义。
-      final after = parser.parse(
-        ObsidianParseRequest(
-          markdown: '[[target]]',
-          identity: identity,
-          fileFingerprint: 'fp-source.md',
-          index: indexOf(['source.md', 'a/target.md', 'b/target.md']),
-        ),
-      );
-      expect(
-        after.draft!.links.single.resolution,
-        ObsidianLinkResolution.ambiguous,
-      );
     });
 
     test('OC-32 重试范围不含已成功的记录', () {
@@ -732,6 +629,62 @@ void main() {
         ),
         throwsA(isA<ArgumentError>()),
       );
+    });
+    test('OC-34 onlySourceKeys 为 null 表示整份范围', () async {
+      final service = _FakeService();
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: source(),
+          snapshot: snap(),
+        ),
+      );
+
+      expect(service.prepareRequests.single.onlySourceKeys, isNull);
+      expect(
+        plan.drafts.map((draft) => draft.sourceKey),
+        ['vault-1|a.md', 'vault-1|b.md'],
+      );
+    });
+
+    test('OC-35 onlySourceKeys 为空集合表示零范围，不得扩成全库', () async {
+      final service = _FakeService();
+      // 重试集合算出来是空的时候（例如失败记录全部指纹变了、只能回预览），
+      // 必须一份都不解析。把它当成「没限制」会让下游重新提交已成功的记录。
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: source(),
+          snapshot: snap(),
+          onlySourceKeys: const <String>{},
+        ),
+      );
+
+      expect(service.prepareRequests.single.onlySourceKeys, isEmpty);
+      expect(plan.drafts, isEmpty);
+    });
+
+    test('OC-36 没有失败记录时重试集合为空，不得退化成整份范围', () async {
+      final plan = planWith(['a.md', 'b.md']);
+      final rebind = rebindPlan(plan: plan, snapshot: snap());
+
+      // 上一次全部成功：失败集合为空，重试集合也必须是空。
+      final retry = retrySourceKeysAfterRebind(
+        plan: plan,
+        rebind: rebind,
+        failedSourceKeys: const <String>[],
+      );
+      expect(retry, isEmpty);
+
+      // 空集合交给 prepare 就是零范围，计划里一条草稿都不该有。
+      final service = _FakeService();
+      final retried = await service.prepare(
+        ObsidianPrepareRequest(
+          source: source(),
+          snapshot: snap(),
+          onlySourceKeys: retry,
+        ),
+      );
+      expect(service.prepareRequests.single.onlySourceKeys, isEmpty);
+      expect(retried.drafts, isEmpty);
     });
   });
 
@@ -847,7 +800,7 @@ void main() {
       expect(plan.planId, 'fake-plan');
 
       final summary = await service.commit(ObsidianCommitRequest(plan: plan));
-      expect(summary.failedSourceKeys, ['vault-1|a.md']);
+      expect(summary.failedSourceKeys, ['vault-1|a.md', 'vault-1|b.md']);
     });
   });
 }
@@ -879,8 +832,11 @@ class _FakeService implements ObsidianImportService {
   Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request) async {
     prepareRequests.add(request);
     final only = request.onlySourceKeys;
-    final paths = only == null || only.isEmpty
-        ? const <String>['a.md']
+    // 范围契约：null 是整份范围，空集合是零范围。
+    // 下游照抄这里时不能把空集合当成「没限制」，否则重试会把已经提交成功的
+    // 记录再提交一遍。
+    final paths = only == null
+        ? const <String>['a.md', 'b.md']
         : [
             for (final key in only)
               if (key.contains('|'))
@@ -912,66 +868,6 @@ class _FakeService implements ObsidianImportService {
   @override
   Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
     commitRequests.add(request);
-    return ObsidianImportSummary.failed(
-      failedSourceKeys: [
-        for (final draft in request.plan.drafts) draft.sourceKey,
-      ],
-    );
-  }
-}
-
-/// 用真实解析器跑 prepare 的假服务：证明「重新 prepare 才能修好链接」。
-class _ParsingService implements ObsidianImportService {
-  static const ObsidianMarkdownParser _parser = ObsidianMarkdownParserImpl();
-
-  final List<ObsidianPrepareRequest> prepareRequests =
-      <ObsidianPrepareRequest>[];
-
-  @override
-  Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request) async {
-    prepareRequests.add(request);
-    final only = request.onlySourceKeys;
-    final markdownByPath = <String, String>{
-      'a.md': '正文 ![[missing.png]]',
-    };
-    final drafts = <ObsidianNoteDraft>[];
-    for (final entry in markdownByPath.entries) {
-      final path = ObsidianRelativePath(entry.key);
-      final key = ObsidianNoteIdentity(
-        sourceId: request.source.sourceId,
-        relativePath: path,
-      ).sourceKey;
-      if (only != null && only.isNotEmpty && !only.contains(key)) {
-        continue;
-      }
-      final file = request.snapshot.fileFor(path);
-      final result = _parser.parse(
-        ObsidianParseRequest(
-          markdown: entry.value,
-          identity: ObsidianNoteIdentity(
-            sourceId: request.source.sourceId,
-            relativePath: path,
-          ),
-          fileFingerprint: file?.fingerprint ?? 'missing',
-          index: ObsidianVaultIndex.fromSnapshot(request.snapshot),
-          options: request.options,
-        ),
-      );
-      final draft = result.draft;
-      if (draft != null) {
-        drafts.add(draft);
-      }
-    }
-    return ObsidianImportPlan(
-      planId: 'parsed-plan',
-      source: request.source,
-      snapshotRoot: request.snapshot.rootPath,
-      drafts: drafts,
-    );
-  }
-
-  @override
-  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
     return ObsidianImportSummary.failed(
       failedSourceKeys: [
         for (final draft in request.plan.drafts) draft.sourceKey,

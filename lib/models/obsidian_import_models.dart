@@ -517,7 +517,13 @@ class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
       if (part.isEmpty || part == '.') {
         continue;
       }
-      final decoded = decode ? _decodeSegment(part) : _rejectSeparators(part);
+      if (!decode &&
+          (part.contains('/') ||
+              part.contains(r'\') ||
+              part.contains('\u0000'))) {
+        return null;
+      }
+      final decoded = decode ? _decodeSegment(part) : part;
       if (decoded == null) {
         return null;
       }

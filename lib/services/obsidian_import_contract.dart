@@ -201,7 +201,15 @@ class ObsidianPrepareRequest {
 
   final ObsidianImportOptions options;
 
-  /// 只处理这批记录身份键；null 表示处理整份快照。
+  /// 只处理这批记录身份键。
+  ///
+  /// 范围语义（契约，不得自行放宽）：
+  /// - `null` 表示**整份快照**，即不限制范围；
+  /// - **空集合表示零范围**，即一条都不处理，返回的计划没有草稿。
+  ///
+  /// 两者不能混为一谈：补图重试时若上次没有失败记录，
+  /// [retrySourceKeysAfterRebind] 返回空集合，此时必须什么都不做；
+  /// 把它当成「没限制」会把已经提交成功的记录再提交一遍。
   ///
   /// 用于「补图后只重试失败集合」，范围按 key 而不是按条数。
   final Set<String>? onlySourceKeys;
@@ -339,6 +347,8 @@ ObsidianRebindResult rebindPlan({
 /// - 指纹变了的记录**不重试**，交回页面让用户重新预览；
 /// - 已经成功的记录不在 [failedSourceKeys] 里，天然不会被重新提交，因此重试不会
 ///   重复导入；
+/// - 上次没有失败记录时返回**空集合**，按 [ObsidianPrepareRequest.onlySourceKeys]
+///   的语义就是零范围：不要再调 `prepare`/`commit`，也不要把它当「没限制」；
 /// - 身份键与相对路径一律取自计划，重试范围不会因为快照里文件顺序变化而漂移。
 ///
 /// 用法：

@@ -102,6 +102,15 @@ class MainActivity: FlutterActivity() {
     private var flomoImportChannel: MethodChannel? = null
     private var flomoDirectoryImporter: FlomoDirectoryImporter? = null
 
+    /**
+     * Obsidian 导入的 vault 目录会话。
+     *
+     * 与 flomo 分开一条通道和暂存根：这里只接通道、Activity 结果与销毁回调，
+     * 扫描、复制与交付在 [ObsidianVaultImporter] 里。
+     */
+    private var obsidianImportChannel: MethodChannel? = null
+    private var obsidianVaultImporter: ObsidianVaultImporter? = null
+
     private data class SharedUriItem(
         val uri: Uri,
         val isImage: Boolean
@@ -259,6 +268,29 @@ class MainActivity: FlutterActivity() {
             }
         }
 
+        // Obsidian 导入：同样是 SAF 文档树，但只收 Markdown 与本地图片，暂存根
+        // 和错误语义独立，不能和上面 flomo 的通道混用。
+        val vaultImporter = ObsidianVaultImporter(this, mainHandler)
+        obsidianVaultImporter = vaultImporter
+        obsidianImportChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            ObsidianVaultImporter.CHANNEL_NAME,
+        )
+        obsidianImportChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickVault" -> vaultImporter.pickVault(this, result)
+                "refreshVault" -> vaultImporter.refreshVault(
+                    call.argument<String>("sessionId"),
+                    result,
+                )
+                "releaseVault" -> vaultImporter.releaseVault(
+                    call.argument<String>("sessionId"),
+                    result,
+                )
+                else -> result.notImplemented()
+            }
+        }
+
         // 🔥 处理从通知点击进入的情况
         handleIntent(intent)
 
@@ -295,6 +327,11 @@ class MainActivity: FlutterActivity() {
         // flomo 目录选择：独立请求码，不能影响下面的备份保存。
         if (requestCode == FlomoDirectoryImporter.REQUEST_PICK_DIRECTORY) {
             flomoDirectoryImporter?.handleActivityResult(resultCode, data)
+            return
+        }
+        // Obsidian vault 选择：同样独立请求码。
+        if (requestCode == ObsidianVaultImporter.REQUEST_PICK_VAULT) {
+            obsidianVaultImporter?.handleActivityResult(resultCode, data)
             return
         }
         if (requestCode != saveBackupRequest) return
@@ -336,6 +373,11 @@ class MainActivity: FlutterActivity() {
             flomoImportChannel = null
             flomoDirectoryImporter?.dispose()
             flomoDirectoryImporter = null
+
+            obsidianImportChannel?.setMethodCallHandler(null)
+            obsidianImportChannel = null
+            obsidianVaultImporter?.dispose()
+            obsidianVaultImporter = null
         }
         super.onDestroy()
     }

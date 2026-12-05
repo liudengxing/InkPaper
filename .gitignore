@@ -171,3 +171,11 @@ _backup/
 # Unprocessed screenshots and legacy installer source artifacts
 /marketing/real/raw/
 /marketing/real/raw*-contact-sheet.jpg
+
+/docs/development/FLOMO_IMPORT_REPAIR_PLAN.md
+/docs/development/FLOMO_ANDROID_SAF_PLAN.md
+/docs/development/NOTE_CARD_SPLIT_PLAN.md
+/docs/development/COGNITIVE_MAP_PLAN.md
+/docs/development/PARALLEL_TASK_WORKFLOW.md
+/docs/development/DEVELOPMENT_STATUS.md
+/docs/development/OBSIDIAN_IMPORT_PLAN.md

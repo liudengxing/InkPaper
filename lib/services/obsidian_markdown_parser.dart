@@ -519,6 +519,20 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
     }
     closeIndented();
 
+    // 未闭合的围栏按 CommonMark 语义一直延伸到文档末尾：它后面的所有内容都
+    // 是代码，`[[target]]`、`#tag` 都不该被当成链接或标签。
+    if (fenceChar != null) {
+      spans.add(
+        ObsidianSyntaxSpan(
+          start: fenceStart,
+          end: content.length,
+          kind: ObsidianSpanKind.fencedCode,
+        ),
+      );
+      fenceChar = null;
+      fenceLength = 0;
+    }
+
     for (final span in spans) {
       for (var index = span.start;
           index < span.end && index < masked.length;
@@ -701,7 +715,8 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
           }
         }
         if (next == '[') {
-          final parsed = _parseMarkdownLink(content, cursor + 1);
+          final parsed =
+              _parseMarkdownLink(content, cursor + 1, rawStart: cursor);
           if (parsed != null &&
               !_overlaps(protectedSpans, cursor, parsed.end)) {
             final target = _resolve(
@@ -816,7 +831,11 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
     );
   }
 
-  _ParsedMarkdownLink? _parseMarkdownLink(String content, int start) {
+  _ParsedMarkdownLink? _parseMarkdownLink(
+    String content,
+    int start, {
+    int? rawStart,
+  }) {
     if (start >= content.length || content[start] != '[') {
       return null;
     }
@@ -877,28 +896,42 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
 
     final label = content.substring(start + 1, labelEnd);
     final rawTarget = content.substring(labelEnd + 2, closeAt);
+    final cleaned = _cleanMarkdownTarget(rawTarget);
     return _ParsedMarkdownLink(
       label: label,
-      target: _cleanMarkdownTarget(rawTarget),
+      target: cleaned.target,
+      anchor: cleaned.anchor,
       end: closeAt + 1,
-      raw: content.substring(start, closeAt + 1),
+      raw: content.substring(rawStart ?? start, closeAt + 1),
     );
   }
 
-  /// 去掉 `<...>` 包裹与 `"标题"` 尾巴。
-  String _cleanMarkdownTarget(String raw) {
+  /// 去掉 `<...>` 包裹与 `"标题"` 尾巴，并把 `#锚点` 从文件目标里拆出来。
+  ///
+  /// 只按**字面** `#` 拆分：`%23` 是文件名里的井号，解码发生在路径规范化阶段，
+  /// 不能在这里提前当成锚点分隔符。
+  _CleanedMarkdownTarget _cleanMarkdownTarget(String raw) {
     var target = raw.trim();
     if (target.startsWith('<')) {
       final close = target.indexOf('>');
       if (close > 0) {
-        return target.substring(1, close).trim();
+        target = target.substring(1, close).trim();
+      }
+    } else {
+      final space = target.indexOf(RegExp(r'\s'));
+      if (space > 0) {
+        target = target.substring(0, space);
       }
     }
-    final space = target.indexOf(RegExp(r'\s'));
-    if (space > 0) {
-      target = target.substring(0, space);
+    target = target.trim();
+    final hash = target.indexOf('#');
+    if (hash < 0) {
+      return _CleanedMarkdownTarget(target: target, anchor: '');
     }
-    return target.trim();
+    return _CleanedMarkdownTarget(
+      target: target.substring(0, hash).trim(),
+      anchor: target.substring(hash + 1).trim(),
+    );
   }
 
   _ResolvedTarget _resolve({
@@ -957,7 +990,12 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
       }
     }
 
-    var candidates = index.byStem(path.stem);
+    var candidates = _stemCandidates(
+      index: index,
+      path: path,
+      directory: _explicitDirectoryOf(text, path),
+      vaultStyle: vaultStyle,
+    );
     if (candidates.length > 1) {
       // 链接里往往不带目录（`[[重名]]`），能用来消歧的只有当前笔记所在目录：
       // Obsidian 也是先在同一目录里找。不能拿 `path.directory` 判断，那时它
@@ -988,7 +1026,13 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
       );
     }
 
-    final loose = index.byStemIgnoringCase(path.stem);
+    final loose = _stemCandidates(
+      index: index,
+      path: path,
+      directory: _explicitDirectoryOf(text, path),
+      vaultStyle: vaultStyle,
+      ignoreCase: true,
+    );
     if (loose.isNotEmpty) {
       return const _ResolvedTarget(
         resolution: ObsidianLinkResolution.missing,
@@ -996,6 +1040,57 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
       );
     }
     return const _ResolvedTarget(resolution: ObsidianLinkResolution.missing);
+  }
+
+  /// 精确路径没命中时，按文件名主干找候选。
+  ///
+  /// 这里有三条硬约束，缺一条就会把链接错连到别的文件上：
+  ///
+  /// 1. **用户写了目录的链接只在那个目录里找**。`[[missing/target.md]]` 找不到
+  ///    `missing/target.md` 时，绝不能退化成「全库找 `target.md`」——用户写明了
+  ///    目录，说明目标就在那儿，退成全库搜索会把 `other/target.md` 错连上去。
+  ///    只有链接里**没写目录**（`[[重名]]`、`[目标](目标.md)`）时才允许全库按名
+  ///    字找，此时由调用方再用当前笔记所在目录消歧。
+  /// 2. **扩展名必须一致**（链接没写扩展名时按 Markdown 处理）。`![[photo.png]]`
+  ///    不能连到 `images/photo.jpg`：类型不同，导入时要么变成坏图，要么把 jpg
+  ///    当成 png 复制。
+  /// 3. **媒体链接的候选类型必须匹配**，交给调用方（[_buildWikiTarget] /
+  ///    [_buildMarkdownTarget]）按 `kind` 再收敛一次。
+  ///
+  /// [directory] 是**链接文本里显式写出的目录**（没有写时是空串），不是解析后
+  /// 的目录：相对链接的解析结果天然带着笔记所在目录，拿它当约束会让
+  /// `[目标](目标.md)` 这种同目录简写永远找不到根目录下的目标。
+  List<ObsidianVaultFile> _stemCandidates({
+    required ObsidianVaultIndex index,
+    required ObsidianRelativePath path,
+    required String directory,
+    required bool vaultStyle,
+    bool ignoreCase = false,
+  }) {
+    final extension = path.extension.isEmpty ? 'md' : path.extension;
+    final stem = path.stem;
+    final matches =
+        ignoreCase ? index.byStemIgnoringCase(stem) : index.byStem(stem);
+    return matches
+        .where((file) => file.relativePath.extension == extension)
+        .where((file) {
+      if (directory.isEmpty) {
+        return true;
+      }
+      return file.relativePath.directory == directory;
+    }).toList(growable: false);
+  }
+
+  /// 链接文本里显式写出的目录；没写目录时返回空串。
+  ///
+  /// 判据是「原始目标文本里有没有 `/`」：`[[missing/target.md]]` 写了目录，
+  /// `[[target]]` 没写。`..` 这类只表示上跳的段也算写了路径，此时用解析后的
+  /// 目录（`[x](../target.md)` 从 `笔记/a.md` 出发解析到根目录，就该在根目录找）。
+  String _explicitDirectoryOf(String target, ObsidianRelativePath path) {
+    if (!target.contains('/')) {
+      return '';
+    }
+    return path.directory;
   }
 
   ObsidianLinkTarget _buildWikiTarget({
@@ -1084,7 +1179,7 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
     _emitLinkDiagnostics(
       resolution: finalResolution,
       kind: kind,
-      anchor: '',
+      anchor: parsed.anchor,
       degraded: degraded,
       targetText: parsed.target,
       span: span,
@@ -1100,6 +1195,7 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
       target: parsed.target,
       resolution: finalResolution.resolution,
       alias: parsed.label,
+      anchor: parsed.anchor,
       resolvedRelativePath: finalResolution.path,
       candidates: finalResolution.candidates,
     );
@@ -1452,6 +1548,7 @@ class _ParsedMarkdownLink {
   const _ParsedMarkdownLink({
     required this.label,
     required this.target,
+    required this.anchor,
     required this.end,
     required this.raw,
   });
@@ -1460,9 +1557,20 @@ class _ParsedMarkdownLink {
 
   final String target;
 
+  final String anchor;
+
   final int end;
 
   final String raw;
+}
+
+/// `(...)` 里拆出来的文件目标与锚点。
+class _CleanedMarkdownTarget {
+  const _CleanedMarkdownTarget({required this.target, required this.anchor});
+
+  final String target;
+
+  final String anchor;
 }
 
 class _ResolvedTarget {

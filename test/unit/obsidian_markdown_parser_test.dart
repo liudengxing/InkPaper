@@ -136,7 +136,7 @@ void main() {
       expect(draft.tags, <String>['随笔']);
     });
 
-    test('OP-04 只有已知属性时不重复保留属性块', () {
+    test('OP-04 已知属性也原文保留属性块', () {
       final draft = _draft(
         '---\n'
         'tags: 随笔\n'
@@ -145,9 +145,15 @@ void main() {
         '正文\n',
       );
 
+      // 属性被识别成 tags/created 不代表信息已经无损落地：`aliases` 只是辅助
+      // 信息，时间字段也可能不参与导入。原始块一律由调用方作为 YAML 代码块
+      // 附在正文末尾，宁可多一段可读原文，也不静默丢字段。
       expect(draft.frontmatter.unknownKeys, isEmpty);
-      expect(draft.frontmatter.needsRawBlockInBody, isFalse);
-      expect(draft.frontmatter.preservedBlock, isNull);
+      expect(draft.frontmatter.needsRawBlockInBody, isTrue);
+      expect(
+        draft.frontmatter.preservedBlock,
+        '---\ntags: 随笔\ncreated: 2026-01-02\n---',
+      );
     });
 
     test('OP-05 非映射 YAML 视为非法但保留原文', () {
@@ -757,6 +763,199 @@ void main() {
       for (final span in spans) {
         expect(span.end, lessThanOrEqualTo(draft.content.length));
       }
+    });
+  });
+
+  group('首轮独立审查返修', () {
+    test('OP-55 扫描路径与编码链接目标分离，真实名称并存不撞身份', () {
+      // 磁盘上同时存在 `a%20b.md`（名字里真有百分号）与 `a b.md`（空格）。
+      // 扫描入口必须给出两条不同身份，否则导入时静默漏掉一条。
+      final scanned = ObsidianRelativePath('a%20b.md');
+      final spaced = ObsidianRelativePath('a b.md');
+      expect(scanned, isNot(spaced));
+      expect(scanned.value, 'a%20b.md');
+
+      // 链接里写 `%2520` 才指向那个「名字带百分号」的文件；写 `%20` 指向空格版。
+      final draft = _draft(
+        '[[a%2520b.md]] 与 [[a%20b.md]]',
+        vaultPaths: <String>['a%20b.md', 'a b.md'],
+      );
+
+      expect(draft.links, hasLength(2));
+      expect(draft.links[0].resolvedRelativePath?.value, 'a%20b.md');
+      expect(draft.links[1].resolvedRelativePath?.value, 'a b.md');
+    });
+
+    test('OP-56 百分号目录按链接语义解码一次后精确命中', () {
+      final draft = _draft(
+        '![[资源%2520包/图.png]]',
+        vaultPaths: <String>['资源%20包/图.png'],
+      );
+
+      final link = draft.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, '资源%20包/图.png');
+    });
+
+    test('OP-57 显式目录查不到时不退成全库同名猜测', () {
+      // 用户写了 `missing/` 说明目标就在那个目录，退化成全库找 `target.md`
+      // 会把 `other/target.md` 错连上去。
+      final result = _parse(
+        '[[missing/target.md]]',
+        vaultPaths: <String>['other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.missing);
+      expect(link.resolvedRelativePath, isNull);
+      expect(_codes(result), contains(ObsidianDiagnosticCode.linkMissing));
+    });
+
+    test('OP-58 缺图不跨扩展名绑定', () {
+      final result = _parse(
+        '![[photo.png]]',
+        vaultPaths: <String>['images/photo.jpg'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.missing);
+      expect(link.resolvedRelativePath, isNull);
+      expect(_codes(result), contains(ObsidianDiagnosticCode.imageMissing));
+    });
+
+    test('OP-59 同目录同名但扩展名不同也不绑定', () {
+      final result = _parse(
+        '![[photo.png]]',
+        vaultPaths: <String>['photo.jpg'],
+      );
+
+      expect(
+        result.draft!.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+    });
+
+    test('OP-60 Markdown 链接的文件目标与标题锚点分开', () {
+      final draft = _draft(
+        '[target](../target.md#Heading)',
+        path: '笔记/当前.md',
+        vaultPaths: <String>['target.md'],
+      );
+
+      final link = draft.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, 'target.md');
+      expect(link.anchor, 'Heading');
+      expect(
+        draft.diagnostics.map((item) => item.code),
+        contains(ObsidianDiagnosticCode.linkUnsupportedAnchor),
+      );
+    });
+
+    test('OP-61 块锚点同样拆出且只定位到笔记', () {
+      final draft = _draft(
+        '[target](../target.md#^block-id)',
+        path: '笔记/当前.md',
+        vaultPaths: <String>['target.md'],
+      );
+
+      final link = draft.links.single;
+      expect(link.resolvedRelativePath?.value, 'target.md');
+      expect(link.anchor, '^block-id');
+    });
+
+    test('OP-62 本页锚点不带文件目标', () {
+      final draft = _draft('[跳转](#小节)');
+
+      final link = draft.links.single;
+      expect(link.resolution, ObsidianLinkResolution.selfAnchor);
+      expect(link.anchor, '小节');
+      expect(link.resolvedRelativePath, isNull);
+    });
+
+    test('OP-63 编码井号是文件名的一部分，不当作锚点', () {
+      final draft = _draft(
+        '[说明](a%23b.md)',
+        vaultPaths: <String>['a#b.md'],
+      );
+
+      final link = draft.links.single;
+      expect(link.anchor, isEmpty);
+      expect(link.resolvedRelativePath?.value, 'a#b.md');
+    });
+
+    test('OP-64 外链原文不被锚点拆分改动', () {
+      final result = _parse('[文档](https://example.com/a#b)');
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.external);
+      // 外链整段保留原文，`#` 属于 URL，不该被当成笔记内锚点去诊断。
+      expect(link.rawText, '[文档](https://example.com/a#b)');
+      expect(
+        _codes(result),
+        isNot(contains(ObsidianDiagnosticCode.linkUnsupportedAnchor)),
+      );
+      expect(
+        _codes(result),
+        isNot(contains(ObsidianDiagnosticCode.linkMissing)),
+      );
+    });
+
+    test('OP-65 未闭合的反引号围栏保护到文件结尾', () {
+      final result = _parse(
+        '```txt\n[[target]] #fake',
+        vaultPaths: <String>['target.md'],
+      );
+
+      expect(result.draft!.links, isEmpty);
+      expect(result.draft!.tags, isEmpty);
+    });
+
+    test('OP-66 未闭合的波浪号围栏保护到文件结尾', () {
+      final result = _parse(
+        '~~~md\n[[target]] #fake\n还有一行',
+        vaultPaths: <String>['target.md'],
+      );
+
+      expect(result.draft!.links, isEmpty);
+      expect(result.draft!.tags, isEmpty);
+    });
+
+    test('OP-67 闭合围栏之后的内容仍然正常解析', () {
+      final draft = _draft(
+        '```txt\n[[忽略]] #忽略\n```\n[[目标]] #真标签\n',
+        vaultPaths: <String>['目标.md'],
+      );
+
+      expect(draft.links.single.resolvedRelativePath?.value, '目标.md');
+      expect(draft.tags, contains('真标签'));
+    });
+
+    test('OP-68 所有链接的 rawText 逐字等于 span 切片', () {
+      final draft = _draft(
+        '[普通](../目标.md) ![图](../资源/图.png) '
+        '[[目标|别名]] ![[嵌入笔记]]',
+        path: '笔记/当前.md',
+        vaultPaths: <String>['目标.md', '资源/图.png', '嵌入笔记.md'],
+      );
+
+      expect(draft.links, hasLength(4));
+      for (final link in draft.links) {
+        expect(
+          link.rawText,
+          link.span.slice(draft.content),
+          reason: '${link.kind} 的 rawText 必须与 span 切片一致',
+        );
+      }
+      // Markdown 图片的 span 从 `!` 开始，rawText 必须带上它。
+      final image = draft.links.firstWhere(
+        (link) => link.kind == ObsidianLinkKind.markdownImage,
+      );
+      expect(image.rawText, startsWith('!'));
+      expect(
+        draft.content.substring(image.span.start, image.span.start + 1),
+        '!',
+      );
     });
   });
 }

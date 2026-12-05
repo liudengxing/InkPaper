@@ -1057,13 +1057,19 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
   /// 3. **媒体链接的候选类型必须匹配**，交给调用方（[_buildWikiTarget] /
   ///    [_buildMarkdownTarget]）按 `kind` 再收敛一次。
   ///
-  /// [directory] 是**链接文本里显式写出的目录**（没有写时是空串），不是解析后
-  /// 的目录：相对链接的解析结果天然带着笔记所在目录，拿它当约束会让
-  /// `[目标](目标.md)` 这种同目录简写永远找不到根目录下的目标。
+  /// [directory] 是**链接文本里显式写出的目录**，不是解析后的目录：相对链接的
+  /// 解析结果天然带着笔记所在目录，拿它当约束会让 `[目标](目标.md)` 这种同目录
+  /// 简写永远找不到根目录下的目标。
+  ///
+  /// [directory] 为 null 表示**没有目录约束**（链接里没写目录，允许全库按名字
+  /// 找，再由调用方用当前笔记目录消歧）；空串表示**显式指定 vault 根目录**
+  /// （`[x](../target.md)`、`[[/target.md]]` 解析后落在根目录，就只在根目录里
+  /// 找）。这两者必须分开：早先用空串同时表示两种含义，导致显式根目录的链接
+  /// 找不到时退化成全库搜索，把 `other/target.md` 错连上去。
   List<ObsidianVaultFile> _stemCandidates({
     required ObsidianVaultIndex index,
     required ObsidianRelativePath path,
-    required String directory,
+    required String? directory,
     required bool vaultStyle,
     bool ignoreCase = false,
   }) {
@@ -1074,21 +1080,25 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
     return matches
         .where((file) => file.relativePath.extension == extension)
         .where((file) {
-      if (directory.isEmpty) {
+      if (directory == null) {
         return true;
       }
       return file.relativePath.directory == directory;
     }).toList(growable: false);
   }
 
-  /// 链接文本里显式写出的目录；没写目录时返回空串。
+  /// 链接文本里显式写出的目录；没写目录时返回 null。
   ///
-  /// 判据是「原始目标文本里有没有 `/`」：`[[missing/target.md]]` 写了目录，
-  /// `[[target]]` 没写。`..` 这类只表示上跳的段也算写了路径，此时用解析后的
-  /// 目录（`[x](../target.md)` 从 `笔记/a.md` 出发解析到根目录，就该在根目录找）。
-  String _explicitDirectoryOf(String target, ObsidianRelativePath path) {
-    if (!target.contains('/')) {
-      return '';
+  /// 判据是「原始目标文本里有没有路径分隔符」：`[[missing/target.md]]`、
+  /// `[[missing\target.md]]` 写了目录，`[[target]]` 没写。分隔符按契约里冻结的
+  /// 规则统一处理 —— 反斜杠在 Obsidian 里同样表示目录层级，只认 `/` 会让
+  /// `[[missing\target.md]]` 被当成无目录链接，退化成全库搜索。
+  ///
+  /// `..` 这类只表示上跳的段也算写了路径，此时用解析后的目录
+  /// （`[x](../target.md)` 从 `笔记/a.md` 出发解析到根目录，就该在根目录找）。
+  String? _explicitDirectoryOf(String target, ObsidianRelativePath path) {
+    if (!target.contains('/') && !target.contains(r'\')) {
+      return null;
     }
     return path.directory;
   }

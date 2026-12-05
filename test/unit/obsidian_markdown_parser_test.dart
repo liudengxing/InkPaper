@@ -958,4 +958,285 @@ void main() {
       );
     });
   });
+
+  group('第二轮独立审查返修：显式路径不跨目录回退', () {
+    test('RR-01 相对链接写明上级目录时不得回退到别的目录', () {
+      // 笔记在 notes/ 下，链接 `../target.md` 明确指向根目录的 target.md。
+      // 根目录没有这个文件，就不能把 other/target.md 当成目标。
+      final result = _parse(
+        '[x](../target.md)',
+        path: 'notes/source.md',
+        vaultPaths: <String>['other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.missing);
+      expect(link.resolvedRelativePath, isNull);
+      expect(_codes(result), contains(ObsidianDiagnosticCode.linkMissing));
+    });
+
+    test('RR-02 根相对 Wikilink 缺失时不得回退到子目录同名文件', () {
+      // `[[/target.md]]` 的 `/` 是 vault 根，不是「随便哪个目录」。
+      final result = _parse(
+        '[[/target.md]]',
+        path: 'notes/source.md',
+        vaultPaths: <String>['other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.missing);
+      expect(link.resolvedRelativePath, isNull);
+    });
+
+    test('RR-03 反斜杠分隔的显式目录同样不允许跨目录回退', () {
+      // Obsidian 在 Windows 上会把反斜杠也当分隔符，`[[missing\target.md]]`
+      // 与 `[[missing/target.md]]` 是同一个意思，缺失时都不能全库按名字找。
+      final result = _parse(
+        r'[[missing\target.md]]',
+        path: 'notes/source.md',
+        vaultPaths: <String>['other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.missing);
+      expect(link.resolvedRelativePath, isNull);
+    });
+
+    test('RR-04 显式目录命中时照常解析', () {
+      final result = _parse(
+        '[x](../target.md)',
+        path: 'notes/source.md',
+        vaultPaths: <String>['target.md', 'other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, 'target.md');
+    });
+
+    test('RR-05 根相对 Wikilink 命中时照常解析', () {
+      final result = _parse(
+        '[[/target.md]]',
+        path: 'notes/source.md',
+        vaultPaths: <String>['target.md', 'other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, 'target.md');
+    });
+
+    test('RR-06 反斜杠分隔的显式目录命中时照常解析', () {
+      final result = _parse(
+        r'[[missing\target.md]]',
+        path: 'notes/source.md',
+        vaultPaths: <String>['missing/target.md', 'other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, 'missing/target.md');
+    });
+
+    test('RR-07 未写目录的 Wikilink 仍按同目录优先消歧', () {
+      final result = _parse(
+        '[[target]]',
+        path: 'notes/source.md',
+        vaultPaths: <String>['notes/target.md', 'other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, 'notes/target.md');
+    });
+
+    test('RR-08 未写目录且全库唯一时仍可解析', () {
+      final result = _parse(
+        '[[target]]',
+        path: 'notes/source.md',
+        vaultPaths: <String>['other/target.md'],
+      );
+
+      final link = result.draft!.links.single;
+      expect(link.resolution, ObsidianLinkResolution.resolved);
+      expect(link.resolvedRelativePath?.value, 'other/target.md');
+    });
+  });
+
+  group('补图重试联调（真实解析器）', () {
+    ObsidianImportSource source() => ObsidianImportSource(sourceId: 'vault-1');
+
+    ObsidianVaultSnapshot snap(List<String> paths) {
+      return ObsidianVaultSnapshot(
+        sourceId: 'vault-1',
+        rootPath: 'C:/tmp/session-b',
+        capturedAt: DateTime(2026, 12, 5, 12),
+        files: [
+          for (final path in paths)
+            ObsidianVaultFile.infer(
+              relativePath: ObsidianRelativePath(path),
+              fingerprint: 'fp-$path',
+            ),
+        ],
+      );
+    }
+
+    test('OP-69 补图重试必须用新快照重新解析，缺图才可能变成已解析', () async {
+      final service = _RealParserService();
+      final before = snap(<String>['notes/source.md', 'a.md']);
+
+      // 第一次预览：vault 里还没有那张图，链接只能保持原文。
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(source: source(), snapshot: before),
+      );
+      final firstLink = plan.drafts.single.links.single;
+      expect(firstLink.resolution, ObsidianLinkResolution.missing);
+      expect(firstLink.rawText, '![[missing.png]]');
+
+      final failed = (await service.commit(
+        ObsidianCommitRequest(plan: plan),
+      ))
+          .failedSourceKeys;
+      expect(failed, <String>['vault-1|a.md']);
+
+      // 用户补完图后刷新快照：多了一张 missing.png。
+      final after = snap(<String>['notes/source.md', 'a.md', 'missing.png']);
+      final rebind = rebindPlan(plan: plan, snapshot: after);
+      final retryKeys = retrySourceKeysAfterRebind(
+        plan: plan,
+        rebind: rebind,
+        failedSourceKeys: failed,
+      );
+      expect(retryKeys, <String>{'vault-1|a.md'});
+
+      // 旧计划里的链接仍是 missing —— 指纹核对不解析目标，这正是必须
+      // 重新 prepare 的原因。
+      expect(
+        rebind.plan.drafts.single.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+
+      final retryPlan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: source(),
+          snapshot: after,
+          onlySourceKeys: retryKeys,
+        ),
+      );
+      expect(service.prepareRequests.last.onlySourceKeys, retryKeys);
+      expect(retryPlan.snapshotRoot, 'C:/tmp/session-b');
+      expect(
+        retryPlan.drafts.map((draft) => draft.sourceKey),
+        <String>['vault-1|a.md'],
+      );
+
+      // 重新解析后链接才指向新加入的快照文件。
+      final retryLink = retryPlan.drafts.single.links.single;
+      expect(retryLink.resolution, ObsidianLinkResolution.resolved);
+      expect(retryLink.resolvedRelativePath?.value, 'missing.png');
+    });
+
+    test('OP-70 新快照新增同名文件后旧唯一目标变歧义，必须重新解析', () {
+      // 笔记放在根目录：没有「同目录优先」可依赖，同名候选一变就是歧义。
+      final identity = ObsidianNoteIdentity(
+        sourceId: 'vault-1',
+        relativePath: ObsidianRelativePath('source.md'),
+      );
+      ObsidianVaultIndex indexOf(List<String> paths) => ObsidianVaultIndex(
+            <ObsidianVaultFile>[
+              for (final path in paths)
+                ObsidianVaultFile.infer(
+                  relativePath: ObsidianRelativePath(path),
+                  fingerprint: 'fp-$path',
+                ),
+            ],
+          );
+
+      final before = _parser.parse(
+        ObsidianParseRequest(
+          markdown: '[[target]]',
+          identity: identity,
+          fileFingerprint: 'fp-source.md',
+          index: indexOf(<String>['source.md', 'a/target.md']),
+        ),
+      );
+      expect(
+        before.draft!.links.single.resolution,
+        ObsidianLinkResolution.resolved,
+      );
+
+      // 补图时多了一张 `b/target.md`，旧计划里那条「唯一目标」现在是歧义。
+      final after = _parser.parse(
+        ObsidianParseRequest(
+          markdown: '[[target]]',
+          identity: identity,
+          fileFingerprint: 'fp-source.md',
+          index: indexOf(<String>['source.md', 'a/target.md', 'b/target.md']),
+        ),
+      );
+      expect(
+        after.draft!.links.single.resolution,
+        ObsidianLinkResolution.ambiguous,
+      );
+    });
+  });
+}
+
+/// 用真实解析器跑 prepare 的假服务：证明「重新 prepare 才能修好链接」。
+class _RealParserService implements ObsidianImportService {
+  final List<ObsidianPrepareRequest> prepareRequests =
+      <ObsidianPrepareRequest>[];
+
+  @override
+  Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request) async {
+    prepareRequests.add(request);
+    final only = request.onlySourceKeys;
+    const markdownByPath = <String, String>{
+      'a.md': '正文 ![[missing.png]]',
+    };
+    final drafts = <ObsidianNoteDraft>[];
+    for (final entry in markdownByPath.entries) {
+      final path = ObsidianRelativePath(entry.key);
+      final key = ObsidianNoteIdentity(
+        sourceId: request.source.sourceId,
+        relativePath: path,
+      ).sourceKey;
+      // 范围契约：null 是整份范围，空集合是零范围。
+      if (only != null && !only.contains(key)) {
+        continue;
+      }
+      final file = request.snapshot.fileFor(path);
+      final result = _parser.parse(
+        ObsidianParseRequest(
+          markdown: entry.value,
+          identity: ObsidianNoteIdentity(
+            sourceId: request.source.sourceId,
+            relativePath: path,
+          ),
+          fileFingerprint: file?.fingerprint ?? 'missing',
+          index: ObsidianVaultIndex.fromSnapshot(request.snapshot),
+          options: request.options,
+        ),
+      );
+      final draft = result.draft;
+      if (draft != null) {
+        drafts.add(draft);
+      }
+    }
+    return ObsidianImportPlan(
+      planId: 'parsed-plan',
+      source: request.source,
+      snapshotRoot: request.snapshot.rootPath,
+      drafts: drafts,
+    );
+  }
+
+  @override
+  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
+    return ObsidianImportSummary.failed(
+      failedSourceKeys: <String>[
+        for (final draft in request.plan.drafts) draft.sourceKey,
+      ],
+    );
+  }
 }

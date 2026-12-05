@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/services/obsidian_import_contract.dart';
+import 'package:inkpaper/services/obsidian_markdown_parser.dart';
 
 /// OBS-01 共享契约的回归测试。
 ///
@@ -29,14 +30,35 @@ void main() {
       expect(ObsidianRelativePath.tryParse('   '), isNull);
     });
 
-    test('OC-03 百分号只解码一次，裸百分号保留原文', () {
+    test('OC-03 链接目标解码一次，扫描路径一个字都不解码', () {
+      // 扫描入口：磁盘上叫什么就是什么。`a%20b.md` 与 `a b.md` 是两条记录，
+      // 谁也不能被解码成对方，否则两个文件会撞成同一个身份。
       expect(ObsidianRelativePath('100%完成.md').value, '100%完成.md');
-      expect(ObsidianRelativePath('a%2520b.md').value, 'a%20b.md');
+      expect(ObsidianRelativePath('a%20b.md').value, 'a%20b.md');
+      expect(ObsidianRelativePath('a%2520b.md').value, 'a%2520b.md');
       expect(ObsidianRelativePath('空 格.md').value, '空 格.md');
-      // `%2F` 解码后是分隔符，会被当成目录边界，必须拒绝而不是静默改写。
-      expect(ObsidianRelativePath.tryParse('a%2Fb.md'), isNull);
-      // 不完整转义按原样保留，不抛异常（裸百分号不能拖垮整批扫描）。
       expect(ObsidianRelativePath('a%2.md').value, 'a%2.md');
+      expect(
+        ObsidianRelativePath('a%20b.md'),
+        isNot(ObsidianRelativePath('a b.md')),
+      );
+
+      // 链接入口：按链接语义解码一次，`%2520` 解出 `%20` 但不会再解第二轮。
+      expect(ObsidianRelativePath.fromLinkTarget('a%20b.md').value, 'a b.md');
+      expect(
+        ObsidianRelativePath.fromLinkTarget('a%2520b.md').value,
+        'a%20b.md',
+      );
+      expect(
+        ObsidianRelativePath.fromLinkTarget('100%完成.md').value,
+        '100%完成.md',
+      );
+      // `%2F` 解码后是分隔符，会被当成目录边界，必须拒绝而不是静默改写。
+      // 只对链接入口成立：磁盘上确实可以有名字里带 `%2F` 四个字符的文件。
+      expect(ObsidianRelativePath.tryParseLinkTarget('a%2Fb.md'), isNull);
+      expect(ObsidianRelativePath('a%2Fb.md').value, 'a%2Fb.md');
+      // 不完整转义按原样保留，不抛异常（裸百分号不能拖垮整批扫描）。
+      expect(ObsidianRelativePath.fromLinkTarget('a%2.md').value, 'a%2.md');
     });
 
     test('OC-04 大小写不折叠', () {
@@ -217,12 +239,14 @@ void main() {
   });
 
   group('frontmatter 契约', () {
-    test('OC-14 未知属性与非法 YAML 都要原文保留', () {
+    test('OC-14 原始属性块一律原文保留', () {
       const absent = ObsidianFrontmatter.absent();
       expect(absent.present, isFalse);
       expect(absent.needsRawBlockInBody, isFalse);
       expect(absent.preservedBlock, isNull);
 
+      // 已知属性也要保留原文：`aliases` 只是辅助信息，`created` 非法时更没有任何
+      // 持久化出口，剥掉 YAML 就等于把这些信息丢了。
       final known = ObsidianFrontmatter(
         present: true,
         rawBlock: '---\ntags: [a]\n---',
@@ -231,8 +255,8 @@ void main() {
         },
         tags: const ['a'],
       );
-      expect(known.needsRawBlockInBody, isFalse);
-      expect(known.preservedBlock, isNull);
+      expect(known.needsRawBlockInBody, isTrue);
+      expect(known.preservedBlock, '---\ntags: [a]\n---');
 
       final unknown = ObsidianFrontmatter(
         present: true,
@@ -489,6 +513,228 @@ void main() {
     });
   });
 
+  group('补图重试流程', () {
+    ObsidianImportSource source() => ObsidianImportSource(sourceId: 'vault-1');
+
+    ObsidianVaultSnapshot snap({
+      String rootPath = 'C:/tmp/session-b',
+      List<String> paths = const <String>['notes/source.md', 'a.md'],
+    }) {
+      return ObsidianVaultSnapshot(
+        sourceId: 'vault-1',
+        rootPath: rootPath,
+        capturedAt: DateTime(2026, 12, 5, 12),
+        files: [
+          for (final path in paths)
+            ObsidianVaultFile.infer(
+              relativePath: ObsidianRelativePath(path),
+              fingerprint: 'fp-$path',
+            ),
+        ],
+      );
+    }
+
+    ObsidianImportPlan planWith(List<String> paths) {
+      return ObsidianImportPlan(
+        planId: 'plan-1',
+        source: source(),
+        snapshotRoot: 'C:/tmp/session-a',
+        drafts: [
+          for (final path in paths)
+            ObsidianNoteDraft(
+              identity: ObsidianNoteIdentity(
+                sourceId: 'vault-1',
+                relativePath: ObsidianRelativePath(path),
+              ),
+              title: path,
+              content: '正文 $path',
+              rawMarkdown: '正文 $path',
+              frontmatter: const ObsidianFrontmatter.absent(),
+              fileFingerprint: 'fp-$path',
+            ),
+        ],
+      );
+    }
+
+    test('OC-29 补图重试必须用新快照重新解析，缺图才可能变成已解析', () async {
+      final service = _ParsingService();
+      final before = snap(paths: ['notes/source.md', 'a.md']);
+
+      // 第一次预览：vault 里还没有那张图，链接只能保持原文。
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(source: source(), snapshot: before),
+      );
+      final firstLink = plan.drafts.single.links.single;
+      expect(firstLink.resolution, ObsidianLinkResolution.missing);
+      expect(firstLink.rawText, '![[missing.png]]');
+
+      final failed = (await service.commit(
+        ObsidianCommitRequest(plan: plan),
+      ))
+          .failedSourceKeys;
+      expect(failed, ['vault-1|a.md']);
+
+      // 用户补完图后刷新快照：多了一张 missing.png。
+      final after = snap(
+        paths: ['notes/source.md', 'a.md', 'missing.png'],
+      );
+      final rebind = rebindPlan(plan: plan, snapshot: after);
+      final retryKeys = retrySourceKeysAfterRebind(
+        plan: plan,
+        rebind: rebind,
+        failedSourceKeys: failed,
+      );
+      expect(retryKeys, {'vault-1|a.md'});
+
+      // 旧计划里的链接仍是 missing —— 指纹核对不解析目标，这正是必须
+      // 重新 prepare 的原因。
+      expect(
+        rebind.plan.drafts.single.links.single.resolution,
+        ObsidianLinkResolution.missing,
+      );
+
+      final retryPlan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: source(),
+          snapshot: after,
+          onlySourceKeys: retryKeys,
+        ),
+      );
+      expect(service.prepareRequests.last.onlySourceKeys, retryKeys);
+      expect(retryPlan.snapshotRoot, 'C:/tmp/session-b');
+      expect(
+        retryPlan.drafts.map((draft) => draft.sourceKey),
+        ['vault-1|a.md'],
+      );
+
+      // 重新解析后链接才指向新加入的快照文件。
+      final retryLink = retryPlan.drafts.single.links.single;
+      expect(retryLink.resolution, ObsidianLinkResolution.resolved);
+      expect(retryLink.resolvedRelativePath?.value, 'missing.png');
+    });
+
+    test('OC-30 指纹变了的 key 不进入重试集合', () {
+      final plan = planWith(['a.md', 'b.md']);
+      // b.md 的指纹在新快照里变了。
+      final rebound = rebindPlan(
+        plan: plan,
+        snapshot: ObsidianVaultSnapshot(
+          sourceId: 'vault-1',
+          rootPath: 'C:/tmp/session-b',
+          capturedAt: DateTime(2026, 12, 5, 12),
+          files: [
+            ObsidianVaultFile.infer(
+              relativePath: ObsidianRelativePath('a.md'),
+              fingerprint: 'fp-a.md',
+            ),
+            ObsidianVaultFile.infer(
+              relativePath: ObsidianRelativePath('b.md'),
+              fingerprint: 'fp-changed',
+            ),
+          ],
+        ),
+      );
+
+      expect(rebound.requiresPreview, ['vault-1|b.md']);
+      final retryKeys = retrySourceKeysAfterRebind(
+        plan: plan,
+        rebind: rebound,
+        failedSourceKeys: ['vault-1|a.md', 'vault-1|b.md'],
+      );
+      // b.md 要先回预览，不能混进重试，否则会拿旧指纹提交。
+      expect(retryKeys, {'vault-1|a.md'});
+    });
+
+    test('OC-31 新快照新增同名文件后旧唯一目标变歧义，必须重新解析', () {
+      const parser = ObsidianMarkdownParserImpl();
+      // 笔记放在根目录：没有「同目录优先」可依赖，同名候选一变就是歧义。
+      final identity = ObsidianNoteIdentity(
+        sourceId: 'vault-1',
+        relativePath: ObsidianRelativePath('source.md'),
+      );
+      ObsidianVaultIndex indexOf(List<String> paths) => ObsidianVaultIndex(
+            [
+              for (final path in paths)
+                ObsidianVaultFile.infer(
+                  relativePath: ObsidianRelativePath(path),
+                  fingerprint: 'fp-$path',
+                ),
+            ],
+          );
+
+      final before = parser.parse(
+        ObsidianParseRequest(
+          markdown: '[[target]]',
+          identity: identity,
+          fileFingerprint: 'fp-source.md',
+          index: indexOf(['source.md', 'a/target.md']),
+        ),
+      );
+      expect(
+        before.draft!.links.single.resolution,
+        ObsidianLinkResolution.resolved,
+      );
+
+      // 补图时多了一张 `b/target.md`，旧计划里那条「唯一目标」现在是歧义。
+      final after = parser.parse(
+        ObsidianParseRequest(
+          markdown: '[[target]]',
+          identity: identity,
+          fileFingerprint: 'fp-source.md',
+          index: indexOf(['source.md', 'a/target.md', 'b/target.md']),
+        ),
+      );
+      expect(
+        after.draft!.links.single.resolution,
+        ObsidianLinkResolution.ambiguous,
+      );
+    });
+
+    test('OC-32 重试范围不含已成功的记录', () {
+      final plan = planWith(['a.md', 'b.md', 'c.md']);
+      // 三份源文指纹都没变，换根后都能重试；只有 b 上次失败了。
+      final unchanged = ObsidianVaultSnapshot(
+        sourceId: 'vault-1',
+        rootPath: 'C:/tmp/session-b',
+        capturedAt: DateTime(2026, 12, 5, 12),
+        files: [
+          for (final name in const <String>['a', 'b', 'c'])
+            ObsidianVaultFile.infer(
+              relativePath: ObsidianRelativePath('$name.md'),
+              fingerprint: 'fp-$name.md',
+            ),
+        ],
+      );
+      final rebound = rebindPlan(plan: plan, snapshot: unchanged).plan;
+      final retryKeys = retrySourceKeysAfterRebind(
+        plan: plan,
+        rebind: ObsidianRebindResult(plan: rebound),
+        failedSourceKeys: ['vault-1|b.md'],
+      );
+      expect(retryKeys, {'vault-1|b.md'});
+      expect(retryKeys, isNot(contains('vault-1|a.md')));
+      expect(retryKeys, isNot(contains('vault-1|c.md')));
+    });
+
+    test('OC-33 换根结果与计划不匹配时拒绝计算重试集合', () {
+      final plan = planWith(['a.md']);
+      final other = ObsidianImportPlan(
+        planId: 'plan-2',
+        source: source(),
+        snapshotRoot: 'C:/tmp/session-b',
+        drafts: plan.drafts,
+      );
+      expect(
+        () => retrySourceKeysAfterRebind(
+          plan: plan,
+          rebind: ObsidianRebindResult(plan: other),
+          failedSourceKeys: ['vault-1|a.md'],
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
+  });
+
   group('提交摘要', () {
     test('OC-24 失败范围只来自 failedSourceKeys', () {
       final summary = ObsidianImportSummary(
@@ -623,32 +869,113 @@ class _FakeParser implements ObsidianMarkdownParser {
 }
 
 class _FakeService implements ObsidianImportService {
+  /// 记录每次 prepare 的入参：重试流程是否真的重新解析，靠这里断言。
+  final List<ObsidianPrepareRequest> prepareRequests =
+      <ObsidianPrepareRequest>[];
+
+  final List<ObsidianCommitRequest> commitRequests = <ObsidianCommitRequest>[];
+
   @override
   Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request) async {
+    prepareRequests.add(request);
+    final only = request.onlySourceKeys;
+    final paths = only == null || only.isEmpty
+        ? const <String>['a.md']
+        : [
+            for (final key in only)
+              if (key.contains('|'))
+                key.substring(key.indexOf('|') + 1)
+              else
+                key,
+          ];
     return ObsidianImportPlan(
       planId: 'fake-plan',
       source: request.source,
       snapshotRoot: request.snapshot.rootPath,
       drafts: [
-        ObsidianNoteDraft(
-          identity: ObsidianNoteIdentity(
-            sourceId: request.source.sourceId,
-            relativePath: ObsidianRelativePath('a.md'),
+        for (final path in paths)
+          ObsidianNoteDraft(
+            identity: ObsidianNoteIdentity(
+              sourceId: request.source.sourceId,
+              relativePath: ObsidianRelativePath(path),
+            ),
+            title: path,
+            content: '正文',
+            rawMarkdown: '正文',
+            frontmatter: const ObsidianFrontmatter.absent(),
+            fileFingerprint: 'fp-$path',
           ),
-          title: 'a',
-          content: '正文',
-          rawMarkdown: '正文',
-          frontmatter: const ObsidianFrontmatter.absent(),
-          fileFingerprint: 'fp',
-        ),
       ],
     );
   }
 
   @override
   Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
+    commitRequests.add(request);
     return ObsidianImportSummary.failed(
-      failedSourceKeys: [request.plan.drafts.single.sourceKey],
+      failedSourceKeys: [
+        for (final draft in request.plan.drafts) draft.sourceKey,
+      ],
+    );
+  }
+}
+
+/// 用真实解析器跑 prepare 的假服务：证明「重新 prepare 才能修好链接」。
+class _ParsingService implements ObsidianImportService {
+  static const ObsidianMarkdownParser _parser = ObsidianMarkdownParserImpl();
+
+  final List<ObsidianPrepareRequest> prepareRequests =
+      <ObsidianPrepareRequest>[];
+
+  @override
+  Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request) async {
+    prepareRequests.add(request);
+    final only = request.onlySourceKeys;
+    final markdownByPath = <String, String>{
+      'a.md': '正文 ![[missing.png]]',
+    };
+    final drafts = <ObsidianNoteDraft>[];
+    for (final entry in markdownByPath.entries) {
+      final path = ObsidianRelativePath(entry.key);
+      final key = ObsidianNoteIdentity(
+        sourceId: request.source.sourceId,
+        relativePath: path,
+      ).sourceKey;
+      if (only != null && only.isNotEmpty && !only.contains(key)) {
+        continue;
+      }
+      final file = request.snapshot.fileFor(path);
+      final result = _parser.parse(
+        ObsidianParseRequest(
+          markdown: entry.value,
+          identity: ObsidianNoteIdentity(
+            sourceId: request.source.sourceId,
+            relativePath: path,
+          ),
+          fileFingerprint: file?.fingerprint ?? 'missing',
+          index: ObsidianVaultIndex.fromSnapshot(request.snapshot),
+          options: request.options,
+        ),
+      );
+      final draft = result.draft;
+      if (draft != null) {
+        drafts.add(draft);
+      }
+    }
+    return ObsidianImportPlan(
+      planId: 'parsed-plan',
+      source: request.source,
+      snapshotRoot: request.snapshot.rootPath,
+      drafts: drafts,
+    );
+  }
+
+  @override
+  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
+    return ObsidianImportSummary.failed(
+      failedSourceKeys: [
+        for (final draft in request.plan.drafts) draft.sourceKey,
+      ],
     );
   }
 }

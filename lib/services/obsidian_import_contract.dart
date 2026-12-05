@@ -16,11 +16,19 @@
 ///
 /// 失败身份只从 [ObsidianImportSummary.failedSourceKeys] 取，**禁止**从
 /// [ObsidianImportSummary.diagnostics] 的文案或计数反推。重试流程：
-/// 1. 刷新授权快照（`ObsidianVaultSnapshotProvider.capture`）；
-/// 2. 用 [rebindPlan] 换根并核对指纹，得到 [ObsidianRebindResult]；
-/// 3. 对 [ObsidianRebindResult.plan] 调 [ObsidianImportPlan.restrictTo]，只保留
-///    上次失败的 key；
-/// 4. [ObsidianImportService.commit]。
+/// 1. 刷新授权快照（`ObsidianVaultSnapshotProvider.capture`）—— 这一步会把上次
+///    之后新增的文件（比如用户补上的图片）带进新快照；
+/// 2. 用 [rebindPlan] 换根并核对指纹，得到 [ObsidianRebindResult]；这一步**只做
+///    指纹核对，不做目标解析**，它返回的 plan 里链接解析结果还是旧的；
+/// 3. 用 [retrySourceKeysAfterRebind] 算出真正要重试的 key 集合（上次失败 ∩
+///    指纹没变），对这些 key 调 [ObsidianImportService.prepare] 并传入
+///    [ObsidianPrepareRequest.onlySourceKeys] —— **必须重新解析**，因为新快照里
+///    的图片、以及新文件造成的歧义都只有重新解析才会体现；
+/// 4. [ObsidianImportService.commit] 第 3 步产出的计划。
+///
+/// 只做第 2 步、直接 commit [ObsidianRebindResult.plan] 是**错的**：`![[缺失图.png]]`
+/// 在上次解析时是 missing，新快照里图补上了也不会自动变 resolved，重试等于白跑；
+/// 反过来，新加入的文件也可能让上次唯一命中的目标变成歧义，同样必须重新解析。
 ///
 /// 指纹变了的记录不会进入重试计划，而是回到 [ObsidianRebindResult.requiresPreview]，
 /// 由页面提示用户重新预览 —— 首版不自动覆盖源端已变化的内容。
@@ -214,7 +222,10 @@ class ObsidianCommitRequest {
     this.importAll = false,
   });
 
-  /// 预览产出的计划。commit 不重新解析源 Markdown。
+  /// 要提交的计划。必须来自针对**当前快照**的 [ObsidianImportService.prepare]：
+  /// 重试场景下即使指纹没变也要重新 prepare（见 [retrySourceKeysAfterRebind]），
+  /// 不能直接把 [rebindPlan] 的结果拿来提交 —— 那份计划的链接解析结果属于旧快照。
+  /// commit 本身不再解析源 Markdown。
   final ObsidianImportPlan plan;
 
   /// 用户在预览里选择跳过的记录。
@@ -270,6 +281,11 @@ class ObsidianRebindResult {
 ///
 /// 这个函数是纯逻辑（不读盘）：指纹由 [ObsidianVaultSnapshot] 提供，测试可以直
 /// 接构造快照。
+///
+/// **它只做指纹核对，不做目标解析**：返回的 plan 里 [ObsidianNoteDraft.links] 还是
+/// 旧快照的解析结果。补图之后必须用新快照对失败集合重新
+/// [ObsidianImportService.prepare]，见 [retrySourceKeysAfterRebind] 与文件头的
+/// 「失败与重试」。
 ObsidianRebindResult rebindPlan({
   required ObsidianImportPlan plan,
   required ObsidianVaultSnapshot snapshot,
@@ -311,5 +327,56 @@ ObsidianRebindResult rebindPlan({
   return ObsidianRebindResult(
     plan: rebound,
     requiresPreview: requiresPreview,
+  );
+}
+
+/// 换根之后，真正该拿去重新 prepare 的失败集合。
+///
+/// 语义（契约，不得自行放宽）：
+/// - 输入 [failedSourceKeys] 是上一次 [ObsidianImportSummary.failedSourceKeys]；
+/// - 结果 = 上次失败 ∩ 指纹未变（即不在 [ObsidianRebindResult.requiresPreview] 里）
+///   ∩ 仍在 [ObsidianRebindResult.plan] 里；
+/// - 指纹变了的记录**不重试**，交回页面让用户重新预览；
+/// - 已经成功的记录不在 [failedSourceKeys] 里，天然不会被重新提交，因此重试不会
+///   重复导入；
+/// - 身份键与相对路径一律取自计划，重试范围不会因为快照里文件顺序变化而漂移。
+///
+/// 用法：
+/// ```dart
+/// final rebind = rebindPlan(plan: previous, snapshot: fresh);
+/// final retry = retrySourceKeysAfterRebind(
+///   plan: previous,
+///   rebind: rebind,
+///   failedSourceKeys: summary.failedSourceKeys,
+/// );
+/// final retried = await service.prepare(
+///   ObsidianPrepareRequest(
+///     source: fresh.source,
+///     snapshot: fresh,
+///     options: previous.options,
+///     onlySourceKeys: retry,
+///   ),
+/// );
+/// await service.commit(ObsidianCommitRequest(plan: retried));
+/// ```
+///
+/// 注意这里**没有**直接复用 [ObsidianRebindResult.plan]：那份计划的链接解析结果
+/// 属于旧快照，补进来的图片不会被认出来。
+Set<String> retrySourceKeysAfterRebind({
+  required ObsidianImportPlan plan,
+  required ObsidianRebindResult rebind,
+  required Iterable<String> failedSourceKeys,
+}) {
+  if (rebind.plan.planId != plan.planId) {
+    throw ArgumentError.value(
+      rebind.plan.planId,
+      'rebind',
+      '换根结果与计划不是同一次 prepare 的产物',
+    );
+  }
+  final retryable = {for (final draft in rebind.plan.drafts) draft.sourceKey};
+  retryable.removeAll(rebind.requiresPreview);
+  return Set<String>.unmodifiable(
+    failedSourceKeys.where(retryable.contains),
   );
 }

@@ -338,12 +338,31 @@ class ObsidianImportSource {
 /// - 分隔符统一成 `/`，反斜杠当分隔符处理；
 /// - 去掉空段与 `.` 段；
 /// - `..` 允许在 vault 内部归一化，**越根直接判非法**；
-/// - 百分号转义**只解码一次**，解码后出现 `/` 或 `\` 视为非法（防止 `%2F`
-///   被当成目录分隔符）；裸百分号保留原样，不抛异常；
 /// - 不做大小写折叠：Android 上 `A.md` 与 `a.md` 是两个文件，静默合并会丢笔记；
 /// - 不以 `/` 开头，不接受盘符与协议前缀。
+///
+/// ## 两个入口，不要混用
+///
+/// 百分号转义**只在链接语法边界解码一次**，所以构造路径有两条互不等价的入口：
+///
+/// - [ObsidianRelativePath]（及 [ObsidianRelativePath.tryParse]、
+///   [ObsidianRelativePath.fromScannedPath]、[ObsidianRelativePath.tryParseScanned]）：
+///   **真实文件名 / 已规范化路径**，一个字都不解码。文件系统里 `a%20b.md` 就是
+///   `a%20b.md`，它与空格版本 `a b.md` 是两条不同的记录。B 的快照扫描必须走这个
+///   入口，否则两个文件会撞成同一个身份，导入时静默漏掉一条。
+/// - [ObsidianRelativePath.fromLinkTarget]（及 [ObsidianRelativePath.tryParseLinkTarget]、
+///   [ObsidianRelativePath.fromVaultLink]、[ObsidianRelativePath.resolveRelative]）：
+///   **Markdown / Wikilink 里的目标文本**，按链接语义解码一次：`a%20b.md` → `a b.md`，
+///   `a%2520b.md` → `a%20b.md`。
+///
+/// 两条入口的输出都是「已规范化路径」，同一个值可以被反复传递、比较、拼库，**不得
+/// 再次解码**——重复解码会让 `a%20b.md` 在两轮之间改变身份。解码后出现 `/` 或 `\`
+/// 视为非法（防止 `%2F` 被当成目录分隔符）；裸百分号保留原样，不抛异常。
 class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
-  /// 规范化并构造；非法路径抛 [ArgumentError]。
+  /// 按**真实文件名**规范化并构造；非法路径抛 [ArgumentError]。
+  ///
+  /// 不解码百分号：磁盘上的 `a%20b.md` 与 `a b.md` 是两个身份。链接目标文本请用
+  /// [ObsidianRelativePath.fromLinkTarget]。
   factory ObsidianRelativePath(String raw) {
     final parsed = ObsidianRelativePath.tryParse(raw);
     if (parsed == null) {
@@ -352,22 +371,65 @@ class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
     return parsed;
   }
 
+  /// 按**链接目标文本**规范化并构造；非法路径抛 [ArgumentError]。
+  ///
+  /// 百分号只在这里解码一次。
+  factory ObsidianRelativePath.fromLinkTarget(String raw) {
+    final parsed = ObsidianRelativePath.tryParseLinkTarget(raw);
+    if (parsed == null) {
+      throw ArgumentError.value(raw, 'raw', '不是 vault 内的合法相对路径');
+    }
+    return parsed;
+  }
+
+  /// [ObsidianRelativePath] 的显式别名：扫描磁盘得到的真实文件名入口。
+  ///
+  /// 行为与默认构造器完全一致，保留这个名字是为了让 B 的调用点一眼看出「这是从
+  /// 磁盘扫出来的路径，不是链接文本」。
+  factory ObsidianRelativePath.fromScannedPath(String raw) =>
+      ObsidianRelativePath(raw);
+
   const ObsidianRelativePath._(this.value);
 
   /// 规范化后的路径，`/` 分隔，不含前导斜杠。
   final String value;
 
-  /// 规范化，非法时返回 null（不抛异常，供批量扫描继续处理其它文件）。
+  /// 按真实文件名规范化，非法时返回 null（不抛异常，供批量处理继续）。
   static ObsidianRelativePath? tryParse(String raw) {
     final normalized = normalize(raw);
     return normalized == null ? null : ObsidianRelativePath._(normalized);
   }
 
+  /// 按链接目标文本规范化，非法时返回 null。百分号在这里解码一次。
+  static ObsidianRelativePath? tryParseLinkTarget(String raw) {
+    final normalized = normalizeLinkTarget(raw);
+    return normalized == null ? null : ObsidianRelativePath._(normalized);
+  }
+
+  /// [tryParse] 的显式别名：真实文件名入口。
+  static ObsidianRelativePath? tryParseScanned(String raw) => tryParse(raw);
+
   static final RegExp _drivePattern = RegExp('^[A-Za-z]:');
   static final RegExp _schemePattern = RegExp('^[A-Za-z][A-Za-z0-9+.-]*://');
 
-  /// 规范化相对路径，非法时返回 null。
+  /// 规范化真实文件名 / 已规范化路径，非法时返回 null。**不解码百分号。**
   static String? normalize(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) {
+      return null;
+    }
+    final unified = text.replaceAll(r'\', '/');
+    if (_schemePattern.hasMatch(unified) || _drivePattern.hasMatch(unified)) {
+      return null;
+    }
+    if (unified.startsWith('/')) {
+      return null;
+    }
+    return _joinSegments(unified.split('/'), decode: false);
+  }
+
+  /// 规范化**链接目标文本**，非法时返回 null。百分号只在这里解码一次。
+  static String? normalizeLinkTarget(String raw) {
     final text = raw.trim();
     if (text.isEmpty) {
       return null;
@@ -400,15 +462,40 @@ class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
         _drivePattern.hasMatch(unified)) {
       return null;
     }
-    final directory = base.directory;
-    final joined = directory.isEmpty ? unified : '$directory/$unified';
-    return tryParse(joined);
+    // 只解码链接这一侧的段：`base` 已经是规范化值，再解一次会把扫描得到的
+    // `a%20b/` 目录名改成 `a b/`，身份当场漂移。
+    final segments = <String>[
+      if (base.directory.isNotEmpty) ...base.directory.split('/'),
+    ];
+    for (final part in unified.split('/')) {
+      if (part.isEmpty || part == '.') {
+        continue;
+      }
+      final decoded = _decodeSegment(part);
+      if (decoded == null) {
+        return null;
+      }
+      if (decoded == '..') {
+        if (segments.isEmpty) {
+          return null;
+        }
+        segments.removeLast();
+        continue;
+      }
+      segments.add(decoded);
+    }
+    if (segments.isEmpty) {
+      return null;
+    }
+    return ObsidianRelativePath._(segments.join('/'));
   }
 
   /// 解析 Wikilink 里的路径。
   ///
   /// Wikilink 以 `/` 开头表示「vault 根相对」（Obsidian 的写法），与文件系统绝对
   /// 路径无关，所以这里去掉前导斜杠后按相对路径处理；盘符与协议前缀仍然拒绝。
+  ///
+  /// 这是**链接目标文本**，百分号按链接语义解码一次。
   static ObsidianRelativePath? fromVaultLink(String raw) {
     var text = raw.trim().replaceAll(r'\', '/');
     if (text.isEmpty) {
@@ -417,16 +504,20 @@ class ObsidianRelativePath implements Comparable<ObsidianRelativePath> {
     while (text.startsWith('/')) {
       text = text.substring(1);
     }
-    return tryParse(text);
+    return tryParseLinkTarget(text);
   }
 
-  static String? _joinSegments(List<String> parts) {
+  /// 拼装并归一化各段。
+  ///
+  /// [decode] 为 true 时按链接语义解码每段的百分号转义（Markdown / Wikilink 目标
+  /// 用）；为 false 时原样保留（扫描得到的真实文件名用），只做分隔符检查。
+  static String? _joinSegments(List<String> parts, {bool decode = true}) {
     final segments = <String>[];
     for (final part in parts) {
       if (part.isEmpty || part == '.') {
         continue;
       }
-      final decoded = _decodeSegment(part);
+      final decoded = decode ? _decodeSegment(part) : _rejectSeparators(part);
       if (decoded == null) {
         return null;
       }
@@ -865,11 +956,14 @@ class ObsidianFrontmatter {
 
   /// 是否需要在正文里附回原始 YAML 块。
   ///
-  /// 规则：解析失败（不能让用户丢掉原始属性），或者存在未识别属性（首版没有对应
-  /// 字段，必须原文保留）。全部属性都已被识别时不附回，避免每条笔记末尾都挂一段
-  /// 与正文无关的 YAML。
-  bool get needsRawBlockInBody =>
-      present && (!isValid || unknownKeys.isNotEmpty);
+  /// 规则：**只要有原始块就附回**，不管键名认不认识。
+  ///
+  /// 反例（首版踩过的坑）：只写 `aliases` 且 `created` 非法时，`aliases` 只是
+  /// 辅助显示信息、`created` 又没解析出来，剥离 frontmatter 之后这段原文就再
+  /// 也没有可靠出口了 —— 用户手写的属性被静默丢弃。宁可每条笔记末尾多一段
+  /// 可读的 YAML 代码块，也不能丢数据；B 负责把它作为正文末尾的 ```yaml 代码
+  /// 块写入，属性本身另有正式字段时也一样保留原文。
+  bool get needsRawBlockInBody => present && rawBlock.isNotEmpty;
 
   /// 需要附回正文的原始块，不需要时为 null。
   String? get preservedBlock =>

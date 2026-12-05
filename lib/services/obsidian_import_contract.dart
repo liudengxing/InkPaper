@@ -1,0 +1,315 @@
+/// Obsidian 导入的服务层契约（OBS-01 / OBS-02 / OBS-03 三方共用）。
+///
+/// 这个文件只放**纯数据请求/结果**与**抽象接口**，不放任何实现、不碰数据库、
+/// 文件系统与 Flutter。三个窗口按下面的边界各自实现，互不 import 对方的实现类：
+///
+/// | 窗口 | 负责 | 依赖本文件里的 |
+/// | --- | --- | --- |
+/// | A | Markdown 解析（语法区间、路径规范化、目标解析） | [ObsidianMarkdownParser]、[ObsidianParseRequest]、[ObsidianParseResult] |
+/// | B | 来源注册、全库查重、附件与事务写库 | [ObsidianSourceRegistry]、[ObsidianImportService]、[ObsidianPrepareRequest]、[ObsidianCommitRequest]、[ObsidianLocalIdResolver] |
+/// | C | 目录授权、快照复制、页面与结果展示 | [ObsidianVaultSnapshotProvider]、[ObsidianImportService]、[ObsidianImportPlan.rebound] |
+///
+/// 允许 B/C 先写假实现：只要实现这里的接口，就能独立编译与测试，不需要 A 的
+/// 解析器或 B 的数据库到位。
+///
+/// ## 失败与重试
+///
+/// 失败身份只从 [ObsidianImportSummary.failedSourceKeys] 取，**禁止**从
+/// [ObsidianImportSummary.diagnostics] 的文案或计数反推。重试流程：
+/// 1. 刷新授权快照（`ObsidianVaultSnapshotProvider.capture`）；
+/// 2. 用 [rebindPlan] 换根并核对指纹，得到 [ObsidianRebindResult]；
+/// 3. 对 [ObsidianRebindResult.plan] 调 [ObsidianImportPlan.restrictTo]，只保留
+///    上次失败的 key；
+/// 4. [ObsidianImportService.commit]。
+///
+/// 指纹变了的记录不会进入重试计划，而是回到 [ObsidianRebindResult.requiresPreview]，
+/// 由页面提示用户重新预览 —— 首版不自动覆盖源端已变化的内容。
+library;
+
+import 'dart:async';
+
+import 'package:inkpaper/models/obsidian_import_models.dart';
+
+/// Markdown 解析入口。
+///
+/// A 的实现是无状态的：同一份输入（原文 + 身份 + 指纹 + 索引 + 选项）必须得到
+/// 同一份输出，不允许依赖当前时间、随机数或文件系统。
+// ignore: one_member_abstracts
+abstract interface class ObsidianMarkdownParser {
+  /// 解析一份 Markdown。返回的 [ObsidianParseResult.draft] 为 null 表示这条记录
+  /// 不能导入，原因在 [ObsidianParseResult.diagnostics] 里。
+  ObsidianParseResult parse(ObsidianParseRequest request);
+}
+
+/// 解析请求。
+///
+/// [index] 是**整份快照**的索引，不只是当前目录：Wikilink 的目标可以跨目录，
+/// 只拿当前文件夹会误判成缺失。
+class ObsidianParseRequest {
+  const ObsidianParseRequest({
+    required this.markdown,
+    required this.identity,
+    required this.fileFingerprint,
+    required this.index,
+    this.options = const ObsidianImportOptions(),
+    this.importTime,
+  });
+
+  /// 完整原文，含文件开头的 YAML frontmatter。
+  final String markdown;
+
+  /// 记录身份（来源 + 规范化相对路径）。
+  final ObsidianNoteIdentity identity;
+
+  /// 快照里该文件的字节级指纹，原样写进草稿。
+  final String fileFingerprint;
+
+  /// 整份快照的查找索引。
+  final ObsidianVaultIndex index;
+
+  final ObsidianImportOptions options;
+
+  /// 本次导入时间，只用于诊断文案与「没有可靠时间」的说明。
+  ///
+  /// 它**不**写进 [ObsidianNoteDraft.createdAt]：草稿的时间只能来自 frontmatter
+  /// 的可靠字段，没有就留空，由导入层统一填本次导入时间。
+  final DateTime? importTime;
+
+  ObsidianParseRequest copyWith({
+    String? markdown,
+    ObsidianNoteIdentity? identity,
+    String? fileFingerprint,
+    ObsidianVaultIndex? index,
+    ObsidianImportOptions? options,
+    DateTime? importTime,
+  }) {
+    return ObsidianParseRequest(
+      markdown: markdown ?? this.markdown,
+      identity: identity ?? this.identity,
+      fileFingerprint: fileFingerprint ?? this.fileFingerprint,
+      index: index ?? this.index,
+      options: options ?? this.options,
+      importTime: importTime ?? this.importTime,
+    );
+  }
+}
+
+/// 解析结果。
+class ObsidianParseResult {
+  ObsidianParseResult({
+    this.draft,
+    Iterable<ObsidianImportDiagnostic> diagnostics =
+        const <ObsidianImportDiagnostic>[],
+  }) : diagnostics = List<ObsidianImportDiagnostic>.unmodifiable(diagnostics);
+
+  /// 可导入的草稿；为 null 表示这条记录不能导入。
+  final ObsidianNoteDraft? draft;
+
+  /// 诊断。草稿里也会带一份，这里是「连同失败原因一起返回」的便捷集合。
+  final List<ObsidianImportDiagnostic> diagnostics;
+
+  /// 是否可导入。
+  bool get isImportable => draft != null;
+
+  /// 是否失败（有 error 级诊断或没有草稿）。
+  bool get isBlocked => draft == null;
+
+  @override
+  String toString() => 'ObsidianParseResult(${draft?.sourceKey ?? 'no draft'}, '
+      'diagnostics: ${diagnostics.length})';
+}
+
+/// 解析回调，供服务层注入（测试里用假实现，集成时换成真实解析器）。
+typedef ObsidianMarkdownParseCallback = FutureOr<ObsidianParseResult> Function(
+  ObsidianParseRequest request,
+);
+
+/// 本地 ID 生成器。
+///
+/// 由 B 实现并保证：同一 [ObsidianNoteIdentity] 永远得到同一个 ID，且 ID 只用
+/// 路由安全字符（它会原样拼进 `/note/$id`，`%XX` 会被路由解码导致查不到库）。
+/// A 不实现、不约束具体算法，避免把持久化决策写进解析器。
+typedef ObsidianLocalIdResolver = String Function(
+  ObsidianNoteIdentity identity,
+);
+
+/// 来源注册表。
+///
+/// 负责「来源身份」的持久化：用户确认的 sourceId、显示名、以及已导入记录与本地
+/// 笔记 ID 的映射（[ObsidianImportBinding]）。显示名可改，sourceId 不可改。
+abstract interface class ObsidianSourceRegistry {
+  /// 登记或更新一个来源；已存在时只更新显示名。
+  Future<ObsidianImportSource> register({
+    required String sourceId,
+    String displayName = '',
+  });
+
+  /// 按 sourceId 查找。
+  Future<ObsidianImportSource?> find(String sourceId);
+
+  /// 列出全部来源。
+  Future<List<ObsidianImportSource>> list();
+
+  /// 移除来源注册（不动已导入的笔记）。
+  Future<void> remove(String sourceId);
+
+  /// 按记录身份键取已导入映射。
+  Future<ObsidianImportBinding?> bindingFor(String sourceKey);
+
+  /// 取某个来源下的全部映射，用于 prepare 的查重。
+  Future<List<ObsidianImportBinding>> bindingsForSource(String sourceId);
+
+  /// 保存一条映射。**必须在笔记事务成功之后调用**，否则失败会留下「已导入」
+  /// 的假记录，重导被误判成重复。
+  Future<void> saveBinding(ObsidianImportBinding binding);
+}
+
+/// 快照提供者（C 实现）。
+///
+/// 负责目录授权、扫描与复制，产出一份 [ObsidianVaultSnapshot]：只含 `.md` 与
+/// 首版支持的图片，跳过 `.obsidian`、`.trash`、`.git` 等配置/回收站目录。
+// ignore: one_member_abstracts
+abstract interface class ObsidianVaultSnapshotProvider {
+  /// 采集快照。失败时抛异常，由页面显示；不允许静默截断清单。
+  Future<ObsidianVaultSnapshot> capture({
+    required ObsidianImportSource source,
+    ObsidianImportOptions options = const ObsidianImportOptions(),
+  });
+}
+
+/// prepare 请求。
+class ObsidianPrepareRequest {
+  const ObsidianPrepareRequest({
+    required this.source,
+    required this.snapshot,
+    this.options = const ObsidianImportOptions(),
+    this.onlySourceKeys,
+    this.planId,
+  });
+
+  final ObsidianImportSource source;
+
+  final ObsidianVaultSnapshot snapshot;
+
+  final ObsidianImportOptions options;
+
+  /// 只处理这批记录身份键；null 表示处理整份快照。
+  ///
+  /// 用于「补图后只重试失败集合」，范围按 key 而不是按条数。
+  final Set<String>? onlySourceKeys;
+
+  /// 计划 ID；为空时由实现生成。
+  final String? planId;
+
+  @override
+  String toString() => 'ObsidianPrepareRequest(${source.sourceId}, '
+      'files: ${snapshot.files.length}, only: ${onlySourceKeys?.length})';
+}
+
+/// commit 请求。
+class ObsidianCommitRequest {
+  const ObsidianCommitRequest({
+    required this.plan,
+    this.skippedSourceKeys = const <String>{},
+    this.importAll = false,
+  });
+
+  /// 预览产出的计划。commit 不重新解析源 Markdown。
+  final ObsidianImportPlan plan;
+
+  /// 用户在预览里选择跳过的记录。
+  final Set<String> skippedSourceKeys;
+
+  /// 是否导入全部（首版默认跳过重复，这个开关不覆盖已有笔记）。
+  final bool importAll;
+
+  @override
+  String toString() => 'ObsidianCommitRequest(${plan.planId}, '
+      'skipped: ${skippedSourceKeys.length})';
+}
+
+/// 导入服务（B 实现）。
+///
+/// prepare 只解析与查重、不写库；commit 才复制附件并写库。两者都必须是
+/// 「要么明确成功、要么明确失败」的语义，不允许吞异常后报成功。
+abstract interface class ObsidianImportService {
+  /// 解析快照并查重，产出确定的计划。
+  Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request);
+
+  /// 按计划提交。返回的 summary 必须如实反映实际写入结果。
+  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request);
+}
+
+/// 换根结果。
+class ObsidianRebindResult {
+  ObsidianRebindResult({
+    required this.plan,
+    Iterable<String> requiresPreview = const <String>[],
+  }) : requiresPreview = List<String>.unmodifiable(requiresPreview);
+
+  /// 换根后的计划；身份、相对路径、指纹、诊断与重复判定全部保持原样。
+  final ObsidianImportPlan plan;
+
+  /// 指纹变了或文件消失的记录身份键：不能重试，必须重新预览。
+  final List<String> requiresPreview;
+
+  @override
+  String toString() =>
+      'ObsidianRebindResult(${plan.planId}, needsPreview: ${requiresPreview.length})';
+}
+
+/// 刷新快照后重新绑定计划。
+///
+/// 语义（契约，不得自行放宽）：
+/// - [snapshot] 的 sourceId 必须与 [plan] 一致，否则抛 [ArgumentError]：换来源
+///   等于换身份，不能靠换根掩盖；
+/// - 计划里的每条记录都必须在快照里找到**同一相对路径**的文件，且字节指纹相同；
+/// - 指纹不同或文件消失的记录从计划中摘出，放进 [ObsidianRebindResult.requiresPreview]，
+///   不进入本次提交范围，也不进入失败重试范围；
+/// - 计划里的身份键、相对路径与 sourceId 一律不变，因此稳定 ID 与重试范围不变。
+///
+/// 这个函数是纯逻辑（不读盘）：指纹由 [ObsidianVaultSnapshot] 提供，测试可以直
+/// 接构造快照。
+ObsidianRebindResult rebindPlan({
+  required ObsidianImportPlan plan,
+  required ObsidianVaultSnapshot snapshot,
+}) {
+  if (snapshot.sourceId != plan.source.sourceId) {
+    throw ArgumentError.value(
+      snapshot.sourceId,
+      'snapshot',
+      '快照来源与计划来源不一致：换来源必须重新 prepare',
+    );
+  }
+
+  final requiresPreview = <String>[];
+  final kept = <ObsidianNoteDraft>[];
+  for (final draft in plan.drafts) {
+    final file = snapshot.fileFor(draft.relativePath);
+    if (file == null || file.fingerprint != draft.fileFingerprint) {
+      requiresPreview.add(draft.sourceKey);
+      continue;
+    }
+    kept.add(draft);
+  }
+
+  final keptKeys = {for (final draft in kept) draft.sourceKey};
+  final duplicates = plan.duplicates
+      .where((duplicate) => keptKeys.contains(duplicate.sourceKey))
+      .toList(growable: false);
+
+  final rebound = ObsidianImportPlan(
+    planId: plan.planId,
+    source: plan.source,
+    snapshotRoot: snapshot.rootPath,
+    drafts: kept,
+    duplicates: duplicates,
+    diagnostics: plan.diagnostics,
+    options: plan.options,
+  );
+
+  return ObsidianRebindResult(
+    plan: rebound,
+    requiresPreview: requiresPreview,
+  );
+}

@@ -147,9 +147,23 @@ A GitHub Release alone does not complete a release. Keep the bundled fonts; the
 
 The repository attachment quota is separate from the single-file size limit.
 The 1.1.156 upload returned a 1 GB repository quota error even for its ARM64 APK.
-Before removing old assets, list the exact files, confirm their GitHub copies
-exist, and obtain approval for those files. Delete only the approved attachment
-IDs through the release attachment endpoint; retain release pages and tags.
+Standing retention policy confirmed on 2026-12-05: after each successful release,
+keep only the latest five published stable InkPaper releases on Gitee, ordered
+by semantic version (not upload/update time). The user authorizes routine cleanup
+of older Gitee release pages and their attachments without asking again. This
+supersedes the earlier per-file approval requirement. Keep Git tags, source code,
+Git history, and all GitHub releases/assets; Quark is outside this cleanup scope.
+
+Before cleanup, enumerate all release pages (including API pagination), calculate
+and record the five retained tags and the exact older release/attachment IDs,
+confirm the corresponding GitHub releases and downloadable APK assets exist,
+and verify the new Gitee APK has uploaded and passed anonymous download checks.
+If the repository quota blocks the upload, remove only eligible older releases
+outside the five newest versions to make space, after confirming their GitHub
+copies. Never remove a retained version or broaden cleanup beyond Gitee releases.
+Leave drafts, prereleases, and unrecognized version tags untouched for review.
+Use release/attachment API endpoints, not Git tag deletion; verify removed
+attachments no longer consume quota and the five retained releases still work.
 Re-upload the current APK, then download its public URL without credentials and
 compare the complete SHA-256 and byte count with the verified local package.
 
@@ -157,5 +171,13 @@ The 1.1.156 release also completed the first upload with the official Quark Driv
 tool. The full GitHub APK was uploaded into the existing shared folder and was
 visible through the unchanged application download link with matching size.
 Public release notes list Quark and GitHub only; mirror verification stays in
-maintenance records. This one-time cleanup does not authorize deleting future
-historical assets automatically.
+maintenance records.
+
+### GitHub retention and limits
+
+Keep all GitHub release history as the long-term download archive. GitHub's
+[official release documentation](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+(checked 2026-12-05) permits up to 1,000 assets per release, each smaller than
+2 GiB, and states no total release-size or download-bandwidth limit. Gitee's
+five-release policy does not apply to GitHub. These are release-asset limits,
+not Git repository, Git LFS, or Actions artifact quotas.

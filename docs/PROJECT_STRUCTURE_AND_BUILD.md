@@ -806,5 +806,15 @@ dart tool/inkpaper.dart release vX.Y.Z
 - 补传完成后必须匿名实际下载 APK 直链，核对 HTTP 200、完整字节数和
   SHA-256，不能只确认 API 上传成功或发行页存在。
 - 本次公开更新说明只展示网盘和 GitHub，不提镜像渠道；技术验收记录单独维护。
-- 后续若再次需要清理配额，重新给出具体文件范围并取得确认，不能沿用本次授权
-  删除其它历史附件。
+- 2026-12-05 用户追加长期授权：后续 Gitee 默认仅保留语义版本号最新的 5 个
+  正式 Release；更旧的发行页及附件可以直接清理，不再逐次询问。保留 Git 标签、
+  源码与提交历史，GitHub 全部发行记录和附件、夸克文件不在清理范围内。
+- 清理前完整分页盘点，记录保留的 5 个版本和待删 ID，核对旧版本在 GitHub
+  的发行页与 APK 下载仍可用；正常在新版补传及匿名下载校验通过后清理。
+  若配额阻止补传，可先清理保留集合以外且 GitHub 有副本的旧发行版以腾出空间。
+  草稿、预发行版和无法识别的版本标签暂不自动处理。执行细则见
+  [维护文档](MAINTENANCE.md#gitee-attachment-quota)。
+- GitHub 作为长期归档，默认保留全部版本。根据
+  [GitHub 官方说明](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
+  （2026-12-05 核对），单个 Release 最多 1,000 个附件、每个附件小于 2 GiB，
+  Release 总大小和下载带宽没有限额；与 Git 仓库、LFS、Actions 产物配额分开。

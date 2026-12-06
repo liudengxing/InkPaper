@@ -430,4 +430,85 @@ void main() {
     expect(rows.single['source_ids'], '');
     await db.close();
   });
+
+  test('DB-MIG-14 upgradeSchema (16 -> 17) 补建 Obsidian 来源与映射表，可重复执行', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+
+    final db = await databaseFactory.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 16,
+        singleInstance: false,
+        onCreate: (db, _) async {
+          // v16 现场：导入相关的 Obsidian 表都还不存在
+          await db.execute('''
+            CREATE TABLE notes(
+              id TEXT PRIMARY KEY,
+              content TEXT NOT NULL,
+              createdAt TEXT NOT NULL,
+              updatedAt TEXT NOT NULL
+            )
+          ''');
+        },
+      ),
+    );
+
+    final tablesBefore = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    ))
+        .map((row) => row['name'])
+        .toList();
+    expect(tablesBefore, isNot(contains(DatabaseService.tableObsidianSources)));
+
+    await DatabaseService.upgradeSchema(db, oldVersion: 16, newVersion: 17);
+    // 幂等：重复执行不应因为表已存在而报错
+    await DatabaseService.upgradeSchema(db, oldVersion: 16, newVersion: 17);
+
+    final tables = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    ))
+        .map((row) => row['name'])
+        .toList();
+    expect(
+      tables,
+      containsAll(<String>[
+        DatabaseService.tableObsidianSources,
+        DatabaseService.tableObsidianBindings,
+      ]),
+    );
+    expect(
+      await _indexes(db, DatabaseService.tableObsidianBindings),
+      contains('idx_obsidian_bindings_source'),
+    );
+
+    // 纯增量建表不该动老数据
+    await db.insert('notes', <String, Object?>{
+      'id': 'old-note',
+      'content': '升级前就有的笔记',
+      'createdAt': '2026-01-01T00:00:00.000',
+      'updatedAt': '2026-01-01T00:00:00.000',
+    });
+    await db.insert(DatabaseService.tableObsidianSources, <String, Object?>{
+      'source_id': 'vault-a',
+      'display_name': '我的笔记库',
+      'created_at': '2026-12-06T00:00:00.000',
+    });
+    await db.insert(DatabaseService.tableObsidianBindings, <String, Object?>{
+      'source_key': 'vault-a|a.md',
+      'source_id': 'vault-a',
+      'relative_path': 'a.md',
+      'local_note_id': 'local_obsidian_x_a',
+      'file_fingerprint': 'fp-a',
+      'content_fingerprint': 'sha1-a',
+      'imported_at': '2026-12-06T00:00:00.000',
+    });
+    expect(await db.query('notes'), hasLength(1));
+    expect(
+      (await db.query(DatabaseService.tableObsidianBindings))
+          .single['source_key'],
+      'vault-a|a.md',
+    );
+    await db.close();
+  });
 }

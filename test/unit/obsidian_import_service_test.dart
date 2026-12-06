@@ -317,6 +317,11 @@ void main() {
       final note = (await database.getNoteById(id))!;
       expect(note.content, contains('# a'));
       expect(note.content, contains('![图片](images/'));
+      expect(
+        note.content,
+        contains('看图 ![图片](images/'),
+        reason: '图片要留在正文原来的位置，不是一律追加到末尾',
+      );
       expect(note.content, isNot(contains('![[img.png]]')));
 
       final savedImage = Directory(imagesDir.path)
@@ -782,7 +787,7 @@ void main() {
       );
       // 第二条插入时炸掉：整批必须回滚，而不是留下前一条。
       await db.execute(
-        "CREATE TRIGGER obs_fail BEFORE INSERT ON notes "
+        'CREATE TRIGGER obs_fail BEFORE INSERT ON notes '
         "WHEN NEW.id = '${_localId('b.md')}' "
         "BEGIN SELECT RAISE(ABORT, '模拟写入失败'); END",
       );

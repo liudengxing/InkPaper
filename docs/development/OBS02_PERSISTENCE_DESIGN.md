@@ -46,17 +46,30 @@ localId     = "local_obsidian_" + fingerprint + "_" + base64UrlNoPad(normalizedR
 新增一表，**不改任何现有表**：
 
 ```sql
+-- 来源身份：source_id 由用户显式选择/确认，稳定且不随显示名、目录、授权 URI 变化
 CREATE TABLE obsidian_import_sources (
-  source_key   TEXT PRIMARY KEY,   -- 来源身份（稳定，非显示名）
-  display_name TEXT,               -- 用户可改的展示名，仅展示，不参与 ID
-  vault_path   TEXT,               -- 最近一次授权的目录显示路径，仅提示用
-  created_at   INTEGER NOT NULL,
-  last_used_at INTEGER
+  source_id    TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL DEFAULT '',   -- 仅展示，不参与任何身份判定
+  created_at   TEXT NOT NULL,
+  last_used_at TEXT                        -- 最近一次成功登记映射的时间
 );
+
+-- 来源路径 → 本地笔记的映射，用于区分「内容变了」与「本地改过」
+CREATE TABLE obsidian_import_bindings (
+  source_key      TEXT PRIMARY KEY,        -- "<source_id>|<规范化相对路径>"
+  source_id       TEXT NOT NULL,
+  relative_path   TEXT NOT NULL,
+  local_note_id   TEXT NOT NULL,
+  file_fingerprint TEXT NOT NULL,          -- 源文件字节指纹，判源文变没变
+  content_fingerprint TEXT NOT NULL DEFAULT '', -- 写库正文指纹，判本地改没改
+  imported_at     TEXT NOT NULL
+);
+CREATE INDEX idx_obsidian_bindings_source ON obsidian_import_bindings(source_id);
 ```
 
-* 语义：`source_key` = 来源身份；`display_name`/`vault_path` 只是 UI 提示，
-  **任何身份判定都不读它们**（保证「目录改名不换身份」）。
+* 语义：`source_id` = 来源身份；`display_name` 只是 UI 提示，**任何身份判定都不读它**
+  （保证「目录改名不换身份」）。不存目录显示路径：重新授权后的路径由快照提供，
+  换根走 `rebindPlan`。
 * 升级路径：`AppConfig.databaseVersion` 16 → **17**；`upgradeSchema` 追加
   `if (oldVersion < 17) { await db.execute(createTableSql); }`，`createSchema` 里同步
   建该表（新装直接到 17）。**这是纯增量建表，无数据回填，事务边界是单条 DDL**。
@@ -65,11 +78,14 @@ CREATE TABLE obsidian_import_sources (
 
 ### 2.2 「不偷偷产生来源身份」（验收 §4）
 
-* `prepare` **绝不写** `obsidian_import_sources`。
-* 仅在用户**明确确认**「这是新来源 / 复用已有来源」后，`commit` 成功路径内才 `upsert`
-  该来源行；且该 upsert 与笔记事务**同一事务**提交（要么都成功、要么都不写）。
-* 首次导入前 UI 需返回用户选择（新来源 or 选已有来源）；若缺该选择，`prepare` 报
-  `needsSourceDecision`，不自行造 key。
+* `prepare` **绝不写** `obsidian_import_sources`，也绝不写映射表。
+* 来源行只在用户**明确确认**「这是新来源 / 复用已有来源」后由 UI 调
+  `ObsidianSourceRegistry.register(sourceId: ...)` 建立；服务本身不造来源身份。
+* `commit` 只登记映射（`saveBinding`），且**必须在笔记事务成功之后**：
+  先写映射再写笔记，失败会留下「已导入」的假记录，重导直接被判成重复。
+  映射登记失败只记 warning 诊断（笔记已入库，同 ID 重导仍会被判重复，不会产生副本）。
+* 首次导入前 UI 需返回用户选择（新来源 or 选已有来源）；服务不提供 `needsSourceDecision`
+  这种隐式信号——没有显式来源就没有可用的 `sourceId`，`prepare` 无从开始。
 
 ### 2.3 备选（若审查否掉建表）
 

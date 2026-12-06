@@ -98,20 +98,38 @@ Future<ObsidianAttachmentPersistResult> persistObsidianAttachments({
       // 同内容已复制过（同一批里的共享图片）——直接复用，不重复写。
       if (seenContentNames.add(name)) {
         final target = File(p.join(imagesDir.path, name));
-        final alreadyThere =
-            await target.exists() && await target.length() == bytes.length;
-        if (!alreadyThere) {
-          await target.writeAsBytes(bytes, flush: true);
-          createdFiles.add(target.path);
+        if (await target.exists()) {
+          // 复用前比对实际字节：只比长度会把「等长但内容不同」的坏文件
+          // 当成已复制，导入后读到错误图片。
+          final existing = await target.readAsBytes();
+          if (!_sameBytes(existing, bytes)) {
+            failures.add(
+              ObsidianAttachmentFailure(
+                sourceRel,
+                '目标已存在同名文件但内容不同，未覆盖',
+              ),
+            );
+            continue;
+          }
           copies.add(
             ObsidianAttachmentCopy(
               sourceRelativePath: sourceRel,
               localRelativePath: localRelativePath,
-              created: true,
+              created: false,
             ),
           );
           continue;
         }
+        await target.writeAsBytes(bytes, flush: true);
+        createdFiles.add(target.path);
+        copies.add(
+          ObsidianAttachmentCopy(
+            sourceRelativePath: sourceRel,
+            localRelativePath: localRelativePath,
+            created: true,
+          ),
+        );
+        continue;
       }
       copies.add(
         ObsidianAttachmentCopy(
@@ -161,4 +179,16 @@ Future<void> rollbackCreatedAttachments({
       // 删不掉也不该让整批回滚再失败；孤儿文件交给后续清理任务兜底。
     }
   }
+}
+
+bool _sameBytes(List<int> left, List<int> right) {
+  if (left.length != right.length) {
+    return false;
+  }
+  for (var index = 0; index < left.length; index++) {
+    if (left[index] != right[index]) {
+      return false;
+    }
+  }
+  return true;
 }

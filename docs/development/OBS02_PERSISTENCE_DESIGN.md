@@ -146,3 +146,23 @@ CREATE INDEX idx_obsidian_bindings_source ON obsidian_import_bindings(source_id)
 
 以上就绪前，本窗口只做：合成 vault 测试样本、附件复制/去重工具函数与其单测、
 来源注册表的纯数据模型（不含 schema 落地）。
+
+---
+
+## 7. 首轮审查返修（BR-01…BR-05）
+
+审查材料：`build/review/obs02_independent_review_test.dart`（plain-name
+`Codex independent review`）。5 条样本已转成正式回归，落在
+`test/unit/obsidian_import_service_test.dart` 的 `返修回归：独立审查样本` 组。
+
+| 编号 | 缺陷 | 落地修复 |
+| --- | --- | --- |
+| BR-01 | 明确缺图（`missing` / 无落点）只在 commit 里被当作「不可复制」过滤，笔记仍写库并报 completed | prepare 阶段就拦截：`importImages` 开启时，`draft.media` 里非外链、非 unsupported、且 `resolvedRelativePath == null` 的引用记为 `imageMissing`（error），该条不进 drafts。外链与首版不支持的附件**不算缺图**，保留原文继续导入；`missingImages` 由 plan 诊断计数带进 summary。 |
+| BR-02 | prepare 的 `fileUnreadable` 有了诊断却没有草稿，commit 只遍历草稿，失败范围凭空消失 | `_prepareFailedKeys(plan)` 只按 error 级 `fileUnreadable` / `imageMissing` 且带 `relativePath` 的诊断还原身份（不解析文案、不把空笔记与用户跳过当失败）；这些 key 无条件进 summary。它们没有草稿，重试要按 key 重新 `prepare`（测试覆盖「补文件后按 key 重读」）。 |
+| BR-03 | 目标条失败时，来源条仍把链接改写成目标的本地 ID 并存 REFERENCES，形成悬空引用 | 正文改写与关系写入都移进事务内，并以**最终活动目标集合**裁决：本批成功插入的 ID + 事务内复查「存在且未软删」的目标。只有活动目标才改写成 `[[localId?...]]` 与双向关系；失败/跳过且不存在/已软删的目标保留原文并记 `linkMissing` warning。 |
+| BR-04 | 清理只认本轮 insertedIds，会删掉已有笔记仍在引用的内容寻址文件 | `_discardUnreferenced` 不再看 insertedIds：它扫描库里所有 `content LIKE '%images/%'` 的行，按 basename 核对实际引用后再交给 `rollbackCreatedAttachments`；成功、全跳过、事务异常三条路径共用同一判断。回收站行也算引用（保守，不删）。同一服务实例的 commit 通过 `_commitQueue` 串行，避免并发导入在「检查—删除」之间互相踩踏。 |
+| BR-05 | 复用只看「存在且长度相同」，等长坏文件被静默复用 | `persistObsidianAttachments` 复用前读回字节逐字节比对（`_sameBytes`）；不一致直接记 failure（不覆盖、不复用），让该条走失败路径。 |
+
+可保留口径（本轮未改）：来源由用户显式 `register`、prepare 只读、commit 不生成来源；
+笔记事务成功后 `saveBinding`，映射登记失败只告警并保留真实新增计数；`importAll`
+首版不覆盖；v17 纯增量建表。

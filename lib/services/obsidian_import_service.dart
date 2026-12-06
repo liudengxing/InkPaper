@@ -11,6 +11,7 @@
 // * 不解析 Markdown（A 的解析器由调用方注入，测试里用假实现）；
 // * 不覆盖已有笔记（首版默认跳过重复，源文变了或本地被改过都只提示）；
 // * 不自行生成来源身份：sourceId 由用户在「新来源 / 已有来源」里确认。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -63,7 +64,14 @@ class LocalObsidianImportService implements ObsidianImportService {
   final ObsidianMarkdownParseCallback _parseMarkdown;
   final ObsidianLocalIdResolver _resolveLocalId;
   final Future<Directory> Function() _imagesDirectory;
+
+  /// 一次导入会话的图片目录。
+  Future<Directory> get imagesDir => _imagesDirectory();
   final DateTime Function() _now;
+
+  /// 同一个服务实例上的提交串行队列：两批同时复制同一张内容寻址图片时，
+  /// 一方失败回滚可能删掉另一方刚写好的文件。串行是最小的可证明边界。
+  Future<void> _commitQueue = Future<void>.value();
 
   /// 单次 prepare 的 Markdown 上限；超过直接抛 [ObsidianImportLimitExceeded]。
   final int maxNotesPerPlan;
@@ -157,6 +165,31 @@ class LocalObsidianImportService implements ObsidianImportService {
         // 解析器判成不可导入：把原因整批带给页面，不自己编一条空笔记。
         diagnostics.addAll(result.diagnostics);
         continue;
+      }
+      // 明确缺图的记录不提交：写进去就是一张点不开的图。外链与首版不支持
+      // 的消息不在「本地图片」口径里，不算缺图，保留原文即可。
+      if (request.options.importImages) {
+        final missing = <String>[
+          for (final link in draft.media)
+            if (!link.isExternal &&
+                link.resolution != ObsidianLinkResolution.unsupported &&
+                link.resolvedRelativePath == null)
+              link.target,
+        ];
+        if (missing.isNotEmpty) {
+          for (final target in missing) {
+            diagnostics.add(
+              ObsidianImportDiagnostic(
+                code: ObsidianDiagnosticCode.imageMissing,
+                message: '图片在快照里找不到：$target',
+                severity: ObsidianDiagnosticSeverity.error,
+                sourceKey: draft.sourceKey,
+                relativePath: draft.relativePath,
+              ),
+            );
+          }
+          continue;
+        }
       }
       if (!draft.hasImportableContent) {
         diagnostics.add(
@@ -262,31 +295,50 @@ class LocalObsidianImportService implements ObsidianImportService {
   // ── commit ────────────────────────────────────────────────────────────
 
   @override
-  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
+  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) {
+    // 串行执行，见 [_commitQueue]。
+    final answer = _commitQueue.then<ObsidianImportSummary>(
+      (_) => _commit(request),
+      onError: (Object _) => _commit(request),
+    );
+    _commitQueue = answer.then<void>((_) {}, onError: (Object _) {});
+    return answer;
+  }
+
+  Future<ObsidianImportSummary> _commit(
+    ObsidianCommitRequest request,
+  ) async {
     final plan = request.plan;
     final source = plan.source;
+    final skippedByUser = request.skippedSourceKeys;
+    final diagnostics = <ObsidianImportDiagnostic>[...plan.diagnostics];
     final importTime = _now();
-    final skippedByUser = <String>{...request.skippedSourceKeys};
+    final imagesDirectory = await imagesDir;
+
+    // importAll 首版不覆盖已有笔记，plan 已经把重复项排除在外面了。
     final candidates = plan.pendingDrafts
         .where((draft) => !skippedByUser.contains(draft.sourceKey))
         .toList(growable: false);
 
-    final imagesDir = await _imagesDirectory();
-    final snapshotRoot = Directory(plan.snapshotRoot);
-    final createdFiles = <String>[];
-    final prepared = <_PreparedObsidianNote>[];
-    final failedKeys = <String>[];
-    final diagnostics = <ObsidianImportDiagnostic>[];
-    var missingImages = 0;
-    var unresolvedLinks = 0;
-    var unsupportedItems = 0;
+    // 准备阶段就失败的记录（读不出来、明确缺图）没有草稿，也必须出现在
+    // 最终结果里；按诊断里的身份还原，不解析文案。
+    final failedKeys = <String>{..._prepareFailedKeys(plan)};
+    var missingImages = plan.diagnostics
+        .where(
+          (diagnostic) =>
+              diagnostic.code == ObsidianDiagnosticCode.imageMissing,
+        )
+        .length;
 
-    // 关系与链接改写都要「相对路径 → 本地 ID」。范围外的记录不查库也能算出来：
-    // 派生规则是纯函数，同一身份恒定同 ID。
     final idByPath = <String, String>{
       for (final draft in plan.drafts)
         draft.relativePath.value: _resolveLocalId(draft.identity),
     };
+
+    final prepared = <_PreparedObsidianNote>[];
+    final createdFiles = <String>[];
+    var unresolvedLinks = 0;
+    var unsupportedItems = 0;
 
     for (final draft in candidates) {
       unresolvedLinks += draft.unresolvedLinks.length;
@@ -298,182 +350,272 @@ class LocalObsidianImportService implements ObsidianImportService {
           )
           .length;
 
-      final mediaLinks = draft.media
-          .where((link) => link.isResolved && link.resolvedRelativePath != null)
-          .toList(growable: false);
-      final mediaPaths = <String>{
-        for (final link in mediaLinks) link.resolvedRelativePath!.value,
-      };
-      final rewrite = <String, String>{};
-      var savedImagesForNote = 0;
-
-      if (plan.options.importImages && mediaPaths.isNotEmpty) {
-        final result = await persistObsidianAttachments(
-          sourceRoot: snapshotRoot,
-          imagesDir: imagesDir,
-          sourceRelativePaths: mediaPaths,
-        );
-        createdFiles.addAll(result.createdFiles);
-        for (final copy in result.copies) {
-          rewrite[copy.sourceRelativePath] = copy.localRelativePath;
-        }
-        if (result.failures.isNotEmpty) {
-          // 附件不齐就整条不写：宁可少一条，也不落一篇图全是半截的笔记。
-          missingImages += result.failures.length;
-          failedKeys.add(draft.sourceKey);
-          diagnostics.add(
-            ObsidianImportDiagnostic(
-              code: ObsidianDiagnosticCode.imageMissing,
-              message:
-                  '缺图未提交：${result.failures.map((f) => f.sourceRelativePath).join('、')}',
-              severity: ObsidianDiagnosticSeverity.error,
-              sourceKey: draft.sourceKey,
-              relativePath: draft.relativePath,
-            ),
-          );
+      final resolvedRefs = <String>{};
+      final failedRefs = <String>{};
+      for (final link in draft.media) {
+        // 外链不是本地能力；首版不支持的消息（PDF 等）也不是缺图。两者都
+        // 保留原文，由解析器给的诊断说明降级范围。
+        if (link.isExternal ||
+            link.resolution == ObsidianLinkResolution.unsupported) {
           continue;
         }
-        savedImagesForNote = rewrite.length;
+        final relative = link.resolvedRelativePath;
+        if (relative == null) {
+          failedRefs.add(link.target);
+        } else {
+          resolvedRefs.add(relative.value);
+        }
       }
 
-      final content = _renderContent(
-        draft,
-        rewrite: rewrite,
-        idByPath: idByPath,
-        sourceId: source.sourceId,
-      );
+      final imageRewrite = <String, String>{};
+      if (plan.options.importImages && resolvedRefs.isNotEmpty) {
+        final persisted = await persistObsidianAttachments(
+          sourceRoot: Directory(plan.snapshotRoot),
+          imagesDir: imagesDirectory,
+          sourceRelativePaths: resolvedRefs,
+        );
+        createdFiles.addAll(persisted.createdFiles);
+        for (final copy in persisted.copies) {
+          imageRewrite[copy.sourceRelativePath] = copy.localRelativePath;
+        }
+        for (final failure in persisted.failures) {
+          failedRefs.add(failure.sourceRelativePath);
+        }
+      }
+
+      if (failedRefs.isNotEmpty) {
+        failedKeys.add(draft.sourceKey);
+        missingImages += failedRefs.length;
+        diagnostics.add(
+          ObsidianImportDiagnostic(
+            code: ObsidianDiagnosticCode.imageMissing,
+            message: '缺图未提交：${failedRefs.join('、')}',
+            severity: ObsidianDiagnosticSeverity.error,
+            sourceKey: draft.sourceKey,
+            relativePath: draft.relativePath,
+          ),
+        );
+        continue;
+      }
+
       prepared.add(
         _PreparedObsidianNote(
           id: _resolveLocalId(draft.identity),
-          sourceKey: draft.sourceKey,
-          relativePath: draft.relativePath,
-          content: content,
+          identity: draft.identity,
+          content: draft.content,
           tags: draft.tags,
           createdAt: draft.createdAt ?? importTime,
           fileFingerprint: draft.fileFingerprint,
-          savedImages: savedImagesForNote,
+          imageRewrite: imageRewrite,
+          savedImages: imageRewrite.length,
         ),
       );
     }
 
     if (prepared.isEmpty) {
-      // 没有任何一条能写：本次新建的附件没人引用，清掉。
       await _discardUnreferenced(
         createdFiles: createdFiles,
-        referenced: const <String>{},
-        imagesDir: imagesDir,
+        imagesDir: imagesDirectory,
       );
-      return ObsidianImportSummary(
-        outcome: failedKeys.isEmpty
-            ? ObsidianImportOutcome.allDuplicates
-            : ObsidianImportOutcome.failed,
-        skippedDuplicates: plan.duplicates.length + skippedByUser.length,
-        failedNotes: failedKeys.length,
+      return _buildSummary(
+        plan: plan,
+        diagnostics: diagnostics,
+        skippedByUser: skippedByUser,
+        importedNotes: 0,
+        skippedExisting: 0,
+        savedImages: 0,
+        failedKeys: failedKeys,
         missingImages: missingImages,
         unresolvedLinks: unresolvedLinks,
         unsupportedItems: unsupportedItems,
-        failedSourceKeys: failedKeys,
-        diagnostics: diagnostics,
       );
     }
 
-    final relations = _buildRelations(
-      prepared,
-      plan,
-      idByPath,
-      sourceId: source.sourceId,
-    );
-    final insertedIds = <String>{};
-    var skippedExisting = 0;
+    final rendered = <String, String>{};
+    final skippedIds = <String>{};
+    var inserted = const <String>{};
     try {
-      final inserted = await _database.runNoteWriteTransaction(
+      inserted = await _database.runNoteWriteTransaction(
         (txn) async {
           final ids = <String>{};
-          // 事务内复核：prepare 到 commit 之间库可能变了（同一批被点两次、
-          // 别的窗口刚写完）。软删也算存在，不复活。
-          final existing = await _existingIdsIn(
+          final activeTargets = <String>{};
+          final states = await _noteStatesIn(
             txn,
-            prepared.map((note) => note.id),
+            <String>{for (final note in prepared) note.id},
           );
           for (final note in prepared) {
-            if (existing.contains(note.id)) {
-              skippedExisting++;
+            if (states.containsKey(note.id)) {
+              // 事务内复核：同一份计划重复提交时整条跳过，不覆盖已有内容。
+              skippedIds.add(note.id);
               continue;
             }
             await txn.insert('notes', note.toNote().toMap());
             ids.add(note.id);
           }
 
-          // 第二遍：关系。只认本批真正插进去的来源笔记发出的边——关系由来源
-          // 那一侧正文决定。已存在目标只补入边，不碰它原有的关系与正文。
-          for (final entry in relations.entries) {
-            final ownerId = entry.key;
-            final effective = entry.value
-                .where((item) => ids.contains(item['memoId']))
-                .toList(growable: false);
-            if (effective.isEmpty) {
+          // 活动目标以事务里的最终状态为准：本批真正写进去的，加上此刻
+          // 仍然存在且未进回收站的笔记。prepare 之后被删/被软删的不算。
+          activeTargets.addAll(ids);
+          final referenced = <String>{};
+          for (final note in prepared.where((note) => ids.contains(note.id))) {
+            final draft = plan.draftFor(note.sourceKey);
+            if (draft == null) {
               continue;
             }
-            if (ids.contains(ownerId)) {
+            for (final link in draft.noteLinks) {
+              final targetId = _targetIdOf(link, source.sourceId, idByPath);
+              if (targetId != null) {
+                referenced.add(targetId);
+              }
+            }
+          }
+          if (referenced.isNotEmpty) {
+            final targetStates = await _noteStatesIn(txn, referenced);
+            for (final id in referenced) {
+              final row = targetStates[id];
+              if (row != null && !row.isDeleted) {
+                activeTargets.add(id);
+              }
+            }
+          }
+
+          final relations = <String, List<Map<String, dynamic>>>{};
+          final timestamp = importTime.toIso8601String();
+          for (final note in prepared.where((note) => ids.contains(note.id))) {
+            final draft = plan.draftFor(note.sourceKey);
+            if (draft == null) {
+              continue;
+            }
+            for (final link in draft.noteLinks) {
+              if (!_rewritable(link)) {
+                continue;
+              }
+              final targetId = _targetIdOf(link, source.sourceId, idByPath);
+              if (targetId == null || targetId == note.id) {
+                continue;
+              }
+              if (!activeTargets.contains(targetId)) {
+                // 目标不可点：正文保留原引用，关系边一条都不写，避免悬空。
+                diagnostics.add(
+                  ObsidianImportDiagnostic(
+                    code: ObsidianDiagnosticCode.linkMissing,
+                    message: '目标笔记不可用，保留原引用：${link.target}',
+                    sourceKey: note.sourceKey,
+                    relativePath: note.relativePath,
+                  ),
+                );
+                continue;
+              }
+              relations
+                  .putIfAbsent(note.id, () => <Map<String, dynamic>>[])
+                  .add(
+                    _relation(
+                      memoId: note.id,
+                      relatedMemoId: targetId,
+                      type: _relationReference,
+                      createdAt: timestamp,
+                    ),
+                  );
+              relations
+                  .putIfAbsent(targetId, () => <Map<String, dynamic>>[])
+                  .add(
+                    _relation(
+                      memoId: note.id,
+                      relatedMemoId: targetId,
+                      type: _relationReferencedBy,
+                      createdAt: timestamp,
+                    ),
+                  );
+            }
+          }
+
+          // 正文改写放在最后：目标能不能点，取决于上面算出的活动集合。
+          for (final note in prepared.where((note) => ids.contains(note.id))) {
+            final draft = plan.draftFor(note.sourceKey);
+            if (draft == null) {
+              continue;
+            }
+            final content = _renderContent(
+              draft,
+              note,
+              idByPath: idByPath,
+              activeTargets: activeTargets,
+            );
+            rendered[note.id] = content;
+            if (content != note.content) {
               await txn.update(
                 'notes',
-                <String, Object?>{'relations': jsonEncode(effective)},
+                <String, Object?>{'content': content},
                 where: 'id = ?',
-                whereArgs: <Object?>[ownerId],
+                whereArgs: <Object?>[note.id],
               );
+            }
+          }
+
+          // 只动 relations 列：已有目标可能还有别的正文与关系，不整行覆盖。
+          for (final entry in relations.entries) {
+            final rows = await txn.query(
+              'notes',
+              columns: <String>['id', 'relations', 'rowStatus'],
+              where: 'id = ?',
+              whereArgs: <Object?>[entry.key],
+            );
+            if (rows.isEmpty) {
               continue;
             }
-            final incoming = effective
-                .where((item) => item['type'] == _relationReferencedBy)
-                .toList(growable: false);
-            if (incoming.isEmpty) {
+            final row = rows.single;
+            if (row['rowStatus'] == 'DELETED') {
               continue;
             }
-            await _appendIncomingRelations(txn, ownerId, incoming);
+            final merged = <String, Map<String, dynamic>>{
+              for (final relation in _decodeRelations(row['relations']))
+                _relationKey(relation): relation,
+            };
+            for (final relation in entry.value) {
+              merged[_relationKey(relation)] = relation;
+            }
+            await txn.update(
+              'notes',
+              <String, Object?>{
+                'relations': jsonEncode(merged.values.toList(growable: false)),
+              },
+              where: 'id = ?',
+              whereArgs: <Object?>[entry.key],
+            );
           }
           return ids;
         },
-        // 一行都没插进去时语料没变，别推进修订号（零新增不刷新已浏览窗口）。
-        shouldBumpRevision: (ids) => ids.isNotEmpty,
+        // 一条都没插入时语料没变，别推进修订号。
+        shouldBumpRevision: (result) => result.isNotEmpty,
       );
-      insertedIds.addAll(inserted);
     } on Object catch (error) {
-      // 事务已回滚：本次新建的附件没有任何行引用它们。
+      // 整批回滚后，本次复制进来的附件要按「库里实际还有没有引用」核对，
+      // 不能只看这一批插入的 ID：已有笔记可能还引用着同一张图。
       await _discardUnreferenced(
         createdFiles: createdFiles,
-        referenced: const <String>{},
-        imagesDir: imagesDir,
+        imagesDir: imagesDirectory,
       );
       debugPrint('Obsidian 导入写入数据库失败，已回滚：$error');
-      return ObsidianImportSummary.failed(
-        failedSourceKeys: <String>[
-          ...failedKeys,
-          ...prepared
-              .where((note) => !insertedIds.contains(note.id))
-              .map((note) => note.sourceKey),
-        ],
+      return _buildSummary(
+        plan: plan,
         diagnostics: diagnostics,
+        skippedByUser: skippedByUser,
+        importedNotes: 0,
+        skippedExisting: skippedIds.length,
+        savedImages: 0,
+        failedKeys: <String>{
+          ...failedKeys,
+          for (final note in prepared)
+            if (!inserted.contains(note.id) && !skippedIds.contains(note.id))
+              note.sourceKey,
+        },
+        missingImages: missingImages,
+        unresolvedLinks: unresolvedLinks,
+        unsupportedItems: unsupportedItems,
       );
     }
 
-    // 写库成功。清掉「本次新建、但没有任何已写入笔记引用」的附件——典型来源
-    // 是复制成功后这条被事务判成已存在而跳过。
-    final referenced = <String>{
-      for (final note in prepared)
-        if (insertedIds.contains(note.id)) ..._referencedImages(note.content),
-    };
-    await _discardUnreferenced(
-      createdFiles: createdFiles,
-      referenced: referenced,
-      imagesDir: imagesDir,
-    );
-
-    // 映射必须在事务成功之后登记：先写映射再写笔记，失败会留下「已导入」的
-    // 假记录，重导直接被判成重复。
-    for (final note in prepared) {
-      if (!insertedIds.contains(note.id)) {
-        continue;
-      }
+    for (final note in prepared.where((note) => inserted.contains(note.id))) {
       try {
         await _registry.saveBinding(
           ObsidianImportBinding(
@@ -481,13 +623,15 @@ class LocalObsidianImportService implements ObsidianImportService {
             relativePath: note.relativePath,
             localNoteId: note.id,
             fileFingerprint: note.fileFingerprint,
-            contentFingerprint: _contentFingerprint(note.content),
+            contentFingerprint: _contentFingerprint(
+              rendered[note.id] ?? note.content,
+            ),
             importedAt: importTime,
           ),
         );
       } on Object catch (error) {
-        // 笔记已经写进去了，这里失败不能让调用方以为「没导入」：重导时同 ID
-        // 行仍会被判重复，不会产生副本。
+        // 映射登记失败不回滚已写入的笔记，但必须留下明确告警：否则下次
+        // 重导会被当成「没导入过」再写一遍。
         diagnostics.add(
           ObsidianImportDiagnostic(
             code: ObsidianDiagnosticCode.duplicatePath,
@@ -499,32 +643,82 @@ class LocalObsidianImportService implements ObsidianImportService {
       }
     }
 
-    final imported = insertedIds.length;
-    final skippedDuplicates =
-        plan.duplicates.length + skippedByUser.length + skippedExisting;
-    final ObsidianImportOutcome outcome;
-    if (failedKeys.isNotEmpty) {
-      outcome = imported == 0
-          ? ObsidianImportOutcome.failed
-          : ObsidianImportOutcome.partial;
-    } else if (imported == 0) {
-      outcome = ObsidianImportOutcome.allDuplicates;
-    } else {
-      outcome = ObsidianImportOutcome.completed;
-    }
+    final savedImages = prepared
+        .where((note) => inserted.contains(note.id))
+        .fold<int>(0, (sum, note) => sum + note.savedImages);
 
-    return ObsidianImportSummary(
-      outcome: outcome,
-      importedNotes: imported,
-      skippedDuplicates: skippedDuplicates,
-      failedNotes: failedKeys.length,
-      savedImages: prepared
-          .where((note) => insertedIds.contains(note.id))
-          .fold<int>(0, (sum, note) => sum + note.savedImages),
+    await _discardUnreferenced(
+      createdFiles: createdFiles,
+      imagesDir: imagesDirectory,
+    );
+
+    return _buildSummary(
+      plan: plan,
+      diagnostics: diagnostics,
+      skippedByUser: skippedByUser,
+      importedNotes: inserted.length,
+      skippedExisting: skippedIds.length,
+      savedImages: savedImages,
+      failedKeys: failedKeys,
       missingImages: missingImages,
       unresolvedLinks: unresolvedLinks,
       unsupportedItems: unsupportedItems,
-      failedSourceKeys: failedKeys,
+    );
+  }
+
+  Set<String> _prepareFailedKeys(ObsidianImportPlan plan) {
+    final keys = <String>{};
+    for (final diagnostic in plan.diagnostics) {
+      if (diagnostic.severity != ObsidianDiagnosticSeverity.error) {
+        continue;
+      }
+      if (diagnostic.code != ObsidianDiagnosticCode.fileUnreadable &&
+          diagnostic.code != ObsidianDiagnosticCode.imageMissing) {
+        continue;
+      }
+      final relativePath = diagnostic.relativePath;
+      if (relativePath == null) {
+        continue;
+      }
+      keys.add('${plan.source.sourceId}|${relativePath.value}');
+    }
+    return keys;
+  }
+
+  ObsidianImportSummary _buildSummary({
+    required ObsidianImportPlan plan,
+    required List<ObsidianImportDiagnostic> diagnostics,
+    required Set<String> skippedByUser,
+    required int importedNotes,
+    required int skippedExisting,
+    required int savedImages,
+    required Set<String> failedKeys,
+    required int missingImages,
+    required int unresolvedLinks,
+    required int unsupportedItems,
+  }) {
+    final failedNotes = failedKeys.length;
+    final ObsidianImportOutcome outcome;
+    if (failedNotes > 0) {
+      outcome = importedNotes == 0
+          ? ObsidianImportOutcome.failed
+          : ObsidianImportOutcome.partial;
+    } else {
+      outcome = importedNotes == 0
+          ? ObsidianImportOutcome.allDuplicates
+          : ObsidianImportOutcome.completed;
+    }
+    return ObsidianImportSummary(
+      outcome: outcome,
+      importedNotes: importedNotes,
+      skippedDuplicates:
+          plan.duplicates.length + skippedByUser.length + skippedExisting,
+      failedNotes: failedNotes,
+      savedImages: savedImages,
+      missingImages: missingImages,
+      unresolvedLinks: unresolvedLinks,
+      unsupportedItems: unsupportedItems,
+      failedSourceKeys: failedKeys.toList(growable: false),
       diagnostics: diagnostics,
     );
   }
@@ -541,45 +735,39 @@ class LocalObsidianImportService implements ObsidianImportService {
   ///
   /// 区间替换从后往前做，避免前面的替换让后面区间的偏移失效。
   String _renderContent(
-    ObsidianNoteDraft draft, {
-    required Map<String, String> rewrite,
+    ObsidianNoteDraft draft,
+    _PreparedObsidianNote note, {
     required Map<String, String> idByPath,
-    required String sourceId,
+    required Set<String> activeTargets,
   }) {
-    final links = draft.links.toList()
-      ..sort((left, right) => right.span.start.compareTo(left.span.start));
+    final buffer = StringBuffer();
+    if (draft.needsTitleHeading) {
+      buffer.write('# ${draft.title}\n\n');
+    }
     var body = draft.content;
+    final links = draft.links.toList(growable: false)
+      ..sort((a, b) => b.span.start.compareTo(a.span.start));
     for (final link in links) {
       final replacement = _replacementFor(
         link,
-        rewrite: rewrite,
+        note: note,
         idByPath: idByPath,
-        sourceId: sourceId,
+        activeTargets: activeTargets,
       );
       if (replacement == null) {
         continue;
       }
-      final start = link.span.start;
-      final end = link.span.end;
-      if (start < 0 || end > body.length || end <= start) {
+      if (link.span.start < 0 ||
+          link.span.end > body.length ||
+          link.span.end <= link.span.start) {
         continue;
       }
-      body = body.replaceRange(start, end, replacement);
-    }
-
-    final buffer = StringBuffer();
-    if (draft.needsTitleHeading) {
-      buffer
-        ..write('# ')
-        ..write(draft.title)
-        ..write('\n\n');
+      body = body.replaceRange(link.span.start, link.span.end, replacement);
     }
     buffer.write(body);
 
     final preserved = draft.frontmatter.preservedBlock;
-    if (preserved != null && preserved.trim().isNotEmpty) {
-      // 用可靠围栏包成可读 YAML 代码块：既保留用户手写的属性，也不让 YAML
-      // 被当成正文渲染。原文里若已有 ``` 则加长围栏，避免提前闭合。
+    if (preserved != null && preserved.isNotEmpty) {
       final fence = _fenceFor(preserved);
       buffer
         ..write('\n\n')
@@ -595,52 +783,62 @@ class LocalObsidianImportService implements ObsidianImportService {
 
   String? _replacementFor(
     ObsidianLinkTarget link, {
-    required Map<String, String> rewrite,
+    required _PreparedObsidianNote note,
     required Map<String, String> idByPath,
-    required String sourceId,
+    required Set<String> activeTargets,
   }) {
     if (link.isMedia) {
-      final relativePath = link.resolvedRelativePath?.value;
-      if (relativePath == null || !link.isResolved) {
+      // 没复制成功、或者只是外链/不支持的消息，一律保留原文。
+      final relative = link.resolvedRelativePath;
+      if (relative == null || !link.isResolved) {
         return null;
       }
-      final local = rewrite[relativePath];
+      final local = note.imageRewrite[relative.value];
       if (local == null) {
-        // 没复制（选项关闭或复制失败）：保留原文，该条由 summary 计数说明。
         return null;
       }
       return '![图片]($local)';
     }
-    if (!link.isNoteLink || !link.isResolved) {
+    if (!_rewritable(link)) {
       return null;
     }
-    final relativePath = link.resolvedRelativePath?.value;
-    if (relativePath == null) {
+    final targetId = _targetIdOf(link, note.sourceId, idByPath);
+    if (targetId == null || targetId == note.id) {
       return null;
     }
-    final targetId =
-        idByPath[relativePath] ?? _resolvePathId(relativePath, sourceId);
-    final title = link.alias.trim().isNotEmpty
-        ? link.alias.trim()
-        : _stemOf(relativePath);
-    return '[[${NoteReference(targetId, title: title).payload}]]';
-  }
-
-  /// 目标不在本次计划范围内（例如只重试失败集合）时，按同一派生规则算 ID。
-  String _resolvePathId(String relativePath, String sourceId) {
-    final path = ObsidianRelativePath.tryParseScanned(relativePath);
-    if (path == null) {
-      return relativePath;
+    // 目标不在最终活动集合里：保留原引用，不制造点不开的本地 ID。
+    if (!activeTargets.contains(targetId)) {
+      return null;
     }
-    return _resolveLocalId(
-      ObsidianNoteIdentity(sourceId: sourceId, relativePath: path),
-    );
+    final relative = link.resolvedRelativePath!;
+    final alias = link.alias;
+    return '[[${NoteReference(targetId, title: alias.isNotEmpty ? alias : _stemOf(relative)).payload}]]';
   }
 
-  static String _stemOf(String relativePath) {
-    final name = p.basenameWithoutExtension(relativePath);
-    return name.isEmpty ? relativePath : name;
+  bool _rewritable(ObsidianLinkTarget link) =>
+      link.isNoteLink && link.isResolved && link.resolvedRelativePath != null;
+
+  String? _targetIdOf(
+    ObsidianLinkTarget link,
+    String sourceId,
+    Map<String, String> idByPath,
+  ) {
+    if (!_rewritable(link)) {
+      return null;
+    }
+    final relative = link.resolvedRelativePath!;
+    return idByPath[relative.value] ?? _resolvePathId(relative, sourceId);
   }
+
+  String _resolvePathId(ObsidianRelativePath relativePath, String sourceId) =>
+      _resolveLocalId(
+        ObsidianNoteIdentity(
+          sourceId: sourceId,
+          relativePath: relativePath,
+        ),
+      );
+
+  static String _stemOf(ObsidianRelativePath relativePath) => relativePath.stem;
 
   static String _fenceFor(String block) {
     var fence = '```';
@@ -651,57 +849,6 @@ class LocalObsidianImportService implements ObsidianImportService {
   }
 
   // ── 关系 ──────────────────────────────────────────────────────────────
-
-  /// 组装双向关系：来源笔记记 REFERENCE，目标记 REFERENCED_BY。
-  ///
-  /// 只处理「解析成功且目标是笔记」的链接；自引用不算关系。
-  Map<String, List<Map<String, dynamic>>> _buildRelations(
-    List<_PreparedObsidianNote> prepared,
-    ObsidianImportPlan plan,
-    Map<String, String> idByPath, {
-    required String sourceId,
-  }) {
-    final timestamp = _now().toIso8601String();
-    final result = <String, List<Map<String, dynamic>>>{};
-    for (final note in prepared) {
-      final draft = plan.draftFor(note.sourceKey);
-      if (draft == null) {
-        continue;
-      }
-      for (final link in draft.noteLinks) {
-        if (!link.isResolved) {
-          continue;
-        }
-        final relativePath = link.resolvedRelativePath?.value;
-        if (relativePath == null) {
-          continue;
-        }
-        final targetId =
-            idByPath[relativePath] ?? _resolvePathId(relativePath, sourceId);
-        if (targetId == note.id) {
-          // 自己引自己不是关系（与 UnifiedReferenceManager 的重建口径一致）。
-          continue;
-        }
-        (result[note.id] ??= <Map<String, dynamic>>[]).add(
-          _relation(
-            memoId: note.id,
-            relatedMemoId: targetId,
-            type: _relationReference,
-            createdAt: timestamp,
-          ),
-        );
-        (result[targetId] ??= <Map<String, dynamic>>[]).add(
-          _relation(
-            memoId: note.id,
-            relatedMemoId: targetId,
-            type: _relationReferencedBy,
-            createdAt: timestamp,
-          ),
-        );
-      }
-    }
-    return result;
-  }
 
   static Map<String, dynamic> _relation({
     required String memoId,
@@ -720,45 +867,6 @@ class LocalObsidianImportService implements ObsidianImportService {
   /// 给已经存在的行补「被引用」关系：只追加缺失项，不动它原有关系。
   ///
   /// 已软删的行不补——它在回收站里，补上去也看不见，恢复后会带着过期入边。
-  Future<void> _appendIncomingRelations(
-    DatabaseExecutor txn,
-    String ownerId,
-    List<Map<String, dynamic>> incoming,
-  ) async {
-    final rows = await txn.query(
-      'notes',
-      columns: const <String>['relations', 'rowStatus'],
-      where: 'id = ?',
-      whereArgs: <Object?>[ownerId],
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      return;
-    }
-    if (rows.first['rowStatus']?.toString() == 'DELETED') {
-      return;
-    }
-    final existing = _decodeRelations(rows.first['relations']);
-    final existingKeys = existing.map(_relationKey).toSet();
-    final additions = incoming
-        .where((item) => !existingKeys.contains(_relationKey(item)))
-        .toList(growable: false);
-    if (additions.isEmpty) {
-      return;
-    }
-    await txn.update(
-      'notes',
-      <String, Object?>{
-        'relations': jsonEncode(<Map<String, dynamic>>[
-          ...existing,
-          ...additions,
-        ]),
-      },
-      where: 'id = ?',
-      whereArgs: <Object?>[ownerId],
-    );
-  }
-
   static List<Map<String, dynamic>> _decodeRelations(Object? raw) {
     if (raw is! String || raw.isEmpty) {
       return <Map<String, dynamic>>[];
@@ -815,57 +923,67 @@ class LocalObsidianImportService implements ObsidianImportService {
     return result;
   }
 
-  Future<Set<String>> _existingIdsIn(
+  static const int _queryBatchSize = 900;
+
+  /// 事务内复核一批笔记的「存在与状态」。
+  ///
+  /// 一次事务里要同时判断「目标是否已存在」「目标是否被软删」，所以不能只
+  /// 查 ID 集合；分批是为了不越过 SQLite 的变量上限。
+  Future<Map<String, _NoteRow>> _noteStatesIn(
     DatabaseExecutor txn,
-    Iterable<String> ids,
+    Set<String> ids,
   ) async {
-    final all = ids.toSet().toList(growable: false);
-    final found = <String>{};
-    const batchSize = 900;
-    for (var start = 0; start < all.length; start += batchSize) {
-      final slice = all.sublist(
-        start,
-        (start + batchSize).clamp(0, all.length),
-      );
-      final placeholders = List.filled(slice.length, '?').join(',');
+    final result = <String, _NoteRow>{};
+    final all = ids.toList(growable: false);
+    for (var index = 0; index < all.length; index += _queryBatchSize) {
+      final slice =
+          all.skip(index).take(_queryBatchSize).toList(growable: false);
+      final placeholders = List<String>.filled(slice.length, '?').join(',');
       final rows = await txn.rawQuery(
-        'SELECT id FROM notes WHERE id IN ($placeholders)',
+        "SELECT id, content, IFNULL(rowStatus, 'NORMAL') AS rowStatus "
+        'FROM notes WHERE id IN ($placeholders)',
         slice,
       );
       for (final row in rows) {
-        final id = row['id'];
-        if (id is String) {
-          found.add(id);
-        }
-      }
-    }
-    return found;
-  }
-
-  // ── 附件清理 ──────────────────────────────────────────────────────────
-
-  /// 正文里引用到的本地图片名（只认 `images/` 前缀）。
-  Set<String> _referencedImages(String content) {
-    final result = <String>{};
-    for (final match in _markdownImageTarget.allMatches(content)) {
-      final target = match.group(1);
-      if (target != null && target.startsWith('images/')) {
-        result.add(target.substring('images/'.length));
+        result[row['id']! as String] = _NoteRow(
+          content: row['content'] as String? ?? '',
+          rowStatus: row['rowStatus'] as String? ?? 'NORMAL',
+        );
       }
     }
     return result;
   }
 
-  static final RegExp _markdownImageTarget =
-      RegExp(r'!\[[^\]]*\]\(([^)\s]+)\)');
+  // ── 附件清理 ──────────────────────────────────────────────────────────
 
+  /// 清理本次新增、但库里已经没有任何笔记引用的附件。
+  ///
+  /// 不能只看「这一批插入了哪些 ID」：已有笔记可能引用同一张内容寻址图片
+  /// （重复导入时本批全部被跳过），按本批 ID 删就会误删。这里按库里实际
+  /// 引用核对；回收站里的行也算引用，宁可留文件不误删。
   Future<void> _discardUnreferenced({
     required List<String> createdFiles,
-    required Set<String> referenced,
     required Directory imagesDir,
   }) async {
     if (createdFiles.isEmpty) {
       return;
+    }
+    final names = <String>{for (final path in createdFiles) p.basename(path)};
+    final db = await _database.database;
+    final rows = await db.query(
+      'notes',
+      columns: <String>['content'],
+      where: 'content LIKE ?',
+      whereArgs: <String>['%images/%'],
+    );
+    final referenced = <String>{};
+    for (final row in rows) {
+      final content = row['content'] as String? ?? '';
+      for (final name in names) {
+        if (content.contains('images/$name')) {
+          referenced.add(name);
+        }
+      }
     }
     await rollbackCreatedAttachments(
       createdFiles: createdFiles,
@@ -884,31 +1002,43 @@ class LocalObsidianImportService implements ObsidianImportService {
 class _PreparedObsidianNote {
   const _PreparedObsidianNote({
     required this.id,
-    required this.sourceKey,
-    required this.relativePath,
+    required this.identity,
     required this.content,
     required this.tags,
     required this.createdAt,
     required this.fileFingerprint,
+    required this.imageRewrite,
     required this.savedImages,
   });
 
   final String id;
-  final String sourceKey;
-  final ObsidianRelativePath relativePath;
+  final ObsidianNoteIdentity identity;
+
+  /// 落库前的正文；标题行、图片与链接改写都在事务内按最终活动集合完成。
   final String content;
+
   final List<String> tags;
   final DateTime createdAt;
+
+  /// 源文指纹，用于「重导时源文变没变」。
   final String fileFingerprint;
 
-  /// 这条自己复制/复用成功的附件数；只有真正落库时才计入 summary。
+  /// 源相对路径 → 本地 `images/xxx` 路径；只含复制成功的。
+  final Map<String, String> imageRewrite;
+
+  /// 这条笔记实际复制成功的图片数（落库时按实际提交条数累计）。
   final int savedImages;
+
+  String get sourceKey => identity.sourceKey;
+
+  ObsidianRelativePath get relativePath => identity.relativePath;
+
+  String get sourceId => identity.sourceId;
 
   Note toNote() => Note(
         id: id,
         content: content,
         createdAt: createdAt,
-        // 沿用旧导入口径：更新时间取创建时间，时间线保持一致。
         updatedAt: createdAt,
         tags: List<String>.of(tags),
       );

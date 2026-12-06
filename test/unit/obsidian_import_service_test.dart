@@ -283,7 +283,18 @@ void main() {
           snapshot: snapshotOf(<String>['ok.md', 'ghost.md']),
         ),
       );
-      expect(plan.noteCount, 1);
+      // 读不出来的记录不连坐整批，但也不能从计划里消失：它留一条空草稿，
+      // 带着身份与指纹，commit 会按诊断跳过并计入失败。
+      expect(plan.noteCount, 2);
+      final ghost = plan.draftFor('$_sourceId|ghost.md');
+      expect(ghost, isNotNull);
+      expect(ghost!.content, isEmpty);
+      expect(ghost.fileFingerprint, 'fp-ghost.md');
+      expect(
+        ghost.diagnostics.map((diagnostic) => diagnostic.code),
+        contains(ObsidianDiagnosticCode.fileUnreadable),
+      );
+      expect(plan.draftFor('$_sourceId|ok.md')!.content, '正文');
       expect(
         plan.diagnostics.map((diagnostic) => diagnostic.code),
         contains(ObsidianDiagnosticCode.fileUnreadable),
@@ -1710,6 +1721,381 @@ void main() {
         second.copies.single.localRelativePath,
         initial.copies.single.localRelativePath,
       );
+    });
+  });
+
+  group('返修回归：第二轮衔接样本', () {
+    /// 模拟真实解析器：按快照索引决定图片是不是 missing。
+    ObsidianNoteDraft missingAwareDraft(
+      ObsidianParseRequest request,
+      String content,
+      String raw,
+      String target,
+    ) {
+      final found = request.index.exact(target) != null;
+      return _draft(
+        request: request,
+        content: content,
+        links: <ObsidianLinkTarget>[
+          _mediaLink(
+            content,
+            raw,
+            target,
+            resolution: found
+                ? ObsidianLinkResolution.resolved
+                : ObsidianLinkResolution.missing,
+            resolvedPath: found ? target : null,
+          ),
+        ],
+      );
+    }
+
+    test('BRR-01 缺图失败能经公开 rebind 流程重试并补上一条', () async {
+      const content = 'Body ![[missing.png]]';
+      await writeSnapshotFile('a.md', content);
+      final service = buildService(
+        draftFor: (request, path) => missingAwareDraft(
+          request,
+          content,
+          '![[missing.png]]',
+          'missing.png',
+        ),
+      );
+
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+        ),
+      );
+      // 失败身份必须留在计划里，指纹可核对；页面才不会丢掉范围。
+      final retained = first.drafts.single;
+      expect(retained.sourceKey, '$_sourceId|a.md');
+      expect(retained.fileFingerprint, 'fp-a.md');
+
+      final summary = await service.commit(ObsidianCommitRequest(plan: first));
+      expect(summary.failedSourceKeys, <String>['$_sourceId|a.md']);
+      expect(summary.missingImages, 1);
+      expect(summary.importedNotes, 0);
+
+      await writeSnapshotImage('missing.png', <int>[1, 2, 3]);
+      final fresh = snapshotOf(<String>['a.md', 'missing.png']);
+      final rebound = rebindPlan(plan: first, snapshot: fresh);
+      expect(rebound.requiresPreview, isEmpty);
+      expect(
+        retrySourceKeysAfterRebind(
+          plan: first,
+          rebind: rebound,
+          failedSourceKeys: summary.failedSourceKeys,
+        ),
+        <String>{'$_sourceId|a.md'},
+      );
+
+      final retry = retrySourceKeysAfterRebind(
+        plan: first,
+        rebind: rebound,
+        failedSourceKeys: summary.failedSourceKeys,
+      );
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: fresh,
+          onlySourceKeys: retry,
+        ),
+      );
+      expect(plan.drafts, hasLength(1));
+      final done = await service.commit(ObsidianCommitRequest(plan: plan));
+      expect(done.importedNotes, 1);
+      expect(done.savedImages, 1);
+      expect(
+        (await rawRows(_localId('a.md'))).single['content'],
+        contains('![图片](images/'),
+      );
+    });
+
+    test('BRR-01 源文变了仍要求重新预览，不进重试集合', () async {
+      const content = 'Body ![[missing.png]]';
+      await writeSnapshotFile('a.md', content);
+      final service = buildService(
+        draftFor: (request, path) => missingAwareDraft(
+          request,
+          content,
+          '![[missing.png]]',
+          'missing.png',
+        ),
+      );
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+        ),
+      );
+      final summary = await service.commit(ObsidianCommitRequest(plan: first));
+      await writeSnapshotFile('a.md', '正文改过了');
+      final fresh = snapshotOf(
+        <String>['a.md'],
+        fingerprints: <String, String>{'a.md': 'fp-changed'},
+      );
+      final rebound = rebindPlan(plan: first, snapshot: fresh);
+      expect(rebound.requiresPreview, <String>{'$_sourceId|a.md'});
+      expect(
+        retrySourceKeysAfterRebind(
+          plan: first,
+          rebind: rebound,
+          failedSourceKeys: summary.failedSourceKeys,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('BRR-01 读取失败的记录保留身份，补文件后可经公开流程重试', () async {
+      final service = buildService(
+        draftFor: (request, path) =>
+            _draft(request: request, content: '补上以后读到的正文'),
+      );
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['unreadable.md']),
+        ),
+      );
+      expect(first.drafts.map((draft) => draft.relativePath.value), <String>[
+        'unreadable.md',
+      ]);
+      expect(
+        first.diagnostics.map((diagnostic) => diagnostic.code),
+        contains(ObsidianDiagnosticCode.fileUnreadable),
+      );
+      final summary = await service.commit(ObsidianCommitRequest(plan: first));
+      expect(summary.failedSourceKeys, <String>['$_sourceId|unreadable.md']);
+      expect(summary.failedNotes, 1);
+
+      await writeSnapshotFile('unreadable.md', '补上以后读到的正文');
+      final fresh = snapshotOf(<String>['unreadable.md']);
+      final rebound = rebindPlan(plan: first, snapshot: fresh);
+      expect(rebound.requiresPreview, isEmpty);
+      final retry = retrySourceKeysAfterRebind(
+        plan: first,
+        rebind: rebound,
+        failedSourceKeys: summary.failedSourceKeys,
+      );
+      expect(retry, <String>{'$_sourceId|unreadable.md'});
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: fresh,
+          onlySourceKeys: retry,
+        ),
+      );
+      final done = await service.commit(ObsidianCommitRequest(plan: plan));
+      expect(done.importedNotes, 1);
+      expect(
+        (await rawRows(_localId('unreadable.md'))).single['content'],
+        contains('补上以后读到的正文'),
+      );
+    });
+
+    test('BRR-02 关闭图片导入：正文照常导入，图片语法保留，不计缺图', () async {
+      const content = 'Body ![[missing.png]]';
+      await writeSnapshotFile('a.md', content);
+      final service = buildService(
+        draftFor: (request, path) => _draft(
+          request: request,
+          content: content,
+          links: <ObsidianLinkTarget>[
+            _mediaLink(content, '![[missing.png]]', 'missing.png'),
+          ],
+        ),
+      );
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+          options: const ObsidianImportOptions(importImages: false),
+        ),
+      );
+      expect(plan.drafts, hasLength(1));
+      expect(
+        plan.diagnostics.where(
+          (diagnostic) =>
+              diagnostic.code == ObsidianDiagnosticCode.imageMissing,
+        ),
+        isEmpty,
+      );
+      final summary = await service.commit(ObsidianCommitRequest(plan: plan));
+      expect(summary.importedNotes, 1);
+      expect(summary.failedNotes, 0);
+      expect(summary.missingImages, 0);
+      expect(summary.outcome, ObsidianImportOutcome.completed);
+      final stored =
+          (await rawRows(_localId('a.md'))).single['content']! as String;
+      expect(stored, contains('![[missing.png]]'));
+      expect(
+        imagesDir.existsSync() && imagesDir.listSync().isNotEmpty,
+        isFalse,
+      );
+    });
+
+    test('BRR-03 源图片消失后重导：判重复而不是失败', () async {
+      const content = 'Body ![[a.png]]';
+      await writeSnapshotFile('a.md', content);
+      await writeSnapshotImage('a.png', <int>[1, 2, 3]);
+      final service = buildService(
+        draftFor: (request, path) =>
+            missingAwareDraft(request, content, '![[a.png]]', 'a.png'),
+      );
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md', 'a.png']),
+        ),
+      );
+      expect(
+        (await service.commit(ObsidianCommitRequest(plan: first)))
+            .importedNotes,
+        1,
+      );
+
+      await File(p.join(snapshotRoot.path, 'a.png')).delete();
+      final repeat = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+        ),
+      );
+      final summary = await service.commit(
+        ObsidianCommitRequest(plan: repeat),
+      );
+      expect(summary.failedNotes, 0);
+      expect(summary.skippedDuplicates, 1);
+      expect(summary.missingImages, 0);
+      expect(await rawRows(_localId('a.md')), hasLength(1));
+      // 本地已复制的图片仍有效，被判重时不该被清理。
+      expect(imagesDir.listSync().whereType<File>(), hasLength(1));
+    });
+
+    test('BRR-03 软删的笔记在源图消失后重导仍是重复，不复活', () async {
+      const content = 'Body ![[a.png]]';
+      await writeSnapshotFile('a.md', content);
+      await writeSnapshotImage('a.png', <int>[1, 2, 3]);
+      final service = buildService(
+        draftFor: (request, path) =>
+            missingAwareDraft(request, content, '![[a.png]]', 'a.png'),
+      );
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md', 'a.png']),
+        ),
+      );
+      await service.commit(ObsidianCommitRequest(plan: first));
+      await db.update(
+        'notes',
+        <String, Object?>{'rowStatus': 'DELETED'},
+        where: 'id = ?',
+        whereArgs: <Object?>[_localId('a.md')],
+      );
+      await File(p.join(snapshotRoot.path, 'a.png')).delete();
+
+      final repeat = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+        ),
+      );
+      expect(repeat.duplicates.single.kind, ObsidianDuplicateKind.exact);
+      final summary = await service.commit(
+        ObsidianCommitRequest(plan: repeat),
+      );
+      expect(summary.failedNotes, 0);
+      expect(summary.skippedDuplicates, 1);
+      expect((await rawRows(_localId('a.md'))).single['rowStatus'], 'DELETED');
+    });
+
+    test('BRR-03 本地改过的笔记在源图消失后重导：保留编辑，不报失败', () async {
+      const content = 'Body ![[a.png]]';
+      await writeSnapshotFile('a.md', content);
+      await writeSnapshotImage('a.png', <int>[1, 2, 3]);
+      final service = buildService(
+        draftFor: (request, path) =>
+            missingAwareDraft(request, content, '![[a.png]]', 'a.png'),
+      );
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md', 'a.png']),
+        ),
+      );
+      await service.commit(ObsidianCommitRequest(plan: first));
+      await db.update(
+        'notes',
+        <String, Object?>{'content': '# a\n\n我自己改的'},
+        where: 'id = ?',
+        whereArgs: <Object?>[_localId('a.md')],
+      );
+      await File(p.join(snapshotRoot.path, 'a.png')).delete();
+
+      final repeat = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+        ),
+      );
+      expect(repeat.duplicates.single.kind, ObsidianDuplicateKind.localEdited);
+      final summary = await service.commit(
+        ObsidianCommitRequest(plan: repeat),
+      );
+      expect(summary.failedNotes, 0);
+      expect(summary.skippedDuplicates, 1);
+      expect(
+        (await rawRows(_localId('a.md'))).single['content'],
+        contains('我自己改的'),
+      );
+    });
+
+    test('BRR-03 缺图只计本次真正待导入的记录', () async {
+      const content = 'Body ![[a.png]]';
+      await writeSnapshotFile('a.md', content);
+      await writeSnapshotImage('a.png', <int>[1, 2, 3]);
+      await writeSnapshotFile('b.md', '新记录 ![[gone.png]]');
+      final service = buildService(
+        draftFor: (request, path) {
+          if (request.identity.relativePath.value == 'b.md') {
+            return missingAwareDraft(
+              request,
+              '新记录 ![[gone.png]]',
+              '![[gone.png]]',
+              'gone.png',
+            );
+          }
+          return missingAwareDraft(request, content, '![[a.png]]', 'a.png');
+        },
+      );
+      final first = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md', 'a.png', 'b.md']),
+        ),
+      );
+      final firstSummary = await service.commit(
+        ObsidianCommitRequest(plan: first),
+      );
+      expect(firstSummary.importedNotes, 1);
+      await File(p.join(snapshotRoot.path, 'a.png')).delete();
+
+      final repeat = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md', 'b.md']),
+        ),
+      );
+      final summary = await service.commit(
+        ObsidianCommitRequest(plan: repeat),
+      );
+      expect(summary.skippedDuplicates, 1);
+      expect(summary.failedSourceKeys, <String>['$_sourceId|b.md']);
+      expect(summary.missingImages, 1);
+      expect(summary.importedNotes, 0);
     });
   });
 }

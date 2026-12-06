@@ -147,6 +147,10 @@ class LocalObsidianImportService implements ObsidianImportService {
             relativePath: identity.relativePath,
           ),
         );
+        // 读不出来也要留一条可核对的占位草稿：失败身份若不进计划，补上文件
+        // 后连 rebind / 重试集合都找不到它，范围就静默丢了。commit 会因为
+        // 这条 error 诊断跳过它，不会把空正文写进库里。
+        drafts.add(_unreadableDraft(identity, file));
         continue;
       }
 
@@ -166,8 +170,11 @@ class LocalObsidianImportService implements ObsidianImportService {
         diagnostics.addAll(result.diagnostics);
         continue;
       }
-      // 明确缺图的记录不提交：写进去就是一张点不开的图。外链与首版不支持
-      // 的消息不在「本地图片」口径里，不算缺图，保留原文即可。
+      // 缺图不是解析失败，而是「这次还不该写」：草稿仍留在计划里，身份、
+      // 路径和原始指纹才能被 rebind 核对；补图后经重试集合重新 prepare 就
+      // 走回公开流程。commit 依赖诊断跳过它并计入 failedSourceKeys。
+      // 外链与首版不支持的消息不在「本地图片」口径里，不算缺图。
+      var blocked = false;
       if (request.options.importImages) {
         final missing = <String>[
           for (final link in draft.media)
@@ -177,6 +184,7 @@ class LocalObsidianImportService implements ObsidianImportService {
               link.target,
         ];
         if (missing.isNotEmpty) {
+          blocked = true;
           for (final target in missing) {
             diagnostics.add(
               ObsidianImportDiagnostic(
@@ -188,10 +196,11 @@ class LocalObsidianImportService implements ObsidianImportService {
               ),
             );
           }
-          continue;
         }
       }
-      if (!draft.hasImportableContent) {
+      // 空笔记只略过「既没有可导入内容、又没被拦下」的记录：被拦下的要在
+      // 摘要里如实报失败，不能降级成一句 warning。
+      if (!draft.hasImportableContent && !blocked) {
         diagnostics.add(
           ObsidianImportDiagnostic(
             code: ObsidianDiagnosticCode.emptyNote,
@@ -320,15 +329,11 @@ class LocalObsidianImportService implements ObsidianImportService {
         .where((draft) => !skippedByUser.contains(draft.sourceKey))
         .toList(growable: false);
 
-    // 准备阶段就失败的记录（读不出来、明确缺图）没有草稿，也必须出现在
-    // 最终结果里；按诊断里的身份还原，不解析文案。
-    final failedKeys = <String>{..._prepareFailedKeys(plan)};
-    var missingImages = plan.diagnostics
-        .where(
-          (diagnostic) =>
-              diagnostic.code == ObsidianDiagnosticCode.imageMissing,
-        )
-        .length;
+    // 被拦下的记录（读不出来 / 明确缺图）身份来自计划里的 error 诊断，
+    // 不解析文案；缺图数只按本次真正待导入的记录算，重复记录不重复计。
+    final blockedKeys = _blockedKeys(plan);
+    final failedKeys = <String>{};
+    var missingImages = 0;
 
     final idByPath = <String, String>{
       for (final draft in plan.drafts)
@@ -350,9 +355,28 @@ class LocalObsidianImportService implements ObsidianImportService {
           )
           .length;
 
+      // 被拦下的记录不复制附件、不写库，但要如实进 failedSourceKeys。
+      if (blockedKeys.contains(draft.sourceKey)) {
+        failedKeys.add(draft.sourceKey);
+        if (plan.options.importImages) {
+          missingImages += draft.media
+              .where(
+                (link) =>
+                    !link.isExternal &&
+                    link.resolution != ObsidianLinkResolution.unsupported &&
+                    link.resolvedRelativePath == null,
+              )
+              .length;
+        }
+        continue;
+      }
+
       final resolvedRefs = <String>{};
       final failedRefs = <String>{};
-      for (final link in draft.media) {
+      // 关闭图片导入时：正文里的图片语法原样保留，不复制、不判缺图。
+      for (final link in plan.options.importImages
+          ? draft.media
+          : const <ObsidianLinkTarget>[]) {
         // 外链不是本地能力；首版不支持的消息（PDF 等）也不是缺图。两者都
         // 保留原文，由解析器给的诊断说明降级范围。
         if (link.isExternal ||
@@ -666,7 +690,33 @@ class LocalObsidianImportService implements ObsidianImportService {
     );
   }
 
-  Set<String> _prepareFailedKeys(ObsidianImportPlan plan) {
+  /// 读不出来的文件用一条空草稿占位：只承载身份与指纹，正文为空。
+  ///
+  /// 它让失败范围留在计划里（预览、rebind、按 key 重试都看得见），commit 会
+  /// 因为 error 诊断跳过它；文件补回来之后按 key 重新 prepare 才会读到内容。
+  ObsidianNoteDraft _unreadableDraft(
+    ObsidianNoteIdentity identity,
+    ObsidianVaultFile file,
+  ) =>
+      ObsidianNoteDraft(
+        identity: identity,
+        title: identity.relativePath.stem,
+        content: '',
+        rawMarkdown: '',
+        frontmatter: const ObsidianFrontmatter.absent(),
+        fileFingerprint: file.fingerprint,
+        diagnostics: <ObsidianImportDiagnostic>[
+          ObsidianImportDiagnostic(
+            code: ObsidianDiagnosticCode.fileUnreadable,
+            message: '源文件读取失败，补上文件或重新预览后再导入',
+            severity: ObsidianDiagnosticSeverity.error,
+            sourceKey: identity.sourceKey,
+            relativePath: identity.relativePath,
+          ),
+        ],
+      );
+
+  Set<String> _blockedKeys(ObsidianImportPlan plan) {
     final keys = <String>{};
     for (final diagnostic in plan.diagnostics) {
       if (diagnostic.severity != ObsidianDiagnosticSeverity.error) {

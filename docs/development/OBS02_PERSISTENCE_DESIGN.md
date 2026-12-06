@@ -166,3 +166,24 @@ CREATE INDEX idx_obsidian_bindings_source ON obsidian_import_bindings(source_id)
 可保留口径（本轮未改）：来源由用户显式 `register`、prepare 只读、commit 不生成来源；
 笔记事务成功后 `saveBinding`，映射登记失败只告警并保留真实新增计数；`importAll`
 首版不覆盖；v17 纯增量建表。
+
+## 8. 第二轮衔接返修（BRR-01…BRR-03）
+
+审查材料：`build/review/obs02_r1_remaining_review_test.dart`，plain-name「Codex second review」。
+三条样本已转为正式回归，见 `test/unit/obsidian_import_service_test.dart` 的
+「返修回归：第二轮衔接样本」；旧实现（`767ea97`）上该组 8 条全红，修复后全绿。
+
+核心决定：**被拦下的记录不离开 `plan.drafts`。** 读不出来的文件保留一条空草稿占位
+（身份、相对路径、`fileFingerprint`，外加 error 级 `fileUnreadable` 诊断）；明确缺图的
+记录保留原草稿并加 error 级 `imageMissing` 诊断。commit 用诊断判定 `blockedKeys` 跳过写库，
+但计划本身仍能回答「这些身份失败过」，于是 `rebindPlan` 能核对指纹、
+`retrySourceKeysAfterRebind` 能算出重试集合、`prepare(onlySourceKeys: ...)` 能重新解析。
+公开重试流程因此不用扩展 A 的共享契约。
+
+| 编号 | 缺陷 | 落地修复 |
+| --- | --- | --- |
+| BRR-01 | prepare 把缺图记录移出 drafts，补图后 rebind/重试集合为空，公开流程断链 | 缺图与读失败都保留草稿（占位或原草稿）+ error 诊断；commit 按 `_blockedKeys(plan)` 跳过并计入 `failedSourceKeys`；占位草稿只有指纹，文件补回后按 key 重读。源文指纹变了 `rebindPlan` 仍要求重新预览。 |
+| BRR-02 | `importImages=false` 时 commit 仍收集 failedRefs 跳过记录 | 两端语义统一：prepare 只在 `importImages` 时判缺图；commit 只在 `importImages` 时才收集媒体、复制与计缺图；关闭时正文原样保留图片语法、不落盘、不失败。 |
+| BRR-03 | 已存在 / 软删记录因源附件缺失被判失败 | 判重在 prepare 里先按稳定 ID 完成（`duplicates` 不参与缺图判定）；commit 只对本次待导入的记录复制附件与计缺图，重复与用户跳过都不计失败。 |
+
+未改：事务内活动目标裁决、全库实际引用保护、`_commitQueue` 实例内串行、等长坏文件校验。

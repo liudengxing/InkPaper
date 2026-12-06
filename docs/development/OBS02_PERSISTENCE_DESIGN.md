@@ -1,7 +1,19 @@
-# OBS-02 持久化与来源注册 · 最小设计方案（待 Codex 审查）
+# OBS-02 持久化与来源注册 · 最小设计方案
 
-状态：draft，未收到 A 的共享契约 SHA 前不落代码。本文只说明 **B 窗口独占部分**：
-来源注册表（含 schema 迁移）、Obsidian 持久化服务、事务与附件回滚边界。
+状态：已按 A 的最终契约（`b2e1b03 → f6598c4 → 4a00848`）落地实现，见
+`lib/services/obsidian_import_service.dart`、`obsidian_source_registry_store.dart`、
+`obsidian_local_id.dart`。真实 Markdown 解析器仍由 OBS-04 集成，本窗口用注入的
+假解析回调测试。
+
+落地时与本草案的两处偏差（以实际代码为准）：
+
+* 本地 ID 用 `ObsidianLocalIdScheme`（`lib/services/obsidian_local_id.dart`）承载，
+  不再单独定义来源模型：身份类型统一用 A 契约里的 `ObsidianImportSource` /
+  `ObsidianNoteIdentity`，避免同名两份实现（原 `lib/models/obsidian_import_source.dart`
+  已删除，对应旧测试改名为 `obsidian_local_id_test.dart`）。
+* 来源表与映射表的列名按契约字段命名（`source_id` / `source_key` /
+  `file_fingerprint` / `content_fingerprint`），库版本 16 → 17，纯增量建表。
+
 A 的 `obsidian_import_models.dart` / `obsidian_import_contract.dart` 一行不改。
 
 ---

@@ -181,7 +181,52 @@ class DatabaseService {
     // 洞察历史（v14）
     await db.execute(createInsightReportsSql);
     await db.execute(createInsightReportsIndexSql);
+
+    // Obsidian 导入来源与已导入映射（v17）
+    await db.execute(createObsidianSourcesSql);
+    await db.execute(createObsidianBindingsSql);
+    await db.execute(createObsidianBindingsIndexSql);
   }
+
+  /// Obsidian 导入的来源注册表（v17）。
+  ///
+  /// `source_id` 是**用户显式确认**的来源身份，不是 vault 目录名、也不是某次
+  /// 目录授权的临时路径：目录改名、重新授权都不改变它。`display_name` 只用于
+  /// 展示，任何身份判定都不读它。
+  static const String tableObsidianSources = 'obsidian_import_sources';
+
+  static const String createObsidianSourcesSql = '''
+    CREATE TABLE IF NOT EXISTS $tableObsidianSources(
+      source_id TEXT PRIMARY KEY,
+      display_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    )
+  ''';
+
+  /// 已导入记录与本地笔记的映射（v17）。
+  ///
+  /// `source_key` = `<source_id>|<相对路径>`，与 `ObsidianNoteIdentity.sourceKey`
+  /// 同口径。它既要支持「同一来源重导判重复」，也要靠两个指纹区分
+  /// 「源文变了」与「本地被编辑过」——两者都不自动覆盖。
+  static const String tableObsidianBindings = 'obsidian_import_bindings';
+
+  static const String createObsidianBindingsSql = '''
+    CREATE TABLE IF NOT EXISTS $tableObsidianBindings(
+      source_key TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      relative_path TEXT NOT NULL,
+      local_note_id TEXT NOT NULL,
+      file_fingerprint TEXT NOT NULL,
+      content_fingerprint TEXT NOT NULL DEFAULT '',
+      imported_at TEXT NOT NULL
+    )
+  ''';
+
+  static const String createObsidianBindingsIndexSql = '''
+    CREATE INDEX IF NOT EXISTS idx_obsidian_bindings_source
+    ON $tableObsidianBindings(source_id)
+  ''';
 
   static const String createPendingOperationsSql = '''
     CREATE TABLE IF NOT EXISTS $tablePendingOperations(
@@ -389,6 +434,13 @@ class DatabaseService {
           "ADD COLUMN summary TEXT DEFAULT ''",
         );
       }
+    }
+    if (oldVersion < 17) {
+      // v17: Obsidian 导入的来源注册表与已导入映射。纯增量建表，无数据回填，
+      // 不动任何既有表；老库一路升上来后与新建库结构一致。
+      await db.execute(createObsidianSourcesSql);
+      await db.execute(createObsidianBindingsSql);
+      await db.execute(createObsidianBindingsIndexSql);
     }
   }
 

@@ -25,6 +25,17 @@ internal sealed class ObsidianVaultOutcome {
 }
 
 /**
+ * 一个会话持有的树句柄：URI 与它是否代表持久授权。
+ *
+ * `persisted = false` 的临时授权只在本次会话内有效，释放会话时不能去归还
+ * 一个从未取得的持久授权。
+ */
+internal data class ObsidianTreeHandle(
+    val uri: String,
+    val persisted: Boolean,
+)
+
+/**
  * Obsidian 目录会话：选树、生成快照、刷新与释放。
  *
  * 不依赖 Android，只做三件事：记账、把复制放进后台、把结果回主线程。复制与
@@ -36,6 +47,9 @@ internal sealed class ObsidianVaultOutcome {
  *
  * 刷新比首次选择多一条约束：新快照完整生成后才替换旧快照，失败时保留旧来源，
  * 所以刷新走 `releaseOnFailure = false`。
+ *
+ * 同一棵文档树可以被多个会话同时使用（重复选同一个文件夹），持久授权按 URI
+ * 计数：最后一个使用者清理时才归还，避免第一个会话释放后把仍在用的树抽走。
  */
 internal class ObsidianVaultSessionFlow(
     private val stagingRoot: File,
@@ -43,7 +57,13 @@ internal class ObsidianVaultSessionFlow(
     private val post: (() -> Unit) -> Unit,
     private val releaseTreePermission: (String) -> Unit = {},
 ) {
-    private val registry = FlomoSessionRegistry<String> { session -> cleanup(session) }
+    private val registry = FlomoSessionRegistry<ObsidianTreeHandle> { session ->
+        cleanup(session)
+    }
+
+    /** 每个 treeUri 当前的会话使用者数量，只在主线程与清理回调里读写。 */
+    private val treeOwners = mutableMapOf<String, Int>()
+    private val treeLock = Any()
 
     val isClosed: Boolean
         get() = registry.isClosed
@@ -68,7 +88,10 @@ internal class ObsidianVaultSessionFlow(
             )
             return null
         }
-        val session = registry.register(UUID.randomUUID().toString(), treeUri)
+        val session = registry.register(
+            UUID.randomUUID().toString(),
+            ObsidianTreeHandle(treeUri, persisted),
+        )
         if (session == null) {
             onOutcome(
                 ObsidianVaultOutcome.Failure(
@@ -78,6 +101,7 @@ internal class ObsidianVaultSessionFlow(
             )
             return null
         }
+        acquireTree(treeUri, persisted)
         val queued = start(
             session = session,
             produce = produce,
@@ -95,7 +119,6 @@ internal class ObsidianVaultSessionFlow(
      */
     fun refresh(
         sessionId: String?,
-        persisted: Boolean,
         produce: (String, File) -> ObsidianCopyReport,
         onOutcome: (ObsidianVaultOutcome) -> Unit,
     ): Boolean {
@@ -111,10 +134,10 @@ internal class ObsidianVaultSessionFlow(
         }
         val queued = start(
             session = session,
-            produce = { root -> produce(session.payload, root) },
+            produce = { root -> produce(session.payload.uri, root) },
             onOutcome = onOutcome,
             releaseOnFailure = false,
-            persisted = persisted,
+            persisted = session.payload.persisted,
             onPublish = { root ->
                 // 旧快照在新快照完整生成后才删，刷新失败时它仍然可读。
                 registry.swapSnapshot(session, root)?.deleteRecursively()
@@ -131,8 +154,29 @@ internal class ObsidianVaultSessionFlow(
         registry.close()
     }
 
+    /** 该会话是否持有持久授权；刷新时用它决定新的回执里 persisted。 */
+    fun persistedFor(sessionId: String?): Boolean =
+        registry.find(sessionId)?.payload?.persisted == true
+
+    /**
+     * 选树后没能建立会话时的收尾：没有任何会话持有这棵树才归还持久授权。
+     *
+     * 临时授权（[persisted] = false）从未取得持久权限，直接跳过。
+     */
+    fun releaseUnadopted(treeUri: String, persisted: Boolean) {
+        if (!persisted) {
+            return
+        }
+        synchronized(treeLock) {
+            if ((treeOwners[treeUri] ?: 0) > 0) {
+                return
+            }
+        }
+        releaseQuietly(treeUri)
+    }
+
     private fun start(
-        session: FlomoSessionRegistry.Session<String>,
+        session: FlomoSessionRegistry.Session<ObsidianTreeHandle>,
         produce: (File) -> ObsidianCopyReport,
         onOutcome: (ObsidianVaultOutcome) -> Unit,
         releaseOnFailure: Boolean,
@@ -178,7 +222,7 @@ internal class ObsidianVaultSessionFlow(
     }
 
     /** 清理一个会话：快照目录、会话目录与树授权，至多执行一次。 */
-    private fun cleanup(session: FlomoSessionRegistry.Session<String>) {
+    private fun cleanup(session: FlomoSessionRegistry.Session<ObsidianTreeHandle>) {
         try {
             session.snapshot?.deleteRecursively()
             session.snapshot = null
@@ -186,8 +230,46 @@ internal class ObsidianVaultSessionFlow(
         } catch (_: Exception) {
             // 删除失败不影响页面，残留目录在下次启动统一清理。
         }
+        if (releaseTreeOwner(session.payload.uri, session.payload.persisted)) {
+            releaseQuietly(session.payload.uri)
+        }
+    }
+
+    /** 只有持久授权才计入使用者数量，临时授权释放时不需要归还。 */
+    private fun acquireTree(treeUri: String, persisted: Boolean) {
+        if (!persisted) {
+            return
+        }
+        synchronized(treeLock) {
+            treeOwners[treeUri] = (treeOwners[treeUri] ?: 0) + 1
+        }
+    }
+
+    /**
+     * 一个会话结束使用这棵树；返回是否已经没有使用者。
+     *
+     * 临时授权没有计数，直接返回 false——即使另一个持久会话用着同一个 URI，
+     * 也不该由它触发归还。
+     */
+    private fun releaseTreeOwner(treeUri: String, persisted: Boolean): Boolean {
+        if (!persisted) {
+            return false
+        }
+        return synchronized(treeLock) {
+            val remaining = (treeOwners[treeUri] ?: 0) - 1
+            if (remaining <= 0) {
+                treeOwners.remove(treeUri)
+                true
+            } else {
+                treeOwners[treeUri] = remaining
+                false
+            }
+        }
+    }
+
+    private fun releaseQuietly(treeUri: String) {
         try {
-            releaseTreePermission(session.payload)
+            releaseTreePermission(treeUri)
         } catch (_: Exception) {
             // 授权已被系统回收或提供方不支持持久授权，忽略。
         }

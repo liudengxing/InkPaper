@@ -1750,6 +1750,15 @@ class AppLocalizationsSimple {
       _t('obsidianOutcomeAllDuplicates', fallback: '全部重复，未新增');
   String get obsidianOutcomeFailed =>
       _t('obsidianOutcomeFailed', fallback: '导入失败');
+  String get obsidianOutcomePendingPreview => _t(
+        'obsidianOutcomePendingPreview',
+        fallback: '部分完成，仍有记录待重新预览',
+      );
+  String obsidianPostProcessFailed(String error) =>
+      _t('obsidianPostProcessFailed', fallback: '笔记已写入，但刷新笔记列表失败：{error}')
+          .replaceAll('{error}', error);
+  String get obsidianNoExistingSources =>
+      _t('obsidianNoExistingSources', fallback: '还没有已有来源，可先新建一个');
   String get obsidianResultImported =>
       _t('obsidianResultImported', fallback: '新增笔记');
   String get obsidianResultSkipped =>

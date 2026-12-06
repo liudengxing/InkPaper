@@ -782,6 +782,18 @@ class Translations {
       'en': 'All duplicates, nothing added',
     },
     'obsidianOutcomeFailed': {'zh': '导入失败', 'en': 'Import failed'},
+    'obsidianOutcomePendingPreview': {
+      'zh': '部分完成，仍有记录待重新预览',
+      'en': 'Partially imported, some records need preview',
+    },
+    'obsidianPostProcessFailed': {
+      'zh': '笔记已写入，但刷新笔记列表失败：{error}',
+      'en': 'Notes were imported, but refreshing the note list failed: {error}',
+    },
+    'obsidianNoExistingSources': {
+      'zh': '还没有已有来源，可先新建一个',
+      'en': 'No existing source yet; create one first',
+    },
     'obsidianResultImported': {'zh': '新增笔记', 'en': 'Notes added'},
     'obsidianResultSkipped': {'zh': '跳过重复', 'en': 'Duplicates skipped'},
     'obsidianResultFailed': {'zh': '失败', 'en': 'Failed'},

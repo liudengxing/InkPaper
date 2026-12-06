@@ -172,7 +172,7 @@ class ObsidianVaultSessionFlowTest {
         val first = outcomes.single() as ObsidianVaultOutcome.Success
         outcomes.clear()
 
-        val queued = harness.flow.refresh(id, true, { _, target -> failingProducer(target) }) {
+        val queued = harness.flow.refresh(id, { _, target -> failingProducer(target) }) {
             outcomes.add(it)
         }
         assertTrue(queued)
@@ -187,7 +187,7 @@ class ObsidianVaultSessionFlowTest {
 
         // 旧来源仍可用：再刷新一次可以成功替换。
         outcomes.clear()
-        harness.flow.refresh(id, true, { _, target -> noteProducer(target) }) {
+        harness.flow.refresh(id, { _, target -> noteProducer(target) }) {
             outcomes.add(it)
         }
         harness.runBackground()
@@ -208,7 +208,7 @@ class ObsidianVaultSessionFlowTest {
         outcomes.clear()
         harness.flow.release(id)
 
-        val queued = harness.flow.refresh(id, true, { _, target -> noteProducer(target) }) {
+        val queued = harness.flow.refresh(id, { _, target -> noteProducer(target) }) {
             outcomes.add(it)
         }
 

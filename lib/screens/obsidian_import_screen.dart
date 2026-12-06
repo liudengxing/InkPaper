@@ -117,6 +117,20 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
   String? _error;
   String? _retryNotice;
 
+  /// 提交成功但后处理（刷新已浏览窗口等）失败时的独立提示。
+  ///
+  /// 这条与 [_error] 分开：数据已经写好，不能因为刷新失败就报「导入失败」。
+  String? _postProcessWarning;
+
+  /// 需要重新预览才能重试的记录：sourceKey → 展示路径。
+  ///
+  /// 混合重试里稳定项提交成功后，[_plan] 会被失败子集替换；指纹变化的记录不在
+  /// 子集里，必须单独留在这里，否则会从界面上彻底消失。重新预览成功后清空。
+  final Map<String, String> _needsPreview = <String, String>{};
+
+  /// 已经交给会话服务释放的 sessionId，保证至多释放一次。
+  final Set<String> _releasedSessions = <String>{};
+
   /// 换源 / 换会话 / 销毁时推进；迟到结果按它丢弃。
   int _epoch = 0;
 
@@ -177,18 +191,22 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _busy = true;
       _error = null;
       _retryNotice = null;
+      _postProcessWarning = null;
     });
-    final epoch = _epoch;
+    // 这是「发起这次选择」时的世代。换会话会推进世代，不能用它判断本次结果。
+    final requestEpoch = _epoch;
     try {
       final picked = await _sessionService.pickVault();
-      if (!mounted || epoch != _epoch) {
-        return;
-      }
       if (picked == null) {
         return;
       }
+      if (!mounted || requestEpoch != _epoch) {
+        // 页面已销毁或已被别的操作取代：这个会话没有人接管，必须还回去。
+        await _releaseOrphanSession(picked.sessionId);
+        return;
+      }
       // 选新目录等于换来源：旧会话先还回去，旧计划与结果全部作废。
-      final swapped = await _replaceSession(
+      final adoptedEpoch = await _replaceSession(
         _VaultSession(
           sessionId: picked.sessionId,
           rootPath: picked.localRootPath,
@@ -199,11 +217,14 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
           copiedBytes: picked.copiedBytes,
         ),
       );
-      if (!swapped) {
+      if (adoptedEpoch == null) {
+        // 会话刚被接管页面就销毁了：dispose 看不见它，这里负责归还。
+        await _releaseOrphanSession(picked.sessionId);
         return;
       }
       final sources = await widget.sourceRegistry!.list();
-      if (!mounted || epoch != _epoch) {
+      if (!mounted || adoptedEpoch != _epoch) {
+        // 重新选择了目录：旧目录的来源列表不能覆盖新目录。
         return;
       }
       final guess = _guessName();
@@ -217,11 +238,11 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         }
       });
     } on ObsidianVaultException catch (error) {
-      if (mounted && epoch == _epoch) {
+      if (mounted && requestEpoch == _epoch) {
         setState(() => _error = _vaultErrorText(error));
       }
     } on Object catch (error) {
-      if (mounted && epoch == _epoch) {
+      if (mounted && requestEpoch == _epoch) {
         setState(() => _error = _l10n.obsidianPickFailed('$error'));
       }
     } finally {
@@ -231,12 +252,16 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     }
   }
 
-  /// 换源：释放旧会话、清空计划与结果。返回 false 表示页面/世代已经变了。
-  Future<bool> _replaceSession(_VaultSession next) async {
+  /// 换源：释放旧会话、清空计划与结果。
+  ///
+  /// 返回接管后的世代号；页面已销毁时返回 null。调用方必须用这个新世代判断
+  /// 后续响应，而不是用发起前的世代——否则每次换目录都会把自己的结果判成过期。
+  Future<int?> _replaceSession(_VaultSession next) async {
     final previous = _session;
     _epoch += 1;
+    final adoptedEpoch = _epoch;
     if (!mounted) {
-      return false;
+      return null;
     }
     setState(() {
       _session = next;
@@ -245,12 +270,14 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _summary = null;
       _error = null;
       _retryNotice = null;
+      _postProcessWarning = null;
+      _needsPreview.clear();
       _choosingSource = true;
     });
     if (previous != null) {
       await _releaseSession(previous.sessionId);
     }
-    return mounted;
+    return mounted ? adoptedEpoch : null;
   }
 
   String _guessName() {
@@ -349,7 +376,10 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _busy = true;
       _error = null;
       _retryNotice = null;
+      _postProcessWarning = null;
       _summary = null;
+      // 重新预览会对当前快照重算整份计划，待预览集合随之失效。
+      _needsPreview.clear();
     });
     _readers += 1;
     try {
@@ -406,17 +436,19 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       final summary = await widget.importService!.commit(
         ObsidianCommitRequest(plan: plan),
       );
+      // 提交结果先落地：后面的刷新失败不能把「已经写入」说成导入失败。
+      if (mounted && epoch == _epoch) {
+        setState(() {
+          _plan = plan;
+          _summary = summary;
+          _needsPreview.clear();
+          _retryNotice = null;
+        });
+      }
       if (summary.importedNotes > 0) {
         // 实际有新增才刷新已浏览窗口，零新增不记成功历史。
-        await _afterImport(summary);
+        await _refreshAfterImport(summary, epoch: epoch);
       }
-      if (!mounted || epoch != _epoch) {
-        return;
-      }
-      setState(() {
-        _plan = plan;
-        _summary = summary;
-      });
     } on Object catch (error) {
       if (mounted && epoch == _epoch) {
         setState(() => _error = _l10n.obsidianCommitFailed('$error'));
@@ -473,15 +505,22 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         rebind: rebind,
         failedSourceKeys: summary.failedSourceKeys,
       );
+      // 指纹变化的记录不参与本轮提交，但必须留下身份与路径：
+      // 子集计划会替换 _plan，不单独保存就从界面上消失了。
+      final needsPreviewNow = <String, String>{
+        for (final key in rebind.requiresPreview)
+          key: _displayPathFor(key, plan),
+      };
       if (retryKeys.isEmpty) {
         // 空集合是零范围：不能放宽成全量，否则会把已经成功的记录再交一遍。
         if (mounted && epoch == _epoch) {
           setState(() {
+            _needsPreview
+              ..clear()
+              ..addAll(needsPreviewNow);
             _retryNotice = rebind.requiresPreview.isEmpty
                 ? _l10n.obsidianRetryNothingToDo
-                : _l10n.obsidianRetryRequiresPreview(
-                    rebind.requiresPreview.length,
-                  );
+                : null;
           });
         }
         return;
@@ -503,16 +542,28 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       final retriedSummary = await widget.importService!.commit(
         ObsidianCommitRequest(plan: retriedPlan),
       );
+      if (mounted && epoch == _epoch) {
+        // 先落地提交结果，再刷新：刷新失败不能把已写入的记录说成失败。
+        final handled = retryKeys.difference(
+          retriedSummary.failedSourceKeys.toSet(),
+        );
+        final merged = <String, String>{..._needsPreview, ...needsPreviewNow};
+        merged.removeWhere((key, _) => handled.contains(key));
+        for (final key in retriedSummary.requiresPreviewSourceKeys) {
+          merged[key] = _displayPathFor(key, retriedPlan);
+        }
+        setState(() {
+          _plan = retriedPlan;
+          _summary = retriedSummary;
+          _needsPreview
+            ..clear()
+            ..addAll(merged);
+          _retryNotice = null;
+        });
+      }
       if (retriedSummary.importedNotes > 0) {
-        await _afterImport(retriedSummary);
+        await _refreshAfterImport(retriedSummary, epoch: epoch);
       }
-      if (!mounted || epoch != _epoch) {
-        return;
-      }
-      setState(() {
-        _plan = retriedPlan;
-        _summary = retriedSummary;
-      });
     } on ObsidianVaultException catch (error) {
       if (mounted && epoch == _epoch) {
         setState(() => _error = _vaultErrorText(error));
@@ -526,6 +577,25 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _drainReleases();
       if (mounted) {
         setState(() => _busy = false);
+      }
+    }
+  }
+
+  /// 后处理：刷新已浏览窗口/记历史。
+  ///
+  /// 与提交结果分开：失败只提示「已写入但刷新失败」，不进入导入失败分支，也不
+  /// 影响 summary 的展示；同一批记录不会被再次提交。
+  Future<void> _refreshAfterImport(
+    ObsidianImportSummary summary, {
+    required int epoch,
+  }) async {
+    try {
+      await _afterImport(summary);
+    } on Object catch (error) {
+      if (mounted && epoch == _epoch) {
+        setState(() {
+          _postProcessWarning = _l10n.obsidianPostProcessFailed('$error');
+        });
       }
     }
   }
@@ -554,6 +624,17 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _pendingReleases.add(sessionId);
       return;
     }
+    await _releaseOrphanSession(sessionId);
+  }
+
+  /// 真正把会话还给平台，至多一次。
+  ///
+  /// 既不经过读者计数，也不要求页面还活着：迟到的目录选择结果也必须走这里，
+  /// 否则那个会话的暂存目录和树授权都没人收。
+  Future<void> _releaseOrphanSession(String sessionId) async {
+    if (!_releasedSessions.add(sessionId)) {
+      return;
+    }
     try {
       await _sessionService.releaseVault(sessionId);
     } on Object {
@@ -569,6 +650,15 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _pendingReleases.remove(sessionId);
       unawaited(_releaseSession(sessionId));
     }
+  }
+
+  /// 记录身份键的展示路径；键里找不到时退回 `sourceId|path` 的路径部分。
+  String _displayPathFor(String sourceKey, ObsidianImportPlan plan) {
+    final draft = plan.draftFor(sourceKey);
+    if (draft != null) {
+      return draft.relativePath.value;
+    }
+    return _sourceKeyPath(sourceKey);
   }
 
   String _vaultErrorText(ObsidianVaultException error) {
@@ -645,6 +735,10 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
             if (_summary != null) ...[
               const SizedBox(height: 12),
               _buildResultCard(cardColor, textColor),
+            ],
+            if (_postProcessWarning != null) ...[
+              const SizedBox(height: 12),
+              _buildNoticeCard(cardColor, _postProcessWarning!, warning: true),
             ],
             const SizedBox(height: 32),
           ],
@@ -825,7 +919,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                     hintText: _l10n.obsidianSourceNameHint,
                   ),
                 ),
-              if (_useExistingSource)
+              if (_useExistingSource && _knownSources.isNotEmpty)
                 DropdownButtonFormField<String>(
                   initialValue:
                       _existingSourceId ?? _knownSources.first.sourceId,
@@ -845,6 +939,14 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                   onChanged: _busy
                       ? null
                       : (value) => setState(() => _existingSourceId = value),
+                ),
+              if (_useExistingSource && _knownSources.isEmpty)
+                Text(
+                  _l10n.obsidianNoExistingSources,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
                 ),
               const SizedBox(height: 8),
               Align(
@@ -931,15 +1033,26 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         ),
       );
 
-  Widget _buildNoticeCard(Color card, String message) => Card(
+  Widget _buildNoticeCard(Color card, String message, {bool warning = false}) =>
+      Card(
         color: card,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
             children: [
-              const Icon(Icons.info_outline),
+              Icon(
+                Icons.info_outline,
+                color: warning ? Theme.of(context).colorScheme.error : null,
+              ),
               const SizedBox(width: 8),
-              Expanded(child: Text(message)),
+              Expanded(
+                child: Text(
+                  message,
+                  style: warning
+                      ? TextStyle(color: Theme.of(context).colorScheme.error)
+                      : null,
+                ),
+              ),
             ],
           ),
         ),
@@ -1162,7 +1275,13 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
 
   Widget _buildResultCard(Color card, Color text) {
     final summary = _summary!;
-    final requiresPreview = summary.requiresPreviewSourceKeys;
+    // 待预览集合 = 本摘要报告的 + 之前重试后保留的。两者都来自结构化 key，
+    // 不从提示文案反推。
+    final pendingPreview = <String, String>{
+      for (final key in summary.requiresPreviewSourceKeys)
+        key: _displayPathFor(key, _plan!),
+      ..._needsPreview,
+    };
     return Card(
       color: card,
       child: Padding(
@@ -1171,7 +1290,9 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              _outcomeTitle(summary.outcome),
+              pendingPreview.isEmpty
+                  ? _outcomeTitle(summary.outcome)
+                  : _l10n.obsidianOutcomePendingPreview,
               style: TextStyle(
                 color: text,
                 fontSize: 15,
@@ -1219,15 +1340,23 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                   ),
                 ),
             ],
-            if (requiresPreview.isNotEmpty) ...[
+            if (pendingPreview.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                _l10n.obsidianRetryRequiresPreview(requiresPreview.length),
+                _l10n.obsidianRetryRequiresPreview(pendingPreview.length),
                 style: TextStyle(
-                  color: text.withValues(alpha: 0.7),
+                  color: text.withValues(alpha: 0.8),
                   fontSize: 12,
                 ),
               ),
+              for (final path in pendingPreview.values.take(5))
+                Text(
+                  path,
+                  style: TextStyle(
+                    color: text.withValues(alpha: 0.6),
+                    fontSize: 12,
+                  ),
+                ),
             ],
             const SizedBox(height: 12),
             Row(

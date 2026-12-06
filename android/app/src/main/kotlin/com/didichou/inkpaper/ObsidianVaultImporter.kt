@@ -48,14 +48,11 @@ class ObsidianVaultImporter(
 
     private val copyExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
-    /** 已成功取得持久授权的树，释放时只归还真正拿到的。 */
-    private val persistedTrees = mutableSetOf<String>()
-
     private val flow = ObsidianVaultSessionFlow(
         stagingRoot = stagingRoot,
         execute = { task -> submitCopy(task) },
         post = { task -> mainHandler.post { task() } },
-        releaseTreePermission = { treeUri -> releaseTreePermission(treeUri) },
+        releaseTreePermission = { treeUri -> releasePermission(Uri.parse(treeUri)) },
     )
 
     private var pendingPick: MethodChannel.Result? = null
@@ -122,14 +119,21 @@ class ObsidianVaultImporter(
             return
         }
         val persisted = takePersistablePermission(treeUri, data.flags)
+        var releasedByFlow = false
         val sessionId = flow.pick(
             treeUri = treeUri.toString(),
             persisted = persisted,
             produce = { target -> copyVault(treeUri, target) },
-        ) { outcome -> deliver(pending, outcome) }
-        if (sessionId == null) {
-            // Activity 已销毁或任务排不上：不留授权，也不留会话。
-            releasePermission(treeUri)
+        ) { outcome ->
+            if (outcome is ObsidianVaultOutcome.Released) {
+                releasedByFlow = true
+            }
+            deliver(pending, outcome)
+        }
+        if (sessionId == null && !releasedByFlow) {
+            // 没建立会话（Activity 已销毁）：不留授权。被拒的任务已由会话清理
+            // 归还授权，不能在这里再还一次。
+            flow.releaseUnadopted(treeUri.toString(), persisted)
         }
     }
 
@@ -137,7 +141,6 @@ class ObsidianVaultImporter(
     fun refreshVault(sessionId: String?, result: MethodChannel.Result) {
         flow.refresh(
             sessionId = sessionId,
-            persisted = persistedTrees.isNotEmpty(),
             produce = { treeUri, target -> copyVault(Uri.parse(treeUri), target) },
         ) { outcome -> deliver(result, outcome) }
     }
@@ -237,18 +240,10 @@ class ObsidianVaultImporter(
         }
         return try {
             context.contentResolver.takePersistableUriPermission(treeUri, readFlag)
-            persistedTrees.add(treeUri.toString())
             true
         } catch (_: SecurityException) {
             false
         }
-    }
-
-    private fun releaseTreePermission(treeUri: String) {
-        if (!persistedTrees.remove(treeUri)) {
-            return
-        }
-        releasePermission(Uri.parse(treeUri))
     }
 
     private fun releasePermission(treeUri: Uri) {

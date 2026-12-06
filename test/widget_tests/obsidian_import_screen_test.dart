@@ -32,9 +32,12 @@ String _sourceKey(String path) => 'obsidian-1|$path';
 ObsidianRelativePath _rel(String path) =>
     ObsidianRelativePath.fromScannedPath(path);
 
-saf.ObsidianVaultSnapshot _safSnapshot(String root) =>
+saf.ObsidianVaultSnapshot _safSnapshot(
+  String root, {
+  String sessionId = 'session-1',
+}) =>
     saf.ObsidianVaultSnapshot(
-      sessionId: 'session-1',
+      sessionId: sessionId,
       localRootPath: root,
       persisted: true,
       scannedNotes: 3,
@@ -131,6 +134,10 @@ class _FakeVaultService implements saf.ObsidianVaultSessionService {
   int refreshCalls = 0;
   final List<String> releases = <String>[];
   Completer<saf.ObsidianVaultSnapshot?>? pickGate;
+
+  /// 依次返回的目录会话；用完后回落到 session-1。
+  final List<saf.ObsidianVaultSnapshot> pickQueue =
+      <saf.ObsidianVaultSnapshot>[];
   saf.ObsidianVaultSnapshot refreshResult = _safSnapshot('root-2');
 
   /// 可替换的刷新行为（模拟授权被撤销）。
@@ -141,6 +148,9 @@ class _FakeVaultService implements saf.ObsidianVaultSessionService {
     pickCalls += 1;
     if (pickGate != null) {
       return pickGate!.future;
+    }
+    if (pickQueue.isNotEmpty) {
+      return pickQueue.removeAt(0);
     }
     return _safSnapshot('root-1');
   }
@@ -164,6 +174,10 @@ class _FakeVaultService implements saf.ObsidianVaultSessionService {
 class _FakeRegistry implements ObsidianSourceRegistry {
   final Map<String, ObsidianImportSource> sources = {};
   int registerCalls = 0;
+  int listCalls = 0;
+
+  /// 可控的来源列表响应，用来摆出「列表迟到」的窗口。
+  Completer<List<ObsidianImportSource>>? listGate;
 
   @override
   Future<ObsidianImportSource> register({
@@ -182,7 +196,14 @@ class _FakeRegistry implements ObsidianSourceRegistry {
       sources[sourceId];
 
   @override
-  Future<List<ObsidianImportSource>> list() async => sources.values.toList();
+  Future<List<ObsidianImportSource>> list() async {
+    listCalls += 1;
+    final gate = listGate;
+    if (gate != null) {
+      return gate.future;
+    }
+    return sources.values.toList();
+  }
 
   @override
   Future<void> remove(String sourceId) async {
@@ -691,5 +712,311 @@ void main() {
 
     expect(find.text('目录会话已失效，请重新选择文件夹'), findsOneWidget);
     expect(service.prepareCalls, hasLength(1));
+  });
+
+  // ── 首轮审查回归（CR-01～04） ─────────────────────────────────────────
+  //
+  // 样本来自 Codex 独立审查；这里保留同样的时序，用正式断言锁住修复。
+
+  testWidgets('CR-01 选择目录后装载已有来源，可直接复用而不是被迫新建', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    registry.sources[_source.sourceId] = _source;
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([]),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.pumpAndSettle();
+
+    // 换会话推进了世代，但列表不能被自己的换会话判成过期。
+    final existingRadio = find.byWidgetPredicate(
+      (widget) => widget is RadioListTile<bool> && widget.value == true,
+    );
+    await tester.tap(existingRadio);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('我的 Vault'), findsWidgets);
+
+    await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+    await tester.pumpAndSettle();
+
+    expect(registry.registerCalls, 1);
+    expect(registry.sources.length, 1, reason: '复用已有来源不应新建第二个');
+    expect(find.text('我的 Vault'), findsOneWidget);
+  });
+
+  testWidgets('CR-01 没有已有来源时不得 first 崩溃，确认按钮保持禁用', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([]),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.pumpAndSettle();
+
+    final existingRadio = find.byWidgetPredicate(
+      (widget) => widget is RadioListTile<bool> && widget.value == true,
+    );
+    await tester.tap(existingRadio);
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('还没有已有来源，可先新建一个'), findsOneWidget);
+    final confirm = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '确认来源'),
+    );
+    expect(confirm.onPressed, isNull);
+  });
+
+  testWidgets('CR-01 重新选择目录会换会话、释放旧会话并重新装载来源', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    registry.sources[_source.sourceId] = _source;
+    vault.pickQueue.addAll([
+      _safSnapshot('root-1'),
+      _safSnapshot('root-9', sessionId: 'session-2'),
+    ]);
+
+    final a = _draft('notes/a.md', content: 'A');
+    service.planFor = (_) => _plan([a]);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/a.md', 'fp-same')]),
+    );
+
+    await _preview(tester);
+    expect(find.text('预览'), findsWidgets);
+
+    await tester.tap(find.widgetWithText(TextButton, '重新授权'));
+    await tester.pumpAndSettle();
+
+    expect(vault.pickCalls, 2);
+    expect(vault.releases, contains('session-1'));
+    expect(registry.listCalls, 2, reason: '重选目录后要重新装载来源列表');
+    // 旧计划随旧目录作废，回到来源确认或预览入口。
+    expect(find.text('开始导入'), findsNothing);
+    expect(find.text('我的 Vault'), findsWidgets);
+  });
+
+  testWidgets('CR-02 销毁后返回的目录会话必须释放，且至多一次', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    vault.pickGate = Completer<saf.ObsidianVaultSnapshot?>();
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([]),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.pump();
+
+    // 目录选择还在等系统，页面先销毁。
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(vault.releases, isEmpty);
+
+    vault.pickGate!.complete(_safSnapshot('late-root'));
+    await tester.pumpAndSettle();
+
+    expect(vault.releases, ['session-1']);
+    // 重复完成/再次销毁不会重复释放。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(vault.releases, ['session-1']);
+  });
+
+  testWidgets('CR-02 来源列表迟到且页面已销毁：不再 setState，也不丢会话释放', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    registry.listGate = Completer<List<ObsidianImportSource>>();
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([]),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.pump();
+    expect(vault.pickCalls, 1);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    registry.listGate!.complete([_source]);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(vault.releases, contains('session-1'));
+  });
+
+  testWidgets('CR-03 混合重试保留源文变化的记录，不显示无保留的导入完成', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final a = _draft('a.md', content: 'A');
+    final b = _draft('b.md', content: 'B');
+    service.planFor = (request) =>
+        request.onlySourceKeys == null ? _plan([a, b]) : _plan([a]);
+    service.summaryFor = (request) => request.plan.drafts.length == 2
+        ? _summary(
+            outcome: ObsidianImportOutcome.failed,
+            failed: 2,
+            failedKeys: [_sourceKey('a.md'), _sourceKey('b.md')],
+          )
+        : _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot(
+        [
+          ('a.md', 'fp-same'),
+          ('b.md', rootPath == 'root-2' ? 'changed' : 'fp-same'),
+        ],
+        root: rootPath,
+      ),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入失败'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    // 稳定项重新提交，变化的 b.md 不进入子集。
+    expect(
+      service.commitCalls.last.plan.drafts.single.sourceKey,
+      _sourceKey('a.md'),
+    );
+    // 具体记录仍在界面上，而不是只有泛化的帮助文字。
+    expect(find.text('b.md'), findsOneWidget);
+    expect(
+      find.text(
+        AppLocalizationsSimple(const Locale('zh'))
+            .obsidianRetryRequiresPreview(1),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('部分完成，仍有记录待重新预览'), findsOneWidget);
+    expect(find.text('导入完成'), findsNothing);
+
+    // 重新预览后待预览集合清空，计划按新快照重算。
+    await tester.tap(find.widgetWithText(TextButton, '重新预览'));
+    await tester.pumpAndSettle();
+    expect(find.text('部分完成，仍有记录待重新预览'), findsNothing);
+    expect(find.textContaining('b.md'), findsNothing);
+    expect(service.prepareCalls.last.onlySourceKeys, isNull);
+  });
+
+  testWidgets('CR-04 提交成功但刷新失败：保留成功结果并单独告警', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    service.planFor = (_) => _plan([_draft('a.md', content: 'A')]);
+    service.summaryFor = (_) => _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('a.md', 'fp-same')]),
+      onImported: (_) async => throw StateError('refresh failed'),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+
+    expect(service.commitCalls, hasLength(1));
+    expect(find.text('导入完成'), findsOneWidget);
+    expect(find.text('导入失败'), findsNothing);
+    expect(find.textContaining('笔记已写入，但刷新笔记列表失败'), findsOneWidget);
+  });
+
+  testWidgets('CR-04 重试路径同样先保留结果，刷新失败不重交已成功记录', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    var imports = 0;
+
+    final a = _draft('notes/a.md', content: 'A');
+    final b = _draft('notes/b.md', content: 'B');
+    service.planFor = (request) =>
+        request.onlySourceKeys == null ? _plan([a, b]) : _plan([b]);
+    service.summaryFor = (request) => request.plan.drafts.length == 2
+        ? _summary(
+            outcome: ObsidianImportOutcome.partial,
+            imported: 1,
+            failed: 1,
+            failedKeys: [_sourceKey('notes/b.md')],
+          )
+        : _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/a.md', 'fp-same'),
+        ('notes/b.md', 'fp-same'),
+      ]),
+      onImported: (summary) async {
+        imports += summary.importedNotes;
+        throw StateError('refresh failed');
+      },
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('部分成功'), findsOneWidget);
+    expect(find.textContaining('笔记已写入，但刷新笔记列表失败'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(service.commitCalls, hasLength(2));
+    expect(
+      service.commitCalls.last.plan.drafts.single.sourceKey,
+      _sourceKey('notes/b.md'),
+    );
+    expect(find.text('导入完成'), findsOneWidget);
+    expect(find.textContaining('笔记已写入，但刷新笔记列表失败'), findsOneWidget);
+    // 两次提交各新增 1 条；没有把 a.md 再交一遍。
+    expect(imports, 2);
   });
 }

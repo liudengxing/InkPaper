@@ -794,6 +794,16 @@ class Translations {
       'zh': '还没有已有来源，可先新建一个',
       'en': 'No existing source yet; create one first',
     },
+    'obsidianSourceListFailed': {
+      'zh': '读取已有来源失败：{error}。可重试或直接新建来源',
+      'en':
+          'Failed to load existing sources: {error}. Retry or create a new source',
+    },
+    'obsidianSourceListUnavailable': {
+      'zh': '来源列表读取失败，可重试或新建来源',
+      'en': 'Source list unavailable; retry or create a new one',
+    },
+    'obsidianRetryLoadSources': {'zh': '重试读取来源', 'en': 'Retry loading sources'},
     'obsidianResultImported': {'zh': '新增笔记', 'en': 'Notes added'},
     'obsidianResultSkipped': {'zh': '跳过重复', 'en': 'Duplicates skipped'},
     'obsidianResultFailed': {'zh': '失败', 'en': 'Failed'},

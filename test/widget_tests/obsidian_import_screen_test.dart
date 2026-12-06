@@ -179,6 +179,9 @@ class _FakeRegistry implements ObsidianSourceRegistry {
   /// 可控的来源列表响应，用来摆出「列表迟到」的窗口。
   Completer<List<ObsidianImportSource>>? listGate;
 
+  /// 非空时 list 抛出该异常，用来摆出来源读取失败。
+  Exception? listError;
+
   @override
   Future<ObsidianImportSource> register({
     required String sourceId,
@@ -198,6 +201,10 @@ class _FakeRegistry implements ObsidianSourceRegistry {
   @override
   Future<List<ObsidianImportSource>> list() async {
     listCalls += 1;
+    final error = listError;
+    if (error != null) {
+      throw error;
+    }
     final gate = listGate;
     if (gate != null) {
       return gate.future;
@@ -1018,5 +1025,192 @@ void main() {
     expect(find.textContaining('笔记已写入，但刷新笔记列表失败'), findsOneWidget);
     // 两次提交各新增 1 条；没有把 a.md 再交一遍。
     expect(imports, 2);
+  });
+
+  // ── 第二轮审查回归（CRR-01～02） ──────────────────────────────────────
+  //
+  // 样本来自 Codex 第二轮独立审查：多轮重试的待预览集合归并，以及接管会话
+  // 后来源列表异常被自己推进的世代吞掉。
+
+  testWidgets('CRR-01 多轮重试累积待预览记录，第二轮无可提交项也不丢之前的', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    var reads = 0;
+
+    final a = _draft('a.md', content: 'A');
+    final b = _draft('b.md', content: 'B');
+    service.planFor = (request) =>
+        request.onlySourceKeys == null ? _plan([a, b]) : _plan([a]);
+    service.summaryFor = (request) => _summary(
+          outcome: ObsidianImportOutcome.failed,
+          failed: request.plan.drafts.length,
+          failedKeys: request.plan.drafts.map((d) => d.sourceKey).toList(),
+        );
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async {
+        reads += 1;
+        return _snapshot(
+          [
+            ('a.md', reads >= 3 ? 'a-changed' : 'fp-same'),
+            ('b.md', reads >= 2 ? 'b-changed' : 'fp-same'),
+          ],
+          root: rootPath,
+        );
+      },
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+
+    // 第一次重试：b 源文变化，a 未变但再次失败 → 只保留 b。
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        AppLocalizationsSimple(const Locale('zh'))
+            .obsidianRetryRequiresPreview(1),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('b.md'), findsOneWidget);
+
+    // 第二次重试：a 也变化，没有可提交 key → 必须同时保留 a、b。
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(service.commitCalls, hasLength(2), reason: '源文变化时不得新增提交');
+    expect(
+      find.text(
+        AppLocalizationsSimple(const Locale('zh'))
+            .obsidianRetryRequiresPreview(2),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('a.md'), findsWidgets);
+    expect(find.text('b.md'), findsOneWidget);
+    expect(find.text('部分完成，仍有记录待重新预览'), findsOneWidget);
+    expect(find.text('导入完成'), findsNothing);
+  });
+
+  testWidgets('CRR-01 重新预览失败时保留待预览身份，不能因新操作开始就清掉', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final a = _draft('a.md', content: 'A');
+    final b = _draft('b.md', content: 'B');
+    service.planFor = (request) =>
+        request.onlySourceKeys == null ? _plan([a, b]) : _plan([a]);
+    service.summaryFor = (request) => request.plan.drafts.length == 2
+        ? _summary(
+            outcome: ObsidianImportOutcome.failed,
+            failed: 2,
+            failedKeys: [_sourceKey('a.md'), _sourceKey('b.md')],
+          )
+        : _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot(
+        [
+          ('a.md', 'fp-same'),
+          ('b.md', rootPath == 'root-1' ? 'fp-same' : 'b-changed'),
+        ],
+        root: rootPath,
+      ),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+    expect(find.text('b.md'), findsOneWidget);
+
+    // 重新预览在 prepare 阶段失败：上一轮的待预览记录必须原样回来。
+    service.planFor = (_) => throw StateError('prepare exploded');
+    await tester.tap(find.widgetWithText(TextButton, '重新预览'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('prepare exploded'), findsOneWidget);
+    expect(find.text('b.md'), findsOneWidget);
+    expect(
+      find.text(
+        AppLocalizationsSimple(const Locale('zh'))
+            .obsidianRetryRequiresPreview(1),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('CRR-02 接管会话后来源列表抛错必须显示，且能重试恢复', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    registry.sources[_source.sourceId] = _source;
+    registry.listError = Exception('registry-list-unavailable');
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([]),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.pumpAndSettle();
+
+    // 不能静默吞掉，也不能伪装成「没有已有来源」。
+    expect(find.textContaining('registry-list-unavailable'), findsWidgets);
+    expect(find.text('还没有已有来源，可先新建一个'), findsNothing);
+    expect(find.byType(ObsidianImportScreen), findsOneWidget);
+
+    // 读取失败后可直接重试列表，不必重选目录。
+    registry.listError = null;
+    await tester.tap(find.widgetWithText(TextButton, '重试读取来源'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('我的 Vault'), findsWidgets);
+    expect(find.textContaining('registry-list-unavailable'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+    await tester.pumpAndSettle();
+    expect(registry.registerCalls, 1);
+    expect(registry.sources.length, 1);
+  });
+
+  testWidgets('CRR-02 已销毁页面收到迟到的来源列表错误：不 setState、不崩溃', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    registry.listGate = Completer<List<ObsidianImportSource>>();
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([]),
+    );
+
+    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.pump();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    registry.listGate!.completeError(Exception('late-list-error'));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(vault.releases, contains('session-1'));
   });
 }

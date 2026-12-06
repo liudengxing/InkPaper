@@ -1759,6 +1759,16 @@ class AppLocalizationsSimple {
           .replaceAll('{error}', error);
   String get obsidianNoExistingSources =>
       _t('obsidianNoExistingSources', fallback: '还没有已有来源，可先新建一个');
+  String obsidianSourceListFailed(String error) => _t(
+        'obsidianSourceListFailed',
+        fallback: '读取已有来源失败：{error}。可重试或直接新建来源',
+      ).replaceAll('{error}', error);
+  String get obsidianSourceListUnavailable => _t(
+        'obsidianSourceListUnavailable',
+        fallback: '来源列表读取失败，可重试或新建来源',
+      );
+  String get obsidianRetryLoadSources =>
+      _t('obsidianRetryLoadSources', fallback: '重试读取来源');
   String get obsidianResultImported =>
       _t('obsidianResultImported', fallback: '新增笔记');
   String get obsidianResultSkipped =>

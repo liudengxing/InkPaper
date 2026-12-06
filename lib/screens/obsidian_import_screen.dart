@@ -114,6 +114,9 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
   bool _busy = false;
   bool _choosingSource = false;
   bool _useExistingSource = false;
+
+  /// 来源列表读取失败：不能按「没有已有来源」展示，要提示可重试。
+  bool _sourcesUnavailable = false;
   String? _error;
   String? _retryNotice;
 
@@ -193,8 +196,10 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _retryNotice = null;
       _postProcessWarning = null;
     });
-    // 这是「发起这次选择」时的世代。换会话会推进世代，不能用它判断本次结果。
+    // 这是「发起这次选择」时的世代。换会话会推进世代，不能用它判断本次结果；
+    // 接管成功后改用新世代，否则会把本轮自己的来源列表读取当成过期响应。
     final requestEpoch = _epoch;
+    int? adoptedEpoch;
     try {
       final picked = await _sessionService.pickVault();
       if (picked == null) {
@@ -206,7 +211,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         return;
       }
       // 选新目录等于换来源：旧会话先还回去，旧计划与结果全部作废。
-      final adoptedEpoch = await _replaceSession(
+      adoptedEpoch = await _replaceSession(
         _VaultSession(
           sessionId: picked.sessionId,
           rootPath: picked.localRootPath,
@@ -222,7 +227,23 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         await _releaseOrphanSession(picked.sessionId);
         return;
       }
-      final sources = await widget.sourceRegistry!.list();
+      final List<ObsidianImportSource> sources;
+      try {
+        sources = await widget.sourceRegistry!.list();
+      } on Object catch (error) {
+        if (mounted && adoptedEpoch == _epoch) {
+          // 来源读取失败不是「没有已有来源」：保留会话，明确报错并允许重试，
+          // 用户可以重试列表，也可以直接新建来源。
+          setState(() {
+            _knownSources = const [];
+            _existingSourceId = null;
+            _sourcesUnavailable = true;
+            _choosingSource = true;
+            _error = _l10n.obsidianSourceListFailed('$error');
+          });
+        }
+        return;
+      }
       if (!mounted || adoptedEpoch != _epoch) {
         // 重新选择了目录：旧目录的来源列表不能覆盖新目录。
         return;
@@ -230,6 +251,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       final guess = _guessName();
       setState(() {
         _knownSources = sources;
+        _sourcesUnavailable = false;
         _choosingSource = true;
         _existingSourceId = sources.isEmpty ? null : sources.first.sourceId;
         _useExistingSource = sources.isNotEmpty;
@@ -238,12 +260,59 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         }
       });
     } on ObsidianVaultException catch (error) {
-      if (mounted && requestEpoch == _epoch) {
+      if (mounted && (adoptedEpoch ?? requestEpoch) == _epoch) {
         setState(() => _error = _vaultErrorText(error));
       }
     } on Object catch (error) {
-      if (mounted && requestEpoch == _epoch) {
+      if (mounted && (adoptedEpoch ?? requestEpoch) == _epoch) {
         setState(() => _error = _l10n.obsidianPickFailed('$error'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  /// 只重试读取已有来源列表：不重新选目录，也不换会话。
+  ///
+  /// 读取失败时保留当前会话，明确提示失败并让用户能再试或直接新建来源，不能
+  /// 把异常当成「没有已有来源」。
+  Future<void> _loadSources() async {
+    final registry = widget.sourceRegistry;
+    if (_busy || registry == null || _session == null) {
+      return;
+    }
+    final epoch = _epoch;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _sourcesUnavailable = false;
+    });
+    try {
+      final sources = await registry.list();
+      if (!mounted || epoch != _epoch) {
+        return;
+      }
+      setState(() {
+        _knownSources = sources;
+        _sourcesUnavailable = false;
+        _choosingSource = true;
+        final current = _existingSourceId;
+        _existingSourceId = sources.isEmpty
+            ? null
+            : sources.any((source) => source.sourceId == current)
+                ? current
+                : sources.first.sourceId;
+        _useExistingSource = sources.isNotEmpty;
+      });
+    } on Object catch (error) {
+      if (mounted && epoch == _epoch) {
+        setState(() {
+          _knownSources = const [];
+          _sourcesUnavailable = true;
+          _error = _l10n.obsidianSourceListFailed('$error');
+        });
       }
     } finally {
       if (mounted) {
@@ -272,6 +341,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       _retryNotice = null;
       _postProcessWarning = null;
       _needsPreview.clear();
+      _sourcesUnavailable = false;
       _choosingSource = true;
     });
     if (previous != null) {
@@ -338,9 +408,13 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       setState(() {
         _source = source;
         _choosingSource = false;
+        _sourcesUnavailable = false;
         if (changed) {
           _plan = null;
           _summary = null;
+          // 明确换到另一个来源：旧来源的待预览身份随旧计划一起作废。
+          _needsPreview.clear();
+          _retryNotice = null;
         }
       });
     } on Object catch (error) {
@@ -372,13 +446,19 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     final session = _session!;
     final source = _source!;
     final epoch = _epoch;
+    // 预览失败时把上一轮的待预览集合与结果原样放回：新操作刚开始不能没收
+    // 尚未处理的记录身份，否则用户失去重试入口。
+    final previousSummary = _summary;
+    final previousNeedsPreview = Map<String, String>.of(_needsPreview);
+    final previousPostProcess = _postProcessWarning;
     setState(() {
       _busy = true;
       _error = null;
       _retryNotice = null;
       _postProcessWarning = null;
       _summary = null;
-      // 重新预览会对当前快照重算整份计划，待预览集合随之失效。
+      // 重新预览会对当前快照重算整份计划，待预览集合随之失效；成功前先清空，
+      // 失败时在 catch 里恢复。
       _needsPreview.clear();
     });
     _readers += 1;
@@ -403,11 +483,25 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       });
     } on ObsidianVaultException catch (error) {
       if (mounted && epoch == _epoch) {
-        setState(() => _error = _vaultErrorText(error));
+        setState(() {
+          _error = _vaultErrorText(error);
+          _summary = previousSummary;
+          _needsPreview
+            ..clear()
+            ..addAll(previousNeedsPreview);
+          _postProcessWarning = previousPostProcess;
+        });
       }
     } on Object catch (error) {
       if (mounted && epoch == _epoch) {
-        setState(() => _error = _l10n.obsidianPreviewFailed('$error'));
+        setState(() {
+          _error = _l10n.obsidianPreviewFailed('$error');
+          _summary = previousSummary;
+          _needsPreview
+            ..clear()
+            ..addAll(previousNeedsPreview);
+          _postProcessWarning = previousPostProcess;
+        });
       }
     } finally {
       _readers -= 1;
@@ -513,11 +607,14 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       };
       if (retryKeys.isEmpty) {
         // 空集合是零范围：不能放宽成全量，否则会把已经成功的记录再交一遍。
+        // 本轮不能提交的记录并入「此前尚未处理」的集合；只有成功处理、明确
+        // 换来源或成功重新预览才移除，不能因为这一轮没有可提交项就清掉旧的。
+        final merged = <String, String>{..._needsPreview, ...needsPreviewNow};
         if (mounted && epoch == _epoch) {
           setState(() {
             _needsPreview
               ..clear()
-              ..addAll(needsPreviewNow);
+              ..addAll(merged);
             _retryNotice = rebind.requiresPreview.isEmpty
                 ? _l10n.obsidianRetryNothingToDo
                 : null;
@@ -940,7 +1037,26 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                       ? null
                       : (value) => setState(() => _existingSourceId = value),
                 ),
-              if (_useExistingSource && _knownSources.isEmpty)
+              if (_sourcesUnavailable) ...[
+                // 读取失败不是「没有已有来源」：明确报错，并允许原地重试列表。
+                Text(
+                  _l10n.obsidianSourceListUnavailable,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: _busy ? null : _loadSources,
+                    child: Text(_l10n.obsidianRetryLoadSources),
+                  ),
+                ),
+              ],
+              if (_useExistingSource &&
+                  _knownSources.isEmpty &&
+                  !_sourcesUnavailable)
                 Text(
                   _l10n.obsidianNoExistingSources,
                   style: TextStyle(

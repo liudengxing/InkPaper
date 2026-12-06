@@ -1754,6 +1754,10 @@ class AppLocalizationsSimple {
         'obsidianOutcomePendingPreview',
         fallback: '部分完成，仍有记录待重新预览',
       );
+  String obsidianBindingWriteFailed(int count) =>
+      _t('obsidianBindingWriteFailed', fallback: '笔记已写入，{count} 条来源映射未保存。')
+          .replaceAll('{count}', '$count');
+
   String obsidianPostProcessFailed(String error) =>
       _t('obsidianPostProcessFailed', fallback: '笔记已写入，但刷新笔记列表失败：{error}')
           .replaceAll('{error}', error);

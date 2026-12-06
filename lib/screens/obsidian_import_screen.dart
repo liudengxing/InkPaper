@@ -1,8 +1,7 @@
 // OBS-03 · 「从 Obsidian 导入」页面
 //
 // 页面只做「选择 → 确认来源 → 预览 → 提交 → 结果/重试」，解析、查重、落库都由
-// 注入的 `ObsidianImportService` 承担（真实实现由 OBS-04 接线，本窗口用假服务
-// 测试）。三条硬约束写在代码里：
+// 注入的 `ObsidianImportService` 承担。三条硬约束写在代码里：
 //
 // 1. 失败身份不过滤：读取失败的空占位草稿、缺图草稿都留在 `plan.drafts` 里，页面
 //    按计划与结构化诊断展示，不按 `content` 是否为空或 `hasImportableContent` 再
@@ -27,7 +26,7 @@ import 'package:provider/provider.dart';
 
 /// 提交成功后的一次性回调；默认刷新已浏览窗口。
 ///
-/// 页面不自己写历史、不自己决定刷新范围：真实接线由 OBS-04 注入。
+/// 调用方可覆盖默认的首页窗口刷新。
 typedef ObsidianImportAfterCommit = Future<void> Function(
   ObsidianImportSummary summary,
 );
@@ -706,11 +705,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     if (!mounted) {
       return;
     }
-    try {
-      await context.read<AppProvider>().refreshLoadedNotesWindow();
-    } on Object {
-      // 页面已经离开或没有 Provider：数据已经写好，刷新交给下次进入首页。
-    }
+    await context.read<AppProvider>().refreshLoadedNotesWindow();
   }
 
   // ── 会话释放 ──────────────────────────────────────────────────────────
@@ -1391,6 +1386,9 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
 
   Widget _buildResultCard(Color card, Color text) {
     final summary = _summary!;
+    final bindingFailures = summary.diagnostics
+        .where((item) => item.code == ObsidianDiagnosticCode.bindingWriteFailed)
+        .length;
     // 待预览集合 = 本摘要报告的 + 之前重试后保留的。两者都来自结构化 key，
     // 不从提示文案反推。
     final pendingPreview = <String, String>{
@@ -1438,6 +1436,13 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
               _l10n.obsidianStatUnsupported,
               summary.unsupportedItems,
             ),
+            if (bindingFailures > 0) ...[
+              const SizedBox(height: 8),
+              Text(
+                _l10n.obsidianBindingWriteFailed(bindingFailures),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
             if (summary.failedSourceKeys.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
@@ -1527,6 +1532,8 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
 
   String _diagnosticLabel(ObsidianImportDiagnostic diagnostic) {
     switch (diagnostic.code) {
+      case ObsidianDiagnosticCode.bindingWriteFailed:
+        return _l10n.obsidianBindingWriteFailed(1);
       case ObsidianDiagnosticCode.fileUnreadable:
         return _l10n.obsidianDiagnosticFileUnreadable;
       case ObsidianDiagnosticCode.imageMissing:

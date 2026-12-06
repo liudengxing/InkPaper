@@ -43,8 +43,12 @@ import 'package:inkpaper/screens/tag_notes_screen.dart';
 import 'package:inkpaper/screens/tags_screen.dart';
 import 'package:inkpaper/screens/webdav_settings_screen.dart';
 import 'package:inkpaper/screens/weread_sync_screen.dart';
+import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/note_card_save_service.dart';
 import 'package:inkpaper/services/note_card_split_service.dart';
+import 'package:inkpaper/services/obsidian_import_service.dart';
+import 'package:inkpaper/services/obsidian_markdown_parser.dart';
+import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
 
 const bool _screenshotMode = bool.fromEnvironment('INKPAPER_SCREENSHOT_MODE');
@@ -227,6 +231,16 @@ Page<void> buildSlideTransition({
 class AppRouter {
   AppRouter(this.appProvider);
   final AppProvider appProvider;
+
+  static final _obsidianDatabase = DatabaseService();
+  static final _obsidianRegistry =
+      SqliteObsidianSourceRegistry(database: _obsidianDatabase);
+  // 页面重建或重新打开时继续使用同一个实例及其提交队列。
+  static final _obsidianImportService = LocalObsidianImportService(
+    database: _obsidianDatabase,
+    registry: _obsidianRegistry,
+    parseMarkdown: const ObsidianMarkdownParserImpl().parse,
+  );
 
   late final GoRouter router = GoRouter(
     initialLocation: _resolvedInitialLocation(),
@@ -729,7 +743,10 @@ class AppRouter {
             pageBuilder: (context, state) => buildSlideTransition(
               context: context,
               state: state,
-              child: const ObsidianImportScreen(),
+              child: ObsidianImportScreen(
+                importService: _obsidianImportService,
+                sourceRegistry: _obsidianRegistry,
+              ),
             ),
           ),
 

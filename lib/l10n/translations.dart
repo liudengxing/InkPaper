@@ -790,6 +790,10 @@ class Translations {
       'zh': '笔记已写入，但刷新笔记列表失败：{error}',
       'en': 'Notes were imported, but refreshing the note list failed: {error}',
     },
+    'obsidianBindingWriteFailed': {
+      'zh': '笔记已写入，{count} 条来源映射未保存。',
+      'en': 'Notes were imported. {count} source mappings could not be saved.',
+    },
     'obsidianNoExistingSources': {
       'zh': '还没有已有来源，可先新建一个',
       'en': 'No existing source yet; create one first',

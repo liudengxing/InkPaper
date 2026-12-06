@@ -519,6 +519,7 @@ class LocalObsidianImportService implements ObsidianImportService {
                 continue;
               }
               if (!activeTargets.contains(targetId)) {
+                unresolvedLinks++;
                 // 目标不可点：正文保留原引用，关系边一条都不写，避免悬空。
                 diagnostics.add(
                   ObsidianImportDiagnostic(
@@ -654,11 +655,10 @@ class LocalObsidianImportService implements ObsidianImportService {
           ),
         );
       } on Object catch (error) {
-        // 映射登记失败不回滚已写入的笔记，但必须留下明确告警：否则下次
-        // 重导会被当成「没导入过」再写一遍。
+        // 映射登记失败保留已提交结果；重导仍通过稳定 ID 查重。
         diagnostics.add(
           ObsidianImportDiagnostic(
-            code: ObsidianDiagnosticCode.duplicatePath,
+            code: ObsidianDiagnosticCode.bindingWriteFailed,
             message: '已导入映射登记失败：$error',
             sourceKey: note.sourceKey,
             relativePath: note.relativePath,

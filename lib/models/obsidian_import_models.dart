@@ -169,6 +169,9 @@ enum ObsidianDiagnosticCode {
   /// 同一来源的清单里出现重复路径，不静默覆盖。
   duplicatePath,
 
+  /// 笔记已提交，但来源映射保存失败。
+  bindingWriteFailed,
+
   /// 链接目标有多个候选，不猜。
   linkAmbiguous,
 

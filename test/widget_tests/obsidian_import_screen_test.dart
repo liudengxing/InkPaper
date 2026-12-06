@@ -1,0 +1,695 @@
+// ============================================================
+// OBS-03 · 「从 Obsidian 导入」页面
+//
+// 页面只依赖契约（prepare/commit/rebind/retry）、目录会话和暂存快照读取器，
+// 这里全部注入假实现：不碰真实 SAF、不碰真实 vault、不写库。
+//
+// 重点不是「按钮能点」，而是几条容易回退的约定：
+// 1. 读取失败的空占位草稿与缺图草稿**不能**被页面二次过滤，重试范围靠它们的身份；
+// 2. 补图重试只提交失败子集，空集合不扩成全库，指纹变化要求重新预览；
+// 3. 迟到结果按世代丢弃，导入中拦返回与重复提交，快照读者归零才释放会话；
+// 4. 零新增不刷新已浏览窗口。
+// ============================================================
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/screens/obsidian_import_screen.dart';
+import 'package:inkpaper/services/obsidian_import_contract.dart';
+import 'package:inkpaper/services/obsidian_staging_reader.dart';
+import 'package:inkpaper/services/obsidian_vault_directory_service.dart' as saf;
+
+/// 页面拿到的来源；sourceId 固定，测试不依赖生成的 ID。
+final ObsidianImportSource _source =
+    ObsidianImportSource(sourceId: 'obsidian-1', displayName: '我的 Vault');
+
+String _sourceKey(String path) => 'obsidian-1|$path';
+
+ObsidianRelativePath _rel(String path) =>
+    ObsidianRelativePath.fromScannedPath(path);
+
+saf.ObsidianVaultSnapshot _safSnapshot(String root) =>
+    saf.ObsidianVaultSnapshot(
+      sessionId: 'session-1',
+      localRootPath: root,
+      persisted: true,
+      scannedNotes: 3,
+      scannedImages: 1,
+      skippedFiles: 2,
+      copiedBytes: 4096,
+    );
+
+ObsidianVaultSnapshot _snapshot(
+  List<(String path, String fingerprint)> files, {
+  String root = 'root-2',
+}) =>
+    ObsidianVaultSnapshot(
+      sourceId: 'obsidian-1',
+      rootPath: root,
+      files: [
+        for (final file in files)
+          ObsidianVaultFile.infer(
+            relativePath: _rel(file.$1),
+            fingerprint: file.$2,
+            sizeInBytes: 10,
+          ),
+      ],
+      capturedAt: DateTime(2026, 12, 6),
+    );
+
+ObsidianImportDiagnostic _error(
+  String path,
+  ObsidianDiagnosticCode code,
+  String message,
+) =>
+    ObsidianImportDiagnostic(
+      code: code,
+      message: message,
+      severity: ObsidianDiagnosticSeverity.error,
+      sourceKey: _sourceKey(path),
+      relativePath: _rel(path),
+    );
+
+ObsidianNoteDraft _draft(
+  String path, {
+  required String content,
+  String fingerprint = 'fp-same',
+  DateTime? createdAt,
+  List<ObsidianImportDiagnostic> diagnostics = const [],
+}) =>
+    ObsidianNoteDraft(
+      identity: ObsidianNoteIdentity(
+        sourceId: 'obsidian-1',
+        relativePath: _rel(path),
+      ),
+      title: path.split('/').last.replaceAll('.md', ''),
+      content: content,
+      rawMarkdown: content,
+      frontmatter: const ObsidianFrontmatter.absent(),
+      fileFingerprint: fingerprint,
+      createdAt: createdAt,
+      diagnostics: diagnostics,
+    );
+
+ObsidianImportPlan _plan(
+  List<ObsidianNoteDraft> drafts, {
+  List<ObsidianImportDiagnostic> diagnostics = const [],
+  List<ObsidianDuplicateCandidate> duplicates = const [],
+}) =>
+    ObsidianImportPlan(
+      planId: 'plan-1',
+      source: _source,
+      snapshotRoot: 'root-1',
+      drafts: drafts,
+      duplicates: duplicates,
+      diagnostics: diagnostics,
+    );
+
+ObsidianImportSummary _summary({
+  ObsidianImportOutcome outcome = ObsidianImportOutcome.completed,
+  int imported = 0,
+  int skipped = 0,
+  int failed = 0,
+  List<String> failedKeys = const [],
+  List<String> requiresPreview = const [],
+}) =>
+    ObsidianImportSummary(
+      outcome: outcome,
+      importedNotes: imported,
+      skippedDuplicates: skipped,
+      failedNotes: failed,
+      failedSourceKeys: failedKeys,
+      requiresPreviewSourceKeys: requiresPreview,
+    );
+
+class _FakeVaultService implements saf.ObsidianVaultSessionService {
+  int pickCalls = 0;
+  int refreshCalls = 0;
+  final List<String> releases = <String>[];
+  Completer<saf.ObsidianVaultSnapshot?>? pickGate;
+  saf.ObsidianVaultSnapshot refreshResult = _safSnapshot('root-2');
+
+  /// 可替换的刷新行为（模拟授权被撤销）。
+  Future<saf.ObsidianVaultSnapshot> Function(String sessionId)? onRefresh;
+
+  @override
+  Future<saf.ObsidianVaultSnapshot?> pickVault() async {
+    pickCalls += 1;
+    if (pickGate != null) {
+      return pickGate!.future;
+    }
+    return _safSnapshot('root-1');
+  }
+
+  @override
+  Future<saf.ObsidianVaultSnapshot> refreshVault(String sessionId) async {
+    refreshCalls += 1;
+    final handler = onRefresh;
+    if (handler != null) {
+      return handler(sessionId);
+    }
+    return refreshResult;
+  }
+
+  @override
+  Future<void> releaseVault(String sessionId) async {
+    releases.add(sessionId);
+  }
+}
+
+class _FakeRegistry implements ObsidianSourceRegistry {
+  final Map<String, ObsidianImportSource> sources = {};
+  int registerCalls = 0;
+
+  @override
+  Future<ObsidianImportSource> register({
+    required String sourceId,
+    String displayName = '',
+  }) async {
+    registerCalls += 1;
+    final source =
+        ObsidianImportSource(sourceId: sourceId, displayName: displayName);
+    sources[sourceId] = source;
+    return source;
+  }
+
+  @override
+  Future<ObsidianImportSource?> find(String sourceId) async =>
+      sources[sourceId];
+
+  @override
+  Future<List<ObsidianImportSource>> list() async => sources.values.toList();
+
+  @override
+  Future<void> remove(String sourceId) async {
+    sources.remove(sourceId);
+  }
+
+  @override
+  Future<ObsidianImportBinding?> bindingFor(String sourceKey) async => null;
+
+  @override
+  Future<List<ObsidianImportBinding>> bindingsForSource(
+    String sourceId,
+  ) async =>
+      const <ObsidianImportBinding>[];
+
+  @override
+  Future<void> saveBinding(ObsidianImportBinding binding) async {}
+}
+
+class _FakeImportService implements ObsidianImportService {
+  final List<ObsidianPrepareRequest> prepareCalls = [];
+  final List<ObsidianCommitRequest> commitCalls = [];
+
+  Completer<ObsidianImportPlan>? prepareGate;
+  Completer<ObsidianImportSummary>? commitGate;
+
+  ObsidianImportPlan Function(ObsidianPrepareRequest request)? planFor;
+  ObsidianImportSummary Function(ObsidianCommitRequest request)? summaryFor;
+
+  @override
+  Future<ObsidianImportPlan> prepare(ObsidianPrepareRequest request) async {
+    prepareCalls.add(request);
+    if (prepareGate != null) {
+      return prepareGate!.future;
+    }
+    return planFor!(request);
+  }
+
+  @override
+  Future<ObsidianImportSummary> commit(ObsidianCommitRequest request) async {
+    commitCalls.add(request);
+    if (commitGate != null) {
+      return commitGate!.future;
+    }
+    return summaryFor!(request);
+  }
+}
+
+/// 打开页面；[push] 为 true 时经过一层路由，便于测试返回拦截。
+Future<void> _pumpScreen(
+  WidgetTester tester, {
+  required _FakeImportService service,
+  required _FakeRegistry registry,
+  required _FakeVaultService vault,
+  required ObsidianStagingSnapshotReader reader,
+  ObsidianImportAfterCommit? onImported,
+  bool push = false,
+}) async {
+  tester.view.physicalSize = const Size(1200, 3200);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  final page = ObsidianImportScreen(
+    importService: service,
+    sourceRegistry: registry,
+    sessionService: vault,
+    snapshotReader: reader,
+    onImported: onImported ?? (_) async {},
+  );
+
+  await tester.pumpWidget(
+    MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: const [
+        AppLocalizationsSimple.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: push ? _Launcher(page: page) : page,
+    ),
+  );
+
+  // 首帧只建出 MaterialApp，Localizations 装载后才有页面内容。
+  await tester.pumpAndSettle();
+  if (push) {
+    await tester.tap(find.text('打开导入页'));
+    await tester.pumpAndSettle();
+  }
+}
+
+class _Launcher extends StatelessWidget {
+  const _Launcher({required this.page});
+
+  final Widget page;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: ElevatedButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => page),
+            ),
+            child: const Text('打开导入页'),
+          ),
+        ),
+      );
+}
+
+/// 选择目录 → 新建来源。
+Future<void> _pickAndConfirmSource(WidgetTester tester) async {
+  await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+  await tester.pumpAndSettle();
+}
+
+/// 选择目录 → 新建来源 → 预览。
+Future<void> _preview(WidgetTester tester) async {
+  await _pickAndConfirmSource(tester);
+  await tester.tap(find.widgetWithText(FilledButton, '预览导入'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('预览保留读取失败占位与缺图草稿，提交不被页面二次过滤', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final broken = _draft(
+      'notes/broken.md',
+      content: '',
+      diagnostics: [
+        _error(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.fileUnreadable,
+          '文件读取失败',
+        ),
+      ],
+    );
+    final missingImage = _draft(
+      'notes/with-image.md',
+      content: '正文 ![[missing.png]]',
+      diagnostics: [
+        _error(
+          'notes/with-image.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+      ],
+    );
+    final good = _draft(
+      'notes/a.md',
+      content: '正常笔记',
+      createdAt: DateTime(2026, 12),
+    );
+    final plan = _plan(
+      [broken, good, missingImage],
+      diagnostics: [
+        _error(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.fileUnreadable,
+          '文件读取失败',
+        ),
+        _error(
+          'notes/with-image.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+      ],
+    );
+    service.planFor = (_) => plan;
+    service.summaryFor = (_) => _summary(
+          outcome: ObsidianImportOutcome.partial,
+          imported: 1,
+          failed: 2,
+          failedKeys: [
+            _sourceKey('notes/broken.md'),
+            _sourceKey('notes/with-image.md'),
+          ],
+        );
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/a.md', 'fp-same')]),
+    );
+    await _preview(tester);
+
+    // 三条草稿都在计划里：空占位和缺图没有被页面过滤掉。
+    expect(find.text('识别笔记'), findsOneWidget);
+    expect(find.text('3'), findsWidgets);
+    expect(find.text('notes/broken.md'), findsOneWidget);
+    expect(find.text('notes/with-image.md'), findsOneWidget);
+    expect(find.textContaining('正文读取失败，仅保留身份用于重试'), findsOneWidget);
+    // 时间取值来自解析结果，页面如实展示。
+    expect(find.text('时间取值'), findsOneWidget);
+    expect(find.text('2026-12-01'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+
+    expect(service.commitCalls, hasLength(1));
+    expect(
+      service.commitCalls.single.plan.drafts.map((draft) => draft.sourceKey),
+      containsAll(<String>[
+        _sourceKey('notes/a.md'),
+        _sourceKey('notes/broken.md'),
+        _sourceKey('notes/with-image.md'),
+      ]),
+    );
+    expect(find.text('部分成功'), findsOneWidget);
+    expect(find.textContaining('2 条记录失败'), findsOneWidget);
+  });
+
+  testWidgets('部分失败重试：刷新快照后只提交失败子集', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    final importedRefresh = <int>[];
+
+    final a = _draft('notes/a.md', content: 'A');
+    final b = _draft('notes/b.md', content: 'B');
+    service.planFor = (request) => request.onlySourceKeys == null
+        ? _plan([a, b])
+        : _plan(
+            [
+              for (final draft in [a, b])
+                if (request.onlySourceKeys!.contains(draft.sourceKey)) draft,
+            ],
+          );
+    service.summaryFor = (request) => request.plan.drafts.length == 2
+        ? _summary(
+            outcome: ObsidianImportOutcome.partial,
+            imported: 1,
+            failed: 1,
+            failedKeys: [_sourceKey('notes/b.md')],
+          )
+        : _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/a.md', 'fp-same'),
+        ('notes/b.md', 'fp-same'),
+      ]),
+      onImported: (summary) async => importedRefresh.add(summary.importedNotes),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('部分成功'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(vault.refreshCalls, 1);
+    expect(service.prepareCalls, hasLength(2));
+    expect(
+      service.prepareCalls.last.onlySourceKeys,
+      {_sourceKey('notes/b.md')},
+    );
+    expect(service.commitCalls, hasLength(2));
+    expect(service.commitCalls.last.plan.drafts, hasLength(1));
+    expect(
+      service.commitCalls.last.plan.drafts.single.sourceKey,
+      _sourceKey('notes/b.md'),
+    );
+    expect(find.text('导入完成'), findsOneWidget);
+    // 两次都确有新增，各刷新一次；没有多刷。
+    expect(importedRefresh, [1, 1]);
+  });
+
+  testWidgets('指纹变化：重试要求重新预览，不拿旧计划提交', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final a = _draft('notes/a.md', content: 'A');
+    final b = _draft('notes/b.md', content: 'B', fingerprint: 'fp-old');
+    service.planFor = (_) => _plan([a, b]);
+    service.summaryFor = (_) => _summary(
+          outcome: ObsidianImportOutcome.partial,
+          imported: 1,
+          failed: 1,
+          failedKeys: [_sourceKey('notes/b.md')],
+        );
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/a.md', 'fp-same'),
+        // 刷新后 b 的内容变了。
+        ('notes/b.md', 'fp-new'),
+      ]),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(vault.refreshCalls, 1);
+    // 没有第二次 prepare/commit：旧计划不能直接提交，也不能放宽成全库。
+    expect(service.prepareCalls, hasLength(1));
+    expect(service.commitCalls, hasLength(1));
+    expect(find.textContaining('请重新预览后再导入'), findsOneWidget);
+  });
+
+  testWidgets('全部重复：不显示重试、零新增不刷新已浏览窗口', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    var refreshCount = 0;
+
+    final a = _draft('notes/a.md', content: 'A');
+    service.planFor = (_) => _plan(
+          [a],
+          duplicates: [
+            ObsidianDuplicateCandidate(
+              sourceKey: a.sourceKey,
+              existingNoteId: 'note-1',
+              kind: ObsidianDuplicateKind.exact,
+            ),
+          ],
+        );
+    service.summaryFor = (_) =>
+        _summary(outcome: ObsidianImportOutcome.allDuplicates, skipped: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/a.md', 'fp-same')]),
+      onImported: (_) async => refreshCount += 1,
+    );
+
+    await _preview(tester);
+    expect(find.text('计划里没有可新增的记录，提交不会写入任何内容。'), findsOneWidget);
+    final importButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '开始导入'),
+    );
+    expect(importButton.onPressed, isNull);
+
+    // 即便直接走一次预览后的提交路径，零新增也不刷新。
+    expect(refreshCount, 0);
+    expect(find.widgetWithText(OutlinedButton, '重试失败项'), findsNothing);
+  });
+
+  testWidgets('连点开始导入只提交一次，导入中拦返回', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    service.commitGate = Completer<ObsidianImportSummary>();
+
+    final a = _draft('notes/a.md', content: 'A');
+    service.planFor = (_) => _plan([a]);
+    service.summaryFor = (_) => _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/a.md', 'fp-same')]),
+      push: true,
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pump();
+
+    // 第二次点击落在禁用按钮上。
+    await tester.tap(find.widgetWithText(FilledButton, '导入中…'));
+    await tester.pump();
+    expect(service.commitCalls, hasLength(1));
+
+    // 导入中返回被拦住，页面还在。
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ObsidianImportScreen), findsOneWidget);
+    expect(find.text('导入进行中，完成前不能离开'), findsOneWidget);
+
+    service.commitGate!.complete(_summary(imported: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('导入完成'), findsOneWidget);
+  });
+
+  testWidgets('销毁时快照仍被读：释放延后到读者归零且只释放一次', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    final readerGate = Completer<ObsidianVaultSnapshot>();
+
+    final a = _draft('notes/a.md', content: 'A');
+    service.planFor = (_) => _plan([a]);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) => readerGate.future,
+    );
+
+    await _pickAndConfirmSource(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '预览导入'));
+    await tester.pump();
+    expect(vault.releases, isEmpty, reason: '读者还在读快照，不能删暂存');
+
+    // 页面被销毁：在途结果作废，但会话等读者结束再释放。
+    await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+    expect(vault.releases, isEmpty);
+
+    readerGate.complete(_snapshot([('notes/a.md', 'fp-same')]));
+    await tester.pumpAndSettle();
+
+    expect(vault.releases, ['session-1']);
+    expect(service.commitCalls, isEmpty);
+  });
+
+  testWidgets('重新授权换源：旧结果清空，旧会话释放', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final a = _draft('notes/a.md', content: 'A');
+    service.planFor = (_) => _plan([a]);
+    service.summaryFor = (_) => _summary(imported: 1);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/a.md', 'fp-same')]),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入完成'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, '重新授权'));
+    await tester.pumpAndSettle();
+
+    expect(vault.releases, contains('session-1'));
+    expect(find.text('导入完成'), findsNothing);
+    expect(find.text('确认导入来源'), findsOneWidget);
+  });
+
+  testWidgets('授权异常：刷新快照失败时按 SAF_SESSION 语义提示', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final a = _draft('notes/a.md', content: 'A');
+    service.planFor = (_) => _plan([a]);
+    service.summaryFor = (_) => _summary(
+          outcome: ObsidianImportOutcome.partial,
+          failed: 1,
+          failedKeys: [_sourceKey('notes/a.md')],
+        );
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/a.md', 'fp-same')]),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+
+    // 重试前刷新被撤销的授权。
+    vault.onRefresh =
+        (String sessionId) async => throw const saf.ObsidianVaultException(
+              saf.ObsidianVaultFailure.session,
+              'session released',
+            );
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('目录会话已失效，请重新选择文件夹'), findsOneWidget);
+    expect(service.prepareCalls, hasLength(1));
+  });
+}

@@ -80,6 +80,20 @@ class ImportExportMainScreen extends StatelessWidget {
             },
           ),
 
+          // 从 Obsidian 导入
+
+          MenuRow(
+            icon: Icons.folder_copy_rounded,
+            title: AppLocalizationsSimple.of(context)?.obsidianImport ??
+                '从 Obsidian 导入',
+            subtitle:
+                AppLocalizationsSimple.of(context)?.obsidianImportDescription ??
+                    '读取 Obsidian vault 里的 Markdown 和图片，导入为本地笔记',
+            onTap: () {
+              context.push('/settings/obsidian-import');
+            },
+          ),
+
           const SizedBox(height: 24),
 
           // 提示信息

@@ -619,6 +619,224 @@ class Translations {
       'en':
           '💡 Tip: Regular backups recommended. Please verify file format before importing.',
     },
+
+    // ===== Obsidian 导入 =====
+    'obsidianImport': {'zh': '从 Obsidian 导入', 'en': 'Import from Obsidian'},
+    'obsidianImportDescription': {
+      'zh': '读取 Obsidian vault 里的 Markdown 和图片，导入为本地笔记',
+      'en': 'Read Markdown and images from an Obsidian vault into local notes',
+    },
+    'obsidianImportTitle': {
+      'zh': '从 Obsidian 导入',
+      'en': 'Import from Obsidian',
+    },
+    'obsidianImportIntro': {
+      'zh':
+          '导入是只读的：只读取授权文件夹里的 Markdown 和图片，不会修改或删除 vault 里的任何内容。配置、Git 与回收站目录会被跳过。',
+      'en':
+          'Import is read-only: only Markdown and images in the folder you grant are read. Nothing in the vault is modified or deleted. Config, Git and trash folders are skipped.',
+    },
+    'obsidianServiceUnavailable': {
+      'zh': '导入服务尚未接入',
+      'en': 'Import service not connected yet',
+    },
+    'obsidianServiceUnavailableHint': {
+      'zh': '当前版本只能查看界面，不会真的写入笔记。',
+      'en': 'This build can only show the screen; nothing will be written.',
+    },
+    'obsidianNoVault': {
+      'zh': '尚未选择 Obsidian 文件夹',
+      'en': 'No Obsidian folder selected',
+    },
+    'obsidianVaultSelected': {'zh': '已选择文件夹', 'en': 'Folder selected'},
+    'obsidianChooseVault': {'zh': '选择文件夹', 'en': 'Choose folder'},
+    'obsidianChangeVault': {'zh': '重新授权', 'en': 'Re-authorize'},
+    'obsidianVaultCounts': {
+      'zh': '已暂存 {notes} 篇 Markdown、{images} 张图片，跳过 {skipped} 个文件',
+      'en':
+          'Staged {notes} Markdown files and {images} images, skipped {skipped} files',
+    },
+    'obsidianTemporaryGrant': {
+      'zh': '本次是临时授权，重新进入或刷新快照时需要再次选择文件夹。',
+      'en':
+          'This is a temporary grant. You will need to pick the folder again after re-entering or refreshing.',
+    },
+    'obsidianChooseSource': {'zh': '确认导入来源', 'en': 'Confirm import source'},
+    'obsidianChooseSourceHint': {
+      'zh': '新建来源只登记当前文件夹；同名文件夹不会自动合并，要沿用历史请显式选择已有来源。',
+      'en':
+          'A new source only registers the current folder. Same-named folders are never merged automatically; to continue an earlier import, pick an existing source.',
+    },
+    'obsidianNewSource': {'zh': '新建来源', 'en': 'Create a new source'},
+    'obsidianExistingSource': {'zh': '使用已有来源', 'en': 'Use an existing source'},
+    'obsidianSourceName': {'zh': '来源名称', 'en': 'Source name'},
+    'obsidianSourceNameHint': {'zh': '例如「个人知识库」', 'en': 'e.g. Personal vault'},
+    'obsidianConfirmSource': {'zh': '确认来源', 'en': 'Confirm source'},
+    'obsidianCurrentSource': {'zh': '当前导入来源', 'en': 'Current import source'},
+    'obsidianChangeSource': {'zh': '更换来源', 'en': 'Change source'},
+    'obsidianChooseSourceRequired': {
+      'zh': '请选择一个已有来源',
+      'en': 'Choose an existing source',
+    },
+    'obsidianPickFailed': {
+      'zh': '选择文件夹失败：{error}',
+      'en': 'Could not pick the folder: {error}',
+    },
+    'obsidianRegisterFailed': {
+      'zh': '登记来源失败：{error}',
+      'en': 'Could not register the source: {error}',
+    },
+    'obsidianPreviewFailed': {
+      'zh': '生成预览失败：{error}',
+      'en': 'Could not build the preview: {error}',
+    },
+    'obsidianCommitFailed': {
+      'zh': '导入失败：{error}',
+      'en': 'Import failed: {error}',
+    },
+    'obsidianRetryFailedMessage': {
+      'zh': '重试失败：{error}',
+      'en': 'Retry failed: {error}',
+    },
+    'obsidianVaultPermission': {
+      'zh': '文件夹授权已失效，请重新选择文件夹',
+      'en': 'Folder permission was revoked. Pick the folder again.',
+    },
+    'obsidianVaultBusy': {
+      'zh': '上一次目录选择还没结束，请稍候',
+      'en': 'The previous folder pick is still running. Please wait.',
+    },
+    'obsidianVaultSession': {
+      'zh': '目录会话已失效，请重新选择文件夹',
+      'en': 'The folder session expired. Pick the folder again.',
+    },
+    'obsidianVaultLimit': {
+      'zh': '文件夹内容超过扫描或复制上限，未生成完整快照',
+      'en':
+          'The folder exceeds the scan or copy limit, so no complete snapshot was made',
+    },
+    'obsidianVaultDisk': {
+      'zh': '设备可用空间不足，无法复制快照',
+      'en': 'Not enough free space to copy the snapshot',
+    },
+    'obsidianVaultUnavailable': {
+      'zh': '当前环境不支持文件夹授权（仅 Android 可用）',
+      'en': 'Folder authorization is only available on Android',
+    },
+    'obsidianVaultRead': {
+      'zh': '读取文件夹失败，请重试或重新授权',
+      'en': 'Could not read the folder. Try again or re-authorize.',
+    },
+    'obsidianBusyLeaveBlocked': {
+      'zh': '导入进行中，完成前不能离开',
+      'en': 'Import in progress. Please wait before leaving.',
+    },
+    'obsidianPreviewTitle': {'zh': '预览', 'en': 'Preview'},
+    'obsidianStatNotes': {'zh': '识别笔记', 'en': 'Notes found'},
+    'obsidianStatPending': {'zh': '将导入', 'en': 'To import'},
+    'obsidianStatDuplicates': {
+      'zh': '重复（默认跳过）',
+      'en': 'Duplicates (skipped by default)',
+    },
+    'obsidianStatImages': {'zh': '图片', 'en': 'Images'},
+    'obsidianStatUnresolvedLinks': {
+      'zh': '未解析链接',
+      'en': 'Unresolved links',
+    },
+    'obsidianStatUnsupported': {
+      'zh': '不支持的内容',
+      'en': 'Unsupported items',
+    },
+    'obsidianStatTime': {'zh': '时间取值', 'en': 'Note time'},
+    'obsidianTimeImportTime': {
+      'zh': '使用导入时间',
+      'en': 'Import time',
+    },
+    'obsidianPreviewFailures': {
+      'zh': '{count} 条记录无法导入',
+      'en': '{count} records cannot be imported',
+    },
+    'obsidianMoreItems': {'zh': '还有 {count} 项', 'en': '{count} more'},
+    'obsidianFailuresNotCommitted': {
+      'zh': '这些记录仍保留在计划里，提交时会跳过；补图后可以只重试它们。',
+      'en':
+          'These records stay in the plan and are skipped on commit; after adding images you can retry just them.',
+    },
+    'obsidianPlaceholderNote': {
+      'zh': '（正文读取失败，仅保留身份用于重试）',
+      'en': ' (body could not be read; kept only for retry)',
+    },
+    'obsidianViewSample': {'zh': '查看抽样', 'en': 'View sample'},
+    'obsidianStartImport': {'zh': '开始导入', 'en': 'Start import'},
+    'obsidianPreviewStart': {'zh': '预览导入', 'en': 'Preview import'},
+    'obsidianPreparing': {'zh': '正在生成预览…', 'en': 'Preparing preview…'},
+    'obsidianImporting': {'zh': '导入中…', 'en': 'Importing…'},
+    'obsidianNothingPending': {
+      'zh': '计划里没有可新增的记录，提交不会写入任何内容。',
+      'en': 'Nothing new to import; committing will not write anything.',
+    },
+    'obsidianOutcomeCompleted': {'zh': '导入完成', 'en': 'Import complete'},
+    'obsidianOutcomePartial': {'zh': '部分成功', 'en': 'Partially imported'},
+    'obsidianOutcomeAllDuplicates': {
+      'zh': '全部重复，未新增',
+      'en': 'All duplicates, nothing added',
+    },
+    'obsidianOutcomeFailed': {'zh': '导入失败', 'en': 'Import failed'},
+    'obsidianResultImported': {'zh': '新增笔记', 'en': 'Notes added'},
+    'obsidianResultSkipped': {'zh': '跳过重复', 'en': 'Duplicates skipped'},
+    'obsidianResultFailed': {'zh': '失败', 'en': 'Failed'},
+    'obsidianResultMissingImages': {'zh': '缺图', 'en': 'Missing images'},
+    'obsidianFailedKeys': {
+      'zh': '{count} 条记录失败，可补图后重试',
+      'en': '{count} records failed; retry after adding images',
+    },
+    'obsidianRetryButton': {'zh': '重试失败项', 'en': 'Retry failed items'},
+    'obsidianPreviewAgain': {'zh': '重新预览', 'en': 'Preview again'},
+    'obsidianRetryNothingToDo': {
+      'zh': '没有可自动重试的记录，已成功的不会重复提交。',
+      'en':
+          'Nothing can be retried automatically; successful records are not resubmitted.',
+    },
+    'obsidianRetryRequiresPreview': {
+      'zh': '{count} 条记录的源文已变化，请重新预览后再导入。',
+      'en':
+          '{count} records changed in the vault. Preview again before importing.',
+    },
+    'obsidianDuplicateExact': {'zh': '完全重复', 'en': 'Identical'},
+    'obsidianDuplicateContentChanged': {
+      'zh': '内容已变化',
+      'en': 'Content changed',
+    },
+    'obsidianDuplicateLocalEdited': {
+      'zh': '本地已编辑',
+      'en': 'Edited locally',
+    },
+    'obsidianDiagnosticFileUnreadable': {
+      'zh': '文件读取失败',
+      'en': 'File unreadable',
+    },
+    'obsidianDiagnosticImageMissing': {'zh': '图片缺失', 'en': 'Image missing'},
+    'obsidianDiagnosticEmptyNote': {'zh': '空笔记', 'en': 'Empty note'},
+    'obsidianDiagnosticLinkMissing': {
+      'zh': '链接目标缺失',
+      'en': 'Link target missing',
+    },
+    'obsidianDiagnosticLinkAmbiguous': {
+      'zh': '链接目标不唯一',
+      'en': 'Ambiguous link target',
+    },
+    'obsidianDiagnosticUnsupported': {
+      'zh': '不支持的内容',
+      'en': 'Unsupported content',
+    },
+    'obsidianDiagnosticTime': {'zh': '时间无法解析', 'en': 'Invalid time'},
+    'obsidianDiagnosticFrontmatter': {
+      'zh': '属性无法解析',
+      'en': 'Invalid frontmatter',
+    },
+    'obsidianDiagnosticPath': {'zh': '路径无效', 'en': 'Invalid path'},
+    'obsidianDiagnosticLink': {'zh': '链接降级', 'en': 'Link degraded'},
+    'obsidianClose': {'zh': '关闭', 'en': 'Close'},
     'memosImport': {'zh': '从 Memos 导入', 'en': 'Import from Memos'},
     'memosImportDescription': {
       'zh': '填写服务器地址和访问令牌，把 Memos 里的笔记读到本机',

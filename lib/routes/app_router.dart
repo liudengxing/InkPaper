@@ -27,6 +27,7 @@ import 'package:inkpaper/screens/note_detail_screen.dart';
 import 'package:inkpaper/screens/note_edit_history_screen.dart';
 import 'package:inkpaper/screens/notifications_screen.dart';
 import 'package:inkpaper/screens/notion_settings_screen.dart';
+import 'package:inkpaper/screens/obsidian_import_screen.dart';
 import 'package:inkpaper/screens/onboarding_screen.dart';
 import 'package:inkpaper/screens/performance_dashboard_screen.dart';
 import 'package:inkpaper/screens/periodic_review_screen.dart';
@@ -718,6 +719,17 @@ class AppRouter {
               context: context,
               state: state,
               child: const MemosImportScreen(),
+            ),
+          ),
+
+          // 从 Obsidian 导入页面
+          GoRoute(
+            path: 'obsidian-import',
+            name: 'obsidianImport',
+            pageBuilder: (context, state) => buildSlideTransition(
+              context: context,
+              state: state,
+              child: const ObsidianImportScreen(),
             ),
           ),
 

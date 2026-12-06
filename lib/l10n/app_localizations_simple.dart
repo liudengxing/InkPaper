@@ -1608,6 +1608,198 @@ class AppLocalizationsSimple {
   String get backupTip =>
       _t('backupTip', fallback: '💡 数据安全提示：建议定期备份笔记数据。导入前请确认文件格式正确，避免数据丢失。');
 
+  // 从 Obsidian 导入相关
+  String get obsidianImport => _t('obsidianImport', fallback: '从 Obsidian 导入');
+  String get obsidianImportDescription => _t(
+        'obsidianImportDescription',
+        fallback: '读取 Obsidian vault 里的 Markdown 和图片，导入为本地笔记',
+      );
+  String get obsidianImportTitle =>
+      _t('obsidianImportTitle', fallback: '从 Obsidian 导入');
+  String get obsidianImportIntro => _t(
+        'obsidianImportIntro',
+        fallback: '导入是只读的：只读取授权文件夹里的 Markdown 和图片，'
+            '不会修改或删除 vault 里的任何内容。配置、Git 与回收站目录会被跳过。',
+      );
+  String get obsidianServiceUnavailable =>
+      _t('obsidianServiceUnavailable', fallback: '导入服务尚未接入');
+  String get obsidianServiceUnavailableHint => _t(
+        'obsidianServiceUnavailableHint',
+        fallback: '当前版本只能查看界面，不会真的写入笔记。',
+      );
+  String get obsidianNoVault =>
+      _t('obsidianNoVault', fallback: '尚未选择 Obsidian 文件夹');
+  String get obsidianVaultSelected =>
+      _t('obsidianVaultSelected', fallback: '已选择文件夹');
+  String get obsidianChooseVault =>
+      _t('obsidianChooseVault', fallback: '选择文件夹');
+  String get obsidianChangeVault => _t('obsidianChangeVault', fallback: '重新授权');
+  String obsidianVaultCounts(int notes, int images, int skipped) => _t(
+        'obsidianVaultCounts',
+        fallback: '已暂存 {notes} 篇 Markdown、{images} 张图片，跳过 {skipped} 个文件',
+      )
+          .replaceAll('{notes}', '$notes')
+          .replaceAll('{images}', '$images')
+          .replaceAll('{skipped}', '$skipped');
+  String get obsidianTemporaryGrant => _t(
+        'obsidianTemporaryGrant',
+        fallback: '本次是临时授权，重新进入或刷新快照时需要再次选择文件夹。',
+      );
+  String get obsidianChooseSource =>
+      _t('obsidianChooseSource', fallback: '确认导入来源');
+  String get obsidianChooseSourceHint => _t(
+        'obsidianChooseSourceHint',
+        fallback: '新建来源只登记当前文件夹；同名文件夹不会自动合并，'
+            '要沿用历史请显式选择已有来源。',
+      );
+  String get obsidianNewSource => _t('obsidianNewSource', fallback: '新建来源');
+  String get obsidianExistingSource =>
+      _t('obsidianExistingSource', fallback: '使用已有来源');
+  String get obsidianSourceName => _t('obsidianSourceName', fallback: '来源名称');
+  String get obsidianSourceNameHint =>
+      _t('obsidianSourceNameHint', fallback: '例如「个人知识库」');
+  String get obsidianConfirmSource =>
+      _t('obsidianConfirmSource', fallback: '确认来源');
+  String get obsidianCurrentSource =>
+      _t('obsidianCurrentSource', fallback: '当前导入来源');
+  String get obsidianChangeSource =>
+      _t('obsidianChangeSource', fallback: '更换来源');
+  String get obsidianChooseSourceRequired =>
+      _t('obsidianChooseSourceRequired', fallback: '请选择一个已有来源');
+  String obsidianPickFailed(String error) =>
+      _t('obsidianPickFailed', fallback: '选择文件夹失败：{error}')
+          .replaceAll('{error}', error);
+  String obsidianRegisterFailed(String error) =>
+      _t('obsidianRegisterFailed', fallback: '登记来源失败：{error}')
+          .replaceAll('{error}', error);
+  String obsidianPreviewFailed(String error) =>
+      _t('obsidianPreviewFailed', fallback: '生成预览失败：{error}')
+          .replaceAll('{error}', error);
+  String obsidianCommitFailed(String error) =>
+      _t('obsidianCommitFailed', fallback: '导入失败：{error}')
+          .replaceAll('{error}', error);
+  String obsidianRetryFailedMessage(String error) =>
+      _t('obsidianRetryFailedMessage', fallback: '重试失败：{error}')
+          .replaceAll('{error}', error);
+  String get obsidianVaultPermission => _t(
+        'obsidianVaultPermission',
+        fallback: '文件夹授权已失效，请重新选择文件夹',
+      );
+  String get obsidianVaultBusy =>
+      _t('obsidianVaultBusy', fallback: '上一次目录选择还没结束，请稍候');
+  String get obsidianVaultSession =>
+      _t('obsidianVaultSession', fallback: '目录会话已失效，请重新选择文件夹');
+  String get obsidianVaultLimit => _t(
+        'obsidianVaultLimit',
+        fallback: '文件夹内容超过扫描或复制上限，未生成完整快照',
+      );
+  String get obsidianVaultDisk =>
+      _t('obsidianVaultDisk', fallback: '设备可用空间不足，无法复制快照');
+  String get obsidianVaultUnavailable => _t(
+        'obsidianVaultUnavailable',
+        fallback: '当前环境不支持文件夹授权（仅 Android 可用）',
+      );
+  String get obsidianVaultRead =>
+      _t('obsidianVaultRead', fallback: '读取文件夹失败，请重试或重新授权');
+  String get obsidianBusyLeaveBlocked => _t(
+        'obsidianBusyLeaveBlocked',
+        fallback: '导入进行中，完成前不能离开',
+      );
+  String get obsidianPreviewTitle => _t('obsidianPreviewTitle', fallback: '预览');
+  String get obsidianStatNotes => _t('obsidianStatNotes', fallback: '识别笔记');
+  String get obsidianStatPending => _t('obsidianStatPending', fallback: '将导入');
+  String get obsidianStatDuplicates =>
+      _t('obsidianStatDuplicates', fallback: '重复（默认跳过）');
+  String get obsidianStatImages => _t('obsidianStatImages', fallback: '图片');
+  String get obsidianStatUnresolvedLinks =>
+      _t('obsidianStatUnresolvedLinks', fallback: '未解析链接');
+  String get obsidianStatUnsupported =>
+      _t('obsidianStatUnsupported', fallback: '不支持的内容');
+  String get obsidianStatTime => _t('obsidianStatTime', fallback: '时间取值');
+  String get obsidianTimeImportTime =>
+      _t('obsidianTimeImportTime', fallback: '使用导入时间');
+  String obsidianPreviewFailures(int count) =>
+      _t('obsidianPreviewFailures', fallback: '{count} 条记录无法导入')
+          .replaceAll('{count}', '$count');
+  String obsidianMoreItems(int count) =>
+      _t('obsidianMoreItems', fallback: '还有 {count} 项')
+          .replaceAll('{count}', '$count');
+  String get obsidianFailuresNotCommitted => _t(
+        'obsidianFailuresNotCommitted',
+        fallback: '这些记录仍保留在计划里，提交时会跳过；补图后可以只重试它们。',
+      );
+  String get obsidianPlaceholderNote => _t(
+        'obsidianPlaceholderNote',
+        fallback: '（正文读取失败，仅保留身份用于重试）',
+      );
+  String get obsidianViewSample => _t('obsidianViewSample', fallback: '查看抽样');
+  String get obsidianStartImport => _t('obsidianStartImport', fallback: '开始导入');
+  String get obsidianPreviewStart =>
+      _t('obsidianPreviewStart', fallback: '预览导入');
+  String get obsidianPreparing => _t('obsidianPreparing', fallback: '正在生成预览…');
+  String get obsidianImporting => _t('obsidianImporting', fallback: '导入中…');
+  String get obsidianNothingPending => _t(
+        'obsidianNothingPending',
+        fallback: '计划里没有可新增的记录，提交不会写入任何内容。',
+      );
+  String get obsidianOutcomeCompleted =>
+      _t('obsidianOutcomeCompleted', fallback: '导入完成');
+  String get obsidianOutcomePartial =>
+      _t('obsidianOutcomePartial', fallback: '部分成功');
+  String get obsidianOutcomeAllDuplicates =>
+      _t('obsidianOutcomeAllDuplicates', fallback: '全部重复，未新增');
+  String get obsidianOutcomeFailed =>
+      _t('obsidianOutcomeFailed', fallback: '导入失败');
+  String get obsidianResultImported =>
+      _t('obsidianResultImported', fallback: '新增笔记');
+  String get obsidianResultSkipped =>
+      _t('obsidianResultSkipped', fallback: '跳过重复');
+  String get obsidianResultFailed => _t('obsidianResultFailed', fallback: '失败');
+  String get obsidianResultMissingImages =>
+      _t('obsidianResultMissingImages', fallback: '缺图');
+  String obsidianFailedKeys(int count) =>
+      _t('obsidianFailedKeys', fallback: '{count} 条记录失败，可补图后重试')
+          .replaceAll('{count}', '$count');
+  String get obsidianRetryButton =>
+      _t('obsidianRetryButton', fallback: '重试失败项');
+  String get obsidianPreviewAgain =>
+      _t('obsidianPreviewAgain', fallback: '重新预览');
+  String get obsidianRetryNothingToDo => _t(
+        'obsidianRetryNothingToDo',
+        fallback: '没有可自动重试的记录，已成功的不会重复提交。',
+      );
+  String obsidianRetryRequiresPreview(int count) => _t(
+        'obsidianRetryRequiresPreview',
+        fallback: '{count} 条记录的源文已变化，请重新预览后再导入。',
+      ).replaceAll('{count}', '$count');
+  String get obsidianDuplicateExact =>
+      _t('obsidianDuplicateExact', fallback: '完全重复');
+  String get obsidianDuplicateContentChanged =>
+      _t('obsidianDuplicateContentChanged', fallback: '内容已变化');
+  String get obsidianDuplicateLocalEdited =>
+      _t('obsidianDuplicateLocalEdited', fallback: '本地已编辑');
+  String get obsidianDiagnosticFileUnreadable =>
+      _t('obsidianDiagnosticFileUnreadable', fallback: '文件读取失败');
+  String get obsidianDiagnosticImageMissing =>
+      _t('obsidianDiagnosticImageMissing', fallback: '图片缺失');
+  String get obsidianDiagnosticEmptyNote =>
+      _t('obsidianDiagnosticEmptyNote', fallback: '空笔记');
+  String get obsidianDiagnosticLinkMissing =>
+      _t('obsidianDiagnosticLinkMissing', fallback: '链接目标缺失');
+  String get obsidianDiagnosticLinkAmbiguous =>
+      _t('obsidianDiagnosticLinkAmbiguous', fallback: '链接目标不唯一');
+  String get obsidianDiagnosticUnsupported =>
+      _t('obsidianDiagnosticUnsupported', fallback: '不支持的内容');
+  String get obsidianDiagnosticTime =>
+      _t('obsidianDiagnosticTime', fallback: '时间无法解析');
+  String get obsidianDiagnosticFrontmatter =>
+      _t('obsidianDiagnosticFrontmatter', fallback: '属性无法解析');
+  String get obsidianDiagnosticPath =>
+      _t('obsidianDiagnosticPath', fallback: '路径无效');
+  String get obsidianDiagnosticLink =>
+      _t('obsidianDiagnosticLink', fallback: '链接降级');
+  String get obsidianClose => _t('obsidianClose', fallback: '关闭');
+
   // 从 Memos 导入相关
   String get memosImport => _t('memosImport', fallback: '从 Memos 导入');
   String get memosImportDescription =>

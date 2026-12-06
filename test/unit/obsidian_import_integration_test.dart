@@ -213,8 +213,10 @@ custom: {保留: true}
     expect(result.importedNotes, 2);
     expect(result.failedNotes, 0);
     expect(await database.getNoteById(id('变更.md')), isNull);
-    expect((await database.getNoteById(successful.id))!.content,
-        successful.content);
+    expect(
+      (await database.getNoteById(successful.id))!.content,
+      successful.content,
+    );
     final linked = (await database.getNoteById(id('指向已有.md')))!;
     expect(
       linked.content,

@@ -1171,7 +1171,18 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
 
   Widget _buildPreviewCard(Color card, Color text) {
     final plan = _plan!;
-    final failures = _failureDiagnostics(plan);
+    final duplicateKeys = plan.duplicateSourceKeys;
+    final failures = [
+      for (final failure in _failureDiagnostics(plan))
+        if (!duplicateKeys.contains(failure.sourceKey)) failure,
+    ];
+    final blockingKeys = <String>{
+      for (final failure in failures)
+        if (failure.sourceKey != null) failure.sourceKey!,
+    };
+    final importableCount = plan.pendingDrafts
+        .where((draft) => !blockingKeys.contains(draft.sourceKey))
+        .length;
     final duplicateKinds = <ObsidianDuplicateKind, int>{};
     for (final duplicate in plan.duplicates) {
       duplicateKinds[duplicate.kind] =
@@ -1194,7 +1205,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
             ),
             const SizedBox(height: 8),
             _statRow(text, _l10n.obsidianStatNotes, plan.noteCount),
-            _statRow(text, _l10n.obsidianStatPending, plan.pendingNoteCount),
+            _statRow(text, _l10n.obsidianStatPending, importableCount),
             _statRow(
               text,
               _l10n.obsidianStatDuplicates,
@@ -1224,7 +1235,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
             if (failures.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                _l10n.obsidianPreviewFailures(failures.length),
+                _l10n.obsidianPreviewFailures(blockingKeys.length),
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                   fontSize: 13,

@@ -337,7 +337,190 @@ Future<void> _preview(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+String _statValue(WidgetTester tester, String label) {
+  final row =
+      find.ancestor(of: find.text(label), matching: find.byType(Row)).first;
+  final values = tester
+      .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
+      .map((text) => text.data)
+      .whereType<String>()
+      .toList();
+  return values.last;
+}
+
 void main() {
+  testWidgets('预览将导入数按阻断身份去重并避开重复缺图', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final first = _draft('notes/first.md', content: '第一笔');
+    final second = _draft('notes/second.md', content: '第二笔');
+    final blocked = _draft(
+      'notes/blocked.md',
+      content: '正文 ![[missing.png]]',
+      diagnostics: [
+        _error(
+          'notes/blocked.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+        _error(
+          'notes/blocked.md',
+          ObsidianDiagnosticCode.fileUnreadable,
+          '文件读取失败',
+        ),
+      ],
+    );
+    final duplicateMissing = _draft(
+      'notes/already-here.md',
+      content: '正文 ![[also-missing.png]]',
+      diagnostics: [
+        _error(
+          'notes/already-here.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：also-missing.png',
+        ),
+      ],
+    );
+    final plan = _plan(
+      [first, second, blocked, duplicateMissing],
+      diagnostics: [
+        _error(
+          'notes/blocked.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+        _error(
+          'notes/blocked.md',
+          ObsidianDiagnosticCode.fileUnreadable,
+          '文件读取失败',
+        ),
+        _error(
+          'notes/already-here.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：also-missing.png',
+        ),
+      ],
+      duplicates: [
+        ObsidianDuplicateCandidate(
+          sourceKey: duplicateMissing.sourceKey,
+          existingNoteId: 'note-existing',
+          kind: ObsidianDuplicateKind.exact,
+        ),
+      ],
+    );
+    service.planFor = (_) => plan;
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/first.md', 'fp-same'),
+        ('notes/second.md', 'fp-same'),
+        ('notes/blocked.md', 'fp-same'),
+        ('notes/already-here.md', 'fp-same'),
+      ]),
+    );
+    await _preview(tester);
+
+    expect(_statValue(tester, '将导入'), '2');
+    expect(find.text('1 条记录无法导入'), findsOneWidget);
+    expect(find.text('notes/already-here.md'), findsNothing);
+  });
+
+  testWidgets('全部阻断仍可提交失败摘要并进入重试', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final broken = _draft(
+      'notes/broken.md',
+      content: '',
+      diagnostics: [
+        _error(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.fileUnreadable,
+          '文件读取失败',
+        ),
+      ],
+    );
+    final missingImage = _draft(
+      'notes/with-image.md',
+      content: '正文 ![[missing.png]]',
+      diagnostics: [
+        _error(
+          'notes/with-image.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+      ],
+    );
+    final failedKeys = [
+      _sourceKey('notes/broken.md'),
+      _sourceKey('notes/with-image.md'),
+    ];
+    service.planFor = (request) => request.onlySourceKeys == null
+        ? _plan(
+            [broken, missingImage],
+            diagnostics: [
+              _error(
+                'notes/broken.md',
+                ObsidianDiagnosticCode.fileUnreadable,
+                '文件读取失败',
+              ),
+              _error(
+                'notes/with-image.md',
+                ObsidianDiagnosticCode.imageMissing,
+                '图片缺失：missing.png',
+              ),
+            ],
+          )
+        : _plan([broken, missingImage]);
+    service.summaryFor = (request) => request.plan.drafts.length == 2
+        ? _summary(
+            outcome: ObsidianImportOutcome.failed,
+            failed: 2,
+            failedKeys: failedKeys,
+          )
+        : _summary(imported: 2);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/broken.md', 'fp-same'),
+        ('notes/with-image.md', 'fp-same'),
+      ]),
+    );
+    await _preview(tester);
+
+    expect(_statValue(tester, '将导入'), '0');
+    final importButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, '开始导入'),
+    );
+    expect(importButton.onPressed, isNotNull);
+
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+
+    expect(service.commitCalls, hasLength(1));
+    expect(find.text('导入失败'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '重试失败项'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(vault.refreshCalls, 1);
+    expect(service.prepareCalls, hasLength(2));
+    expect(service.prepareCalls.last.onlySourceKeys, failedKeys.toSet());
+    expect(service.commitCalls, hasLength(2));
+  });
+
   testWidgets('预览保留读取失败占位与缺图草稿，提交不被页面二次过滤', (tester) async {
     final service = _FakeImportService();
     final registry = _FakeRegistry();

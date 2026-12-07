@@ -913,8 +913,7 @@ void main() {
     expect(service.prepareCalls, hasLength(1));
   });
 
-  testWidgets(
-      '权限撤销：保留失败身份、计划与本地绑定，重新授权复用原来源', (tester) async {
+  testWidgets('权限撤销：保留失败身份、计划与本地绑定，重新授权复用原来源', (tester) async {
     final service = _FakeImportService();
     final registry = _FakeRegistry();
     final vault = _FakeVaultService();
@@ -925,7 +924,7 @@ void main() {
       relativePath: _rel('notes/existing.md'),
       localNoteId: 'local-note-preserved',
       fileFingerprint: 'fp-local',
-      importedAt: DateTime(2026, 12, 1),
+      importedAt: DateTime(2026, 12),
     );
     registry.bindings[existingBinding.sourceKey] = existingBinding;
 

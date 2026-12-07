@@ -102,7 +102,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
 
   // 导入选项
   bool _overwriteExisting = false;
-  bool _importAsNew = true;
+  bool _importAsNew = false;
 
   @override
   void initState() {

@@ -636,15 +636,21 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
       ),
       child: Row(
         children: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            style: TextButton.styleFrom(
-              foregroundColor: secondaryTextColor,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                style: TextButton.styleFrom(
+                  foregroundColor: secondaryTextColor,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: Text(l10n?.back ?? '返回'),
+              ),
             ),
-            child: Text(l10n?.back ?? '返回'),
           ),
           Expanded(
+            flex: 2,
             child: Text(
               l10n?.noteDetail ?? '笔记详情',
               textAlign: TextAlign.center,
@@ -657,11 +663,17 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
               ),
             ),
           ),
-          Builder(
-            builder: (btnContext) => IconButton(
-              onPressed: () => _showMoreOptions(btnContext),
-              tooltip: AppLocalizationsSimple.of(context)?.more ?? '更多',
-              icon: Icon(Icons.more_vert, size: 22, color: secondaryTextColor),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: Builder(
+                builder: (btnContext) => IconButton(
+                  onPressed: () => _showMoreOptions(btnContext),
+                  tooltip: AppLocalizationsSimple.of(context)?.more ?? '更多',
+                  icon:
+                      Icon(Icons.more_vert, size: 22, color: secondaryTextColor),
+                ),
+              ),
             ),
           ),
         ],

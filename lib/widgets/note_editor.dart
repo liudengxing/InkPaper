@@ -1187,15 +1187,21 @@ class _NoteEditorState extends State<NoteEditor>
       ),
       child: Row(
         children: [
-          TextButton(
-            onPressed: _isSaving ? null : _requestCloseEditor,
-            style: TextButton.styleFrom(
-              foregroundColor: secondaryTextColor,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _isSaving ? null : _requestCloseEditor,
+                style: TextButton.styleFrom(
+                  foregroundColor: secondaryTextColor,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: Text(l10n?.cancel ?? '取消'),
+              ),
             ),
-            child: Text(l10n?.cancel ?? '取消'),
           ),
           Expanded(
+            flex: 2,
             child: Text(
               l10n?.editNote ?? '编辑笔记',
               textAlign: TextAlign.center,
@@ -1208,20 +1214,25 @@ class _NoteEditorState extends State<NoteEditor>
               ),
             ),
           ),
-          TextButton(
-            onPressed: _isSaving
-                ? null
-                : () {
-                    _textFocusNode.unfocus();
-                    unawaited(_saveNote());
-                  },
-            style: TextButton.styleFrom(
-              foregroundColor: accentColor,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-            child: Text(
-              l10n?.done ?? '完成',
-              style: const TextStyle(fontWeight: FontWeight.w600),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _isSaving
+                    ? null
+                    : () {
+                        _textFocusNode.unfocus();
+                        unawaited(_saveNote());
+                      },
+                style: TextButton.styleFrom(
+                  foregroundColor: accentColor,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                child: Text(
+                  l10n?.done ?? '完成',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
             ),
           ),
         ],

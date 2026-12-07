@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/attachment_maintenance_service.dart';
 import 'package:inkpaper/services/backup_archive_service.dart';
 import 'package:inkpaper/services/backup_encryption_service.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -51,6 +53,7 @@ Future<BackupArchiveFileResult> _buildBackupOnDisk({
   required BackupContentFormat format,
   required bool includeImages,
   required bool includeVideos,
+  BackupObsidianRegistry? obsidianRegistry,
 }) =>
     Isolate.run(
       () => BackupArchiveService(imagesDirectoryProvider: () async => images)
@@ -60,6 +63,7 @@ Future<BackupArchiveFileResult> _buildBackupOnDisk({
         format: format,
         includeImages: includeImages,
         includeVideos: includeVideos,
+        obsidianRegistry: obsidianRegistry,
         markdownExporter: DatabaseService().exportNoteToMarkdown,
       ),
     );
@@ -84,6 +88,8 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
       TextEditingController();
   final DatabaseService _databaseService = DatabaseService();
   final BackupArchiveService _backupArchiveService = BackupArchiveService();
+  late final SqliteObsidianSourceRegistry _obsidianRegistry =
+      SqliteObsidianSourceRegistry(database: _databaseService);
   final PreferencesService _preferencesService = PreferencesService();
   List<Map<String, dynamic>> _importHistory = [];
 
@@ -1298,6 +1304,17 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
         ],
       );
 
+  Future<BackupObsidianRegistry> _loadObsidianBackupRegistry() async {
+    final sources = await _obsidianRegistry.list();
+    final bindings = <ObsidianImportBinding>[];
+    for (final source in sources) {
+      bindings.addAll(
+        await _obsidianRegistry.bindingsForSource(source.sourceId),
+      );
+    }
+    return BackupObsidianRegistry(sources: sources, bindings: bindings);
+  }
+
   // 导出数据
   Future<void> _exportData() async {
     if (_encryptBackup) {
@@ -1346,6 +1363,9 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
       final exportFormat =
           BackupContentFormat.fromLabel(_selectedExportFormat) ??
               BackupContentFormat.json;
+      final obsidianRegistry = exportFormat == BackupContentFormat.json
+          ? await _loadObsidianBackupRegistry()
+          : null;
 
       try {
         final docs = await getApplicationDocumentsDirectory();
@@ -1356,6 +1376,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
           format: exportFormat,
           includeImages: _includeImages,
           includeVideos: _includeVideos,
+          obsidianRegistry: obsidianRegistry,
         );
         missingImages = built.missingImageCount;
         missingVideos = built.missingVideoCount;
@@ -1622,6 +1643,14 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
         if (discardedRestoredCount == 0) {
           restoredImages = decodedArchive.restoredImageCount;
           restoredVideos = decodedArchive.restoredVideoCount;
+        }
+        final obsidianRegistry = decodedArchive.obsidianRegistry;
+        if (obsidianRegistry != null) {
+          await _obsidianRegistry.restoreBackup(
+            sources: obsidianRegistry.sources,
+            bindings: obsidianRegistry.bindings,
+            asNewNotes: _importAsNew,
+          );
         }
       } else if (originalFormat == 'JSON' ||
           (originalFormat == null && fileName.endsWith('.json'))) {

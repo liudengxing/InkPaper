@@ -165,6 +165,67 @@ class SqliteObsidianSourceRegistry implements ObsidianSourceRegistry {
     );
   }
 
+  /// 合并备份里的来源与映射。已有项保留，指向不存在笔记的映射跳过。
+  Future<void> restoreBackup({
+    required Iterable<ObsidianImportSource> sources,
+    required Iterable<ObsidianImportBinding> bindings,
+    required bool asNewNotes,
+  }) async {
+    if (asNewNotes) {
+      return;
+    }
+    final sourcesById = <String, ObsidianImportSource>{};
+    for (final source in sources) {
+      sourcesById.putIfAbsent(source.sourceId, () => source);
+    }
+    if (sourcesById.isEmpty) {
+      return;
+    }
+
+    final db = await _database.database;
+    final timestamp = _now().toIso8601String();
+    await db.transaction((txn) async {
+      final noteRows = await txn.query('notes', columns: const <String>['id']);
+      final noteIds = <String>{
+        for (final row in noteRows)
+          if ((row['id']?.toString() ?? '').isNotEmpty) row['id'].toString(),
+      };
+
+      for (final source in sourcesById.values) {
+        await txn.insert(
+          DatabaseService.tableObsidianSources,
+          <String, Object?>{
+            'source_id': source.sourceId,
+            'display_name': source.displayName,
+            'created_at': timestamp,
+            'last_used_at': timestamp,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+
+      for (final binding in bindings) {
+        if (!sourcesById.containsKey(binding.sourceId) ||
+            !noteIds.contains(binding.localNoteId)) {
+          continue;
+        }
+        await txn.insert(
+          DatabaseService.tableObsidianBindings,
+          <String, Object?>{
+            'source_key': binding.sourceKey,
+            'source_id': binding.sourceId,
+            'relative_path': binding.relativePath.value,
+            'local_note_id': binding.localNoteId,
+            'file_fingerprint': binding.fileFingerprint,
+            'content_fingerprint': binding.contentFingerprint,
+            'imported_at': binding.importedAt.toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    });
+  }
+
   ObsidianImportSource _toSource(Map<String, Object?> row) {
     return ObsidianImportSource(
       sourceId: (row['source_id'] as String?) ?? '',

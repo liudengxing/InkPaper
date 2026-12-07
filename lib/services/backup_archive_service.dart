@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:archive/archive_io.dart';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
 import 'package:inkpaper/utils/media_paths.dart';
@@ -46,6 +47,18 @@ enum BackupContentFormat {
     }
     return null;
   }
+}
+
+/// 随 JSON 备份迁移的 Obsidian 来源身份。
+class BackupObsidianRegistry {
+  BackupObsidianRegistry({
+    required Iterable<ObsidianImportSource> sources,
+    required Iterable<ObsidianImportBinding> bindings,
+  })  : sources = List<ObsidianImportSource>.unmodifiable(sources),
+        bindings = List<ObsidianImportBinding>.unmodifiable(bindings);
+
+  final List<ObsidianImportSource> sources;
+  final List<ObsidianImportBinding> bindings;
 }
 
 /// 打包结果。
@@ -123,6 +136,7 @@ class DecodedBackupArchive {
     required this.restoredImageCount,
     this.restoredVideoCount = 0,
     this.restoredLocalPaths = const [],
+    this.obsidianRegistry,
   });
 
   final BackupContentFormat format;
@@ -139,6 +153,9 @@ class DecodedBackupArchive {
   /// 导入失败或一条笔记都没落库时按这份清单回滚，因此写入时必须保证
   /// 「清单里的都是本次新建的文件」——文件名在落盘前先做过查重。
   final List<String> restoredLocalPaths;
+
+  /// JSON 备份里的来源与映射；旧备份没有这个保留文件时为 null。
+  final BackupObsidianRegistry? obsidianRegistry;
 }
 
 /// 把笔记打包成「正文 + 图片」的 ZIP，以及把 ZIP 解回可导入的正文。
@@ -194,11 +211,14 @@ class BackupArchiveService {
   static const String archiveVersion = '2.0';
   static const String manifestName = 'backup_manifest.json';
   static const String resourceManifestName = 'resource_manifest.json';
+  static const String obsidianRegistryName = 'obsidian_import_registry.json';
+  static const String obsidianRegistryVersion = '1.0';
   static const String resourceDirName = 'resources';
 
   static const Set<String> _reservedNames = {
     manifestName,
     resourceManifestName,
+    obsidianRegistryName,
   };
 
   /// 单段视频进本地备份包的上限。
@@ -231,6 +251,7 @@ class BackupArchiveService {
     required BackupContentFormat format,
     required bool includeImages,
     bool includeVideos = false,
+    BackupObsidianRegistry? obsidianRegistry,
     String Function(Note note)? markdownExporter,
     DateTime? now,
   }) async {
@@ -244,6 +265,7 @@ class BackupArchiveService {
         format: format,
         includeImages: includeImages,
         includeVideos: includeVideos,
+        obsidianRegistry: obsidianRegistry,
         markdownExporter: markdownExporter,
         now: now,
       );
@@ -279,6 +301,7 @@ class BackupArchiveService {
     required BackupContentFormat format,
     required bool includeImages,
     bool includeVideos = false,
+    BackupObsidianRegistry? obsidianRegistry,
     String Function(Note note)? markdownExporter,
     DateTime? now,
   }) async {
@@ -457,6 +480,13 @@ class BackupArchiveService {
             'notes': notes.map((note) => note.toJson()).toList(),
           });
           _addTextFile(encoder, 'notes.json', payload);
+          if (obsidianRegistry != null) {
+            _addTextFile(
+              encoder,
+              obsidianRegistryName,
+              _encodeObsidianRegistry(obsidianRegistry, exportedAt),
+            );
+          }
 
         case BackupContentFormat.markdown:
           final exporter = markdownExporter ?? _defaultMarkdownExport;
@@ -706,6 +736,110 @@ class BackupArchiveService {
     }
   }
 
+  String _encodeObsidianRegistry(
+    BackupObsidianRegistry registry,
+    DateTime exportedAt,
+  ) {
+    final sourceIds = {for (final source in registry.sources) source.sourceId};
+    return jsonEncode({
+      'version': obsidianRegistryVersion,
+      'exportTime': exportedAt.toIso8601String(),
+      'sources': [
+        for (final source in registry.sources)
+          {
+            'sourceId': source.sourceId,
+            'displayName': source.displayName,
+          },
+      ],
+      'bindings': [
+        for (final binding in registry.bindings)
+          if (sourceIds.contains(binding.sourceId) &&
+              binding.localNoteId.isNotEmpty)
+            {
+              'sourceId': binding.sourceId,
+              'relativePath': binding.relativePath.value,
+              'localNoteId': binding.localNoteId,
+              'fileFingerprint': binding.fileFingerprint,
+              'contentFingerprint': binding.contentFingerprint,
+              'importedAt': binding.importedAt.toIso8601String(),
+            },
+      ],
+    });
+  }
+
+  BackupObsidianRegistry? _decodeObsidianRegistry(ArchiveFile? file) {
+    if (file == null || file.content is! List<int>) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(file.content as List<int>, allowMalformed: true),
+      );
+      if (decoded is! Map ||
+          decoded['version']?.toString() != obsidianRegistryVersion ||
+          decoded['sources'] is! List ||
+          decoded['bindings'] is! List) {
+        return null;
+      }
+
+      final sources = <String, ObsidianImportSource>{};
+      for (final item in decoded['sources'] as List) {
+        if (item is! Map) {
+          continue;
+        }
+        try {
+          final source = ObsidianImportSource(
+            sourceId: item['sourceId']?.toString() ?? '',
+            displayName: item['displayName']?.toString() ?? '',
+          );
+          sources.putIfAbsent(source.sourceId, () => source);
+        } on Object {
+          continue;
+        }
+      }
+
+      final bindings = <ObsidianImportBinding>[];
+      for (final item in decoded['bindings'] as List) {
+        if (item is! Map) {
+          continue;
+        }
+        final sourceId = item['sourceId']?.toString() ?? '';
+        final relativePath = ObsidianRelativePath.tryParseScanned(
+          item['relativePath']?.toString() ?? '',
+        );
+        final importedAt = DateTime.tryParse(
+          item['importedAt']?.toString() ?? '',
+        );
+        if (!sources.containsKey(sourceId) ||
+            relativePath == null ||
+            importedAt == null) {
+          continue;
+        }
+        final localNoteId = item['localNoteId']?.toString() ?? '';
+        if (localNoteId.isEmpty) {
+          continue;
+        }
+        bindings.add(
+          ObsidianImportBinding(
+            sourceId: sourceId,
+            relativePath: relativePath,
+            localNoteId: localNoteId,
+            fileFingerprint: item['fileFingerprint']?.toString() ?? '',
+            contentFingerprint: item['contentFingerprint']?.toString() ?? '',
+            importedAt: importedAt,
+          ),
+        );
+      }
+      return BackupObsidianRegistry(
+        sources: sources.values,
+        bindings: bindings,
+      );
+    } on Object {
+      // 元数据损坏时仍允许恢复 notes/resources，只是不恢复来源身份。
+      return null;
+    }
+  }
+
   Future<DecodedBackupArchive> _decodeArchive(InputStreamBase input) async {
     final Archive archive;
     try {
@@ -769,12 +903,16 @@ class BackupArchiveService {
         throw Exception('压缩包里没有找到 ${format.label} 格式的笔记内容');
       }
 
+      final obsidianRegistry = format == BackupContentFormat.json
+          ? _decodeObsidianRegistry(files[obsidianRegistryName])
+          : null;
       return DecodedBackupArchive(
         format: format,
         entries: entries,
         restoredImageCount: restoredPaths.length - restoredResources.videoCount,
         restoredVideoCount: restoredResources.videoCount,
         restoredLocalPaths: createdPaths,
+        obsidianRegistry: obsidianRegistry,
       );
     } on Object {
       // 解码流程里任何一步失败，都把本批新建的文件删干净再抛原异常；

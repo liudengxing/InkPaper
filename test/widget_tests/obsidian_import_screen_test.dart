@@ -173,8 +173,10 @@ class _FakeVaultService implements saf.ObsidianVaultSessionService {
 
 class _FakeRegistry implements ObsidianSourceRegistry {
   final Map<String, ObsidianImportSource> sources = {};
+  final Map<String, ObsidianImportBinding> bindings = {};
   int registerCalls = 0;
   int listCalls = 0;
+  int removeCalls = 0;
 
   /// 可控的来源列表响应，用来摆出「列表迟到」的窗口。
   Completer<List<ObsidianImportSource>>? listGate;
@@ -214,20 +216,27 @@ class _FakeRegistry implements ObsidianSourceRegistry {
 
   @override
   Future<void> remove(String sourceId) async {
+    removeCalls += 1;
     sources.remove(sourceId);
   }
 
   @override
-  Future<ObsidianImportBinding?> bindingFor(String sourceKey) async => null;
+  Future<ObsidianImportBinding?> bindingFor(String sourceKey) async =>
+      bindings[sourceKey];
 
   @override
   Future<List<ObsidianImportBinding>> bindingsForSource(
     String sourceId,
   ) async =>
-      const <ObsidianImportBinding>[];
+      [
+        for (final binding in bindings.values)
+          if (binding.sourceId == sourceId) binding,
+      ];
 
   @override
-  Future<void> saveBinding(ObsidianImportBinding binding) async {}
+  Future<void> saveBinding(ObsidianImportBinding binding) async {
+    bindings[binding.sourceKey] = binding;
+  }
 }
 
 class _FakeImportService implements ObsidianImportService {
@@ -902,6 +911,104 @@ void main() {
 
     expect(find.text('目录会话已失效，请重新选择文件夹'), findsOneWidget);
     expect(service.prepareCalls, hasLength(1));
+  });
+
+  testWidgets(
+      '权限撤销：保留失败身份、计划与本地绑定，重新授权复用原来源', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+    registry.sources[_source.sourceId] = _source;
+
+    final existingBinding = ObsidianImportBinding(
+      sourceId: _source.sourceId,
+      relativePath: _rel('notes/existing.md'),
+      localNoteId: 'local-note-preserved',
+      fileFingerprint: 'fp-local',
+      importedAt: DateTime(2026, 12, 1),
+    );
+    registry.bindings[existingBinding.sourceKey] = existingBinding;
+
+    final failed = _draft(
+      'notes/failed.md',
+      content: '正文 ![[missing.png]]',
+      diagnostics: [
+        _error(
+          'notes/failed.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+      ],
+    );
+    final plan = _plan([failed]);
+    service.planFor = (_) => plan;
+    service.summaryFor = (_) => _summary(
+          outcome: ObsidianImportOutcome.partial,
+          failed: 1,
+          failedKeys: [failed.sourceKey],
+        );
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/failed.md', 'fp-same')]),
+    );
+
+    await _preview(tester);
+    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.pumpAndSettle();
+    expect(find.text('部分成功'), findsOneWidget);
+
+    vault.onRefresh =
+        (String sessionId) async => throw const saf.ObsidianVaultException(
+              saf.ObsidianVaultFailure.permission,
+              '授权已被回收',
+            );
+
+    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('文件夹授权已失效，请重新选择文件夹'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextButton, '重新授权'),
+      findsOneWidget,
+    );
+    expect(find.text('部分成功'), findsOneWidget);
+    expect(find.text('notes/failed.md'), findsWidgets);
+    expect(service.prepareCalls, hasLength(1));
+    expect(service.commitCalls, hasLength(1));
+    expect(vault.releases, isEmpty);
+    expect(registry.removeCalls, 0);
+    expect(registry.sources.keys, <String>[_source.sourceId]);
+    expect(
+      registry.bindings[existingBinding.sourceKey],
+      same(existingBinding),
+    );
+
+    vault.pickQueue.add(
+      _safSnapshot('root-reauthorized', sessionId: 'session-2'),
+    );
+    await tester.tap(find.widgetWithText(TextButton, '重新授权'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('确认导入来源'), findsOneWidget);
+    expect(find.text('我的 Vault'), findsWidgets);
+    expect(registry.sources.keys, <String>[_source.sourceId]);
+
+    await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+    await tester.pumpAndSettle();
+
+    expect(registry.registerCalls, 2);
+    expect(registry.sources.keys, <String>[_source.sourceId]);
+    expect(registry.removeCalls, 0);
+    expect(
+      registry.bindings[existingBinding.sourceKey],
+      same(existingBinding),
+    );
+    expect(find.text('部分成功'), findsNothing);
   });
 
   // ── 首轮审查回归（CR-01～04） ─────────────────────────────────────────

@@ -91,6 +91,35 @@ void main() {
     );
   });
 
+  test('OS-03b refreshVault 授权失效映射成 permission 并携带会话', () async {
+    install((call) async {
+      throw PlatformException(
+        code: ObsidianVaultDirectoryService.codePermission,
+        message: '授权已被回收',
+      );
+    });
+
+    await expectLater(
+      ObsidianVaultDirectoryService().refreshVault('vault-1'),
+      throwsA(
+        isA<ObsidianVaultException>()
+            .having(
+              (e) => e.failure,
+              'failure',
+              ObsidianVaultFailure.permission,
+            )
+            .having(
+              (e) => e.code,
+              'code',
+              ObsidianVaultDirectoryService.codePermission,
+            ),
+      ),
+    );
+
+    expect(calls.single.method, 'refreshVault');
+    expect(argumentsOf(calls.single)['sessionId'], 'vault-1');
+  });
+
   test('OS-04 超出扫描或复制上限映射成 limit 且保留原因', () async {
     install((call) async {
       throw PlatformException(

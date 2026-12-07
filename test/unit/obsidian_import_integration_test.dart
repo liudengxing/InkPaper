@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/services/backup_archive_service.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/obsidian_import_contract.dart';
 import 'package:inkpaper/services/obsidian_import_service.dart';
@@ -11,6 +12,7 @@ import 'package:inkpaper/services/obsidian_markdown_parser.dart';
 import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/services/obsidian_staging_reader.dart';
 import 'package:inkpaper/utils/note_reference.dart';
+import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -283,6 +285,78 @@ custom: {保留: true}
       hasLength(2),
     );
     expect((await commit(await prepare())).skippedDuplicates, 2);
+  });
+  test('JSON 备份恢复 Obsidian 笔记、双链和正式图片到独立库', () async {
+    await registry.register(sourceId: source.sourceId);
+    await markdown('入口.md', '[[目标|打开目标]] ![[图片.png]]');
+    await markdown('目标.md', '合成目标正文');
+    await write('图片.png', _png);
+    expect((await commit(await prepare())).importedNotes, 2);
+
+    final entryId = id('入口.md');
+    final targetId = id('目标.md');
+    final archive = File(p.join(sandbox.path, 'roundtrip.zip'));
+    final export = BackupArchiveService(
+      imagesDirectoryProvider: () async => images,
+      tempDirectoryProvider: () async => sandbox,
+    );
+    final backup = await export.buildArchiveToFile(
+      target: archive,
+      notes: [
+        (await database.getNoteById(entryId))!,
+        (await database.getNoteById(targetId))!,
+      ],
+      format: BackupContentFormat.json,
+      includeImages: true,
+    );
+    expect(backup.imageCount, 1);
+
+    final restoreDb = await databaseFactoryFfi.openDatabase(
+      p.join(sandbox.path, 'restore.db'),
+      options: OpenDatabaseOptions(
+        version: DatabaseService.schemaVersion,
+        onCreate: (db, _) => DatabaseService.createSchema(db),
+      ),
+    );
+    final restoreImages = Directory(p.join(sandbox.path, 'restored-images'));
+    final thumbs = ThumbCache.instance;
+    final thumbsDirectory =
+        await Directory(p.join(sandbox.path, 'thumbs')).create();
+    thumbs.debugSeed(dirPath: thumbsDirectory.path);
+    thumbs.debugSetNativeDecoder((_, __) async => null);
+    final restore = BackupArchiveService(
+      imagesDirectoryProvider: () async => restoreImages,
+      tempDirectoryProvider: () async => sandbox,
+    );
+    DatabaseService.debugOverrideDatabase(restoreDb);
+    try {
+      final decoded = await restore.decodeArchiveFile(archive);
+      final imported = await database.importNotesFromJson(
+        decoded.entries.single.content,
+        asNewNotes: false,
+      );
+      expect(imported, 2);
+      expect(
+        await restore.finalizeRestore(decoded, importedCount: imported),
+        0,
+      );
+      final entry = (await database.getNoteById(entryId))!;
+      final target = (await database.getNoteById(targetId))!;
+      expect(
+        entry.content,
+        contains(NoteReference(target.id, title: '打开目标').payload),
+      );
+      expect(entry.relations.single['type'], 'REFERENCE');
+      expect(target.relations.single['type'], 'REFERENCED_BY');
+      expect(decoded.restoredImageCount, 1);
+      final restoredImage = File(decoded.restoredLocalPaths.single);
+      expect(entry.content, contains(p.basename(restoredImage.path)));
+      expect(await restoredImage.readAsBytes(), _png);
+    } finally {
+      DatabaseService.debugOverrideDatabase(db);
+      await restoreDb.close();
+      await thumbs.debugSettle();
+    }
   });
 }
 

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
@@ -367,6 +369,71 @@ void main() {
       );
       final decodedMarkdown = await backup.decodeArchive(markdown.bytes);
       expect(decodedMarkdown.obsidianRegistry, isNull);
+    } finally {
+      DatabaseService.debugOverrideDatabase(null);
+      await db.close();
+    }
+  });
+
+  test('损坏的来源元数据不阻断 JSON 笔记恢复', () async {
+    final db = await openDatabaseAt(p.join(sandbox.path, 'corrupt.db'));
+    final images = Directory(p.join(sandbox.path, 'corrupt-images'));
+    DatabaseService.debugOverrideDatabase(db);
+    final database = DatabaseService();
+    final backup = BackupArchiveService(
+      imagesDirectoryProvider: () async => images,
+      tempDirectoryProvider: () async => sandbox,
+    );
+
+    try {
+      final manifest = utf8.encode(
+        jsonEncode({
+          'version': BackupArchiveService.archiveVersion,
+          'format': BackupContentFormat.json.label,
+        }),
+      );
+      final notes = utf8.encode(
+        jsonEncode({
+          'version': '1.0',
+          'notes': [note('corrupt-note', '正文仍可恢复').toJson()],
+        }),
+      );
+      final corruptRegistry = utf8.encode(
+        '{"version":"1.0","sources":',
+      );
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile(
+            BackupArchiveService.manifestName,
+            manifest.length,
+            manifest,
+          ),
+        )
+        ..addFile(
+          ArchiveFile(
+            'notes.json',
+            notes.length,
+            notes,
+          ),
+        )
+        ..addFile(
+          ArchiveFile(
+            BackupArchiveService.obsidianRegistryName,
+            corruptRegistry.length,
+            corruptRegistry,
+          ),
+        );
+      final bytes = Uint8List.fromList(ZipEncoder().encode(archive)!);
+
+      final decoded = await backup.decodeArchive(bytes);
+      expect(decoded.obsidianRegistry, isNull);
+      expect(
+        await database.importNotesFromJson(
+          decoded.entries.single.content,
+          asNewNotes: false,
+        ),
+        1,
+      );
     } finally {
       DatabaseService.debugOverrideDatabase(null);
       await db.close();

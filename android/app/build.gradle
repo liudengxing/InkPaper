@@ -97,7 +97,7 @@ flutter {
 }
 
 dependencies {
-    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // flomo 目录复制逻辑用假文档树做 JVM 单测（真机 SAF 行为由 Codex 验收）。
     testImplementation 'junit:junit:4.13.2'
 }

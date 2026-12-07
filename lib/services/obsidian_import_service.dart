@@ -270,11 +270,12 @@ class LocalObsidianImportService implements ObsidianImportService {
       if (row == null && binding == null) {
         continue;
       }
-      final ObsidianDuplicateKind kind;
       if (row == null) {
-        // 有映射、行却没了：说明行被彻底清掉（或库被换过），旧映射不可信。
-        kind = ObsidianDuplicateKind.contentChanged;
-      } else if (row.isDeleted) {
+        // 映射残留但行已彻底删除：旧映射失去承载对象，允许按稳定身份重新导入。
+        continue;
+      }
+      final ObsidianDuplicateKind kind;
+      if (row.isDeleted) {
         // 软删：绝不复活，按「同一条记录已存在」跳过。
         kind = ObsidianDuplicateKind.exact;
       } else if (binding == null) {

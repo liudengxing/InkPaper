@@ -170,6 +170,66 @@ custom: {保留: true}
     expect(await persistentImage.readAsBytes(), _png);
   });
 
+  test('软删继续判重，彻底删除后同源恢复稳定 ID 与映射', () async {
+    const sourceKey = 'vault-a|恢复.md';
+    await registry.register(
+      sourceId: source.sourceId,
+      displayName: source.displayName,
+    );
+    await markdown('恢复.md', '# 恢复\n\n合成正文');
+
+    final firstPlan = await prepare();
+    expect(firstPlan.duplicates, isEmpty);
+    final first = await commit(firstPlan);
+    expect(first.importedNotes, 1);
+    expect(first.failedNotes, 0);
+    final localId = id('恢复.md');
+    final firstBinding = await registry.bindingFor(sourceKey);
+    expect(firstBinding, isNotNull);
+    expect(firstBinding!.localNoteId, localId);
+
+    await database.softDeleteNote(localId);
+    final softDeletedPlan = await prepare();
+    expect(softDeletedPlan.duplicates, hasLength(1));
+    expect(
+      softDeletedPlan.duplicates.single.kind,
+      ObsidianDuplicateKind.exact,
+    );
+    final softDeletedCommit = await commit(softDeletedPlan);
+    expect(softDeletedCommit.importedNotes, 0);
+    expect(softDeletedCommit.skippedDuplicates, 1);
+    expect(
+      (await db.query(
+        'notes',
+        columns: ['id', 'rowStatus'],
+        where: 'id = ?',
+        whereArgs: [localId],
+      ))
+          .single['rowStatus'],
+      'DELETED',
+    );
+
+    await database.purgeDeletedNote(localId);
+    expect(
+      await db.query(
+        'notes',
+        columns: ['id'],
+        where: 'id = ?',
+        whereArgs: [localId],
+      ),
+      isEmpty,
+    );
+    final reimportPlan = await prepare();
+    expect(reimportPlan.duplicates, isEmpty);
+    final reimported = await commit(reimportPlan);
+    expect(reimported.importedNotes, 1);
+    expect(reimported.failedNotes, 0);
+    expect((await database.getNoteById(localId))!.id, localId);
+    final restoredBinding = await registry.bindingFor(sourceKey);
+    expect(restoredBinding, isNotNull);
+    expect(restoredBinding!.localNoteId, localId);
+  });
+
   test('纯缺图保留失败身份，补图只重读未变的失败记录', () async {
     await registry.register(sourceId: source.sourceId);
     await markdown('成功.md', '保留这里，指向暂未可用的 [[纯图片]]');

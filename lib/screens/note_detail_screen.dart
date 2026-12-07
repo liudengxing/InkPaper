@@ -670,8 +670,11 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                 builder: (btnContext) => IconButton(
                   onPressed: () => _showMoreOptions(btnContext),
                   tooltip: AppLocalizationsSimple.of(context)?.more ?? '更多',
-                  icon: Icon(Icons.more_vert,
-                      size: 22, color: secondaryTextColor),
+                  icon: Icon(
+                    Icons.more_vert,
+                    size: 22,
+                    color: secondaryTextColor,
+                  ),
                 ),
               ),
             ),

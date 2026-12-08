@@ -150,6 +150,12 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
   bool get _canPreview =>
       !_busy && _session != null && _source != null && _servicesReady;
 
+  /// 提交按钮按 `pendingNoteCount`（未扣阻断项）判断可点。
+  ///
+  /// **这是有意的**：全部记录都被缺图/读取失败挡住时，按钮仍要能点，让用户走
+  /// 一遍提交拿到失败摘要，进而通过「重试失败项」补图重导。若按可导入条数算，
+  /// 全阻断时按钮会变灰，用户连失败原因和重试入口都拿不到。因此「将导入 0」
+  /// 与「按钮可点」并存是正确行为，不是口径不一致。
   bool get _canCommit => !_busy && _plan != null && _plan!.pendingNoteCount > 0;
 
   bool get _canRetry =>
@@ -1169,6 +1175,23 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         ),
       );
 
+  /// 真正会写进库的条数：待导入草稿去掉被 error 诊断挡住的那些。
+  ///
+  /// 预览卡的「将导入」用它。注意**不要**拿它当提交按钮的可点条件——全阻断时
+  /// 按钮必须仍可点，理由见 [_canCommit]。
+  int _importableCount(ObsidianImportPlan plan) {
+    final duplicateKeys = plan.duplicateSourceKeys;
+    final blockingKeys = <String>{
+      for (final failure in _failureDiagnostics(plan))
+        if (!duplicateKeys.contains(failure.sourceKey) &&
+            failure.sourceKey != null)
+          failure.sourceKey!,
+    };
+    return plan.pendingDrafts
+        .where((draft) => !blockingKeys.contains(draft.sourceKey))
+        .length;
+  }
+
   Widget _buildPreviewCard(Color card, Color text) {
     final plan = _plan!;
     final duplicateKeys = plan.duplicateSourceKeys;
@@ -1176,13 +1199,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       for (final failure in _failureDiagnostics(plan))
         if (!duplicateKeys.contains(failure.sourceKey)) failure,
     ];
-    final blockingKeys = <String>{
-      for (final failure in failures)
-        if (failure.sourceKey != null) failure.sourceKey!,
-    };
-    final importableCount = plan.pendingDrafts
-        .where((draft) => !blockingKeys.contains(draft.sourceKey))
-        .length;
+    final importableCount = _importableCount(plan);
     final duplicateKinds = <ObsidianDuplicateKind, int>{};
     for (final duplicate in plan.duplicates) {
       duplicateKinds[duplicate.kind] =
@@ -1235,7 +1252,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
             if (failures.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(
-                _l10n.obsidianPreviewFailures(blockingKeys.length),
+                _l10n.obsidianPreviewFailures(failures.length),
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                   fontSize: 13,

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# 提交前格式门禁：把 CI 的 `dart format --set-exit-if-changed` 前移到本地，
+# 避免出现「本地提交通过、CI 因格式漂移失败、后续 analyze/test 全跳过」的情况。
+#
+# 安装：git config core.hooksPath .githooks （仓库已内置脚本 scripts/install-hooks.sh）
+# 跳过：git commit --no-verify （仅在明知不需要格式检查时使用）
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+# 只校验暂存区里的 Dart 文件；没有 .dart_tool 时 dart format 会退回 tall style
+# 产生上百个假差异（见 tool/inkpaper.dart 里 _format 的注释），所以先用镜像装依赖。
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.dart' || true)
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+if [ ! -f .dart_tool/package_config.json ]; then
+  echo "[pre-commit] 安装依赖（dart format 需要包配置才能取到正确语言版本）…"
+  flutter pub get >/dev/null 2>&1 || dart pub get >/dev/null 2>&1 || true
+fi
+
+# 只检查本次暂存的文件，避免因无关历史文件被连带拦下。
+# --output=none 不改写；--set-exit-if-changed 有差异即非 0 退出。
+if ! printf '%s\n' "$staged" | xargs -r dart format --output=none --set-exit-if-changed >/tmp/precommit_format.log 2>&1; then
+  echo "" >&2
+  echo "✖ 提交被拦截：以下 Dart 文件格式不符合规范" >&2
+  cat /tmp/precommit_format.log >&2
+  echo "" >&2
+  echo "  修复：dart format <上面列出的文件>" >&2
+  echo "  或一键：dart tool/inkpaper.dart format --fix  然后重新 git add" >&2
+  echo "  （确实要跳过：git commit --no-verify）" >&2
+  exit 1
+fi
+
+exit 0

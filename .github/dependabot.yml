@@ -3,26 +3,65 @@ updates:
   - package-ecosystem: "pub"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 3
     labels:
       - "dependencies"
       - "flutter"
+    groups:
+      pub-maintenance:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    # 主要依赖的下一站都是大版本迁移（archive 3→4、device_info_plus 10→12、
+    # flutter_local_notifications 17→18、flutter_secure_storage 8→10、
+    # image_gallery_saver_plus 4→5），改动落在代码与 Android 清单里，不适合由
+    # 机器人直接提 PR。等安排专门一轮技术债时再逐个手工升。
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 3
     labels:
       - "dependencies"
       - "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "gradle"
     directory: "/android"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: "monthly"
+    open-pull-requests-limit: 3
     labels:
       - "dependencies"
       - "android"
+    groups:
+      gradle-plugins:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    # AGP 9 / Gradle 9 会连带 Flutter 3.47 的 gradle 插件与
+    # android/build.gradle 里那段 Kotlin 1.8 兼容补丁一起重估；Kotlin 2.4
+    # 也跨过了这条线。先按版本挡掉，等有完整构建验证窗口再升。
+    ignore:
+      - dependency-name: "com.android.application"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "gradle"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "org.jetbrains.kotlin.android"
+        versions:
+          - ">= 2.3.0"

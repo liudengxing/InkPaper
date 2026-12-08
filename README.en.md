@@ -2,7 +2,7 @@
 
 InkPaper is an Android note-taking app for personal knowledge capture. Notes live on the device: you can take notes offline. If you used Memos before, "Import from Memos" under Backup & Import reads your old notes into the app once; attachments downloaded during that import stay available offline, while ordinary external links in note content still need a network connection. The app supports Markdown, images, tags, reminders, search, WebDAV backup, import/export, system sharing, widgets, and optional AI-assisted writing.
 
-[Latest release](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.md)
+[Latest release](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [Landing page](https://liudengxing.github.io/InkPaper/) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.md)
 
 ## Current Version
 
@@ -31,6 +31,8 @@ The current source has passed Android device installation checks. See the releas
 Pull down at the top of the home feed to open **AI Insights, Random Walk, or Random Review**. Random Walk is also available in the sidebar. Candidate cards reserve five lines for the note preview. Open a card to see why it was suggested and expand the full note in place.
 
 ## Download
+
+To see the interface and feature overview first, open the [InkPaper landing page](https://liudengxing.github.io/InkPaper/) — it has screenshots and links to every download channel.
 
 Release assets are published on [Gitee Releases](https://gitee.com/liudengxing233/ink-paper/releases) (recommended from mainland China) and mirrored to [GitHub Releases](https://github.com/liudengxing/InkPaper/releases); both carry the same files.
 

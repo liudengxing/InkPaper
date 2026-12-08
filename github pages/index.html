@@ -174,10 +174,20 @@ section{padding:clamp(64px,9vw,120px) 0}
 .stage{position:relative;display:flex;flex-direction:column;align-items:center;gap:14px}
 .stage::before{content:"";position:absolute;inset:8% 12% 20%;background:radial-gradient(closest-side,rgba(47,125,102,.16),transparent);filter:blur(18px);pointer-events:none}
 .stage .phone{width:min(360px,78vw,calc((100vh - 210px) * .4719))}
-.phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f5f5f7}
-.phone-body > img{width:100%;height:100%;object-fit:cover;object-position:top}
+.phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f5f5f7;--bar-h:48px}
+/* 所有屏幕共用的外框：顶栏不动，只有下面的内容区切换 */
+.phone-bar{position:relative;z-index:2;height:var(--bar-h);display:flex;align-items:center;gap:10px;padding:18px 16px 6px;color:#1c1c1e}
+.phone-bar svg{width:18px;height:18px;flex:none}
+.phone-title{display:flex;align-items:center;gap:4px;font-family:var(--serif-sys);font-size:17px;font-weight:600;color:#1c1c1e}
+.phone-title svg{width:12px;height:12px;opacity:.55}
+.phone-icons{margin-left:auto;display:flex;align-items:center;gap:14px}
+.phone-icons .ai{width:20px;height:20px}
+.phone-screens{position:absolute;inset:0}
 .screen{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .42s ease,visibility .42s}
 .screen.is-active{opacity:1;visibility:visible}
+.screen-shot{overflow:hidden}
+.shot{position:absolute;left:0;right:0;top:var(--bar-h);bottom:0;overflow:hidden}
+.shot img{position:absolute;left:0;top:0;width:100%;height:auto;transform:translateY(calc(var(--crop,0) * -1%))}
 .stage-note{margin:0;text-align:center;font-size:13px;line-height:1.7;color:var(--ink-3);opacity:0;transition:opacity .3s ease}
 .stage:has(.screen-demo.is-active) .stage-note{opacity:1}
 .stage-note button{font:inherit;color:var(--green);background:none;border:0;padding:0 0 1px;border-bottom:1px solid currentColor;cursor:pointer}
@@ -192,13 +202,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 .step-visual{display:none}
 
 /* 首页笔记演示：尽量贴近 App 首页截图 */
-.demo{position:relative;display:flex;flex-direction:column;height:100%;background:#f5f5f7;color:#1c1c1e;font-size:12px;line-height:1.6;overflow:hidden}
-.demo-bar{display:flex;align-items:center;gap:10px;padding:18px 16px 6px;color:#1c1c1e}
-.demo-bar svg{width:18px;height:18px;flex:none}
-.demo-title{display:flex;align-items:center;gap:4px;font-family:var(--serif-sys);font-size:17px;font-weight:600;color:#1c1c1e}
-.demo-title svg{width:12px;height:12px;opacity:.55}
-.demo-icons{margin-left:auto;display:flex;align-items:center;gap:14px}
-.demo-icons .ai{width:20px;height:20px}
+.demo{position:relative;display:flex;flex-direction:column;height:100%;padding-top:var(--bar-h);background:#f5f5f7;color:#1c1c1e;font-size:12px;line-height:1.6;overflow:hidden}
 .demo-chips{display:flex;gap:8px;padding:10px 14px 14px}
 .demo-chips span{flex:none;display:inline-flex;align-items:center;gap:5px;padding:8px 12px;border-radius:12px;background:#fff;font-size:12.5px;color:#1c1c1e;box-shadow:0 1px 3px rgba(0,0,0,.06)}
 .demo-chips svg{width:13px;height:13px;flex:none}
@@ -223,19 +227,16 @@ section{padding:clamp(64px,9vw,120px) 0}
 }
 
 /* 随机漫步 / 随机回顾：与首页共用同一套外壳与卡片 */
-.ui{position:relative;display:flex;flex-direction:column;height:100%;overflow:hidden;color:#1c1c1e;font-size:12px;line-height:1.6;container-type:inline-size}
-.ui-bar{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 8px}
-.ui-bar svg{width:18px;height:18px;flex:none}
-.ui-bar .g{color:var(--green)}
-.ui-bar .m{color:#8e8e93}
-.ui-bar .r{display:flex;align-items:center;gap:12px}
-.ui-title{font-family:var(--sans);font-size:15px;font-weight:700;letter-spacing:.02em}
+.ui{position:relative;display:flex;flex-direction:column;height:100%;padding-top:var(--bar-h);overflow:hidden;color:#1c1c1e;font-size:12px;line-height:1.6;container-type:inline-size}
 .ui-sub{display:flex;align-items:center;justify-content:space-between;padding:6px 16px 10px;font-size:11.5px;color:#8e8e93}
 .ui-tags{margin-top:8px;font-size:11.5px;color:var(--green)}
 .ui-review{background:#f5f5f7}
 .review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px}
-.ui-walk{background:#f7f6f1}
-.walk{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:center;padding:0 14px 62px;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px}
+.ui-walk{background:#f5f5f7}
+/* 漫步：点阵背景固定，笔记整体作为一层可以拖动 */
+.walk{position:relative;flex:1;min-height:0;overflow:hidden;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px}
+.walk-canvas{position:absolute;inset:0;display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:center;padding:0 14px 62px;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;will-change:transform}
+.walk-canvas.is-drag{cursor:grabbing}
 .walk-src{position:relative;background:#eff4ee;border:1.5px solid #3d7d68;border-radius:12px;padding:12px 12px 10px}
 .walk-src::after{content:"";position:absolute;right:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
 .walk-src .note-head svg{width:13px;height:13px;color:var(--green)}
@@ -253,7 +254,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 .walk-sum{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--green)}
 .walk-sum svg{width:15px;height:15px}
 @container (max-width:330px){
-  .walk{grid-template-columns:40% 1fr;gap:14px}
+  .walk-canvas{grid-template-columns:40% 1fr;gap:14px}
   .walk-src::after{right:-14px;width:14px}
   .walk-src .note-head{font-size:10px}
   .walk-src .note-text{font-size:11px}
@@ -489,16 +490,17 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <div class="stage">
         <div class="phone">
           <div class="phone-body">
+            <div class="phone-bar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+              <span class="phone-title">InkPaper<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+              <span class="phone-icons">
+                <svg class="ai" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#4263eb"/><path d="M12 6.4l1.5 3.7 3.7 1.5-3.7 1.5L12 16.8l-1.5-3.7L6.8 11.6l3.7-1.5z" fill="#fff"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
+              </span>
+            </div>
+            <div class="phone-screens">
             <div class="screen screen-demo is-active">
               <div class="demo">
-                <div class="demo-bar">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-                  <span class="demo-title">InkPaper<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
-                  <span class="demo-icons">
-                    <svg class="ai" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#4263eb"/><path d="M12 6.4l1.5 3.7 3.7 1.5-3.7 1.5L12 16.8l-1.5-3.7L6.8 11.6l3.7-1.5z" fill="#fff"/></svg>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
-                  </span>
-                </div>
                 <div class="demo-chips">
                   <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l1.7 4.5L16 9.2l-4.3 1.7L10 15.4l-1.7-4.5L4 9.2l4.3-1.7z"/><path d="M18 13.6l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z"/></svg>AI 洞察</span>
                   <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 6h8M7.4 7.7 11 16M16.6 7.7 13 16"/></svg>随机漫步</span>
@@ -513,15 +515,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
             </div>
             <div class="screen screen-ui">
               <div class="ui ui-walk">
-                <div class="ui-bar">
-                  <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-                  <span class="ui-title">随机漫步</span>
-                  <span class="r">
-                    <svg class="m" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
-                    <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg>
-                  </span>
-                </div>
                 <div class="walk">
+                  <div class="walk-canvas">
                   <div class="walk-src">
                     <div class="note-head"><span>2021年9月15日</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg></div>
                     <div class="note-text">我们总以为戒不掉的习惯是因为人不够自律，而不是环境让人无处可躲…</div>
@@ -549,6 +544,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
                       <div class="walk-why">正文相似 · 提供快捷途径</div>
                     </div>
                   </div>
+                  </div>
                 </div>
                 <div class="walk-foot">
                   <div class="walk-ctrl">
@@ -564,11 +560,6 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
             </div>
             <div class="screen screen-ui">
               <div class="ui ui-review">
-                <div class="ui-bar">
-                  <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
-                  <span class="ui-title">随机回顾</span>
-                  <svg class="m" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-                </div>
                 <div class="ui-sub"><span>5 条</span><span>下拉换一批</span></div>
                 <div class="review-list">
                   <div class="note">
@@ -598,10 +589,11 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
                 </div>
               </div>
             </div>
-            <div class="screen screen-shot"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div>
-            <div class="screen screen-shot"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div>
-            <div class="screen screen-shot"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div>
-            <div class="screen screen-shot"><img src="assets/weread.jpg" alt="微信读书笔记同步设置界面" width="640" height="1364" loading="lazy"></div>
+            <div class="screen screen-shot" style="--crop:7.4"><div class="shot"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div></div>
+            <div class="screen screen-shot" style="--crop:7.7"><div class="shot"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div></div>
+            <div class="screen screen-shot" style="--crop:6.6;background:#fff"><div class="shot"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div></div>
+            <div class="screen screen-shot" style="--crop:7.3;background:#fff"><div class="shot"><img src="assets/weread.jpg" alt="微信读书笔记同步设置界面" width="640" height="1364" loading="lazy"></div></div>
+            </div>
           </div>
         </div>
         <p class="stage-note">这台手机可以直接用：笔记只存在你当前的浏览器里，不会上传。<button type="button" id="demo-reset">清空演示数据</button></p>
@@ -632,7 +624,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
         </article>
 
         <article class="step">
-          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div></div></div>
+          <div class="step-visual" data-clone="3"><div class="phone"><div class="phone-body"></div></div></div>
           <p class="eyebrow"><span class="idx">04</span>AI 洞察</p>
           <h2>同一个你，<br>换六个视角重新看。</h2>
           <p>深度挖掘、价值澄清、逆向思考、二阶思考、CBT 自我观察、MBTI 探索 —— 同一批笔记，不同的提问方式，会得出不同的结论。也可以自己新建视角。</p>
@@ -640,14 +632,14 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
         </article>
 
         <article class="step">
-          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div></div></div>
+          <div class="step-visual" data-clone="4"><div class="phone"><div class="phone-body"></div></div></div>
           <p class="eyebrow"><span class="idx">05</span>问笔记</p>
           <h2>就你的笔记，<br>问点什么。</h2>
           <p>把本机笔记当作资料交给 AI，它只依据这些内容回答。这周在关注什么、某件事最早什么时候开始写、记录里有哪些进展 —— 答案都来自你自己写下的字。</p>
         </article>
 
         <article class="step">
-          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div></div></div>
+          <div class="step-visual" data-clone="5"><div class="phone"><div class="phone-body"></div></div></div>
           <p class="eyebrow"><span class="idx">06</span>自带密钥</p>
           <h2>AI 用的是你自己的密钥，<br>不经过任何中间人。</h2>
           <p>AI 功能需要你自己填 API 地址和密钥，请求直接发给你选的服务商，比如 DeepSeek。应用本身不中转、不保存你的对话。</p>
@@ -655,7 +647,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
         </article>
 
         <article class="step">
-          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/weread.jpg" alt="微信读书笔记同步设置界面" width="640" height="1364" loading="lazy"></div></div></div>
+          <div class="step-visual" data-clone="6"><div class="phone"><div class="phone-body"></div></div></div>
           <p class="eyebrow"><span class="idx">07</span>微信读书同步</p>
           <h2>书里划过的线，<br>自动变成你的笔记。</h2>
           <p>填好 API Key 后，打开 App 就能自动同步微信读书的划线、想法、书评和阅读完成情况。一条划线生成一条笔记，只新增不覆盖。</p>
@@ -911,12 +903,49 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     window.addEventListener('scroll',pick,{passive:true});
     window.addEventListener('resize',pick);
 
-    // 移动端每条功能自带一台手机，把钉住区里的 DOM 屏复制过去
+    // 移动端每条功能自带一台手机，把外框和对应屏幕一起复制过去
+    var bar=document.querySelector('.stage .phone-bar');
     var clones=document.querySelectorAll('.step-visual[data-clone]');
     for(var c=0;c<clones.length;c++){
       var body=clones[c].querySelector('.phone-body');
       var src=screens[Number(clones[c].getAttribute('data-clone'))];
-      if(body && src) body.appendChild(src.cloneNode(true));
+      if(!body || !src) continue;
+      if(bar) body.appendChild(bar.cloneNode(true));
+      var layer=document.createElement('div');
+      layer.className='phone-screens';
+      layer.appendChild(src.cloneNode(true));
+      body.appendChild(layer);
+    }
+
+    // 随机漫步：点阵背景不动，整组笔记作为一层可以拖动
+    var canvases=document.querySelectorAll('.walk-canvas');
+    for(var d=0;d<canvases.length;d++){
+      (function(node){
+        var x=0,y=0,fromX=0,fromY=0,pid=null;
+        node.addEventListener('pointerdown',function(ev){
+          if(ev.button) return;
+          pid=ev.pointerId;
+          fromX=ev.clientX-x;
+          fromY=ev.clientY-y;
+          node.classList.add('is-drag');
+          if(node.setPointerCapture) node.setPointerCapture(pid);
+        });
+        node.addEventListener('pointermove',function(ev){
+          if(ev.pointerId!==pid) return;
+          var box=node.parentNode.getBoundingClientRect();
+          var maxX=box.width*.3,maxY=box.height*.2;
+          x=Math.max(-maxX,Math.min(maxX,ev.clientX-fromX));
+          y=Math.max(-maxY,Math.min(maxY,ev.clientY-fromY));
+          node.style.transform='translate('+x.toFixed(1)+'px,'+y.toFixed(1)+'px)';
+        });
+        var stop=function(ev){
+          if(ev.pointerId!==pid) return;
+          pid=null;
+          node.classList.remove('is-drag');
+        };
+        node.addEventListener('pointerup',stop);
+        node.addEventListener('pointercancel',stop);
+      })(canvases[d]);
     }
   }
 

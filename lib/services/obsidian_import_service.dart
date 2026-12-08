@@ -104,6 +104,7 @@ class LocalObsidianImportService implements ObsidianImportService {
 
     final only = request.onlySourceKeys;
     final selected = <ObsidianVaultFile>[];
+    final seenPaths = <String>{};
     for (final file in snapshot.files) {
       if (file.kind != ObsidianFileKind.markdown) {
         continue;
@@ -113,6 +114,17 @@ class LocalObsidianImportService implements ObsidianImportService {
       }
       selected.add(file);
     }
+    // 同一来源的清单里出现重复路径：契约要求「不静默覆盖」。快照来自真实目录
+    // 扫描时不可能重复，但手工构造、或将来接入别的清单来源就可能，两条同路径
+    // 记录会算出同一个笔记 ID，后写覆盖先写而用户毫不知情。
+    final unique = <ObsidianVaultFile>[];
+    for (final file in selected) {
+      if (!seenPaths.add(file.relativePath.value)) {
+        continue;
+      }
+      unique.add(file);
+    }
+    final duplicateCount = selected.length - unique.length;
     if (selected.length > maxNotesPerPlan) {
       throw ObsidianImportLimitExceeded(
         count: selected.length,
@@ -125,8 +137,25 @@ class LocalObsidianImportService implements ObsidianImportService {
     final drafts = <ObsidianNoteDraft>[];
     final diagnostics = <ObsidianImportDiagnostic>[];
     final importTime = _now();
+    if (duplicateCount > 0) {
+      // 报一次总量而不是每条报一遍：重复项本身没有独立的可指认身份
+      // （路径与被保留的那条相同），逐条报会让同一句话出现多行。
+      final repeated = <String>[
+        for (final entry in _countByPath(selected).entries)
+          if (entry.value > 1) entry.key,
+      ]..sort();
+      diagnostics.add(
+        ObsidianImportDiagnostic(
+          code: ObsidianDiagnosticCode.duplicatePath,
+          message: '清单里有 $duplicateCount 条重复路径，只保留第一条：'
+              '${repeated.join("、")}',
+          sourceKey: '${source.sourceId}|${repeated.first}',
+          relativePath: ObsidianRelativePath.fromScannedPath(repeated.first),
+        ),
+      );
+    }
 
-    for (final file in selected) {
+    for (final file in unique) {
       final identity = ObsidianNoteIdentity(
         sourceId: source.sourceId,
         relativePath: file.relativePath,
@@ -170,6 +199,10 @@ class LocalObsidianImportService implements ObsidianImportService {
         diagnostics.addAll(result.diagnostics);
         continue;
       }
+      // 解析成功也要带上解析器给的诊断：frontmatter 非法、链接歧义、大小写
+      // 不匹配、锚点降级等都只在草稿里，不汇总到计划层的话页面与摘要一律
+      // 看不到，用户会以为「导入成功且没有任何问题」。
+      diagnostics.addAll(result.diagnostics);
       // 缺图不是解析失败，而是「这次还不该写」：草稿仍留在计划里，身份、
       // 路径和原始指纹才能被 rebind 核对；补图后经重试集合重新 prepare 就
       // 走回公开流程。commit 依赖诊断跳过它并计入 failedSourceKeys。
@@ -229,6 +262,16 @@ class LocalObsidianImportService implements ObsidianImportService {
 
   String _sourceKeyOf(String sourceId, ObsidianVaultFile file) =>
       '$sourceId|${file.relativePath.value}';
+
+  /// 按相对路径计数，用于定位重复项。
+  Map<String, int> _countByPath(Iterable<ObsidianVaultFile> files) {
+    final counts = <String, int>{};
+    for (final file in files) {
+      final path = file.relativePath.value;
+      counts[path] = (counts[path] ?? 0) + 1;
+    }
+    return counts;
+  }
 
   /// 计划 ID：同一来源、同一暂存根、同一次快照恒定，便于 `rebindPlan` 与重试
   /// 校验「是不是同一次 prepare 的产物」。

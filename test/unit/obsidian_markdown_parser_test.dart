@@ -519,6 +519,60 @@ void main() {
       expect(_codes(result), contains(ObsidianDiagnosticCode.imageMissing));
     });
 
+    test('不支持的附件即使文件不在快照里，也报不支持而不是缺图', () {
+      // 回归：早先 _resolve 找不到文件就直接判 missing，`.pdf`/`.canvas` 这类
+      // 首版不支持的类型被报成 imageMissing，用户会以为要补一张永远补不上的图。
+      for (final target in <String>[
+        '手册.pdf',
+        '画布.canvas',
+        '录音.m4a',
+        '片段.mp4',
+      ]) {
+        final result = _parse('![[$target]]');
+        expect(
+          result.draft!.links.single.resolution,
+          ObsidianLinkResolution.unsupported,
+          reason: '$target 应判不支持，而不是缺失',
+        );
+        expect(
+          _codes(result),
+          contains(ObsidianDiagnosticCode.unsupportedAttachment),
+          reason: '$target 应报 unsupportedAttachment',
+        );
+        expect(
+          _codes(result),
+          isNot(contains(ObsidianDiagnosticCode.imageMissing)),
+          reason: '$target 不是图片，不应报缺图',
+        );
+      }
+    });
+
+    test('解析结果与草稿的 diagnostics 内容一致，不各存一份', () {
+      // 锁住 prepare 的汇总前提：prepare 在 draft != null 时 addAll(result.diagnostics)，
+      // 而页面读的是 draft.diagnostics。若解析器将来只往其中一边挂诊断，两边就会
+      // 分叉——汇总有、页面没有，或反过来，测试仍绿但用户看不到原因。
+      //
+      // 注意不能断言 identical：ObsidianNoteDraft 构造时用
+      // List.unmodifiable(diagnostics) 包了一层，实例必然不同（models:1229）。
+      final result = _parse('---\ntitle: "未闭合\n---\n正文');
+      expect(result.draft, isNotNull);
+      expect(result.diagnostics, isNotEmpty);
+      expect(
+        result.draft!.diagnostics.map((d) => d.code).toList(),
+        result.diagnostics.map((d) => d.code).toList(),
+        reason: '结果层与草稿层的诊断必须同内容同顺序',
+      );
+    });
+
+    test('真正缺失的图片仍报缺图，不被附件分支误伤', () {
+      final result = _parse('![[没有的图.png]]');
+      expect(_codes(result), contains(ObsidianDiagnosticCode.imageMissing));
+      expect(
+        _codes(result),
+        isNot(contains(ObsidianDiagnosticCode.unsupportedAttachment)),
+      );
+    });
+
     test('OP-34 链接标签内的方括号与括号不影响配对', () {
       final draft = _draft(
         '[带 [嵌套] 的文字](目标.md)',

@@ -1468,7 +1468,13 @@ class ObsidianImportPlan {
 
   final List<ObsidianDuplicateCandidate> duplicates;
 
-  /// 整批级诊断（快照不可读、目录越界等）。
+  /// 整批级诊断 + 每条笔记的诊断汇总。
+  ///
+  /// 包含 prepare 自己产生的（空笔记、缺图、读取失败）与解析器返回的
+  /// （frontmatter 非法、链接歧义、大小写不匹配、锚点降级、不支持语法等）。
+  /// 解析成功的草稿也会汇总进来，所以这里**不只有错误**：warning 与 info
+  /// 级诊断同样存在，判断「是否失败」要看 [ObsidianImportSummary.failedSourceKeys]
+  /// 或诊断的 severity，不要拿这个列表是否为空来推断成败。
   final List<ObsidianImportDiagnostic> diagnostics;
 
   final ObsidianImportOptions options;

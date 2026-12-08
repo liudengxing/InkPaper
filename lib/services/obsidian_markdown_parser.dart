@@ -1039,6 +1039,15 @@ class ObsidianMarkdownParserImpl implements ObsidianMarkdownParser {
         caseMismatch: true,
       );
     }
+    // 目标是首版不支持的附件类型（PDF、音频、视频、Canvas）且文件不在快照里：
+    // 这是「格式不支持」，不是「图片缺失」。按 imageMissing 报会让用户去补一张
+    // 永远补不上的图；按 unsupportedAttachment 报才是可执行的结论。
+    if (ObsidianVaultFile.kindForExtension(path.extension) ==
+        ObsidianFileKind.attachment) {
+      return const _ResolvedTarget(
+        resolution: ObsidianLinkResolution.unsupported,
+      );
+    }
     return const _ResolvedTarget(resolution: ObsidianLinkResolution.missing);
   }
 

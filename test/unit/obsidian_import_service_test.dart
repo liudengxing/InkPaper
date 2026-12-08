@@ -301,8 +301,111 @@ void main() {
       );
     });
 
-    test('超过上限明确抛错，不静默截断', () async {
-      await writeSnapshotFile('a.md', 'A');
+    test('解析成功的草稿，其诊断必须汇总到计划层', () async {
+      // 回归：早先只在 draft == null 时 addAll(result.diagnostics)，导致
+      // frontmatterInvalid / linkAmbiguous / linkCaseMismatch 这类「解析成功但
+      // 有问题」的诊断全部丢失，页面与摘要一律看不到，用户会误以为导入零问题。
+      await writeSnapshotFile('a.md', '正文');
+      final service = buildService(
+        parseFor: (request, path) => ObsidianParseResult(
+          draft: _draft(
+            request: request,
+            content: '正文',
+            diagnostics: <ObsidianImportDiagnostic>[
+              ObsidianImportDiagnostic(
+                code: ObsidianDiagnosticCode.frontmatterInvalid,
+                message: 'YAML 属性无法解析，原文已保留在正文中',
+                sourceKey: request.identity.sourceKey,
+                relativePath: request.identity.relativePath,
+              ),
+              ObsidianImportDiagnostic(
+                code: ObsidianDiagnosticCode.linkAmbiguous,
+                message: '目标「同名」有多个候选文件，保留原文未转换',
+                sourceKey: request.identity.sourceKey,
+                relativePath: request.identity.relativePath,
+              ),
+            ],
+          ),
+          diagnostics: <ObsidianImportDiagnostic>[
+            ObsidianImportDiagnostic(
+              code: ObsidianDiagnosticCode.frontmatterInvalid,
+              message: 'YAML 属性无法解析，原文已保留在正文中',
+              sourceKey: request.identity.sourceKey,
+              relativePath: request.identity.relativePath,
+            ),
+            ObsidianImportDiagnostic(
+              code: ObsidianDiagnosticCode.linkAmbiguous,
+              message: '目标「同名」有多个候选文件，保留原文未转换',
+              sourceKey: request.identity.sourceKey,
+              relativePath: request.identity.relativePath,
+            ),
+          ],
+        ),
+      );
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(
+          source: _source,
+          snapshot: snapshotOf(<String>['a.md']),
+        ),
+      );
+      final codes = plan.diagnostics.map((d) => d.code).toList();
+      expect(codes, contains(ObsidianDiagnosticCode.frontmatterInvalid));
+      expect(codes, contains(ObsidianDiagnosticCode.linkAmbiguous));
+      // 草稿本身仍带一份，两处都能读到。
+      expect(
+        plan.draftFor('$_sourceId|a.md')!.diagnostics.map((d) => d.code),
+        contains(ObsidianDiagnosticCode.frontmatterInvalid),
+      );
+      // 汇总不应重复：每条草稿诊断在计划层只出现一次。
+      expect(
+        codes.where((c) => c == ObsidianDiagnosticCode.frontmatterInvalid),
+        hasLength(1),
+      );
+    });
+
+    test('清单里出现重复路径：报 duplicatePath 且只保留第一条', () async {
+      // 契约写的是「同一来源的清单里出现重复路径，不静默覆盖」。真实目录扫描
+      // 不会产生重复，但手工构造或换清单来源就会；两条同路径记录算出同一个
+      // 笔记 ID，后写覆盖先写，用户毫不知情。
+      await writeSnapshotFile('a.md', '正文');
+      final service = buildService(
+        draftFor: (request, path) => _draft(request: request, content: '正文'),
+      );
+      final base = snapshotOf(<String>['a.md', 'b.md']);
+      final snapshot = ObsidianVaultSnapshot(
+        sourceId: _sourceId,
+        rootPath: snapshotRoot.path,
+        files: <ObsidianVaultFile>[
+          ...base.files,
+          // 与 a.md 同路径、不同指纹
+          ObsidianVaultFile.infer(
+            relativePath: _path('a.md'),
+            fingerprint: 'fp-a-second',
+          ),
+        ],
+        capturedAt: DateTime(2026, 12, 6, 10),
+      );
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(source: _source, snapshot: snapshot),
+      );
+      final dup = plan.diagnostics
+          .where((d) => d.code == ObsidianDiagnosticCode.duplicatePath)
+          .toList();
+      expect(dup, hasLength(1), reason: '重复路径报一条总量，不逐条刷屏');
+      expect(dup.single.message, contains('a.md'));
+      expect(
+        plan.drafts.map((d) => d.relativePath.value).toList(),
+        <String>['a.md', 'b.md'],
+        reason: '重复的 a.md 只留一条，b.md 不受影响',
+      );
+      expect(
+        plan.drafts.first.fileFingerprint,
+        'fp-a.md',
+        reason: '保留的是清单里靠前的那条',
+      );
+    });
+
+    test('超过上限明确抛错，不静默截断', () async {      await writeSnapshotFile('a.md', 'A');
       await writeSnapshotFile('b.md', 'B');
       final service = buildService(
         draftFor: (request, path) => _draft(request: request, content: '正文'),

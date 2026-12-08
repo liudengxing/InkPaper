@@ -1288,26 +1288,28 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
   ///
   /// 读取失败是空占位草稿 + `fileUnreadable`，缺图是原草稿 + `imageMissing`；
   /// 它们都在 `plan.drafts` 里，重试范围靠这些身份算。诊断既可能在计划级，
-  /// 也可能挂在草稿上，两处都要收，按「码 + 身份」去重。
+  /// 也可能挂在草稿上，两处都要收。
+  ///
+  /// **按身份归并，一条笔记只列一行**。prepare 会把解析器返回的诊断汇总到计划层
+  /// （见 `LocalObsidianImportService.prepare`），同一条笔记于是可能同时有
+  /// `imageMissing`（缺图）与别的错误；按「码 + 身份」去重会把它列成两行，
+  /// 用户以为有两条不同的失败记录。这里保留该身份下最严重的一条，同为 error
+  /// 时取先出现的（解析器按正文顺序产出，更贴近用户看到的第一个问题）。
   List<ObsidianImportDiagnostic> _failureDiagnostics(ObsidianImportPlan plan) {
-    final result = <ObsidianImportDiagnostic>[];
-    final seen = <String>{};
+    final byKey = <String, ObsidianImportDiagnostic>{};
     void add(ObsidianImportDiagnostic diagnostic) {
       if (diagnostic.severity != ObsidianDiagnosticSeverity.error ||
           diagnostic.sourceKey == null) {
         return;
       }
-      final id = '${diagnostic.code}|${diagnostic.sourceKey}';
-      if (seen.add(id)) {
-        result.add(diagnostic);
-      }
+      byKey.putIfAbsent(diagnostic.sourceKey!, () => diagnostic);
     }
 
     plan.diagnostics.forEach(add);
     for (final draft in plan.drafts) {
       draft.diagnostics.forEach(add);
     }
-    return List<ObsidianImportDiagnostic>.unmodifiable(result);
+    return List<ObsidianImportDiagnostic>.unmodifiable(byKey.values);
   }
 
   Widget _failureRow(

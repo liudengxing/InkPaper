@@ -601,6 +601,8 @@ void main() {
     // 三条草稿都在计划里：空占位和缺图没有被页面过滤掉。
     expect(find.text('识别笔记'), findsOneWidget);
     expect(find.text('3'), findsWidgets);
+    // 一条笔记只列一行：broken.md 的诊断同时挂在计划层与草稿层，若按「码 + 身份」
+    // 去重会列成两行，用户以为有两条不同的失败记录。
     expect(find.text('notes/broken.md'), findsOneWidget);
     expect(find.text('notes/with-image.md'), findsOneWidget);
     expect(find.textContaining('正文读取失败，仅保留身份用于重试'), findsOneWidget);
@@ -622,6 +624,64 @@ void main() {
     );
     expect(find.text('部分成功'), findsOneWidget);
     expect(find.textContaining('2 条记录失败'), findsOneWidget);
+  });
+
+  testWidgets('同一条笔记有多条 error 诊断时只列一行，不重复计数', (tester) async {
+    // prepare 会把解析器诊断汇总到计划层，于是同一条笔记可能同时带
+    // imageMissing（缺图）与别的错误。列表若按「码 + 身份」去重会列成两行，
+    // 而「可导入条数」按身份集合算，两边口径就对不上了。
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final twoErrors = _draft(
+      'notes/multi.md',
+      content: '正文 ![[missing.png]]',
+      diagnostics: [
+        _error(
+          'notes/multi.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+        _error(
+          'notes/multi.md',
+          ObsidianDiagnosticCode.linkAmbiguous,
+          '链接歧义',
+        ),
+      ],
+    );
+    final good = _draft('notes/a.md', content: '正常笔记');
+    final plan = _plan(
+      [twoErrors, good],
+      diagnostics: [
+        _error(
+          'notes/multi.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '图片缺失：missing.png',
+        ),
+        _error(
+          'notes/multi.md',
+          ObsidianDiagnosticCode.linkAmbiguous,
+          '链接歧义',
+        ),
+      ],
+    );
+    service.planFor = (_) => plan;
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async =>
+          _snapshot([('notes/multi.md', 'fp-multi'), ('notes/a.md', 'fp-a')]),
+    );
+    await _preview(tester);
+
+    // 一条笔记只出现一次；两条诊断中只展示先出现的那条。
+    expect(find.text('notes/multi.md'), findsOneWidget);
+    expect(find.textContaining('图片缺失'), findsOneWidget);
+    expect(find.textContaining('链接歧义'), findsNothing);
   });
 
   testWidgets('部分失败重试：刷新快照后只提交失败子集', (tester) async {

@@ -1,0 +1,61 @@
+name: Pages
+
+# 发布页跟着仓库走：CHANGELOG 或版本号一变，就重新生成版本数据并发布到 gh-pages。
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "github pages/**"
+      - "CHANGELOG.md"
+      - "pubspec.yaml"
+      - "scripts/build_landing_releases.py"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish landing page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build release data
+        run: python scripts/build_landing_releases.py
+      - name: Publish to gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # 远端还没有 gh-pages 时先建一个空分支，保证首次发布也能成功。
+          if ! git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git switch --orphan gh-pages
+            git commit --allow-empty -m "chore(pages): initialize"
+            git push origin gh-pages
+            git switch -
+          fi
+
+          git fetch --depth=1 origin gh-pages
+          git worktree add -B gh-pages .publish FETCH_HEAD
+          rsync -a --delete --exclude '.git' "github pages/" .publish/
+          touch .publish/.nojekyll
+
+          cd .publish
+          git add -A
+          if git diff --cached --quiet; then
+            echo "页面内容没有变化，跳过发布。"
+            exit 0
+          fi
+          git commit -m "chore(pages): publish landing page ${GITHUB_SHA::7}"
+          git push origin gh-pages

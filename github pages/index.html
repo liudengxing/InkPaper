@@ -205,7 +205,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 .demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 78px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none}
 .demo-notes::-webkit-scrollbar{display:none}
 .note{background:#fff;border-radius:14px;padding:14px 16px 13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
-.note-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#8e8e93}
+.note-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#8e8e93;white-space:nowrap}
 .note-dots{color:#1c1c1e;font-size:12px;letter-spacing:1px;line-height:1}
 .note-text{margin-top:8px;font-family:var(--serif-sys);font-size:14px;line-height:1.72;color:#1c1c1e;white-space:pre-wrap;word-break:break-word}
 .note-more{display:inline-flex;align-items:center;gap:5px;margin-top:8px;font-size:12px;color:var(--green)}
@@ -221,6 +221,49 @@ section{padding:clamp(64px,9vw,120px) 0}
   .demo-chips span{gap:4px;padding:7px 9px;font-size:11.5px}
   .demo-chips svg{width:12px;height:12px}
 }
+
+/* 随机漫步 / 随机回顾：与首页共用同一套外壳与卡片 */
+.ui{position:relative;display:flex;flex-direction:column;height:100%;overflow:hidden;color:#1c1c1e;font-size:12px;line-height:1.6;container-type:inline-size}
+.ui-bar{display:flex;align-items:center;justify-content:space-between;padding:16px 16px 8px}
+.ui-bar svg{width:18px;height:18px;flex:none}
+.ui-bar .g{color:var(--green)}
+.ui-bar .m{color:#8e8e93}
+.ui-bar .r{display:flex;align-items:center;gap:12px}
+.ui-title{font-family:var(--sans);font-size:15px;font-weight:700;letter-spacing:.02em}
+.ui-sub{display:flex;align-items:center;justify-content:space-between;padding:6px 16px 10px;font-size:11.5px;color:#8e8e93}
+.ui-tags{margin-top:8px;font-size:11.5px;color:var(--green)}
+.ui-review{background:#f5f5f7}
+.review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px}
+.ui-walk{background:#f7f6f1}
+.walk{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:center;padding:0 14px 62px;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px}
+.walk-src{position:relative;background:#eff4ee;border:1.5px solid #3d7d68;border-radius:12px;padding:12px 12px 10px}
+.walk-src::after{content:"";position:absolute;right:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
+.walk-src .note-head svg{width:13px;height:13px;color:var(--green)}
+.walk-src .note-text{font-size:12px}
+.walk-tree{position:relative;display:flex;flex-direction:column;gap:8px;padding-left:18px}
+.walk-tree::before{content:"";position:absolute;left:0;top:9%;bottom:9%;width:1px;background:#d5d3cb}
+.walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.walk-node::before{content:"";position:absolute;left:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
+.walk-node .note-head{font-size:10px}
+.walk-node .note-text{margin-top:5px;font-size:10.5px;line-height:1.62}
+.walk-why{margin-top:6px;padding:5px 7px;border-radius:6px;background:#eaeFe9;color:#3b5f52;font-size:9.5px;line-height:1.45}
+.walk-foot{position:absolute;left:14px;right:14px;bottom:14px;display:flex;align-items:center;justify-content:space-between}
+.walk-ctrl{display:flex;align-items:center;gap:16px;padding:9px 16px;border-radius:14px;background:#fff;box-shadow:0 10px 22px -14px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.05)}
+.walk-ctrl svg{width:16px;height:16px;color:var(--green)}
+.walk-sum{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--green)}
+.walk-sum svg{width:15px;height:15px}
+@container (max-width:330px){
+  .walk{grid-template-columns:40% 1fr;gap:14px}
+  .walk-src::after{right:-14px;width:14px}
+  .walk-src .note-head{font-size:10px}
+  .walk-src .note-text{font-size:11px}
+  .walk-tree{gap:7px;padding-left:14px}
+  .walk-node::before{left:-14px;width:14px}
+  .walk-node .note-text{font-size:10px}
+  .walk-why{font-size:9px}
+  .walk-node:nth-child(4){display:none}
+}
+.step-visual .screen{opacity:1;visibility:visible}
 @media (max-width:900px){
   .showcase-track{height:auto}
   .showcase-pin{position:static;height:auto;display:block}
@@ -468,8 +511,93 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
                 </form>
               </div>
             </div>
-            <div class="screen screen-shot"><img src="assets/walk.jpg" alt="随机漫步界面：左侧一条笔记，右侧关联出的旧笔记" width="640" height="1331" loading="lazy"></div>
-            <div class="screen screen-shot"><img src="assets/review.jpg" alt="随机回顾界面：五条历史笔记列表" width="640" height="1361" loading="lazy"></div>
+            <div class="screen screen-ui">
+              <div class="ui ui-walk">
+                <div class="ui-bar">
+                  <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+                  <span class="ui-title">随机漫步</span>
+                  <span class="r">
+                    <svg class="m" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+                    <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6"/></svg>
+                  </span>
+                </div>
+                <div class="walk">
+                  <div class="walk-src">
+                    <div class="note-head"><span>2021年9月15日</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg></div>
+                    <div class="note-text">我们总以为戒不掉的习惯是因为人不够自律，而不是环境让人无处可躲…</div>
+                    <div class="note-more">展开</div>
+                  </div>
+                  <div class="walk-tree">
+                    <div class="walk-node">
+                      <div class="note-head"><span>2021年3月22日</span></div>
+                      <div class="note-text">把一件小事做到没人挑得出毛病，比喊十句口号更有用。</div>
+                      <div class="walk-why">正文相似 · 都在讲环境</div>
+                    </div>
+                    <div class="walk-node">
+                      <div class="note-head"><span>2021年6月2日</span></div>
+                      <div class="note-text">有些人早早替父母记账，房产、存款都要心里有数。</div>
+                      <div class="walk-why">正文相似 · 都在说现实压力</div>
+                    </div>
+                    <div class="walk-node">
+                      <div class="note-head"><span>2021年6月1日</span></div>
+                      <div class="note-text">真正有分寸的人，不会天天把情绪挂在脸上。</div>
+                      <div class="walk-why">正文相似 · 最简单的判断</div>
+                    </div>
+                    <div class="walk-node">
+                      <div class="note-head"><span>2021年4月2日</span></div>
+                      <div class="note-text">做决定时最该警惕的，是把能选的选项越堆越多。</div>
+                      <div class="walk-why">正文相似 · 提供快捷途径</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="walk-foot">
+                  <div class="walk-ctrl">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 12h12"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 6v12M6 12h12"/></svg>
+                  </div>
+                  <div class="walk-sum">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg>漫步小结
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="screen screen-ui">
+              <div class="ui ui-review">
+                <div class="ui-bar">
+                  <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h10"/></svg>
+                  <span class="ui-title">随机回顾</span>
+                  <svg class="m" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                </div>
+                <div class="ui-sub"><span>5 条</span><span>下拉换一批</span></div>
+                <div class="review-list">
+                  <div class="note">
+                    <div class="note-head"><span>05-04 12:26</span><span class="note-dots">···</span></div>
+                    <div class="note-text">把一件小事坚持做下去，比偶尔一次的用力更有用。周末整理书架，翻到三年前写的清单，发现大部分都已经划掉了。</div>
+                    <div class="note-more">展开</div>
+                  </div>
+                  <div class="note">
+                    <div class="note-head"><span>2023-04-17 17:01</span><span class="note-dots">···</span></div>
+                    <div class="note-text">不知道做什么的时候，就去走一走。</div>
+                    <div class="ui-tags">#碎碎念</div>
+                  </div>
+                  <div class="note">
+                    <div class="note-head"><span>2023-05-11 10:42</span><span class="note-dots">···</span></div>
+                    <div class="note-text">少看一点别人的进度条，把注意力放回自己真正在意的那几件事上。</div>
+                    <div class="ui-tags">#读书笔记 #碎碎念</div>
+                  </div>
+                  <div class="note">
+                    <div class="note-head"><span>11-27 18:13</span><span class="note-dots">···</span></div>
+                    <div class="note-text">第一次坐上带安全绳的摆渡车，之前一直不知道那根绳子是干什么用的。原来是怕站不稳。</div>
+                  </div>
+                  <div class="note">
+                    <div class="note-head"><span>09-18 08:02</span><span class="note-dots">···</span></div>
+                    <div class="note-text">早上绕远路走了十五分钟，路边的树比上周又黄了一点。</div>
+                    <div class="ui-tags">#碎碎念</div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="screen screen-shot"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div>
             <div class="screen screen-shot"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div>
             <div class="screen screen-shot"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div>
@@ -488,7 +616,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
         </article>
 
         <article class="step">
-          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/walk.jpg" alt="随机漫步界面：左侧一条笔记，右侧关联出的旧笔记" width="640" height="1331" loading="lazy"></div></div></div>
+          <div class="step-visual" data-clone="1"><div class="phone"><div class="phone-body"></div></div></div>
           <p class="eyebrow"><span class="idx">02</span>随机漫步</p>
           <h2>顺着笔记之间的关联，<br>重新发现旧想法。</h2>
           <p>小纸会从一条笔记出发，找出和它正文相似的旧笔记，一步步带你往前逛。走过的每一步都有小结，随时可以原路返回。</p>
@@ -496,7 +624,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
         </article>
 
         <article class="step">
-          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/review.jpg" alt="随机回顾界面：五条历史笔记列表" width="640" height="1361" loading="lazy"></div></div></div>
+          <div class="step-visual" data-clone="2"><div class="phone"><div class="phone-body"></div></div></div>
           <p class="eyebrow"><span class="idx">03</span>随机回顾 · 那年今日</p>
           <h2>翻出过去的自己，<br>看看那年今日写了什么。</h2>
           <p>每天随机抽出几条旧笔记重读一遍，下拉就能换一批。写过的句子隔一段时间再看到，常常会有新的意思。</p>
@@ -782,6 +910,14 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     pick();
     window.addEventListener('scroll',pick,{passive:true});
     window.addEventListener('resize',pick);
+
+    // 移动端每条功能自带一台手机，把钉住区里的 DOM 屏复制过去
+    var clones=document.querySelectorAll('.step-visual[data-clone]');
+    for(var c=0;c<clones.length;c++){
+      var body=clones[c].querySelector('.phone-body');
+      var src=screens[Number(clones[c].getAttribute('data-clone'))];
+      if(body && src) body.appendChild(src.cloneNode(true));
+    }
   }
 
   // 首页笔记演示：数据只写入本机 localStorage

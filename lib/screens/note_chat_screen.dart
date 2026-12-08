@@ -450,22 +450,31 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Column(
+      body: Stack(
         children: [
-          Expanded(
-            child: _messages.isEmpty
-                ? _buildEmptyState(isDarkMode)
-                : ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, index) => _buildBubble(
-                      _messages[index],
-                      isDarkMode,
-                    ),
-                  ),
+          Column(
+            children: [
+              Expanded(
+                child: _messages.isEmpty
+                    ? _buildEmptyState(isDarkMode)
+                    : ListView.builder(
+                        controller: _scrollController,
+                        // 底部只留常规边距：小鲸鱼不再独占一行，内容可以滑到它底下
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                        itemCount: _messages.length,
+                        itemBuilder: (context, index) => _buildBubble(
+                          _messages[index],
+                          isDarkMode,
+                        ),
+                      ),
+              ),
+              _buildInputBar(isDarkMode),
+            ],
           ),
-          _buildInputBar(isDarkMode),
+          // 悬浮小鲸鱼：半透明浮在输入栏上方的右下角，不占对话行
+          if (Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
+              AppConfig.AI_PRESET_DEEPSEEK)
+            _buildWhaleOverlay(isDarkMode),
         ],
       ),
     );
@@ -718,189 +727,180 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final accent =
         isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
 
-    // 只有选择「DeepSeek 官方」API 时才显示小鲸鱼挂件
-    final config = Provider.of<AppProvider>(context, listen: false).appConfig;
-    final showWhale = config.aiApiPreset == AppConfig.AI_PRESET_DEEPSEEK;
-
     return SafeArea(
       top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 小鲸鱼挂件：像 DSH 一样贴右下角悬浮（透明底鲸鱼图），
-          // 点按有按压扁动效 + 鸭子叫；连点两次冒出气泡
-          // 只在选择「DeepSeek 官方」API 时出现
-          if (showWhale)
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                // 占位保证整行高度（气泡 + 鲸鱼）
-                const IgnorePointer(
-                  child: SizedBox(width: double.infinity, height: 96),
-                ),
-                // 气泡：连点两次后浮现在鲸鱼上方，右对齐
-                Positioned(
-                  right: 8,
-                  bottom: 92,
-                  child: AnimatedOpacity(
-                    opacity: _showWhaleBubble ? 1 : 0,
-                    duration: const Duration(milliseconds: 180),
-                    child: IgnorePointer(
-                      ignoring: !_showWhaleBubble,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        constraints: const BoxConstraints(maxWidth: 240),
-                        decoration: BoxDecoration(
-                          color: isDarkMode
-                              ? const Color(0xFF2A2F3A)
-                              : Colors.white,
-                          borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(16),
-                            topRight: Radius.circular(16),
-                            bottomLeft: Radius.circular(16),
-                            bottomRight: Radius.circular(4),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.12),
-                              blurRadius: 14,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Text(
-                          '求你不要再嘲笑这些回复了，这是我花好多 token 想的...',
-                          style: TextStyle(
-                            fontSize: 13,
-                            height: 1.45,
-                            color: isDarkMode
-                                ? AppTheme.darkTextPrimaryColor
-                                : Colors.black87,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                // 鲸鱼：贴右下角，底部对齐
-                Positioned(
-                  right: 0,
-                  bottom: 0,
-                  child: GestureDetector(
-                    onTapDown: (_) {
-                      setState(() {
-                        _whalePressed = true;
-                      });
-                    },
-                    onTapUp: (_) => _onWhaleTap(),
-                    onTapCancel: () {
-                      setState(() {
-                        _whalePressed = false;
-                      });
-                    },
-                    // 按压：按下压扁、松开回弹，同 DSH
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutBack,
-                      transformAlignment: Alignment.bottomCenter,
-                      transform: Matrix4.identity()
-                        ..scaleByDouble(
-                          _whalePressed ? 1.05 : 1.0,
-                          _whalePressed ? 0.88 : 1.0,
-                          1.0,
-                          1.0,
-                        ),
-                      child: Image.asset(
-                        'assets/images/inkpaper_whale.png',
-                        width: 96,
-                        height: 96,
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            decoration: BoxDecoration(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: isDarkMode
+              ? AppTheme.darkBackgroundColor
+              : AppTheme.backgroundColor,
+          border: Border(
+            top: BorderSide(
               color: isDarkMode
-                  ? AppTheme.darkBackgroundColor
-                  : AppTheme.backgroundColor,
-              border: Border(
-                top: BorderSide(
-                  color: isDarkMode
-                      ? Colors.white.withValues(alpha: 0.06)
-                      : Colors.black.withValues(alpha: 0.05),
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : Colors.black.withValues(alpha: 0.05),
+            ),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Container(
+                constraints: const BoxConstraints(maxHeight: 120),
+                decoration: BoxDecoration(
+                  color: cardColor,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: isDarkMode
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.06),
+                  ),
+                ),
+                child: TextField(
+                  controller: _inputController,
+                  focusNode: _inputFocusNode,
+                  minLines: 1,
+                  maxLines: 4,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  style: TextStyle(fontSize: 14, color: textColor),
+                  decoration: InputDecoration(
+                    hintText:
+                        AppLocalizationsSimple.of(context)?.askNotesHint ??
+                            '问问你的笔记…',
+                    hintStyle: TextStyle(
+                      fontSize: 14,
+                      color: isDarkMode ? Colors.grey[500] : Colors.grey[500],
+                    ),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                  ),
                 ),
               ),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Container(
-                    constraints: const BoxConstraints(maxHeight: 120),
-                    decoration: BoxDecoration(
-                      color: cardColor,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: isDarkMode
-                            ? Colors.white.withValues(alpha: 0.08)
-                            : Colors.black.withValues(alpha: 0.06),
-                      ),
+            const SizedBox(width: 8),
+            GestureDetector(
+              onTap: _isSending ? null : _send,
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: _isSending ? accent.withValues(alpha: 0.4) : accent,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  _isSending
+                      ? Icons.hourglass_top_rounded
+                      : Icons.arrow_upward_rounded,
+                  color: Colors.white,
+                  size: 20,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 悬浮小鲸鱼：贴在输入栏上方的右下角，不占对话行；整层半透明，
+  /// 对话内容可以滑到它身下透出来。只有鲸鱼本体接收点击。
+  Widget _buildWhaleOverlay(bool isDarkMode) {
+    // 只在小鲸鱼/气泡自身的矩形区域接收点击，其余透明区域不拦截，
+    // 列表可以一直滑到屏幕最底部（鲸鱼叠在上面，非鲸鱼区域照常透出内容）。
+    return Positioned(
+      right: 0,
+      bottom: 64,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // 气泡：连点两次后浮现在鲸鱼上方，右对齐
+          Positioned(
+            right: 8,
+            bottom: 92,
+            child: IgnorePointer(
+              ignoring: !_showWhaleBubble,
+              child: AnimatedOpacity(
+                opacity: _showWhaleBubble ? 1 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  decoration: BoxDecoration(
+                    color: (isDarkMode ? const Color(0xFF2A2F3A) : Colors.white)
+                        .withValues(alpha: 0.92),
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(16),
+                      topRight: Radius.circular(16),
+                      bottomLeft: Radius.circular(16),
+                      bottomRight: Radius.circular(4),
                     ),
-                    child: TextField(
-                      controller: _inputController,
-                      focusNode: _inputFocusNode,
-                      minLines: 1,
-                      maxLines: 4,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      style: TextStyle(fontSize: 14, color: textColor),
-                      decoration: InputDecoration(
-                        hintText:
-                            AppLocalizationsSimple.of(context)?.askNotesHint ??
-                                '问问你的笔记…',
-                        hintStyle: TextStyle(
-                          fontSize: 14,
-                          color:
-                              isDarkMode ? Colors.grey[500] : Colors.grey[500],
-                        ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 12,
-                        ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 14,
+                        offset: const Offset(0, 4),
                       ),
+                    ],
+                  ),
+                  child: Text(
+                    '求你不要再嘲笑这些回复了，这是我花好多 token 想的...',
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.45,
+                      color: isDarkMode
+                          ? AppTheme.darkTextPrimaryColor
+                          : Colors.black87,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: _isSending ? null : _send,
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color:
-                          _isSending ? accent.withValues(alpha: 0.4) : accent,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      _isSending
-                          ? Icons.hourglass_top_rounded
-                          : Icons.arrow_upward_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
+              ),
+            ),
+          ),
+          // 鲸鱼本体：半透明，贴右下角，底部对齐
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTapDown: (_) {
+              setState(() {
+                _whalePressed = true;
+              });
+            },
+            onTapUp: (_) => _onWhaleTap(),
+            onTapCancel: () {
+              setState(() {
+                _whalePressed = false;
+              });
+            },
+            child: AnimatedOpacity(
+              opacity: 0.55,
+              duration: const Duration(milliseconds: 160),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutBack,
+                transformAlignment: Alignment.bottomCenter,
+                transform: Matrix4.identity()
+                  ..scaleByDouble(
+                    _whalePressed ? 1.05 : 1.0,
+                    _whalePressed ? 0.88 : 1.0,
+                    1.0,
+                    1.0,
                   ),
+                child: Image.asset(
+                  'assets/images/inkpaper_whale.png',
+                  width: 96,
+                  height: 96,
+                  fit: BoxFit.contain,
                 ),
-              ],
+              ),
             ),
           ),
         ],
@@ -1298,6 +1298,45 @@ class _RangeSheetState extends State<_RangeSheet> {
                       '总正文另有约 2.8 万字预算兜底，不会无限增长。',
                       style: TextStyle(fontSize: 11, color: secondaryColor),
                     ),
+                  ),
+                  // 条数超过 500 时的醒目提醒
+                  ValueListenableBuilder<TextEditingValue>(
+                    valueListenable: _countController,
+                    builder: (context, value, _) {
+                      final n = int.tryParse(value.text.trim()) ?? 0;
+                      if (n <= 500) {
+                        return const SizedBox.shrink();
+                      }
+                      final warn = widget.isDarkMode
+                          ? Colors.orange[300]!
+                          : Colors.orange[800]!;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 16,
+                              color: warn,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '已选 $n 条，数量较大：数据分析可能明显变慢，'
+                                '也会产生更高的 token 消耗（更长发送、更久等待）。'
+                                '如非必要建议减少条数。',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.4,
+                                  color: warn,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(height: 16),
                 ],

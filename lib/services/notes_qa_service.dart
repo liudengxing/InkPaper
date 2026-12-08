@@ -95,7 +95,7 @@ class NotesQaService {
     final (content, error) = await service.chat(
       messages: messages,
       temperature: 0.5,
-      maxTokens: 1600,
+      maxTokens: 4096,
     );
 
     if (content == null || content.trim().isEmpty) {

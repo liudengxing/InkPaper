@@ -329,8 +329,13 @@ class DeepSeekApiService {
     bool incomplete = false,
   }) {
     if (content.trim().isNotEmpty) {
+      // 正文有内容但被 max_tokens 截断：保留已生成的部分，明确提示不完整，
+      // 不要把整段回答丢掉（用户看到"截断"报错却一条都没有最难受）。
+      final truncated = finishReason == 'length';
       return AiChatReply(
-        content: content,
+        content: truncated
+            ? '${content.trim()}\n\n（以上回答因输出上限被截断，可调大上限或缩短问题后重试）'
+            : content,
         reasoning: reasoning,
         finishReason: finishReason,
         incomplete: incomplete,

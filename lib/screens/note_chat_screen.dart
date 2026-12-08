@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
@@ -32,6 +35,21 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   bool _isSending = false;
   NotesContext? _lastContext;
 
+  /// 笔记时间范围筛选。null = 全部笔记（默认不限制）。
+  _NoteRange _range = _NoteRange.all();
+
+  /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器
+  final AudioPlayer _duckPlayer = AudioPlayer();
+  double _whaleScale = 1.0;
+
+  /// 连点计数：连点两次后冒气泡
+  int _whaleTapCount = 0;
+  Timer? _whaleTapResetTimer;
+
+  /// 是否显示鲸鱼气泡
+  bool _showWhaleBubble = false;
+  Timer? _whaleBubbleTimer;
+
   /// DeepSeek 品牌蓝，AI 气泡底色
   static const Color _whaleBlue = DeepSeekWhale.brandBlue;
 
@@ -58,6 +76,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     _inputController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
+    _duckPlayer.dispose();
+    _whaleTapResetTimer?.cancel();
+    _whaleBubbleTimer?.cancel();
     super.dispose();
   }
 
@@ -75,6 +96,98 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   }
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
+
+  /// 按当前范围筛选笔记（按 displayTime 判断，缺失时回退 createdAt）。
+  List<Note> _filterByRange(List<Note> notes) {
+    final range = _range;
+    if (!range.isActive) {
+      return notes;
+    }
+    return notes.where((n) {
+      final t = n.displayTime;
+      return !t.isBefore(range.start) && !t.isAfter(range.end);
+    }).toList(growable: false);
+  }
+
+  /// 打开范围选择：7天内 / 30天内 / 180天内 / 1年内 / 自选时间
+  Future<void> _pickRange() async {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final selected = await showModalBottomSheet<_NoteRange>(
+      context: context,
+      backgroundColor:
+          isDarkMode ? AppTheme.darkCardColor : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _RangeSheet(isDarkMode: isDarkMode, current: _range),
+    );
+    if (selected == null || !mounted) {
+      return;
+    }
+    setState(() => _range = selected);
+  }
+
+  /// 小鲸鱼按压：播放鸭子叫 + Q 弹缩放动画
+  Future<void> _onWhaleTap() async {
+    // 按下音效（鸭子叫）
+    try {
+      await _duckPlayer.stop();
+      await _duckPlayer.play(AssetSource('audio/duck_press.mp3'));
+    } on Exception {
+      // 音效失败不影响交互
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {      _whaleScale = 0.82;
+    });
+    // Q 弹回弹
+    await Future<void>.delayed(const Duration(milliseconds: 110));
+    if (!mounted) {
+      return;
+    }
+    setState(() {      _whaleScale = 1.12;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 130));
+    if (!mounted) {
+      return;
+    }
+    setState(() => _whaleScale = 1.0);
+    // 松开音效（鸭子叫）
+    try {
+      await _duckPlayer.stop();
+      await _duckPlayer.play(AssetSource('audio/duck_release.mp3'));
+    } on Exception {
+      // 音效失败不影响交互
+    }
+
+    // 连点计数：两次之内连点 → 冒气泡
+    _whaleTapCount += 1;
+    _whaleTapResetTimer?.cancel();
+    if (_whaleTapCount >= 2) {
+      _whaleTapCount = 0;
+      _showWhaleBubbleForAWhile();
+    } else {
+      // 800ms 内没再点就重置计数
+      _whaleTapResetTimer = Timer(const Duration(milliseconds: 800), () {
+        _whaleTapCount = 0;
+      });
+    }
+  }
+
+  /// 弹出鲸鱼气泡，停留几秒后自动收起
+  void _showWhaleBubbleForAWhile() {
+    if (!mounted) {
+      return;
+    }
+    setState(() => _showWhaleBubble = true);
+    _whaleBubbleTimer?.cancel();
+    _whaleBubbleTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) {
+        setState(() => _showWhaleBubble = false);
+      }
+    });
+  }
 
   String _contextLabel(NotesContext context) {
     final base = context.truncated
@@ -117,9 +230,12 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final notes = _allNotesSnapshot ?? await provider.loadAllNotesSnapshot();
     _allNotesSnapshot = notes;
 
+    // 按选定的时间范围筛选后再交给服务
+    final scopedNotes = _filterByRange(notes);
+
     final result = await _service.ask(
       config: provider.appConfig,
-      notes: notes,
+      notes: scopedNotes,
       history: List<QaTurn>.from(_history),
       question: question,
     );
@@ -204,6 +320,25 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
           ],
         ),
         actions: [
+          // 笔记范围选择入口
+          TextButton.icon(
+            onPressed: _isSending ? null : _pickRange,
+            icon: Icon(
+              Icons.date_range_outlined,
+              size: 18,
+              color: iconColor,
+            ),
+            label: Text(
+              _range.label,
+              style: TextStyle(
+                fontSize: 13,
+                color: iconColor,
+                fontWeight: _range.isActive
+                    ? FontWeight.w600
+                    : FontWeight.w400,
+              ),
+            ),
+          ),
           if (_messages.isNotEmpty)
             IconButton(
               tooltip: '清空对话',
@@ -252,13 +387,20 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final secondaryColor = isDarkMode ? Colors.grey[400] : Colors.grey[600];
     final accent =
         isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
-    final noteCountText =
-        _totalNoteCount > 0 ? '本机 $_totalNoteCount 条' : '本机全部';
+    final noteCountText = _range.isActive
+        ? '本机${_range.label}的笔记'
+        : (_totalNoteCount > 0 ? '本机 $_totalNoteCount 条笔记' : '本机全部笔记');
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 40, 20, 20),
       children: [
-        Icon(Icons.forum_outlined, size: 56, color: accent),
+        // 与首页右上角「问笔记」入口同一枚官方 DeepSeek logo 资产
+        Image.asset(
+          'assets/images/deepseek_logo.png',
+          width: 56,
+          height: 56,
+          fit: BoxFit.contain,
+        ),
         const SizedBox(height: 18),
         Text(
           '就你的笔记问点什么',
@@ -271,7 +413,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         ),
         const SizedBox(height: 8),
         Text(
-          '会把$noteCountText笔记（不含图片）作为资料交给 AI，'
+          '会把$noteCountText（不含图片）作为资料交给 AI，'
           '回答只依据这些内容。',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13, color: secondaryColor, height: 1.5),
@@ -488,7 +630,87 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
 
     return SafeArea(
       top: false,
-      child: Container(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 小鲸鱼挂件：像 DSH 一样贴右下角悬浮（透明底鲸鱼图），
+          // 点按有 Q 弹动效 + 鸭子叫；连点两次冒出气泡
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // 气泡：连点两次后浮现在鲸鱼上方
+                AnimatedOpacity(
+                  opacity: _showWhaleBubble ? 1 : 0,
+                  duration: const Duration(milliseconds: 180),
+                  child: IgnorePointer(
+                    ignoring: !_showWhaleBubble,
+                    child: Container(
+                      margin: const EdgeInsets.only(right: 6, bottom: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      decoration: BoxDecoration(
+                        color: isDarkMode
+                            ? const Color(0xFF2A2F3A)
+                            : Colors.white,
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(16),
+                          topRight: Radius.circular(16),
+                          bottomLeft: Radius.circular(16),
+                          bottomRight: Radius.circular(4),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.12),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        '求你不要再嘲笑这些回复了，这是我花了好多 token 想的...',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: isDarkMode
+                              ? AppTheme.darkTextPrimaryColor
+                              : Colors.black87,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                GestureDetector(
+                  onTapDown: (_) {
+                    setState(() {                      _whaleScale = 0.86;
+                    });
+                  },
+                  onTapUp: (_) => _onWhaleTap(),
+                  onTapCancel: () {
+                    setState(() {                      _whaleScale = 1.0;
+                    });
+                  },
+                  child: AnimatedScale(
+                    scale: _whaleScale,
+                    duration: const Duration(milliseconds: 120),
+                    curve: Curves.easeOutBack,
+                    child: Image.asset(
+                      'assets/images/inkpaper_whale.png',
+                      width: 84,
+                      height: 84,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
         decoration: BoxDecoration(
           color: isDarkMode
@@ -565,6 +787,8 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
           ],
         ),
       ),
+        ],
+      ),
     );
   }
 }
@@ -609,4 +833,170 @@ class _ChatMessage {
   final bool isUser;
   final bool isPending;
   final bool isError;
+}
+
+/// 笔记时间范围。start/end 为闭区间；all 表示不限制。
+class _NoteRange {
+  const _NoteRange({
+    required this.label,
+    required this.start,
+    required this.end,
+    required this.isActive,
+  });
+
+  /// 不限制（全部笔记）
+  factory _NoteRange.all() => _NoteRange(
+        label: '全部时间',
+        start: DateTime.fromMillisecondsSinceEpoch(0),
+        end: DateTime(2100),
+        isActive: false,
+      );
+
+  /// 最近 N 天
+  factory _NoteRange.lastDays(int days) {
+    final now = DateTime.now();
+    return _NoteRange(
+      label: '$days天内',
+      start: now.subtract(Duration(days: days)),
+      end: now,
+      isActive: true,
+    );
+  }
+
+  /// 自选时间
+  factory _NoteRange.custom(DateTime start, DateTime end) {
+    final s = DateTime(start.year, start.month, start.day);
+    final e = DateTime(end.year, end.month, end.day, 23, 59, 59);
+    String fmt(DateTime d) =>
+        '${d.year}.${d.month.toString().padLeft(2, '0')}.${d.day.toString().padLeft(2, '0')}';
+    return _NoteRange(
+      label: '${fmt(s)}-${fmt(e)}',
+      start: s,
+      end: e,
+      isActive: true,
+    );
+  }
+
+  final String label;
+  final DateTime start;
+  final DateTime end;
+  final bool isActive;
+}
+
+/// 范围选择底部弹窗：7天内 / 30天内 / 180天内 / 1年内 / 自选时间 / 全部时间
+class _RangeSheet extends StatelessWidget {
+  const _RangeSheet({required this.isDarkMode, required this.current});
+
+  final bool isDarkMode;
+  final _NoteRange current;
+
+  @override
+  Widget build(BuildContext context) {
+    final textColor =
+        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
+    final secondaryColor = isDarkMode ? Colors.grey[400] : Colors.grey[600];
+    final accent =
+        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+
+    final presets = <(_NoteRange Function(), String)>[
+      (() => _NoteRange.lastDays(7), '7天内'),
+      (() => _NoteRange.lastDays(30), '30天内'),
+      (() => _NoteRange.lastDays(180), '180天内'),
+      (() => _NoteRange.lastDays(365), '1年内'),
+    ];
+
+    Widget tile(IconData icon, String text, VoidCallback onTap, {bool active = false}) {
+      return ListTile(
+        leading: Icon(icon, size: 22, color: active ? accent : secondaryColor),
+        title: Text(
+          text,
+          style: TextStyle(
+            fontSize: 15,
+            color: active ? accent : textColor,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+        onTap: onTap,
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(height: 8),
+          Container(
+            width: 36,
+            height: 4,
+            decoration: BoxDecoration(
+              color: secondaryColor?.withValues(alpha: 0.4),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '选择笔记范围',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: textColor,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '只把所选时间范围内的笔记交给 AI',
+            style: TextStyle(fontSize: 12, color: secondaryColor),
+          ),
+          const SizedBox(height: 8),
+          for (final p in presets)
+            tile(
+              Icons.calendar_today_outlined,
+              p.$2,
+              () => Navigator.of(context).pop(p.$1()),
+              active: current.isActive && current.label == p.$2,
+            ),
+          tile(
+            Icons.edit_calendar_outlined,
+            '自选时间',
+            () async {
+              final picked = await _pickCustomRange(context);
+              if (picked != null && context.mounted) {
+                Navigator.of(context).pop(picked);
+              }
+            },
+            active: current.isActive &&
+                current.label.contains('-') &&
+                !current.label.endsWith('内'),
+          ),
+          tile(
+            Icons.all_inclusive,
+            '全部时间',
+            () => Navigator.of(context).pop(_NoteRange.all()),
+            active: !current.isActive,
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
+  Future<_NoteRange?> _pickCustomRange(BuildContext context) async {
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: now,
+      initialDateRange: DateTimeRange(
+        start: now.subtract(const Duration(days: 30)),
+        end: now,
+      ),
+      helpText: '选择笔记时间范围',
+      saveText: '确定',
+    );
+    if (range == null) {
+      return null;
+    }
+    return _NoteRange.custom(range.start, range.end);
+  }
 }

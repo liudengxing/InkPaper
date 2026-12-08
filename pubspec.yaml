@@ -30,6 +30,9 @@ dependencies:
 
   # Live 图（Motion Photo）内嵌视频播放
   video_player: ^2.9.2
+
+  # 小鲸鱼挂件按压音效（鸭子叫）
+  audioplayers: ^6.1.0
   
   # 国际化
   
@@ -179,6 +182,7 @@ flutter:
 
   assets:
     - assets/images/
+    - assets/audio/
     - assets/cognitive_map/
     - assets/fonts/SourceHanSerif-OFL.txt
     - assets/fonts/SourceHanSans-OFL.txt

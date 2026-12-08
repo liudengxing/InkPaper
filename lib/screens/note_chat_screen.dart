@@ -40,7 +40,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   _NoteRange _range = _NoteRange.all();
 
   /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器
-  final AudioPlayer _duckPlayer = AudioPlayer();
+  /// 按压音 Ya1(264ms) 与松开音 Ya2(144ms) 用两个独立播放器，模拟 DSH 的「先播 Ya1、
+  /// 结束前 40ms 叠上 Ya2」的连贯手感，不会被互相打断。
+  final AudioPlayer _pressPlayer = AudioPlayer();
+  final AudioPlayer _releasePlayer = AudioPlayer();
   bool _whalePressed = false;
 
   /// 连点计数：连点两次后冒气泡
@@ -77,7 +80,8 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     _inputController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
-    _duckPlayer.dispose();
+    _pressPlayer.dispose();
+    _releasePlayer.dispose();
     _whaleTapResetTimer?.cancel();
     _whaleBubbleTimer?.cancel();
     super.dispose();
@@ -128,12 +132,12 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     setState(() => _range = selected);
   }
 
-  /// 小鲸鱼按压：播放鸭子叫 + Q 弹缩放动画
+  /// 小鲸鱼按压：按压音 Ya1 完整播放，结束前 40ms 叠上松开音 Ya2（同 DSH 手感）
   Future<void> _onWhaleTap() async {
-    // 按下音效（鸭子叫）
+    // 按压音 Ya1：从头播放且不打断
     try {
-      await _duckPlayer.stop();
-      await _duckPlayer.play(AssetSource('audio/duck_press.mp3'));
+      await _pressPlayer.stop();
+      await _pressPlayer.play(AssetSource('audio/duck_press.mp3'));
     } on Exception {
       // 音效失败不影响交互
     }
@@ -141,13 +145,15 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
       return;
     }
     // 松手后立刻回弹（_whalePressed 复位），AnimatedContainer 用 easeOutBack 弹性回弹
-    if (mounted) {
-      setState(() => _whalePressed = false);
+    setState(() => _whalePressed = false);
+    // 松开音 Ya2：Ya1 时长 264ms，结束前 40ms（约 224ms 处）叠进来
+    await Future<void>.delayed(const Duration(milliseconds: 224));
+    if (!mounted) {
+      return;
     }
-    // 松开音效（鸭子叫）
     try {
-      await _duckPlayer.stop();
-      await _duckPlayer.play(AssetSource('audio/duck_release.mp3'));
+      await _releasePlayer.stop();
+      await _releasePlayer.play(AssetSource('audio/duck_release.mp3'));
     } on Exception {
       // 音效失败不影响交互
     }

@@ -183,3 +183,6 @@ _backup/
 # Private cloud-sync and mini-program planning
 /docs/development/CLOUDBASE_MINIPROGRAM_PLAN.md
 /docs/development/NEW_CHAT_HANDOFF.md
+
+# DSH sandbox ACL report (local only)
+/.acl-report/

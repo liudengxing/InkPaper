@@ -39,6 +39,13 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   /// 笔记时间范围筛选。null = 全部笔记（默认不限制）。
   _NoteRange _range = _NoteRange.all();
 
+  /// 只发送带这些标签的笔记；空集 = 不限标签。
+  Set<String> _selectedTags = <String>{};
+
+  /// 一次最多发多少条（0 表示沿用默认）、每条最多保留多少字。
+  int _maxNotes = NotesContextBuilder.defaultMaxNotes;
+  int _perNoteLimit = NotesContextBuilder.perNoteLimit;
+
   /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器
   /// 按压音 Ya1(264ms) 与松开音 Ya2(144ms) 用两个独立播放器，模拟 DSH 的「先播 Ya1、
   /// 结束前 40ms 叠上 Ya2」的连贯手感，不会被互相打断。
@@ -102,34 +109,118 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
 
+  /// AppBar 上范围按钮的文字：把时间/标签/条数概括进去。
+  String get _rangeButtonLabel {
+    final parts = <String>[];
+    if (_range.isActive) {
+      parts.add(_range.label);
+    }
+    if (_selectedTags.isNotEmpty) {
+      parts.add(
+        _selectedTags.length <= 2
+            ? _selectedTags.join('、')
+            : '${_selectedTags.length}个标签',
+      );
+    }
+    if (parts.isEmpty) {
+      return '全部时间';
+    }
+    return parts.join(' · ');
+  }
+
   /// 按当前范围筛选笔记（按 displayTime 判断，缺失时回退 createdAt）。
+  /// 时间范围 ∩ 标签 同时生效：标签空集表示不限标签。
   List<Note> _filterByRange(List<Note> notes) {
     final range = _range;
-    if (!range.isActive) {
+    final tags = _selectedTags;
+    if (!range.isActive && tags.isEmpty) {
       return notes;
     }
     return notes.where((n) {
-      final t = n.displayTime;
-      return !t.isBefore(range.start) && !t.isAfter(range.end);
+      if (range.isActive) {
+        final t = n.displayTime;
+        if (t.isBefore(range.start) || t.isAfter(range.end)) {
+          return false;
+        }
+      }
+      if (tags.isNotEmpty) {
+        final noteTags = <String>{
+          ...n.tags,
+          ...Note.extractTagsFromContent(n.content),
+        };
+        final hit = noteTags.any((tag) {
+          final plain = tag.startsWith('#') ? tag.substring(1) : tag;
+          return tags.contains(plain);
+        });
+        if (!hit) {
+          return false;
+        }
+      }
+      return true;
     }).toList(growable: false);
   }
 
-  /// 打开范围选择：7天内 / 30天内 / 180天内 / 1年内 / 自选时间
+  /// 聚合全部笔记的标签（含正文 #tag），带出现次数，按次数倒序。
+  List<MapEntry<String, int>> _collectTags(List<Note> notes) {
+    final counts = <String, int>{};
+    for (final n in notes) {
+      final tags = <String>{
+        ...n.tags,
+        ...Note.extractTagsFromContent(n.content),
+      };
+      for (final tag in tags) {
+        final plain = tag.startsWith('#') ? tag.substring(1) : tag;
+        if (plain.isEmpty) {
+          continue;
+        }
+        counts[plain] = (counts[plain] ?? 0) + 1;
+      }
+    }
+    final list = counts.entries.toList()
+      ..sort(
+        (a, b) => b.value != a.value
+            ? b.value.compareTo(a.value)
+            : a.key.compareTo(b.key),
+      );
+    return list;
+  }
+
+  /// 打开范围选择：时间范围 + 标签 + 条数
   Future<void> _pickRange() async {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final selected = await showModalBottomSheet<_NoteRange>(
+    final notes = _allNotesSnapshot ??
+        await Provider.of<AppProvider>(context, listen: false)
+            .loadAllNotesSnapshot();
+    _allNotesSnapshot = notes;
+    if (!mounted) {
+      return;
+    }
+    final availableTags = _collectTags(notes);
+    final result = await showModalBottomSheet<_RangeResult>(
       context: context,
-      backgroundColor:
-          isDarkMode ? AppTheme.darkCardColor : Colors.white,
+      isScrollControlled: true,
+      backgroundColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => _RangeSheet(isDarkMode: isDarkMode, current: _range),
+      builder: (ctx) => _RangeSheet(
+        isDarkMode: isDarkMode,
+        currentRange: _range,
+        currentTags: _selectedTags,
+        currentMaxNotes: _maxNotes,
+        currentPerNoteLimit: _perNoteLimit,
+        availableTags: availableTags,
+      ),
     );
-    if (selected == null || !mounted) {
+    if (result == null || !mounted) {
       return;
     }
-    setState(() => _range = selected);
+    setState(() {
+      _range = result.range;
+      _selectedTags = result.tags;
+      _maxNotes = result.maxNotes;
+      _perNoteLimit = result.perNoteLimit;
+    });
   }
 
   /// 小鲸鱼按压：按压音 Ya1 完整播放，结束前 40ms 叠上松开音 Ya2（同 DSH 手感）
@@ -227,7 +318,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final notes = _allNotesSnapshot ?? await provider.loadAllNotesSnapshot();
     _allNotesSnapshot = notes;
 
-    // 按选定的时间范围筛选后再交给服务
+    // 按选定的时间范围 + 标签筛选后再交给服务
     final scopedNotes = _filterByRange(notes);
 
     final result = await _service.ask(
@@ -235,6 +326,8 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
       notes: scopedNotes,
       history: List<QaTurn>.from(_history),
       question: question,
+      maxNotes: _maxNotes,
+      perNoteLimit: _perNoteLimit,
     );
 
     if (!mounted) {
@@ -326,11 +419,11 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
               color: iconColor,
             ),
             label: Text(
-              _range.label,
+              _rangeButtonLabel,
               style: TextStyle(
                 fontSize: 13,
                 color: iconColor,
-                fontWeight: _range.isActive
+                fontWeight: (_range.isActive || _selectedTags.isNotEmpty)
                     ? FontWeight.w600
                     : FontWeight.w400,
               ),
@@ -638,176 +731,178 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
           // 点按有按压扁动效 + 鸭子叫；连点两次冒出气泡
           // 只在选择「DeepSeek 官方」API 时出现
           if (showWhale)
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              // 占位保证整行高度（气泡 + 鲸鱼）
-              const IgnorePointer(
-                child: SizedBox(width: double.infinity, height: 96),
-              ),
-              // 气泡：连点两次后浮现在鲸鱼上方，右对齐
-              Positioned(
-                right: 8,
-                bottom: 92,
-                child: AnimatedOpacity(
-                  opacity: _showWhaleBubble ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  child: IgnorePointer(
-                    ignoring: !_showWhaleBubble,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      constraints: const BoxConstraints(maxWidth: 240),
-                      decoration: BoxDecoration(
-                        color: isDarkMode
-                            ? const Color(0xFF2A2F3A)
-                            : Colors.white,
-                        borderRadius: const BorderRadius.only(
-                          topLeft: Radius.circular(16),
-                          topRight: Radius.circular(16),
-                          bottomLeft: Radius.circular(16),
-                          bottomRight: Radius.circular(4),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // 占位保证整行高度（气泡 + 鲸鱼）
+                const IgnorePointer(
+                  child: SizedBox(width: double.infinity, height: 96),
+                ),
+                // 气泡：连点两次后浮现在鲸鱼上方，右对齐
+                Positioned(
+                  right: 8,
+                  bottom: 92,
+                  child: AnimatedOpacity(
+                    opacity: _showWhaleBubble ? 1 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: IgnorePointer(
+                      ignoring: !_showWhaleBubble,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 14,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Text(
-                        '求你不要再嘲笑这些回复了，这是我花好多 token 想的...',
-                        style: TextStyle(
-                          fontSize: 13,
-                          height: 1.45,
+                        constraints: const BoxConstraints(maxWidth: 240),
+                        decoration: BoxDecoration(
                           color: isDarkMode
-                              ? AppTheme.darkTextPrimaryColor
-                              : Colors.black87,
+                              ? const Color(0xFF2A2F3A)
+                              : Colors.white,
+                          borderRadius: const BorderRadius.only(
+                            topLeft: Radius.circular(16),
+                            topRight: Radius.circular(16),
+                            bottomLeft: Radius.circular(16),
+                            bottomRight: Radius.circular(4),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.12),
+                              blurRadius: 14,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Text(
+                          '求你不要再嘲笑这些回复了，这是我花好多 token 想的...',
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.45,
+                            color: isDarkMode
+                                ? AppTheme.darkTextPrimaryColor
+                                : Colors.black87,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              // 鲸鱼：贴右下角，底部对齐
-              Positioned(
-                right: 0,
-                bottom: 0,
-                child: GestureDetector(
-                  onTapDown: (_) {
-                    setState(() {
-                      _whalePressed = true;
-                    });
-                  },
-                  onTapUp: (_) => _onWhaleTap(),
-                  onTapCancel: () {
-                    setState(() {
-                      _whalePressed = false;
-                    });
-                  },
-                  // 按压：按下压扁、松开回弹，同 DSH
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 220),
-                    curve: Curves.easeOutBack,
-                    transformAlignment: Alignment.bottomCenter,
-                    transform: Matrix4.identity()
-                      ..scaleByDouble(
-                        _whalePressed ? 1.05 : 1.0,
-                        _whalePressed ? 0.88 : 1.0,
-                        1.0,
-                        1.0,
+                // 鲸鱼：贴右下角，底部对齐
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: GestureDetector(
+                    onTapDown: (_) {
+                      setState(() {
+                        _whalePressed = true;
+                      });
+                    },
+                    onTapUp: (_) => _onWhaleTap(),
+                    onTapCancel: () {
+                      setState(() {
+                        _whalePressed = false;
+                      });
+                    },
+                    // 按压：按下压扁、松开回弹，同 DSH
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutBack,
+                      transformAlignment: Alignment.bottomCenter,
+                      transform: Matrix4.identity()
+                        ..scaleByDouble(
+                          _whalePressed ? 1.05 : 1.0,
+                          _whalePressed ? 0.88 : 1.0,
+                          1.0,
+                          1.0,
+                        ),
+                      child: Image.asset(
+                        'assets/images/inkpaper_whale.png',
+                        width: 96,
+                        height: 96,
+                        fit: BoxFit.contain,
                       ),
-                    child: Image.asset(
-                      'assets/images/inkpaper_whale.png',
-                      width: 96,
-                      height: 96,
-                      fit: BoxFit.contain,
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
           Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        decoration: BoxDecoration(
-          color: isDarkMode
-              ? AppTheme.darkBackgroundColor
-              : AppTheme.backgroundColor,
-          border: Border(
-            top: BorderSide(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            decoration: BoxDecoration(
               color: isDarkMode
-                  ? Colors.white.withValues(alpha: 0.06)
-                  : Colors.black.withValues(alpha: 0.05),
+                  ? AppTheme.darkBackgroundColor
+                  : AppTheme.backgroundColor,
+              border: Border(
+                top: BorderSide(
+                  color: isDarkMode
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.05),
+                ),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Container(
+                    constraints: const BoxConstraints(maxHeight: 120),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: isDarkMode
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.black.withValues(alpha: 0.06),
+                      ),
+                    ),
+                    child: TextField(
+                      controller: _inputController,
+                      focusNode: _inputFocusNode,
+                      minLines: 1,
+                      maxLines: 4,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      style: TextStyle(fontSize: 14, color: textColor),
+                      decoration: InputDecoration(
+                        hintText:
+                            AppLocalizationsSimple.of(context)?.askNotesHint ??
+                                '问问你的笔记…',
+                        hintStyle: TextStyle(
+                          fontSize: 14,
+                          color:
+                              isDarkMode ? Colors.grey[500] : Colors.grey[500],
+                        ),
+                        border: InputBorder.none,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: _isSending ? null : _send,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color:
+                          _isSending ? accent.withValues(alpha: 0.4) : accent,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      _isSending
+                          ? Icons.hourglass_top_rounded
+                          : Icons.arrow_upward_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Container(
-                constraints: const BoxConstraints(maxHeight: 120),
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isDarkMode
-                        ? Colors.white.withValues(alpha: 0.08)
-                        : Colors.black.withValues(alpha: 0.06),
-                  ),
-                ),
-                child: TextField(
-                  controller: _inputController,
-                  focusNode: _inputFocusNode,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                  style: TextStyle(fontSize: 14, color: textColor),
-                  decoration: InputDecoration(
-                    hintText:
-                        AppLocalizationsSimple.of(context)?.askNotesHint ??
-                            '问问你的笔记…',
-                    hintStyle: TextStyle(
-                      fontSize: 14,
-                      color: isDarkMode ? Colors.grey[500] : Colors.grey[500],
-                    ),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _isSending ? null : _send,
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: _isSending ? accent.withValues(alpha: 0.4) : accent,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  _isSending
-                      ? Icons.hourglass_top_rounded
-                      : Icons.arrow_upward_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
         ],
       ),
     );
@@ -904,20 +999,100 @@ class _NoteRange {
   final bool isActive;
 }
 
-/// 范围选择底部弹窗：7天内 / 30天内 / 180天内 / 1年内 / 自选时间 / 全部时间
-class _RangeSheet extends StatelessWidget {
-  const _RangeSheet({required this.isDarkMode, required this.current});
+/// 范围选择结果：时间范围 + 标签 + 条数/单条字数。
+class _RangeResult {
+  const _RangeResult({
+    required this.range,
+    required this.tags,
+    required this.maxNotes,
+    required this.perNoteLimit,
+  });
+
+  final _NoteRange range;
+  final Set<String> tags;
+  final int maxNotes;
+  final int perNoteLimit;
+}
+
+/// 范围选择底部弹窗：时间范围 + 标签多选 + 条数/单条字数。
+class _RangeSheet extends StatefulWidget {
+  const _RangeSheet({
+    required this.isDarkMode,
+    required this.currentRange,
+    required this.currentTags,
+    required this.currentMaxNotes,
+    required this.currentPerNoteLimit,
+    required this.availableTags,
+  });
 
   final bool isDarkMode;
-  final _NoteRange current;
+  final _NoteRange currentRange;
+  final Set<String> currentTags;
+  final int currentMaxNotes;
+  final int currentPerNoteLimit;
+  final List<MapEntry<String, int>> availableTags;
+
+  @override
+  State<_RangeSheet> createState() => _RangeSheetState();
+}
+
+class _RangeSheetState extends State<_RangeSheet> {
+  late _NoteRange _range;
+  late Set<String> _tags;
+  late TextEditingController _countController;
+  late TextEditingController _perNoteController;
+  String _tagQuery = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _range = widget.currentRange;
+    _tags = Set<String>.from(widget.currentTags);
+    _countController = TextEditingController(text: '${widget.currentMaxNotes}');
+    _perNoteController =
+        TextEditingController(text: '${widget.currentPerNoteLimit}');
+  }
+
+  @override
+  void dispose() {
+    _countController.dispose();
+    _perNoteController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    var maxNotes = int.tryParse(_countController.text.trim()) ??
+        NotesContextBuilder.defaultMaxNotes;
+    if (maxNotes < 1) {
+      maxNotes = 1;
+    }
+    var perNote = int.tryParse(_perNoteController.text.trim()) ??
+        NotesContextBuilder.perNoteLimit;
+    if (perNote < 50) {
+      perNote = 50;
+    }
+    Navigator.of(context).pop(
+      _RangeResult(
+        range: _range,
+        tags: _tags,
+        maxNotes: maxNotes,
+        perNoteLimit: perNote,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
-    final secondaryColor = isDarkMode ? Colors.grey[400] : Colors.grey[600];
+        widget.isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
+    final secondaryColor =
+        widget.isDarkMode ? Colors.grey[400] : Colors.grey[600];
     final accent =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+        widget.isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final cardColor = widget.isDarkMode ? AppTheme.darkCardColor : Colors.white;
+    final fieldBg = widget.isDarkMode
+        ? Colors.white.withValues(alpha: 0.06)
+        : Colors.black.withValues(alpha: 0.04);
 
     final presets = <(_NoteRange Function(), String)>[
       (() => _NoteRange.lastDays(7), '7天内'),
@@ -926,83 +1101,323 @@ class _RangeSheet extends StatelessWidget {
       (() => _NoteRange.lastDays(365), '1年内'),
     ];
 
-    Widget tile(IconData icon, String text, VoidCallback onTap, {bool active = false}) {
-      return ListTile(
-        leading: Icon(icon, size: 22, color: active ? accent : secondaryColor),
-        title: Text(
-          text,
-          style: TextStyle(
-            fontSize: 15,
-            color: active ? accent : textColor,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-        onTap: onTap,
-      );
-    }
+    final filteredTags = _tagQuery.isEmpty
+        ? widget.availableTags
+        : widget.availableTags
+            .where((e) => e.key.toLowerCase().contains(_tagQuery.toLowerCase()))
+            .toList();
+
+    final mediaQuery = MediaQuery.of(context);
 
     return SafeArea(
       top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const SizedBox(height: 8),
-          Container(
-            width: 36,
-            height: 4,
-            decoration: BoxDecoration(
-              color: secondaryColor?.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(2),
+      child: Container(
+        constraints: BoxConstraints(maxHeight: mediaQuery.size.height * 0.85),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: secondaryColor?.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '选择笔记范围',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: textColor,
+            const SizedBox(height: 12),
+            Text(
+              '选择发送范围',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '只把所选时间范围内的笔记交给 AI',
-            style: TextStyle(fontSize: 12, color: secondaryColor),
-          ),
-          const SizedBox(height: 8),
-          for (final p in presets)
-            tile(
-              Icons.calendar_today_outlined,
-              p.$2,
-              () => Navigator.of(context).pop(p.$1()),
-              active: current.isActive && current.label == p.$2,
+            const SizedBox(height: 4),
+            Text(
+              '时间 + 标签 + 条数 组合生效，只发送符合的笔记',
+              style: TextStyle(fontSize: 12, color: secondaryColor),
             ),
-          tile(
-            Icons.edit_calendar_outlined,
-            '自选时间',
-            () async {
-              final picked = await _pickCustomRange(context);
-              if (picked != null && context.mounted) {
-                Navigator.of(context).pop(picked);
-              }
-            },
-            active: current.isActive &&
-                current.label.contains('-') &&
-                !current.label.endsWith('内'),
-          ),
-          tile(
-            Icons.all_inclusive,
-            '全部时间',
-            () => Navigator.of(context).pop(_NoteRange.all()),
-            active: !current.isActive,
-          ),
-          const SizedBox(height: 8),
-        ],
+            const SizedBox(height: 8),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                children: [
+                  // ---------- 时间范围 ----------
+                  _sectionTitle('时间范围', secondaryColor),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final p in presets)
+                        _chip(
+                          label: p.$2,
+                          selected: _range.isActive && _range.label == p.$2,
+                          accent: accent,
+                          fieldBg: fieldBg,
+                          textColor: textColor,
+                          onTap: () => setState(() => _range = p.$1()),
+                        ),
+                      _chip(
+                        label: '自选时间',
+                        selected: _range.isActive &&
+                            _range.label.contains('-') &&
+                            !_range.label.endsWith('内'),
+                        accent: accent,
+                        fieldBg: fieldBg,
+                        textColor: textColor,
+                        onTap: () async {
+                          final picked = await _pickCustomRange();
+                          if (picked != null && mounted) {
+                            setState(() => _range = picked);
+                          }
+                        },
+                      ),
+                      _chip(
+                        label: '全部时间',
+                        selected: !_range.isActive,
+                        accent: accent,
+                        fieldBg: fieldBg,
+                        textColor: textColor,
+                        onTap: () => setState(() => _range = _NoteRange.all()),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ---------- 标签 ----------
+                  Row(
+                    children: [
+                      _sectionTitle(
+                        '标签（可多选，不选=不限）',
+                        secondaryColor,
+                        expanded: false,
+                      ),
+                      const SizedBox(width: 8),
+                      if (_tags.isNotEmpty)
+                        GestureDetector(
+                          onTap: () => setState(_tags.clear),
+                          child: Text(
+                            '清空',
+                            style: TextStyle(fontSize: 12, color: accent),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (widget.availableTags.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        '还没有标签',
+                        style: TextStyle(fontSize: 13, color: secondaryColor),
+                      ),
+                    )
+                  else ...[
+                    TextField(
+                      onChanged: (v) => setState(() => _tagQuery = v),
+                      style: TextStyle(fontSize: 14, color: textColor),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '搜索标签',
+                        hintStyle:
+                            TextStyle(fontSize: 13, color: secondaryColor),
+                        prefixIcon:
+                            Icon(Icons.search, size: 18, color: secondaryColor),
+                        filled: true,
+                        fillColor: fieldBg,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide.none,
+                        ),
+                        contentPadding:
+                            const EdgeInsets.symmetric(vertical: 10),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 160),
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final e in filteredTags)
+                              _chip(
+                                label: '#${e.key}  ${e.value}',
+                                selected: _tags.contains(e.key),
+                                accent: accent,
+                                fieldBg: fieldBg,
+                                textColor: textColor,
+                                onTap: () => setState(() {
+                                  if (!_tags.remove(e.key)) {
+                                    _tags.add(e.key);
+                                  }
+                                }),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+
+                  // ---------- 条数与单条字数 ----------
+                  _sectionTitle('发送条数与单条长度', secondaryColor),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _numField(
+                          label: '最多条数',
+                          hint: '${NotesContextBuilder.defaultMaxNotes}',
+                          controller: _countController,
+                          textColor: textColor,
+                          secondaryColor: secondaryColor,
+                          fieldBg: fieldBg,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _numField(
+                          label: '每条最多字数',
+                          hint: '${NotesContextBuilder.perNoteLimit}',
+                          controller: _perNoteController,
+                          textColor: textColor,
+                          secondaryColor: secondaryColor,
+                          fieldBg: fieldBg,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '条数越多、单条越长，发送给 AI 的内容越多（也越慢、越费 token）。'
+                      '总正文另有约 2.8 万字预算兜底，不会无限增长。',
+                      style: TextStyle(fontSize: 11, color: secondaryColor),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('取消'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: accent),
+                      onPressed: _submit,
+                      child: Text(
+                        '确定',
+                        style: TextStyle(color: cardColor),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Future<_NoteRange?> _pickCustomRange(BuildContext context) async {
+  Widget _sectionTitle(String text, Color? color, {bool expanded = true}) {
+    final label = Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+    return expanded ? label : label;
+  }
+
+  Widget _chip({
+    required String label,
+    required bool selected,
+    required Color accent,
+    required Color fieldBg,
+    required Color textColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? accent.withValues(alpha: 0.14) : fieldBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? accent : Colors.transparent,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            color: selected ? accent : textColor,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _numField({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+    required Color textColor,
+    required Color? secondaryColor,
+    required Color fieldBg,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(fontSize: 12, color: secondaryColor),
+        ),
+        const SizedBox(height: 4),
+        TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          style: TextStyle(fontSize: 15, color: textColor),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: hint,
+            filled: true,
+            fillColor: fieldBg,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: BorderSide.none,
+            ),
+            contentPadding:
+                const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<_NoteRange?> _pickCustomRange() async {
     final now = DateTime.now();
     final range = await showDateRangePicker(
       context: context,

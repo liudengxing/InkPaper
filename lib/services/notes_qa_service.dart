@@ -42,10 +42,18 @@ class NotesQaService {
     required List<Note> notes,
     required List<QaTurn> history,
     required String question,
+    int? maxNotes,
+    int? perNoteLimit,
   }) async {
     // 先按问题检索相关笔记，再用最近笔记填满预算：
     // 光按时间取最近 200 条，问到"去年跑马拉松"这种就会被截掉。
-    final context = NotesContextBuilder.buildForQuestion(notes, question);
+    // maxNotes/perNoteLimit 由用户在「范围」里自由设定，默认沿用 builder 常量。
+    final context = NotesContextBuilder.buildForQuestion(
+      notes,
+      question,
+      maxNotes: maxNotes ?? NotesContextBuilder.defaultMaxNotes,
+      perNoteLimit: perNoteLimit ?? NotesContextBuilder.perNoteLimit,
+    );
 
     if (!config.aiEnabled ||
         (config.aiApiUrl?.trim().isEmpty ?? true) ||

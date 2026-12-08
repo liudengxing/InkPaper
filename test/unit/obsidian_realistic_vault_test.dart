@@ -75,6 +75,11 @@ const int _parserRejected = 3;
 const int _notesScanned = _mdScanned - _parserRejected;
 
 void main() {
+  // 这些用例依赖 build/obs04/gen_realistic_vault.py 生成的合成 vault。
+  // 未生成时自动跳过（否则 CI / 无数据的本地会红），生成后照常真跑。
+  final vaultMissing = !Directory(_vaultRoot).existsSync();
+  const skipReason = '未找到合成 vault，跳过（先运行 build/obs04/gen_realistic_vault.py）';
+
   test(
     '仿真实 vault：全链路导入 + 只读哈希比对 + 诊断覆盖',
     () async {
@@ -380,6 +385,7 @@ void main() {
       expect(summary.importedNotes, lessThanOrEqualTo(plan.noteCount));
     },
     timeout: const Timeout(Duration(minutes: 10)),
+    skip: vaultMissing ? skipReason : null,
   );
 
   // ── 补充验证：pathInvalid / pathOutsideVault 为什么造不出来 ────────────
@@ -425,107 +431,111 @@ void main() {
   // 单独成 test，不污染主测试。这条**不是**「已覆盖」：它证明的是 prepare 目前
   // 对重复路径既不去重也不发诊断 —— 属于 lib/ 侧契约缺口，本方案只负责把它
   // 固定成一条可复现的事实，避免以后误以为已覆盖。
-  test('duplicatePath：手工注入重复路径，prepare 报诊断且只保留第一条', () async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+  test(
+    'duplicatePath：手工注入重复路径，prepare 报诊断且只保留第一条',
+    () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
 
-    final vaultRoot = Directory(_vaultRoot);
-    expect(
-      vaultRoot.existsSync(),
-      isTrue,
-      reason: '先运行 gen_realistic_vault.py',
-    );
+      final vaultRoot = Directory(_vaultRoot);
+      expect(
+        vaultRoot.existsSync(),
+        isTrue,
+        reason: '先运行 gen_realistic_vault.py',
+      );
 
-    final sandbox = await Directory.systemTemp.createTemp('obs_dup_');
-    final images = Directory(p.join(sandbox.path, 'images'));
-    final db = await databaseFactoryFfi.openDatabase(
-      p.join(sandbox.path, 'notes.db'),
-      options: OpenDatabaseOptions(
-        version: DatabaseService.schemaVersion,
-        onCreate: (db, _) => DatabaseService.createSchema(db),
-      ),
-    );
-    addTearDown(() async {
-      DatabaseService.debugOverrideDatabase(null);
-      await db.close();
-      if (await sandbox.exists()) {
-        await sandbox.delete(recursive: true);
-      }
-    });
-    DatabaseService.debugOverrideDatabase(db);
-
-    final database = DatabaseService();
-    final registry = SqliteObsidianSourceRegistry(
-      database: database,
-      now: () => DateTime(2026, 12, 8, 10),
-    );
-    final source = await registry.register(
-      sourceId: 'dup-source',
-      displayName: '重复路径注入',
-    );
-    final service = LocalObsidianImportService(
-      database: database,
-      registry: registry,
-      parseMarkdown: const ObsidianMarkdownParserImpl().parse,
-      imagesDirectoryProvider: () async => images,
-      now: () => DateTime(2026, 12, 8, 10),
-    );
-
-    // 真实快照里取一条存在的笔记，然后手工复制一条同路径、不同指纹的记录。
-    final real = await readObsidianStagingSnapshot(
-      sourceId: source.sourceId,
-      rootPath: vaultRoot.path,
-      now: () => DateTime(2026, 12, 8, 10),
-    );
-    final mdFile = real.files.firstWhere(
-      (f) => f.relativePath.value == '01-frontmatter/04-no-frontmatter.md',
-    );
-    final snapshot = ObsidianVaultSnapshot(
-      sourceId: source.sourceId,
-      rootPath: real.rootPath,
-      files: <ObsidianVaultFile>[
-        mdFile,
-        ObsidianVaultFile.infer(
-          relativePath: mdFile.relativePath,
-          fingerprint: 'deadbeef' * 5,
-          sizeInBytes: mdFile.sizeInBytes,
+      final sandbox = await Directory.systemTemp.createTemp('obs_dup_');
+      final images = Directory(p.join(sandbox.path, 'images'));
+      final db = await databaseFactoryFfi.openDatabase(
+        p.join(sandbox.path, 'notes.db'),
+        options: OpenDatabaseOptions(
+          version: DatabaseService.schemaVersion,
+          onCreate: (db, _) => DatabaseService.createSchema(db),
         ),
-      ],
-      capturedAt: real.capturedAt,
-    );
-    expect(
-      snapshot.files.map((f) => f.relativePath.value).toSet(),
-      hasLength(1),
-      reason: '注入成功：快照里两条记录指向同一路径',
-    );
-    expect(snapshot.files, hasLength(2));
+      );
+      addTearDown(() async {
+        DatabaseService.debugOverrideDatabase(null);
+        await db.close();
+        if (await sandbox.exists()) {
+          await sandbox.delete(recursive: true);
+        }
+      });
+      DatabaseService.debugOverrideDatabase(db);
 
-    final plan = await service.prepare(
-      ObsidianPrepareRequest(source: source, snapshot: snapshot),
-    );
+      final database = DatabaseService();
+      final registry = SqliteObsidianSourceRegistry(
+        database: database,
+        now: () => DateTime(2026, 12, 8, 10),
+      );
+      final source = await registry.register(
+        sourceId: 'dup-source',
+        displayName: '重复路径注入',
+      );
+      final service = LocalObsidianImportService(
+        database: database,
+        registry: registry,
+        parseMarkdown: const ObsidianMarkdownParserImpl().parse,
+        imagesDirectoryProvider: () async => images,
+        now: () => DateTime(2026, 12, 8, 10),
+      );
 
-    // 修复后：prepare 必须发一条 duplicatePath，并只保留第一条记录。
-    final dupDiagnostics = plan.diagnostics
-        .where((d) => d.code == ObsidianDiagnosticCode.duplicatePath)
-        .toList();
-    expect(
-      dupDiagnostics,
-      hasLength(1),
-      reason: '重复路径要报一次 duplicatePath，且只报一条总量，不逐条刷屏',
-    );
-    expect(
-      dupDiagnostics.single.message,
-      contains('01-frontmatter/04-no-frontmatter.md'),
-      reason: '诊断要指名是哪个路径重复了',
-    );
-    expect(
-      plan.drafts.map((d) => d.relativePath.value).toList(),
-      <String>['01-frontmatter/04-no-frontmatter.md'],
-      reason: '重复记录只保留第一条，不静默接受两条（两条会算出同一个笔记 ID，'
-          '后写覆盖先写而用户毫不知情）',
-    );
-    expect(plan.duplicateSourceKeys, isEmpty, reason: '重复路径不会被当成「已导入重复」');
-  });
+      // 真实快照里取一条存在的笔记，然后手工复制一条同路径、不同指纹的记录。
+      final real = await readObsidianStagingSnapshot(
+        sourceId: source.sourceId,
+        rootPath: vaultRoot.path,
+        now: () => DateTime(2026, 12, 8, 10),
+      );
+      final mdFile = real.files.firstWhere(
+        (f) => f.relativePath.value == '01-frontmatter/04-no-frontmatter.md',
+      );
+      final snapshot = ObsidianVaultSnapshot(
+        sourceId: source.sourceId,
+        rootPath: real.rootPath,
+        files: <ObsidianVaultFile>[
+          mdFile,
+          ObsidianVaultFile.infer(
+            relativePath: mdFile.relativePath,
+            fingerprint: 'deadbeef' * 5,
+            sizeInBytes: mdFile.sizeInBytes,
+          ),
+        ],
+        capturedAt: real.capturedAt,
+      );
+      expect(
+        snapshot.files.map((f) => f.relativePath.value).toSet(),
+        hasLength(1),
+        reason: '注入成功：快照里两条记录指向同一路径',
+      );
+      expect(snapshot.files, hasLength(2));
+
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(source: source, snapshot: snapshot),
+      );
+
+      // 修复后：prepare 必须发一条 duplicatePath，并只保留第一条记录。
+      final dupDiagnostics = plan.diagnostics
+          .where((d) => d.code == ObsidianDiagnosticCode.duplicatePath)
+          .toList();
+      expect(
+        dupDiagnostics,
+        hasLength(1),
+        reason: '重复路径要报一次 duplicatePath，且只报一条总量，不逐条刷屏',
+      );
+      expect(
+        dupDiagnostics.single.message,
+        contains('01-frontmatter/04-no-frontmatter.md'),
+        reason: '诊断要指名是哪个路径重复了',
+      );
+      expect(
+        plan.drafts.map((d) => d.relativePath.value).toList(),
+        <String>['01-frontmatter/04-no-frontmatter.md'],
+        reason: '重复记录只保留第一条，不静默接受两条（两条会算出同一个笔记 ID，'
+            '后写覆盖先写而用户毫不知情）',
+      );
+      expect(plan.duplicateSourceKeys, isEmpty, reason: '重复路径不会被当成「已导入重复」');
+    },
+    skip: vaultMissing ? skipReason : null,
+  );
 
   // ── 补充验证：bindingWriteFailed 的注入点不存在 ────────────────────────
   //
@@ -536,85 +546,89 @@ void main() {
   // 这里改为正向证明「真实路径不会抛」：用同一份真实库与真实注册表跑一次
   // 小规模提交，断言每条已导入记录都有对应映射 —— 也就是 saveBinding 全程
   // 成功。这样这条测试有真实断言，而不是一句空话。
-  test('bindingWriteFailed：真实注册表下 saveBinding 全程成功（本方案无法覆盖）', () async {
-    sqfliteFfiInit();
-    databaseFactory = databaseFactoryFfi;
+  test(
+    'bindingWriteFailed：真实注册表下 saveBinding 全程成功（本方案无法覆盖）',
+    () async {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
 
-    final vaultRoot = Directory(_vaultRoot);
-    expect(
-      vaultRoot.existsSync(),
-      isTrue,
-      reason: '先运行 gen_realistic_vault.py',
-    );
-
-    final sandbox = await Directory.systemTemp.createTemp('obs_binding_');
-    final images = Directory(p.join(sandbox.path, 'images'));
-    final db = await databaseFactoryFfi.openDatabase(
-      p.join(sandbox.path, 'notes.db'),
-      options: OpenDatabaseOptions(
-        version: DatabaseService.schemaVersion,
-        onCreate: (db, _) => DatabaseService.createSchema(db),
-      ),
-    );
-    addTearDown(() async {
-      DatabaseService.debugOverrideDatabase(null);
-      await db.close();
-      if (await sandbox.exists()) {
-        await sandbox.delete(recursive: true);
-      }
-    });
-    DatabaseService.debugOverrideDatabase(db);
-
-    final database = DatabaseService();
-    final registry = SqliteObsidianSourceRegistry(
-      database: database,
-      now: () => DateTime(2026, 12, 8, 10),
-    );
-    final source = await registry.register(
-      sourceId: 'binding-source',
-      displayName: '映射登记',
-    );
-    final service = LocalObsidianImportService(
-      database: database,
-      registry: registry,
-      parseMarkdown: const ObsidianMarkdownParserImpl().parse,
-      imagesDirectoryProvider: () async => images,
-      now: () => DateTime(2026, 12, 8, 10),
-    );
-
-    final snapshot = await readObsidianStagingSnapshot(
-      sourceId: source.sourceId,
-      rootPath: vaultRoot.path,
-      now: () => DateTime(2026, 12, 8, 10),
-    );
-    final plan = await service.prepare(
-      ObsidianPrepareRequest(source: source, snapshot: snapshot),
-    );
-    final summary = await service.commit(ObsidianCommitRequest(plan: plan));
-
-    expect(
-      summary.diagnostics.where(
-        (d) => d.code == ObsidianDiagnosticCode.bindingWriteFailed,
-      ),
-      isEmpty,
-      reason: '真实注册表不应产生 bindingWriteFailed',
-    );
-    // 每条真正写进库的笔记都要有映射：数量对不上就说明 saveBinding 中途失败过。
-    final bindings = await registry.bindingsForSource(source.sourceId);
-    expect(
-      bindings,
-      hasLength(summary.importedNotes),
-      reason: '已导入 ${summary.importedNotes} 条，映射应有同样多条；'
-          '少了就等价于 saveBinding 失败（即 bindingWriteFailed 该出现的场景）',
-    );
-    for (final binding in bindings) {
+      final vaultRoot = Directory(_vaultRoot);
       expect(
-        await database.getNoteById(binding.localNoteId),
-        isNotNull,
-        reason: '映射必须指向一条真实存在的笔记：${binding.sourceKey}',
+        vaultRoot.existsSync(),
+        isTrue,
+        reason: '先运行 gen_realistic_vault.py',
       );
-    }
-  });
+
+      final sandbox = await Directory.systemTemp.createTemp('obs_binding_');
+      final images = Directory(p.join(sandbox.path, 'images'));
+      final db = await databaseFactoryFfi.openDatabase(
+        p.join(sandbox.path, 'notes.db'),
+        options: OpenDatabaseOptions(
+          version: DatabaseService.schemaVersion,
+          onCreate: (db, _) => DatabaseService.createSchema(db),
+        ),
+      );
+      addTearDown(() async {
+        DatabaseService.debugOverrideDatabase(null);
+        await db.close();
+        if (await sandbox.exists()) {
+          await sandbox.delete(recursive: true);
+        }
+      });
+      DatabaseService.debugOverrideDatabase(db);
+
+      final database = DatabaseService();
+      final registry = SqliteObsidianSourceRegistry(
+        database: database,
+        now: () => DateTime(2026, 12, 8, 10),
+      );
+      final source = await registry.register(
+        sourceId: 'binding-source',
+        displayName: '映射登记',
+      );
+      final service = LocalObsidianImportService(
+        database: database,
+        registry: registry,
+        parseMarkdown: const ObsidianMarkdownParserImpl().parse,
+        imagesDirectoryProvider: () async => images,
+        now: () => DateTime(2026, 12, 8, 10),
+      );
+
+      final snapshot = await readObsidianStagingSnapshot(
+        sourceId: source.sourceId,
+        rootPath: vaultRoot.path,
+        now: () => DateTime(2026, 12, 8, 10),
+      );
+      final plan = await service.prepare(
+        ObsidianPrepareRequest(source: source, snapshot: snapshot),
+      );
+      final summary = await service.commit(ObsidianCommitRequest(plan: plan));
+
+      expect(
+        summary.diagnostics.where(
+          (d) => d.code == ObsidianDiagnosticCode.bindingWriteFailed,
+        ),
+        isEmpty,
+        reason: '真实注册表不应产生 bindingWriteFailed',
+      );
+      // 每条真正写进库的笔记都要有映射：数量对不上就说明 saveBinding 中途失败过。
+      final bindings = await registry.bindingsForSource(source.sourceId);
+      expect(
+        bindings,
+        hasLength(summary.importedNotes),
+        reason: '已导入 ${summary.importedNotes} 条，映射应有同样多条；'
+            '少了就等价于 saveBinding 失败（即 bindingWriteFailed 该出现的场景）',
+      );
+      for (final binding in bindings) {
+        expect(
+          await database.getNoteById(binding.localNoteId),
+          isNotNull,
+          reason: '映射必须指向一条真实存在的笔记：${binding.sourceKey}',
+        );
+      }
+    },
+    skip: vaultMissing ? skipReason : null,
+  );
 }
 
 Future<Map<String, String>> _hashTree(Directory root) async {

@@ -140,7 +140,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     if (!mounted) {
       return;
     }
-    // 按压扁动效由 _whalePressed 状态驱动（AnimatedContainer），这里只负责音效与气泡计数
+    // 松手后立刻回弹（_whalePressed 复位），AnimatedContainer 用 easeOutBack 弹性回弹
+    if (mounted) {
+      setState(() => _whalePressed = false);
+    }
     // 松开音效（鸭子叫）
     try {
       await _duckPlayer.stop();
@@ -699,10 +702,11 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                       _whalePressed = false;
                     });
                   },
-                  // 按压：以底部中心为原点，上下压扁、左右略撑宽（同 DSH scaleY(.88) scaleX(1.05)）
+                  // 按压：按下压扁、松开回弹，同 DSH
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOutBack,
+                    transformAlignment: Alignment.bottomCenter,
                     transform: Matrix4.identity()
                       ..scaleByDouble(
                         _whalePressed ? 1.05 : 1.0,
@@ -710,7 +714,6 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                         1.0,
                         1.0,
                       ),
-                    transformAlignment: Alignment.bottomCenter,
                     child: Image.asset(
                       'assets/images/inkpaper_whale.png',
                       width: 96,

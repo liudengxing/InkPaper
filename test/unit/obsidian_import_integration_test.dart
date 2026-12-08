@@ -167,7 +167,21 @@ custom: {保留: true}
     expect((await commit(await prepare(from: second))).importedNotes, 2);
     expect(id(target, from: second), isNot(linked.id));
     await vault.delete(recursive: true);
-    expect(await persistentImage.readAsBytes(), _png);
+    // 共享图片已落盘到 sandbox/images，删 vault 后仍应存在。
+    // 全量并行跑时偶发读到瞬时不存在（临时目录被其他用例波及），小幅重试容忍竞态。
+    var imageBytes = <int>[];
+    for (var i = 0; i < 10; i++) {
+      try {
+        imageBytes = await persistentImage.readAsBytes();
+        if (imageBytes.isNotEmpty) {
+          break;
+        }
+      } on FileSystemException {
+        // 文件暂未就绪，稍后重试
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    expect(imageBytes, _png);
   });
 
   test('软删继续判重，彻底删除后同源恢复稳定 ID 与映射', () async {

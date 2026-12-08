@@ -165,21 +165,23 @@ section{padding:clamp(64px,9vw,120px) 0}
 .promise p{margin-top:10px;color:var(--ink-2);font-size:15px}
 @media (max-width:860px){.promises{grid-template-columns:1fr}}
 
-/* 功能：钉住的手机 + 逐条切换 */
-.showcase{display:grid;grid-template-columns:minmax(0,.92fr) 1.08fr;gap:clamp(32px,6vw,84px);align-items:start}
-.stage{position:sticky;top:96px;display:flex;flex-direction:column;align-items:center;gap:14px}
+/* 功能：整块钉住，滚动只驱动手机与文字逐条刷新 */
+.showcase{--step-len:60vh}
+.showcase-track{position:relative;height:calc(100vh - 66px + 7 * var(--step-len))}
+.showcase-pin{position:sticky;top:66px;height:calc(100vh - 66px);display:grid;grid-template-columns:minmax(0,.92fr) 1.08fr;gap:clamp(32px,6vw,84px);align-items:center}
+.stage{position:relative;display:flex;flex-direction:column;align-items:center;gap:14px}
 .stage::before{content:"";position:absolute;inset:8% 12% 20%;background:radial-gradient(closest-side,rgba(47,125,102,.16),transparent);filter:blur(18px);pointer-events:none}
 .stage .phone{width:min(360px,78vw,calc((100vh - 210px) * .4719))}
-.phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f3f2ee}
+.phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f5f5f7}
 .phone-body > img{width:100%;height:100%;object-fit:cover;object-position:top}
 .screen{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .42s ease,visibility .42s}
 .screen.is-active{opacity:1;visibility:visible}
 .stage-note{margin:0;text-align:center;font-size:13px;line-height:1.7;color:var(--ink-3);opacity:0;transition:opacity .3s ease}
 .stage:has(.screen-demo.is-active) .stage-note{opacity:1}
 .stage-note button{font:inherit;color:var(--green);background:none;border:0;padding:0 0 1px;border-bottom:1px solid currentColor;cursor:pointer}
-.steps{min-width:0}
-.step{min-height:74vh;display:flex;flex-direction:column;justify-content:center;padding:40px 0;opacity:.4;transition:opacity .4s ease}
-.step.is-active{opacity:1}
+.steps{position:relative;height:100%;min-width:0}
+.step{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;padding:40px 0;opacity:0;transform:translateY(22px);transition:opacity .45s ease,transform .45s ease;pointer-events:none}
+.step.is-active{opacity:1;transform:none;pointer-events:auto}
 .step h2{margin-bottom:18px}
 .step p{color:var(--ink-2);font-size:16px}
 .step .eyebrow{color:var(--green-deep);font-size:13px}
@@ -187,35 +189,46 @@ section{padding:clamp(64px,9vw,120px) 0}
 .step .idx{font-family:var(--serif);color:var(--green);margin-right:10px;letter-spacing:.06em}
 .step-visual{display:none}
 
-/* 首页笔记演示 */
-.demo{display:flex;flex-direction:column;height:100%;background:#f3f2ee;color:#23272b;font-size:12px;line-height:1.6}
-.demo-bar{display:flex;align-items:center;gap:8px;padding:14px 14px 6px;color:#3a4144}
-.demo-bar svg{width:16px;height:16px;flex:none}
-.demo-title{display:flex;align-items:center;gap:3px;font-family:var(--serif-sys);font-size:16px;font-weight:600;color:var(--ink)}
+/* 首页笔记演示：尽量贴近 App 首页截图 */
+.demo{position:relative;display:flex;flex-direction:column;height:100%;background:#f5f5f7;color:#1c1c1e;font-size:12px;line-height:1.6;overflow:hidden}
+.demo-bar{display:flex;align-items:center;gap:10px;padding:18px 16px 6px;color:#1c1c1e}
+.demo-bar svg{width:18px;height:18px;flex:none}
+.demo-title{display:flex;align-items:center;gap:4px;font-family:var(--serif-sys);font-size:17px;font-weight:600;color:#1c1c1e}
 .demo-title svg{width:12px;height:12px;opacity:.55}
-.demo-icons{margin-left:auto;display:flex;gap:10px}
-.demo-icons .ai{color:#3f6fe0}
-.demo-chips{display:flex;gap:7px;padding:6px 14px 12px}
-.demo-chips span{flex:none;padding:6px 10px;border-radius:11px;background:#fff;font-size:11.5px;color:#23272b;box-shadow:0 1px 2px rgba(30,42,39,.06)}
-.demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:none}
+.demo-icons{margin-left:auto;display:flex;align-items:center;gap:14px}
+.demo-icons .ai{width:20px;height:20px}
+.demo-chips{display:flex;gap:8px;padding:10px 14px 14px}
+.demo-chips span{flex:none;display:inline-flex;align-items:center;gap:5px;padding:8px 12px;border-radius:12px;background:#fff;font-size:12.5px;color:#1c1c1e;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.demo-chips svg{width:13px;height:13px;flex:none}
+.demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 78px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none}
 .demo-notes::-webkit-scrollbar{display:none}
-.note{background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 1px 3px rgba(30,42,39,.06)}
-.note-time{font-size:10.5px;color:#8b938f}
-.note-text{margin-top:5px;font-family:var(--serif-sys);font-size:12.5px;line-height:1.8;color:#23272b;white-space:pre-wrap;word-break:break-word}
-.demo-composer{display:flex;align-items:center;gap:8px;margin:0 12px 12px;padding:6px 12px 6px 6px;border-radius:999px;background:#fff;box-shadow:0 10px 22px -12px rgba(30,42,39,.4);transition:box-shadow .2s}
-.demo-composer:focus-within{box-shadow:0 0 0 2px rgba(47,125,102,.32),0 10px 22px -12px rgba(30,42,39,.4)}
-.demo-composer button{flex:none;width:28px;height:28px;border-radius:50%;border:0;background:var(--ink);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.demo-composer button svg{width:14px;height:14px}
-.demo-composer input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-family:var(--serif-sys);font-size:13px;color:#23272b;padding:4px 0}
-.demo-composer input::placeholder{color:#a3a9a6}
+.note{background:#fff;border-radius:14px;padding:14px 16px 13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.note-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#8e8e93}
+.note-dots{color:#1c1c1e;font-size:12px;letter-spacing:1px;line-height:1}
+.note-text{margin-top:8px;font-family:var(--serif-sys);font-size:14px;line-height:1.72;color:#1c1c1e;white-space:pre-wrap;word-break:break-word}
+.note-more{display:inline-flex;align-items:center;gap:5px;margin-top:8px;font-size:12px;color:var(--green)}
+.note-more::after{content:"";width:0;height:0;border:3.5px solid transparent;border-top-color:currentColor;margin-top:3px}
+.demo-composer{position:absolute;left:14px;right:14px;bottom:14px;display:flex;align-items:center;gap:8px;height:44px;padding:0 16px 0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.78);background:rgba(255,255,255,.62);-webkit-backdrop-filter:blur(20px) saturate(1.6);backdrop-filter:blur(20px) saturate(1.6);box-shadow:0 14px 30px -16px rgba(0,0,0,.42),0 1px 3px rgba(0,0,0,.05);transition:border-color .2s,box-shadow .2s}
+.demo-composer:focus-within{border-color:rgba(47,125,102,.5);box-shadow:0 0 0 3px rgba(47,125,102,.14),0 14px 30px -16px rgba(0,0,0,.42)}
+.demo-composer button{flex:none;width:26px;height:26px;padding:0;border:0;background:none;color:#1c1c1e;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.demo-composer button svg{width:20px;height:20px}
+.demo-composer input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-family:var(--serif-sys);font-size:15px;color:#1c1c1e;padding:4px 0}
+.demo-composer input::placeholder{color:#9a9aa0}
+@media (max-width:480px){
+  .demo-chips{gap:6px;padding:10px 12px 12px}
+  .demo-chips span{gap:4px;padding:7px 9px;font-size:11.5px}
+  .demo-chips svg{width:12px;height:12px}
+}
 @media (max-width:900px){
-  .showcase{grid-template-columns:1fr;gap:0}
-  .stage{position:static;margin:0 0 28px}
+  .showcase-track{height:auto}
+  .showcase-pin{position:static;height:auto;display:block}
+  .stage{margin:0 0 28px}
   .stage .screen-shot{display:none}
   .stage .screen-demo{opacity:1;visibility:visible}
   .stage-note{opacity:1}
   .stage .phone{width:min(320px,78vw)}
-  .step{min-height:0;opacity:1;padding:0 0 60px}
+  .steps{height:auto}
+  .step{position:static;opacity:1;transform:none;pointer-events:auto;padding:0 0 60px}
   .step-visual{display:flex;justify-content:center;margin-bottom:26px}
   .step-visual .phone{width:min(300px,72vw)}
 }
@@ -426,20 +439,26 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     </div>
 
     <div class="showcase reveal">
+      <div class="showcase-track">
+      <div class="showcase-pin">
       <div class="stage">
         <div class="phone">
           <div class="phone-body">
             <div class="screen screen-demo is-active">
               <div class="demo">
                 <div class="demo-bar">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-                  <span class="demo-title">InkPaper<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                  <span class="demo-title">InkPaper<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
                   <span class="demo-icons">
-                    <svg class="ai" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
+                    <svg class="ai" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#4263eb"/><path d="M12 6.4l1.5 3.7 3.7 1.5-3.7 1.5L12 16.8l-1.5-3.7L6.8 11.6l3.7-1.5z" fill="#fff"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
                   </span>
                 </div>
-                <div class="demo-chips"><span>AI 洞察</span><span>随机漫步</span><span>随机回顾</span></div>
+                <div class="demo-chips">
+                  <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l1.7 4.5L16 9.2l-4.3 1.7L10 15.4l-1.7-4.5L4 9.2l4.3-1.7z"/><path d="M18 13.6l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z"/></svg>AI 洞察</span>
+                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 6h8M7.4 7.7 11 16M16.6 7.7 13 16"/></svg>随机漫步</span>
+                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M21 3l-6.5 6.5M16 21h5v-5M21 21l-6.5-6.5M3 4l5.5 5.5M3 20l5.5-5.5"/></svg>随机回顾</span>
+                </div>
                 <div class="demo-notes" id="demo-notes" aria-live="polite"></div>
                 <form class="demo-composer" id="demo-form">
                   <button type="submit" aria-label="添加笔记"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -512,6 +531,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
           <p>填好 API Key 后，打开 App 就能自动同步微信读书的划线、想法、书评和阅读完成情况。一条划线生成一条笔记，只新增不覆盖。</p>
           <p class="hint">读完整本书会生成一条档案笔记：封面、读完时间、阅读天数。</p>
         </article>
+      </div>
+      </div>
       </div>
     </div>
 
@@ -737,10 +758,12 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     moreBtn.addEventListener('click', function(){ append(shown, shown+STEP); });
   }
 
-  // 功能区：手机钉在左侧，滚动时逐条切换屏幕
+  // 功能区：整块钉住，滚动进度决定当前是第几条
   var steps=[].slice.call(document.querySelectorAll('.step'));
   var screens=[].slice.call(document.querySelectorAll('.stage .screen'));
-  if(steps.length && screens.length){
+  var track=document.querySelector('.showcase-track');
+  var pin=document.querySelector('.showcase-pin');
+  if(steps.length && screens.length && track && pin){
     var active=-1;
     var apply=function(i){
       if(i===active) return;
@@ -749,13 +772,10 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       for(var b=0;b<screens.length;b++) screens[b].classList.toggle('is-active',b===i);
     };
     var pick=function(){
-      var line=window.innerHeight*0.5, best=0, dist=Infinity;
-      for(var s=0;s<steps.length;s++){
-        var r=steps[s].getBoundingClientRect();
-        var d=Math.abs((r.top+r.bottom)/2-line);
-        if(d<dist){ dist=d; best=s; }
-      }
-      apply(best);
+      var total=track.offsetHeight-pin.offsetHeight;
+      var p=total>0?-track.getBoundingClientRect().top/total:0;
+      p=p<0?0:(p>1?1:p);
+      apply(Math.min(steps.length-1,Math.floor(p*steps.length)));
     };
     pick();
     window.addEventListener('scroll',pick,{passive:true});
@@ -770,9 +790,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   if(notesBox && demoForm && demoInput){
     var KEY='inkpaper-demo-notes';
     var SAMPLES=[
-      {time:'12:20',text:'周末去图书馆还书，顺便借两本一直没翻完的。'},
-      {time:'昨天 21:40',text:'想到一个点子：把每天散步时想到的事记下来。'},
-      {time:'12-01 19:34',text:'今天试着把手机调成飞行模式，写了半小时。'}
+      {time:'12:20',text:'周末去图书馆还书，顺便借两本一直没翻完的。\n\n还完书顺路去喝杯咖啡，把这周想到的几件事理一理。'},
+      {time:'昨天 21:40',text:'想到一个点子：把每天散步时想到的事记下来。\n\n不用长，一句话就行，周末再翻出来看。'},
+      {time:'12-01 19:34',text:'今天试着把手机调成飞行模式，写了半小时。\n\n没有通知打扰的时候，思路确实更清楚一些。'}
     ];
     var notes=SAMPLES.slice();
     try{
@@ -783,8 +803,12 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       notesBox.textContent='';
       notes.forEach(function(n){
         var card=el('div','note');
-        card.appendChild(el('div','note-time',n.time));
+        var head=el('div','note-head');
+        head.appendChild(el('span','',n.time));
+        head.appendChild(el('span','note-dots','···'));
+        card.appendChild(head);
         card.appendChild(el('div','note-text',n.text));
+        if(n.text.length>36) card.appendChild(el('div','note-more','展开'));
         notesBox.appendChild(card);
       });
       notesBox.scrollTop=0;

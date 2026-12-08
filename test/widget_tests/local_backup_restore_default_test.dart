@@ -30,7 +30,8 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
-    sandbox = await Directory.systemTemp.createTemp('inkpaper_restore_default_');
+    sandbox =
+        await Directory.systemTemp.createTemp('inkpaper_restore_default_');
     db = await databaseFactoryFfi.openDatabase(
       p.join(sandbox.path, 'notes.db'),
       options: OpenDatabaseOptions(

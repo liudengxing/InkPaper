@@ -405,7 +405,8 @@ void main() {
       );
     });
 
-    test('超过上限明确抛错，不静默截断', () async {      await writeSnapshotFile('a.md', 'A');
+    test('超过上限明确抛错，不静默截断', () async {
+      await writeSnapshotFile('a.md', 'A');
       await writeSnapshotFile('b.md', 'B');
       final service = buildService(
         draftFor: (request, path) => _draft(request: request, content: '正文'),

@@ -880,26 +880,22 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                 _whalePressed = false;
               });
             },
-            child: AnimatedOpacity(
-              opacity: 0.55,
-              duration: const Duration(milliseconds: 160),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutBack,
-                transformAlignment: Alignment.bottomCenter,
-                transform: Matrix4.identity()
-                  ..scaleByDouble(
-                    _whalePressed ? 1.05 : 1.0,
-                    _whalePressed ? 0.88 : 1.0,
-                    1.0,
-                    1.0,
-                  ),
-                child: Image.asset(
-                  'assets/images/inkpaper_whale.png',
-                  width: 96,
-                  height: 96,
-                  fit: BoxFit.contain,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutBack,
+              transformAlignment: Alignment.bottomCenter,
+              transform: Matrix4.identity()
+                ..scaleByDouble(
+                  _whalePressed ? 1.05 : 1.0,
+                  _whalePressed ? 0.88 : 1.0,
+                  1.0,
+                  1.0,
                 ),
+              child: Image.asset(
+                'assets/images/inkpaper_whale.png',
+                width: 96,
+                height: 96,
+                fit: BoxFit.contain,
               ),
             ),
           ),

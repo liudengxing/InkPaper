@@ -62,6 +62,7 @@
   --green-soft:#e7f0ec;
   --mint:#9fe0c6;
   --serif:"InkSerif","Songti SC","Noto Serif SC","Source Han Serif SC","Noto Serif CJK SC","STSong","SimSun",Georgia,serif;
+  --serif-sys:"Songti SC","Noto Serif SC","Source Han Serif SC","Noto Serif CJK SC","STSong","SimSun",Georgia,serif;
   --sans:system-ui,-apple-system,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
   --wrap:1120px;
   --radius:20px;
@@ -164,22 +165,59 @@ section{padding:clamp(64px,9vw,120px) 0}
 .promise p{margin-top:10px;color:var(--ink-2);font-size:15px}
 @media (max-width:860px){.promises{grid-template-columns:1fr}}
 
-/* 功能交替 */
-.feature{display:grid;grid-template-columns:1fr 1fr;gap:clamp(32px,6vw,84px);align-items:center}
-.feature + .feature{margin-top:clamp(72px,10vw,136px)}
-.feature.reverse .shot{order:2}
-.feature .txt h2{margin-bottom:18px}
-.feature .txt p{color:var(--ink-2);font-size:16px}
-.feature .txt .hint{margin-top:18px;padding-left:14px;border-left:2px solid var(--green);font-size:14px;color:var(--ink-3)}
-.feature .idx{font-family:var(--serif);color:var(--green);margin-right:10px;letter-spacing:.06em}
-.shot{position:relative;display:flex;justify-content:center}
-.shot::before{content:"";position:absolute;inset:14% 16%;background:radial-gradient(closest-side,rgba(47,125,102,.16),transparent);filter:blur(18px)}
-.feature .shot .phone{width:min(300px,72vw);transform:rotate(-1.5deg)}
-.feature.reverse .shot .phone{transform:rotate(1.5deg)}
+/* 功能：钉住的手机 + 逐条切换 */
+.showcase{display:grid;grid-template-columns:minmax(0,.92fr) 1.08fr;gap:clamp(32px,6vw,84px);align-items:start}
+.stage{position:sticky;top:96px;display:flex;flex-direction:column;align-items:center;gap:14px}
+.stage::before{content:"";position:absolute;inset:8% 12% 20%;background:radial-gradient(closest-side,rgba(47,125,102,.16),transparent);filter:blur(18px);pointer-events:none}
+.stage .phone{width:min(360px,78vw,calc((100vh - 210px) * .4719))}
+.phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f3f2ee}
+.phone-body > img{width:100%;height:100%;object-fit:cover;object-position:top}
+.screen{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .42s ease,visibility .42s}
+.screen.is-active{opacity:1;visibility:visible}
+.stage-note{margin:0;text-align:center;font-size:13px;line-height:1.7;color:var(--ink-3);opacity:0;transition:opacity .3s ease}
+.stage:has(.screen-demo.is-active) .stage-note{opacity:1}
+.stage-note button{font:inherit;color:var(--green);background:none;border:0;padding:0 0 1px;border-bottom:1px solid currentColor;cursor:pointer}
+.steps{min-width:0}
+.step{min-height:74vh;display:flex;flex-direction:column;justify-content:center;padding:40px 0;opacity:.4;transition:opacity .4s ease}
+.step.is-active{opacity:1}
+.step h2{margin-bottom:18px}
+.step p{color:var(--ink-2);font-size:16px}
+.step .eyebrow{color:var(--green-deep);font-size:13px}
+.step .hint{margin-top:18px;padding-left:14px;border-left:2px solid var(--green);font-size:14px;color:var(--ink-3)}
+.step .idx{font-family:var(--serif);color:var(--green);margin-right:10px;letter-spacing:.06em}
+.step-visual{display:none}
+
+/* 首页笔记演示 */
+.demo{display:flex;flex-direction:column;height:100%;background:#f3f2ee;color:#23272b;font-size:12px;line-height:1.6}
+.demo-bar{display:flex;align-items:center;gap:8px;padding:14px 14px 6px;color:#3a4144}
+.demo-bar svg{width:16px;height:16px;flex:none}
+.demo-title{display:flex;align-items:center;gap:3px;font-family:var(--serif-sys);font-size:16px;font-weight:600;color:var(--ink)}
+.demo-title svg{width:12px;height:12px;opacity:.55}
+.demo-icons{margin-left:auto;display:flex;gap:10px}
+.demo-icons .ai{color:#3f6fe0}
+.demo-chips{display:flex;gap:7px;padding:6px 14px 12px}
+.demo-chips span{flex:none;padding:6px 10px;border-radius:11px;background:#fff;font-size:11.5px;color:#23272b;box-shadow:0 1px 2px rgba(30,42,39,.06)}
+.demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 12px;display:flex;flex-direction:column;gap:10px;scrollbar-width:none}
+.demo-notes::-webkit-scrollbar{display:none}
+.note{background:#fff;border-radius:14px;padding:12px 14px;box-shadow:0 1px 3px rgba(30,42,39,.06)}
+.note-time{font-size:10.5px;color:#8b938f}
+.note-text{margin-top:5px;font-family:var(--serif-sys);font-size:12.5px;line-height:1.8;color:#23272b;white-space:pre-wrap;word-break:break-word}
+.demo-composer{display:flex;align-items:center;gap:8px;margin:0 12px 12px;padding:6px 12px 6px 6px;border-radius:999px;background:#fff;box-shadow:0 10px 22px -12px rgba(30,42,39,.4);transition:box-shadow .2s}
+.demo-composer:focus-within{box-shadow:0 0 0 2px rgba(47,125,102,.32),0 10px 22px -12px rgba(30,42,39,.4)}
+.demo-composer button{flex:none;width:28px;height:28px;border-radius:50%;border:0;background:var(--ink);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.demo-composer button svg{width:14px;height:14px}
+.demo-composer input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-family:var(--serif-sys);font-size:13px;color:#23272b;padding:4px 0}
+.demo-composer input::placeholder{color:#a3a9a6}
 @media (max-width:900px){
-  .feature{grid-template-columns:1fr}
-  .feature.reverse .shot{order:0}
-  .feature .shot .phone,.feature.reverse .shot .phone{transform:none}
+  .showcase{grid-template-columns:1fr;gap:0}
+  .stage{position:static;margin:0 0 28px}
+  .stage .screen-shot{display:none}
+  .stage .screen-demo{opacity:1;visibility:visible}
+  .stage-note{opacity:1}
+  .stage .phone{width:min(320px,78vw)}
+  .step{min-height:0;opacity:1;padding:0 0 60px}
+  .step-visual{display:flex;justify-content:center;margin-bottom:26px}
+  .step-visual .phone{width:min(300px,72vw)}
 }
 
 /* 本地优先（深色） */
@@ -297,6 +335,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   html{scroll-behavior:auto}
   .reveal{opacity:1;transform:none;transition:none}
   .shots .phone,.btn,.promise,.interop .row span{animation:none;transition:none}
+  .screen,.step{transition:none}
 }
 </style>
 </head>
@@ -386,62 +425,93 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <p class="lead" style="margin-top:16px">从随手记到回顾、关联、提问，每一步都围绕你写下的字展开。</p>
     </div>
 
-    <div class="feature reveal">
-      <div class="shot"><div class="phone"><img src="assets/walk.jpg" alt="随机漫步界面：左侧一条笔记，右侧关联出的旧笔记" width="640" height="1331" loading="lazy"></div></div>
-      <div class="txt">
-        <p class="eyebrow"><span class="idx">01</span>随机漫步</p>
-        <h2>顺着笔记之间的关联，<br>重新发现旧想法。</h2>
-        <p>小纸会从一条笔记出发，找出和它正文相似的旧笔记，一步步带你往前逛。走过的每一步都有小结，随时可以原路返回。</p>
-        <p class="hint">首页左滑一张卡片，也能立刻找到它和旧笔记的联系，并看到推荐依据。</p>
+    <div class="showcase reveal">
+      <div class="stage">
+        <div class="phone">
+          <div class="phone-body">
+            <div class="screen screen-demo is-active">
+              <div class="demo">
+                <div class="demo-bar">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                  <span class="demo-title">InkPaper<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+                  <span class="demo-icons">
+                    <svg class="ai" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
+                  </span>
+                </div>
+                <div class="demo-chips"><span>AI 洞察</span><span>随机漫步</span><span>随机回顾</span></div>
+                <div class="demo-notes" id="demo-notes" aria-live="polite"></div>
+                <form class="demo-composer" id="demo-form">
+                  <button type="submit" aria-label="添加笔记"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                  <input id="demo-input" type="text" placeholder="记点什么…" maxlength="140" autocomplete="off" aria-label="记点什么">
+                </form>
+              </div>
+            </div>
+            <div class="screen screen-shot"><img src="assets/walk.jpg" alt="随机漫步界面：左侧一条笔记，右侧关联出的旧笔记" width="640" height="1331" loading="lazy"></div>
+            <div class="screen screen-shot"><img src="assets/review.jpg" alt="随机回顾界面：五条历史笔记列表" width="640" height="1361" loading="lazy"></div>
+            <div class="screen screen-shot"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div>
+            <div class="screen screen-shot"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div>
+            <div class="screen screen-shot"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div>
+            <div class="screen screen-shot"><img src="assets/weread.jpg" alt="微信读书笔记同步设置界面" width="640" height="1364" loading="lazy"></div>
+          </div>
+        </div>
+        <p class="stage-note">这台手机可以直接用：笔记只存在你当前的浏览器里，不会上传。<button type="button" id="demo-reset">清空演示数据</button></p>
       </div>
-    </div>
 
-    <div class="feature reverse reveal">
-      <div class="shot"><div class="phone"><img src="assets/review.jpg" alt="随机回顾界面：五条历史笔记列表" width="640" height="1361" loading="lazy"></div></div>
-      <div class="txt">
-        <p class="eyebrow"><span class="idx">02</span>随机回顾 · 那年今日</p>
-        <h2>翻出过去的自己，<br>看看那年今日写了什么。</h2>
-        <p>每天随机抽出几条旧笔记重读一遍，下拉就能换一批。写过的句子隔一段时间再看到，常常会有新的意思。</p>
-        <p class="hint">桌面小组件可以直接把回顾放到主屏幕上。</p>
-      </div>
-    </div>
+      <div class="steps">
+        <article class="step is-active">
+          <p class="eyebrow"><span class="idx">01</span>随手记</p>
+          <h2>想到就写，<br>打开就能记。</h2>
+          <p>打开小纸就是输入框，写完直接进入卡片流。时间、标签、图片都收在同一张卡片里，回头看不用再翻第二层。</p>
+          <p class="hint">这台手机是可以真用的演示：试着记一条，它会立刻出现在列表最上面。</p>
+        </article>
 
-    <div class="feature reveal">
-      <div class="shot"><div class="phone"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div></div>
-      <div class="txt">
-        <p class="eyebrow"><span class="idx">03</span>AI 洞察</p>
-        <h2>同一个你，<br>换六个视角重新看。</h2>
-        <p>深度挖掘、价值澄清、逆向思考、二阶思考、CBT 自我观察、MBTI 探索 —— 同一批笔记，不同的提问方式，会得出不同的结论。也可以自己新建视角。</p>
-        <p class="hint">洞察范围可以选全部笔记或指定范围，历史报告随时回看。</p>
-      </div>
-    </div>
+        <article class="step">
+          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/walk.jpg" alt="随机漫步界面：左侧一条笔记，右侧关联出的旧笔记" width="640" height="1331" loading="lazy"></div></div></div>
+          <p class="eyebrow"><span class="idx">02</span>随机漫步</p>
+          <h2>顺着笔记之间的关联，<br>重新发现旧想法。</h2>
+          <p>小纸会从一条笔记出发，找出和它正文相似的旧笔记，一步步带你往前逛。走过的每一步都有小结，随时可以原路返回。</p>
+          <p class="hint">首页左滑一张卡片，也能立刻找到它和旧笔记的联系，并看到推荐依据。</p>
+        </article>
 
-    <div class="feature reverse reveal">
-      <div class="shot"><div class="phone"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div></div>
-      <div class="txt">
-        <p class="eyebrow"><span class="idx">04</span>问笔记</p>
-        <h2>就你的笔记，<br>问点什么。</h2>
-        <p>把本机笔记当作资料交给 AI，它只依据这些内容回答。这周在关注什么、某件事最早什么时候开始写、记录里有哪些进展 —— 答案都来自你自己写下的字。</p>
-      </div>
-    </div>
+        <article class="step">
+          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/review.jpg" alt="随机回顾界面：五条历史笔记列表" width="640" height="1361" loading="lazy"></div></div></div>
+          <p class="eyebrow"><span class="idx">03</span>随机回顾 · 那年今日</p>
+          <h2>翻出过去的自己，<br>看看那年今日写了什么。</h2>
+          <p>每天随机抽出几条旧笔记重读一遍，下拉就能换一批。写过的句子隔一段时间再看到，常常会有新的意思。</p>
+          <p class="hint">桌面小组件可以直接把回顾放到主屏幕上。</p>
+        </article>
 
-    <div class="feature reveal">
-      <div class="shot"><div class="phone"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div></div>
-      <div class="txt">
-        <p class="eyebrow"><span class="idx">05</span>自带密钥</p>
-        <h2>AI 用的是你自己的密钥，<br>不经过任何中间人。</h2>
-        <p>AI 功能需要你自己填 API 地址和密钥，请求直接发给你选的服务商，比如 DeepSeek。应用本身不中转、不保存你的对话。</p>
-        <p class="hint">不想用 AI，关掉助手即可，其余功能完全不受影响。</p>
-      </div>
-    </div>
+        <article class="step">
+          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/insight.jpg" alt="AI 洞察界面：深度挖掘、价值澄清、逆向思考等六个视角" width="640" height="1351" loading="lazy"></div></div></div>
+          <p class="eyebrow"><span class="idx">04</span>AI 洞察</p>
+          <h2>同一个你，<br>换六个视角重新看。</h2>
+          <p>深度挖掘、价值澄清、逆向思考、二阶思考、CBT 自我观察、MBTI 探索 —— 同一批笔记，不同的提问方式，会得出不同的结论。也可以自己新建视角。</p>
+          <p class="hint">洞察范围可以选全部笔记或指定范围，历史报告随时回看。</p>
+        </article>
 
-    <div class="feature reverse reveal">
-      <div class="shot"><div class="phone"><img src="assets/weread.jpg" alt="微信读书笔记同步设置界面" width="640" height="1364" loading="lazy"></div></div>
-      <div class="txt">
-        <p class="eyebrow"><span class="idx">06</span>微信读书同步</p>
-        <h2>书里划过的线，<br>自动变成你的笔记。</h2>
-        <p>填好 API Key 后，打开 App 就能自动同步微信读书的划线、想法、书评和阅读完成情况。一条划线生成一条笔记，只新增不覆盖。</p>
-        <p class="hint">读完整本书会生成一条档案笔记：封面、读完时间、阅读天数。</p>
+        <article class="step">
+          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/ask.jpg" alt="问笔记界面：把本机笔记作为资料交给 AI 提问" width="640" height="1358" loading="lazy"></div></div></div>
+          <p class="eyebrow"><span class="idx">05</span>问笔记</p>
+          <h2>就你的笔记，<br>问点什么。</h2>
+          <p>把本机笔记当作资料交给 AI，它只依据这些内容回答。这周在关注什么、某件事最早什么时候开始写、记录里有哪些进展 —— 答案都来自你自己写下的字。</p>
+        </article>
+
+        <article class="step">
+          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/aisetting.jpg" alt="AI 设置界面：填写自己的 API 地址与密钥" width="640" height="1355" loading="lazy"></div></div></div>
+          <p class="eyebrow"><span class="idx">06</span>自带密钥</p>
+          <h2>AI 用的是你自己的密钥，<br>不经过任何中间人。</h2>
+          <p>AI 功能需要你自己填 API 地址和密钥，请求直接发给你选的服务商，比如 DeepSeek。应用本身不中转、不保存你的对话。</p>
+          <p class="hint">不想用 AI，关掉助手即可，其余功能完全不受影响。</p>
+        </article>
+
+        <article class="step">
+          <div class="step-visual"><div class="phone"><div class="phone-body"><img src="assets/weread.jpg" alt="微信读书笔记同步设置界面" width="640" height="1364" loading="lazy"></div></div></div>
+          <p class="eyebrow"><span class="idx">07</span>微信读书同步</p>
+          <h2>书里划过的线，<br>自动变成你的笔记。</h2>
+          <p>填好 API Key 后，打开 App 就能自动同步微信读书的划线、想法、书评和阅读完成情况。一条划线生成一条笔记，只新增不覆盖。</p>
+          <p class="hint">读完整本书会生成一条档案笔记：封面、读完时间、阅读天数。</p>
+        </article>
       </div>
     </div>
 
@@ -665,6 +735,80 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 
     append(0,PAGE);
     moreBtn.addEventListener('click', function(){ append(shown, shown+STEP); });
+  }
+
+  // 功能区：手机钉在左侧，滚动时逐条切换屏幕
+  var steps=[].slice.call(document.querySelectorAll('.step'));
+  var screens=[].slice.call(document.querySelectorAll('.stage .screen'));
+  if(steps.length && screens.length){
+    var active=-1;
+    var apply=function(i){
+      if(i===active) return;
+      active=i;
+      for(var a=0;a<steps.length;a++) steps[a].classList.toggle('is-active',a===i);
+      for(var b=0;b<screens.length;b++) screens[b].classList.toggle('is-active',b===i);
+    };
+    var pick=function(){
+      var line=window.innerHeight*0.5, best=0, dist=Infinity;
+      for(var s=0;s<steps.length;s++){
+        var r=steps[s].getBoundingClientRect();
+        var d=Math.abs((r.top+r.bottom)/2-line);
+        if(d<dist){ dist=d; best=s; }
+      }
+      apply(best);
+    };
+    pick();
+    window.addEventListener('scroll',pick,{passive:true});
+    window.addEventListener('resize',pick);
+  }
+
+  // 首页笔记演示：数据只写入本机 localStorage
+  var notesBox=document.getElementById('demo-notes');
+  var demoForm=document.getElementById('demo-form');
+  var demoInput=document.getElementById('demo-input');
+  var demoReset=document.getElementById('demo-reset');
+  if(notesBox && demoForm && demoInput){
+    var KEY='inkpaper-demo-notes';
+    var SAMPLES=[
+      {time:'12:20',text:'周末去图书馆还书，顺便借两本一直没翻完的。'},
+      {time:'昨天 21:40',text:'想到一个点子：把每天散步时想到的事记下来。'},
+      {time:'12-01 19:34',text:'今天试着把手机调成飞行模式，写了半小时。'}
+    ];
+    var notes=SAMPLES.slice();
+    try{
+      var saved=JSON.parse(localStorage.getItem(KEY)||'null');
+      if(Array.isArray(saved) && saved.length) notes=saved.slice(0,20);
+    }catch(err){}
+    var drawNotes=function(){
+      notesBox.textContent='';
+      notes.forEach(function(n){
+        var card=el('div','note');
+        card.appendChild(el('div','note-time',n.time));
+        card.appendChild(el('div','note-text',n.text));
+        notesBox.appendChild(card);
+      });
+      notesBox.scrollTop=0;
+    };
+    demoForm.addEventListener('submit',function(ev){
+      ev.preventDefault();
+      var text=demoInput.value.trim();
+      if(!text) return;
+      var now=new Date();
+      var pad=function(v){ return (v<10?'0':'')+v; };
+      notes.unshift({time:pad(now.getHours())+':'+pad(now.getMinutes()),text:text});
+      if(notes.length>20) notes.length=20;
+      demoInput.value='';
+      try{ localStorage.setItem(KEY,JSON.stringify(notes)); }catch(err){}
+      drawNotes();
+    });
+    if(demoReset){
+      demoReset.addEventListener('click',function(){
+        notes=SAMPLES.slice();
+        try{ localStorage.removeItem(KEY); }catch(err){}
+        drawNotes();
+      });
+    }
+    drawNotes();
   }
 
   var items=document.querySelectorAll('.reveal');

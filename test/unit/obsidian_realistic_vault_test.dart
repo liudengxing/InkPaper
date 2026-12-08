@@ -199,7 +199,8 @@ void main() {
       line('--- 数据库 ---');
       line('notes 表行数: ${await _noteCount(db)}');
       line(
-          'bindings: ${(await registry.bindingsForSource(source.sourceId)).length}');
+        'bindings: ${(await registry.bindingsForSource(source.sourceId)).length}',
+      );
       line('');
       line('--- 只读校验 ---');
       line('导入前文件数: ${before.length}');
@@ -250,8 +251,11 @@ void main() {
         reason: '非 UTF-8 字节的文件必须能通过字节级扫描进入快照，'
             '否则 fileUnreadable 会退化成「扫描期直接跳过」',
       );
-      expect(plan.noteCount, _notesScanned,
-          reason: '可导入笔记数应与脚本 EXPECTATIONS 一致');
+      expect(
+        plan.noteCount,
+        _notesScanned,
+        reason: '可导入笔记数应与脚本 EXPECTATIONS 一致',
+      );
 
       // ── 新增覆盖：fileUnreadable ────────────────────────────────
       final unreadable = plan.diagnostics
@@ -426,8 +430,11 @@ void main() {
     databaseFactory = databaseFactoryFfi;
 
     final vaultRoot = Directory(_vaultRoot);
-    expect(vaultRoot.existsSync(), isTrue,
-        reason: '先运行 gen_realistic_vault.py');
+    expect(
+      vaultRoot.existsSync(),
+      isTrue,
+      reason: '先运行 gen_realistic_vault.py',
+    );
 
     final sandbox = await Directory.systemTemp.createTemp('obs_dup_');
     final images = Directory(p.join(sandbox.path, 'images'));
@@ -534,8 +541,11 @@ void main() {
     databaseFactory = databaseFactoryFfi;
 
     final vaultRoot = Directory(_vaultRoot);
-    expect(vaultRoot.existsSync(), isTrue,
-        reason: '先运行 gen_realistic_vault.py');
+    expect(
+      vaultRoot.existsSync(),
+      isTrue,
+      reason: '先运行 gen_realistic_vault.py',
+    );
 
     final sandbox = await Directory.systemTemp.createTemp('obs_binding_');
     final images = Directory(p.join(sandbox.path, 'images'));

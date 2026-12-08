@@ -50,8 +50,13 @@ GitHub Releases 的 Android APK 用于手动安装和测试分发；Google Play 
 
 ```bash
 flutter pub get
+scripts/install-hooks.sh   # 启用提交前格式门禁（等同 CI 的 dart format 检查）
 dart tool/inkpaper.dart verify
 ```
+
+> **提交前务必先跑格式门禁**：`dart format` 不通过会让 CI 的 format 步骤失败，
+> 后续 analyze 和 test 都会被跳过。`scripts/install-hooks.sh` 会安装 git pre-commit
+> hook 自动拦截未格式化的提交；手动检查用 `dart tool/inkpaper.dart verify`（含 `deps → 格式 → analyze → test`）或 `dart format --set-exit-if-changed lib test tool`。
 
 常用命令：
 

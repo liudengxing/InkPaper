@@ -4,6 +4,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/notes_qa_service.dart';
@@ -40,7 +41,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
 
   /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器
   final AudioPlayer _duckPlayer = AudioPlayer();
-  double _whaleScale = 1.0;
+  bool _whalePressed = false;
 
   /// 连点计数：连点两次后冒气泡
   int _whaleTapCount = 0;
@@ -139,20 +140,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     if (!mounted) {
       return;
     }
-    setState(() {      _whaleScale = 0.82;
-    });
-    // Q 弹回弹
-    await Future<void>.delayed(const Duration(milliseconds: 110));
-    if (!mounted) {
-      return;
-    }
-    setState(() {      _whaleScale = 1.12;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 130));
-    if (!mounted) {
-      return;
-    }
-    setState(() => _whaleScale = 1.0);
+    // 按压扁动效由 _whalePressed 状态驱动（AnimatedContainer），这里只负责音效与气泡计数
     // 松开音效（鸭子叫）
     try {
       await _duckPlayer.stop();
@@ -628,27 +616,36 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final accent =
         isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
 
+    // 只有选择「DeepSeek 官方」API 时才显示小鲸鱼挂件
+    final config = Provider.of<AppProvider>(context, listen: false).appConfig;
+    final showWhale = config.aiApiPreset == AppConfig.AI_PRESET_DEEPSEEK;
+
     return SafeArea(
       top: false,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           // 小鲸鱼挂件：像 DSH 一样贴右下角悬浮（透明底鲸鱼图），
-          // 点按有 Q 弹动效 + 鸭子叫；连点两次冒出气泡
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // 气泡：连点两次后浮现在鲸鱼上方
-                AnimatedOpacity(
+          // 点按有按压扁动效 + 鸭子叫；连点两次冒出气泡
+          // 只在选择「DeepSeek 官方」API 时出现
+          if (showWhale)
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 占位保证整行高度（气泡 + 鲸鱼）
+              const IgnorePointer(
+                child: SizedBox(width: double.infinity, height: 96),
+              ),
+              // 气泡：连点两次后浮现在鲸鱼上方，右对齐
+              Positioned(
+                right: 8,
+                bottom: 92,
+                child: AnimatedOpacity(
                   opacity: _showWhaleBubble ? 1 : 0,
                   duration: const Duration(milliseconds: 180),
                   child: IgnorePointer(
                     ignoring: !_showWhaleBubble,
                     child: Container(
-                      margin: const EdgeInsets.only(right: 6, bottom: 4),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 14,
                         vertical: 10,
@@ -673,7 +670,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                         ],
                       ),
                       child: Text(
-                        '求你不要再嘲笑这些回复了，这是我花了好多 token 想的...',
+                        '求你不要再嘲笑这些回复了，这是我花好多 token 想的...',
                         style: TextStyle(
                           fontSize: 13,
                           height: 1.45,
@@ -685,30 +682,45 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                     ),
                   ),
                 ),
-                GestureDetector(
+              ),
+              // 鲸鱼：贴右下角，底部对齐
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: GestureDetector(
                   onTapDown: (_) {
-                    setState(() {                      _whaleScale = 0.86;
+                    setState(() {
+                      _whalePressed = true;
                     });
                   },
                   onTapUp: (_) => _onWhaleTap(),
                   onTapCancel: () {
-                    setState(() {                      _whaleScale = 1.0;
+                    setState(() {
+                      _whalePressed = false;
                     });
                   },
-                  child: AnimatedScale(
-                    scale: _whaleScale,
-                    duration: const Duration(milliseconds: 120),
+                  // 按压：以底部中心为原点，上下压扁、左右略撑宽（同 DSH scaleY(.88) scaleX(1.05)）
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
                     curve: Curves.easeOutBack,
+                    transform: Matrix4.identity()
+                      ..scaleByDouble(
+                        _whalePressed ? 1.05 : 1.0,
+                        _whalePressed ? 0.88 : 1.0,
+                        1.0,
+                        1.0,
+                      ),
+                    transformAlignment: Alignment.bottomCenter,
                     child: Image.asset(
                       'assets/images/inkpaper_whale.png',
-                      width: 84,
-                      height: 84,
+                      width: 96,
+                      height: 96,
                       fit: BoxFit.contain,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
           Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),

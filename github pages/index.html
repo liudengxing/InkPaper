@@ -24,6 +24,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="小纸 InkPaper：本地优先的开源 Android 笔记应用">
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -145,6 +146,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 .hero-note{margin-top:18px;font-size:13px;color:var(--ink-3)}
 .shots{position:relative;display:flex;justify-content:center;padding:10px 0 44px}
 .phone{position:relative;z-index:1;width:min(310px,74vw);border-radius:34px;padding:8px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-phone)}
+.phone img{border-radius:26px;width:100%}
 .shots .phone-main{transform:rotate(-2.5deg);animation:float-a 7s ease-in-out infinite}
 .shots .phone-sub{position:absolute;right:0;bottom:0;width:min(208px,44vw);transform:rotate(4deg);animation:float-b 8s ease-in-out infinite}
 @keyframes float-a{0%,100%{transform:translateY(0) rotate(-2.5deg)}50%{transform:translateY(-10px) rotate(-2deg)}}
@@ -260,9 +262,6 @@ section{padding:clamp(64px,9vw,120px) 0}
   .walk-node:nth-child(4){display:none}
 }
 .step-visual .screen{opacity:1;visibility:visible}
-.demo-plus{flex:none;width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:#1c1c1e}
-.demo-plus svg{width:20px;height:20px}
-.demo-ph{font-family:var(--serif-sys);font-size:15px;color:#9a9aa0}
 
 /* AI 洞察 */
 .ui-insight{background:#f5f5f7}
@@ -344,12 +343,6 @@ section{padding:clamp(64px,9vw,120px) 0}
 .stage-dots{display:flex;align-items:center;justify-content:center;gap:7px}
 .stage-dots button{width:7px;height:7px;padding:0;border:0;border-radius:999px;background:rgba(30,42,39,.16);cursor:pointer;transition:width .3s ease,background .3s ease}
 .stage-dots button.on{width:22px;background:var(--green)}
-@container (max-width:250px){
-  .note-text{font-size:12px;line-height:1.65}
-  .note{padding:11px 12px 10px}
-  .ui-sub{font-size:10.5px;padding:6px 12px 8px}
-  .review-list{padding:0 10px;gap:10px}
-}
 @media (max-width:900px){
   .showcase-track{height:auto}
   .showcase-pin{position:static;height:auto;display:block}
@@ -532,57 +525,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <p class="hero-note">当前版本 <span data-version>1.1.156</span> · 仅支持 Android · 免费，无账号无订阅</p>
     </div>
     <div class="shots">
-      <div class="phone phone-main">
-        <div class="phone-body">
-          <div class="phone-bar">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
-            <span class="phone-title">InkPaper<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
-            <span class="phone-icons">
-              <svg class="ai" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#4263eb"/><path d="M12 6.4l1.5 3.7 3.7 1.5-3.7 1.5L12 16.8l-1.5-3.7L6.8 11.6l3.7-1.5z" fill="#fff"/></svg>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
-            </span>
-          </div>
-          <div class="phone-screens">
-            <div class="screen is-active">
-              <div class="demo">
-                <div class="demo-chips">
-                  <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l1.7 4.5L16 9.2l-4.3 1.7L10 15.4l-1.7-4.5L4 9.2l4.3-1.7z"/><path d="M18 13.6l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z"/></svg>AI 洞察</span>
-                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 6h8M7.4 7.7 11 16M16.6 7.7 13 16"/></svg>随机漫步</span>
-                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M21 3l-6.5 6.5M16 21h5v-5M21 21l-6.5-6.5M3 4l5.5 5.5M3 20l5.5-5.5"/></svg>随机回顾</span>
-                </div>
-                <div class="demo-notes">
-                  <div class="note">
-                    <div class="note-head"><span>12:20</span><span class="note-dots">···</span></div>
-                    <div class="note-text">下午供应特惠套餐，额外赠送两小菜
-
-除常规分量外，这家店下午还供应特惠套餐，并额外赠送两小菜，让整体消费更划算一些。</div>
-                    <div class="note-more">展开</div>
-                  </div>
-                  <div class="note">
-                    <div class="note-head"><span>12:20</span><span class="note-dots">···</span></div>
-                    <div class="note-text">香港这家店被作者称为“物美价廉、便宜大碗”的代表
-
-按笔记作者的评价，这家店在香港属于价格实惠、分量给得足的类型：口味好、汤底浓郁，一个人吃一碗就能吃饱。</div>
-                    <div class="note-more">展开</div>
-                  </div>
-                  <div class="note">
-                    <div class="note-head"><span>12-01 19:34</span><span class="note-dots">···</span></div>
-                    <div class="note-text">看到天猫积分居然有3000多，补了一块多换了160个垃圾袋，是真不错啊！
-这也算是过去的自己给现在的自己留下的礼物了吧。
-
-还得是年下会疼人啊</div>
-                  </div>
-                </div>
-                <div class="demo-composer">
-                  <span class="demo-plus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
-                  <span class="demo-ph">记点什么…</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="phone phone-sub"><div class="phone-body" data-clone="2"></div></div>
+      <div class="phone phone-main"><img src="assets/home.jpg" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager"></div>
+      <div class="phone phone-sub"><img src="assets/walk.jpg" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="lazy"></div>
     </div>
   </div>
 </section>
@@ -1138,19 +1082,17 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     window.addEventListener('scroll',pick,{passive:true});
     window.addEventListener('resize',pick);
 
-    // 移动端每条功能自带一台手机，把外框和对应屏幕一起复制过去；首屏副机也用同一套
+    // 移动端每条功能自带一台手机，把外框和对应屏幕一起复制过去
     var bar=document.querySelector('.stage .phone-bar');
-    var clones=document.querySelectorAll('[data-clone]');
+    var clones=document.querySelectorAll('.step-visual[data-clone]');
     for(var c=0;c<clones.length;c++){
-      var body=clones[c].classList.contains('phone-body')?clones[c]:clones[c].querySelector('.phone-body');
+      var body=clones[c].querySelector('.phone-body');
       var src=screens[Number(clones[c].getAttribute('data-clone'))];
       if(!body || !src) continue;
       if(bar) body.appendChild(bar.cloneNode(true));
       var layer=document.createElement('div');
-      var copy=src.cloneNode(true);
-      copy.classList.add('is-active');
       layer.className='phone-screens';
-      layer.appendChild(copy);
+      layer.appendChild(src.cloneNode(true));
       body.appendChild(layer);
     }
 

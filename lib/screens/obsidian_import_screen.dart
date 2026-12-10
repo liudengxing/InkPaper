@@ -1200,6 +1200,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         if (!duplicateKeys.contains(failure.sourceKey)) failure,
     ];
     final importableCount = _importableCount(plan);
+    final warnings = _previewWarnings(plan);
     final duplicateKinds = <ObsidianDuplicateKind, int>{};
     for (final duplicate in plan.duplicates) {
       duplicateKinds[duplicate.kind] =
@@ -1278,6 +1279,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                 ),
               ),
             ],
+            _warningsSection(text, warnings),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -1419,6 +1421,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     final bindingFailures = summary.diagnostics
         .where((item) => item.code == ObsidianDiagnosticCode.bindingWriteFailed)
         .length;
+    final warnings = _resultWarnings(summary);
     // 待预览集合 = 本摘要报告的 + 之前重试后保留的。两者都来自结构化 key，
     // 不从提示文案反推。
     final pendingPreview = <String, String>{
@@ -1509,6 +1512,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                   ),
                 ),
             ],
+            _warningsSection(text, warnings),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -1593,6 +1597,176 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       case ObsidianDiagnosticCode.noteEmbedDegraded:
         return _l10n.obsidianDiagnosticLink;
     }
+  }
+
+  /// 预览里的非阻断警告（severity == warning）。
+  ///
+  /// 与 [_failureDiagnostics] 分开：失败只收 error，这里只收 warning。不因同一
+  /// 身份已有 error 就丢弃警告——缺少图片的笔记若同时带非法属性，也应能在失败
+  /// 之外看到属性警告。只按模型值去重（`plan` 与 `draft` 两处常是同一解析器诊断
+  /// 的相等副本），`bindingWriteFailed` 因单独展示而从通用警告里排除。
+  List<ObsidianImportDiagnostic> _previewWarnings(ObsidianImportPlan plan) {
+    final seen = <ObsidianImportDiagnostic>{};
+    final warnings = <ObsidianImportDiagnostic>[];
+    void add(ObsidianImportDiagnostic diagnostic) {
+      if (diagnostic.severity != ObsidianDiagnosticSeverity.warning) {
+        return;
+      }
+      // 来源映射失败单独展示，不混进通用警告。
+      if (diagnostic.code == ObsidianDiagnosticCode.bindingWriteFailed) {
+        return;
+      }
+      if (seen.add(diagnostic)) {
+        warnings.add(diagnostic);
+      }
+    }
+
+    plan.diagnostics.forEach(add);
+    for (final draft in plan.drafts) {
+      draft.diagnostics.forEach(add);
+    }
+    return List<ObsidianImportDiagnostic>.unmodifiable(warnings);
+  }
+
+  /// 结果里的非阻断警告。`summary.diagnostics` 已从 `plan.diagnostics` 继承解析期
+  /// 警告；这里同样只收 warning、按模型值去重，并排除单独展示的
+  /// [ObsidianDiagnosticCode.bindingWriteFailed]，不因身份有 error 就丢警告。
+  List<ObsidianImportDiagnostic> _resultWarnings(
+    ObsidianImportSummary summary,
+  ) {
+    final seen = <ObsidianImportDiagnostic>{};
+    final warnings = <ObsidianImportDiagnostic>[];
+    for (final diagnostic in summary.diagnostics) {
+      if (diagnostic.severity != ObsidianDiagnosticSeverity.warning) {
+        continue;
+      }
+      if (diagnostic.code == ObsidianDiagnosticCode.bindingWriteFailed) {
+        continue;
+      }
+      if (seen.add(diagnostic)) {
+        warnings.add(diagnostic);
+      }
+    }
+    return List<ObsidianImportDiagnostic>.unmodifiable(warnings);
+  }
+
+  /// 一条警告的可读原因：沿用既有诊断 label，再拼上解析器给出的说明。
+  ///
+  /// label 覆盖全部已知代码；未知或降级代码仍会带上原始 message，不会隐藏。
+  String _warningReason(ObsidianImportDiagnostic diagnostic) {
+    final label = _diagnosticLabel(diagnostic);
+    final message = diagnostic.message.trim();
+    return message.isEmpty ? label : '$label：$message';
+  }
+
+  /// 预览与结果共用的警告数量 + 详情入口。
+  ///
+  /// 无警告时返回空占位；有警告时显示本地化数量，并用一个 [TextButton]「查看
+  /// 警告」打开可滚动的详情（长列表也能完整查看）。
+  Widget _warningsSection(
+    Color text,
+    List<ObsidianImportDiagnostic> warnings,
+  ) {
+    if (warnings.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _l10n.obsidianWarningsCount(warnings.length),
+            style: TextStyle(
+              color: text.withValues(alpha: 0.85),
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: _busy ? null : () => _showWarningsDialog(warnings),
+              child: Text(_l10n.obsidianWarningsView),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showWarningsDialog(
+    List<ObsidianImportDiagnostic> warnings,
+  ) async {
+    if (warnings.isEmpty) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final onSurface = Theme.of(dialogContext).colorScheme.onSurface;
+        return AlertDialog(
+          title: Text(_l10n.obsidianWarningsTitle),
+          content: SizedBox(
+            width: 520,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _l10n.obsidianWarningsHint,
+                  style: TextStyle(
+                    color: onSurface.withValues(alpha: 0.7),
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: warnings.length,
+                    itemBuilder: (itemContext, index) {
+                      final diagnostic = warnings[index];
+                      final path = diagnostic.relativePath?.value ??
+                          diagnostic.sourceKey ??
+                          '';
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              path,
+                              style: TextStyle(
+                                color: onSurface,
+                                fontSize: 13,
+                              ),
+                            ),
+                            Text(
+                              _warningReason(diagnostic),
+                              style: TextStyle(
+                                color: onSurface.withValues(alpha: 0.65),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: Text(_l10n.obsidianClose),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _showSampleDialog(List<ObsidianNoteDraft> drafts) async {

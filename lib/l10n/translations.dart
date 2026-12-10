@@ -862,6 +862,17 @@ class Translations {
     },
     'obsidianDiagnosticPath': {'zh': '路径无效', 'en': 'Invalid path'},
     'obsidianDiagnosticLink': {'zh': '链接降级', 'en': 'Link degraded'},
+    'obsidianWarningsTitle': {'zh': '导入警告', 'en': 'Import warnings'},
+    'obsidianWarningsView': {'zh': '查看警告', 'en': 'View warnings'},
+    'obsidianWarningsCount': {
+      'zh': '{count} 条警告',
+      'en': '{count} warnings',
+    },
+    'obsidianWarningsHint': {
+      'zh': '请核对以下属性、链接等内容的处理结果。',
+      'en':
+          'Review how the following properties, links, and other content were handled.',
+    },
     'obsidianClose': {'zh': '关闭', 'en': 'Close'},
     'memosImport': {'zh': '从 Memos 导入', 'en': 'Import from Memos'},
     'memosImportDescription': {

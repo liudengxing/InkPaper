@@ -1821,6 +1821,17 @@ class AppLocalizationsSimple {
       _t('obsidianDiagnosticPath', fallback: '路径无效');
   String get obsidianDiagnosticLink =>
       _t('obsidianDiagnosticLink', fallback: '链接降级');
+  String get obsidianWarningsTitle =>
+      _t('obsidianWarningsTitle', fallback: '导入警告');
+  String get obsidianWarningsView =>
+      _t('obsidianWarningsView', fallback: '查看警告');
+  String obsidianWarningsCount(int count) =>
+      _t('obsidianWarningsCount', fallback: '{count} 条警告')
+          .replaceAll('{count}', '$count');
+  String get obsidianWarningsHint => _t(
+        'obsidianWarningsHint',
+        fallback: '请核对以下属性、链接等内容的处理结果。',
+      );
   String get obsidianClose => _t('obsidianClose', fallback: '关闭');
 
   // 从 Memos 导入相关

@@ -77,6 +77,19 @@ ObsidianImportDiagnostic _error(
       relativePath: _rel(path),
     );
 
+ObsidianImportDiagnostic _warning(
+  String path,
+  ObsidianDiagnosticCode code,
+  String message,
+) =>
+    ObsidianImportDiagnostic(
+      code: code,
+      message: message,
+      severity: ObsidianDiagnosticSeverity.warning,
+      sourceKey: _sourceKey(path),
+      relativePath: _rel(path),
+    );
+
 ObsidianNoteDraft _draft(
   String path, {
   required String content,
@@ -117,16 +130,20 @@ ObsidianImportSummary _summary({
   int imported = 0,
   int skipped = 0,
   int failed = 0,
+  int missingImages = 0,
   List<String> failedKeys = const [],
   List<String> requiresPreview = const [],
+  List<ObsidianImportDiagnostic> diagnostics = const [],
 }) =>
     ObsidianImportSummary(
       outcome: outcome,
       importedNotes: imported,
       skippedDuplicates: skipped,
       failedNotes: failed,
+      missingImages: missingImages,
       failedSourceKeys: failedKeys,
       requiresPreviewSourceKeys: requiresPreview,
+      diagnostics: diagnostics,
     );
 
 class _FakeVaultService implements saf.ObsidianVaultSessionService {
@@ -1561,5 +1578,278 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(vault.releases, contains('session-1'));
+  });
+
+  testWidgets('OBS-R1 预览显示非阻断警告、去重同值副本并可看详情，导入仍可提交', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    // 计划层与草稿层各放一份「值相等但独立」的诊断，验证按模型值去重成 2 条。
+    final fmDraft = _draft(
+      'notes/frontmatter.md',
+      content: '正文一',
+      fingerprint: 'fp-fm',
+      diagnostics: [
+        _warning(
+          'notes/frontmatter.md',
+          ObsidianDiagnosticCode.frontmatterInvalid,
+          '属性块不是合法 YAML',
+        ),
+      ],
+    );
+    final linkDraft = _draft(
+      'notes/ambiguous.md',
+      content: '正文二',
+      fingerprint: 'fp-link',
+      diagnostics: [
+        _warning(
+          'notes/ambiguous.md',
+          ObsidianDiagnosticCode.linkAmbiguous,
+          '目标「目标笔记」有多个候选文件',
+        ),
+      ],
+    );
+    final plan = _plan(
+      [fmDraft, linkDraft],
+      diagnostics: [
+        _warning(
+          'notes/frontmatter.md',
+          ObsidianDiagnosticCode.frontmatterInvalid,
+          '属性块不是合法 YAML',
+        ),
+        _warning(
+          'notes/ambiguous.md',
+          ObsidianDiagnosticCode.linkAmbiguous,
+          '目标「目标笔记」有多个候选文件',
+        ),
+      ],
+    );
+    service.planFor = (_) => plan;
+    service.summaryFor =
+        (_) => _summary(outcome: ObsidianImportOutcome.completed, imported: 2);
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/frontmatter.md', 'fp-fm'),
+        ('notes/ambiguous.md', 'fp-link'),
+      ]),
+    );
+    await _preview(tester);
+
+    expect(find.text('2 条警告'), findsOneWidget);
+    expect(find.textContaining('条记录无法导入'), findsNothing);
+    final warningButton = find.widgetWithText(TextButton, '查看警告');
+    expect(warningButton, findsOneWidget);
+    final startButton = find.widgetWithText(FilledButton, '开始导入');
+    expect(tester.widget<FilledButton>(startButton).onPressed, isNotNull);
+
+    await tester.ensureVisible(warningButton);
+    await tester.tap(warningButton);
+    await tester.pumpAndSettle();
+    expect(find.text('导入警告'), findsOneWidget);
+    expect(find.text('请核对以下属性、链接等内容的处理结果。'), findsOneWidget);
+    expect(find.textContaining('属性无法解析'), findsOneWidget);
+    expect(find.textContaining('链接目标不唯一'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入警告'), findsNothing);
+
+    await tester.ensureVisible(startButton);
+    await tester.tap(startButton);
+    await tester.pumpAndSettle();
+    expect(service.commitCalls.length, 1);
+    expect(find.text('导入完成'), findsOneWidget);
+  });
+
+  testWidgets('OBS-R1 失败与属性警告同笔记：失败照旧、属性警告仍可见，来源映射失败不混入', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    final brokenKey = _sourceKey('notes/broken.md');
+    final brokenDraft = _draft(
+      'notes/broken.md',
+      content: '正文 ![[missing.png]]',
+      fingerprint: 'fp-bad',
+      diagnostics: [
+        _error(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '缺图未提交：missing.png',
+        ),
+        _warning(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.frontmatterInvalid,
+          '属性块不是合法 YAML',
+        ),
+      ],
+    );
+    final goodDraft = _draft(
+      'notes/frontmatter.md',
+      content: '正文',
+      fingerprint: 'fp-fm',
+    );
+    final plan = _plan(
+      [goodDraft, brokenDraft],
+      diagnostics: [
+        _error(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.imageMissing,
+          '缺图未提交：missing.png',
+        ),
+        _warning(
+          'notes/broken.md',
+          ObsidianDiagnosticCode.frontmatterInvalid,
+          '属性块不是合法 YAML',
+        ),
+      ],
+    );
+    service.planFor = (_) => plan;
+    service.summaryFor = (_) => _summary(
+          outcome: ObsidianImportOutcome.partial,
+          imported: 1,
+          failed: 1,
+          failedKeys: [brokenKey],
+          diagnostics: [
+            _warning(
+              'notes/broken.md',
+              ObsidianDiagnosticCode.frontmatterInvalid,
+              '属性块不是合法 YAML',
+            ),
+            _error(
+              'notes/broken.md',
+              ObsidianDiagnosticCode.imageMissing,
+              '缺图未提交：missing.png',
+            ),
+            ObsidianImportDiagnostic(
+              code: ObsidianDiagnosticCode.bindingWriteFailed,
+              message: '已导入映射登记失败：db locked',
+              sourceKey: _sourceKey('notes/frontmatter.md'),
+              relativePath: _rel('notes/frontmatter.md'),
+            ),
+          ],
+        );
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        ('notes/frontmatter.md', 'fp-fm'),
+        ('notes/broken.md', 'fp-bad'),
+      ]),
+    );
+    await _preview(tester);
+
+    // 预览阶段：既有失败区块，也有属性警告入口（同身份不再被吞）。
+    expect(find.textContaining('条记录无法导入'), findsOneWidget);
+    expect(find.text('1 条警告'), findsOneWidget);
+
+    final startButton = find.widgetWithText(FilledButton, '开始导入');
+    await tester.ensureVisible(startButton);
+    await tester.tap(startButton);
+    await tester.pumpAndSettle();
+
+    // 结果阶段：失败统计与来源映射失败仍各自独立。
+    expect(_statValue(tester, '失败'), '1');
+    expect(find.textContaining('条记录失败'), findsOneWidget);
+    expect(find.textContaining('来源映射未保存'), findsOneWidget);
+
+    // 打开结果卡的警告详情：能看到属性警告，看不到缺图错误与来源映射失败。
+    final warningButtons = find.widgetWithText(TextButton, '查看警告');
+    expect(warningButtons, findsWidgets);
+    await tester.ensureVisible(warningButtons.last);
+    await tester.tap(warningButtons.last);
+    await tester.pumpAndSettle();
+    final dialog = find.byType(AlertDialog);
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('属性无法解析')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('缺图')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: dialog, matching: find.textContaining('来源映射未保存')),
+      findsNothing,
+    );
+    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('OBS-R1 窄屏长警告列表可在详情里滚动查看', (tester) async {
+    final service = _FakeImportService();
+    final registry = _FakeRegistry();
+    final vault = _FakeVaultService();
+
+    const count = 12;
+    final drafts = [
+      for (var i = 0; i < count; i++)
+        _draft(
+          'notes/w$i.md',
+          content: '正文$i',
+          fingerprint: 'fp-$i',
+          diagnostics: [
+            _warning(
+              'notes/w$i.md',
+              ObsidianDiagnosticCode.frontmatterInvalid,
+              '非法属性 $i',
+            ),
+          ],
+        ),
+    ];
+    final plan = _plan(
+      drafts,
+      diagnostics: [
+        for (var i = 0; i < count; i++)
+          _warning(
+            'notes/w$i.md',
+            ObsidianDiagnosticCode.frontmatterInvalid,
+            '非法属性 $i',
+          ),
+      ],
+    );
+    service.planFor = (_) => plan;
+
+    await _pumpScreen(
+      tester,
+      service: service,
+      registry: registry,
+      vault: vault,
+      reader: ({required sourceId, required rootPath}) async => _snapshot([
+        for (var i = 0; i < count; i++) ('notes/w$i.md', 'fp-$i'),
+      ]),
+    );
+
+    // 窄屏（小手机宽度）。
+    tester.view.physicalSize = const Size(390, 780);
+    tester.view.devicePixelRatio = 1.0;
+    await tester.pumpAndSettle();
+    await _preview(tester);
+
+    expect(find.text('$count 条警告'), findsOneWidget);
+    final warningButton = find.widgetWithText(TextButton, '查看警告');
+    await tester.ensureVisible(warningButton);
+    await tester.tap(warningButton);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('导入警告'), findsOneWidget);
+
+    // 滚到详情列表底部，最后一条仍可查看。
+    await tester.dragUntilVisible(
+      find.text('notes/w${count - 1}.md'),
+      find.byType(ListView).last,
+      const Offset(0, -80),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('notes/w${count - 1}.md'), findsOneWidget);
   });
 }

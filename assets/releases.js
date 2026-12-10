@@ -1,8 +1,32 @@
 window.INKPAPER_RELEASES = {
-  "version": "1.1.156",
-  "build": "10259",
-  "total": 108,
+  "version": "1.1.157",
+  "build": "10260",
+  "total": 109,
   "releases": [
+    {
+      "version": "1.1.157",
+      "date": "2026-12-11",
+      "categories": [
+        {
+          "name": "新增",
+          "items": [
+            {
+              "title": "Obsidian 导入",
+              "text": "从本地文件夹导入 Markdown、图片和笔记链接。"
+            }
+          ]
+        },
+        {
+          "name": "修复",
+          "items": [
+            {
+              "title": "",
+              "text": "修复已知问题，提升软件稳定性，优化软件运行效率。"
+            }
+          ]
+        }
+      ]
+    },
     {
       "version": "1.1.156",
       "date": "2026-12-05",
@@ -607,33 +631,6 @@ window.INKPAPER_RELEASES = {
             {
               "title": "AI 洞察",
               "text": "跳过几乎没有正文的内容，把名额留给有内容的记录。"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "version": "1.1.125",
-      "date": "2026-11-21",
-      "categories": [
-        {
-          "name": "优化",
-          "items": [
-            {
-              "title": "AI 洞察",
-              "text": "文字按打字机节奏逐字出现，模型输出快时自动加速。"
-            },
-            {
-              "title": "AI 洞察",
-              "text": "结尾改成一段完整总结，不再单列一行动作。"
-            },
-            {
-              "title": "删除笔记",
-              "text": "确认与结果提示统一为小卡片，删除后可当场撤销。"
-            },
-            {
-              "title": "首页",
-              "text": "下拉提示往回拉时跟着退回，松手平滑弹回。"
             }
           ]
         }

@@ -17,6 +17,15 @@ window.INKPAPER_RELEASES = {
           ]
         },
         {
+          "name": "优化",
+          "items": [
+            {
+              "title": "问笔记功能升级",
+              "text": "支持按时间、标签筛选笔记，并自定义发送条数与字数。"
+            }
+          ]
+        },
+        {
           "name": "修复",
           "items": [
             {

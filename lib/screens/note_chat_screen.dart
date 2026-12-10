@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
@@ -17,7 +18,9 @@ import 'package:provider/provider.dart';
 
 /// 「问笔记」：以全库笔记为资料跟 AI 对话。
 class NoteChatScreen extends StatefulWidget {
-  const NoteChatScreen({super.key});
+  const NoteChatScreen({super.key, this.service});
+
+  final NotesQaService? service;
 
   @override
   State<NoteChatScreen> createState() => _NoteChatScreenState();
@@ -27,7 +30,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final TextEditingController _inputController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final NotesQaService _service = NotesQaService();
+  late final NotesQaService _service = widget.service ?? NotesQaService();
   final FocusNode _inputFocusNode = FocusNode();
 
   final List<_ChatMessage> _messages = <_ChatMessage>[];
@@ -187,6 +190,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
 
   /// 打开范围选择：时间范围 + 标签 + 条数
   Future<void> _pickRange() async {
+    if (_isSending) {
+      return;
+    }
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final notes = _allNotesSnapshot ??
         await Provider.of<AppProvider>(context, listen: false)
@@ -215,11 +221,24 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     if (result == null || !mounted) {
       return;
     }
+    final scopeChanged = _range.isActive != result.range.isActive ||
+        _range.start != result.range.start ||
+        _range.end != result.range.end ||
+        !setEquals(_selectedTags, result.tags) ||
+        _maxNotes != result.maxNotes ||
+        _perNoteLimit != result.perNoteLimit;
+    if (!scopeChanged) {
+      return;
+    }
     setState(() {
       _range = result.range;
       _selectedTags = result.tags;
       _maxNotes = result.maxNotes;
       _perNoteLimit = result.perNoteLimit;
+      // Existing answers can quote notes outside the newly selected scope.
+      _messages.clear();
+      _history.clear();
+      _lastContext = null;
     });
   }
 

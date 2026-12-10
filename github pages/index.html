@@ -199,8 +199,10 @@ section{padding:clamp(64px,9vw,120px) 0}
 .phone-icons{margin-left:auto;display:flex;align-items:center;gap:14px}
 .phone-icons .ai{width:20px;height:20px}
 .phone-screens{position:absolute;inset:0}
-.screen{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .42s ease,visibility .42s}
-.screen.is-active{opacity:1;visibility:visible}
+/* 滚动方向感：已经走过的屏往上退，还没到的屏在下面等着 */
+.screen{position:absolute;inset:0;opacity:0;visibility:hidden;transform:translateY(18px);transition:opacity .42s ease,transform .42s ease,visibility .42s}
+.screen.is-past{transform:translateY(-18px)}
+.screen.is-active{opacity:1;visibility:visible;transform:none}
 .stage-note{margin:0;text-align:center;font-size:13px;line-height:1.7;color:var(--ink-3);opacity:0;transition:opacity .3s ease}
 .stage:has(.screen-demo.is-active) .stage-note{opacity:1}
 .stage-note button{font:inherit;color:var(--green);background:none;border:0;padding:0 0 1px;border-bottom:1px solid currentColor;cursor:pointer}
@@ -247,17 +249,23 @@ section{padding:clamp(64px,9vw,120px) 0}
 .review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px}
 .ui-walk{background:#f5f5f7}
 /* 漫步：点阵背景固定，笔记整体作为一层可以拖动 */
-.walk{position:relative;flex:1;min-height:0;overflow:hidden;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px}
+.walk{position:relative;flex:1;min-height:0;overflow:hidden;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px;--grow:0}
+/* 进入这一步时，连线从源笔记往关联笔记一段段长出来 */
+.screen.is-active .walk,.step-visual .walk{--grow:1}
 .walk-canvas{position:absolute;inset:0;display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:center;padding:0 14px 62px;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;will-change:transform}
 .walk-canvas.is-drag{cursor:grabbing}
 .walk-src{position:relative;background:#eff4ee;border:1.5px solid #3d7d68;border-radius:12px;padding:12px 12px 10px}
-.walk-src::after{content:"";position:absolute;right:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
+.walk-src::after{content:"";position:absolute;right:-18px;top:50%;width:18px;height:1px;background:#d5d3cb;transform:scaleX(var(--grow));transform-origin:left center;transition:transform .4s ease}
 .walk-src .note-head svg{width:13px;height:13px;color:var(--green)}
 .walk-src .note-text{font-size:12px}
 .walk-tree{position:relative;display:flex;flex-direction:column;gap:8px;padding-left:18px}
-.walk-tree::before{content:"";position:absolute;left:0;top:9%;bottom:9%;width:1px;background:#d5d3cb}
+.walk-tree::before{content:"";position:absolute;left:0;top:9%;bottom:9%;width:1px;background:#d5d3cb;transform:scaleY(var(--grow));transform-origin:top center;transition:transform .5s ease .12s}
 .walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
-.walk-node::before{content:"";position:absolute;left:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
+.walk-node::before{content:"";position:absolute;left:-18px;top:50%;width:18px;height:1px;background:#d5d3cb;transform:scaleX(var(--grow));transform-origin:left center;transition:transform .32s ease}
+.walk-node:nth-child(1)::before{transition-delay:.3s}
+.walk-node:nth-child(2)::before{transition-delay:.42s}
+.walk-node:nth-child(3)::before{transition-delay:.54s}
+.walk-node:nth-child(4)::before{transition-delay:.66s}
 .walk-node .note-head{font-size:10px}
 .walk-node .note-text{margin-top:5px;font-size:10.5px;line-height:1.62}
 .walk-why{margin-top:6px;padding:5px 7px;border-radius:6px;background:#eaeFe9;color:#3b5f52;font-size:9.5px;line-height:1.45}
@@ -277,7 +285,7 @@ section{padding:clamp(64px,9vw,120px) 0}
   .walk-why{font-size:9px}
   .walk-node:nth-child(4){display:none}
 }
-.step-visual .screen{opacity:1;visibility:visible}
+.step-visual .screen{opacity:1;visibility:visible;transform:none}
 
 /* AI 洞察 */
 .ui-insight{background:#f5f5f7}
@@ -291,7 +299,16 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ins-head p{margin-top:4px;font-size:11.5px;color:#8e8e93}
 .ins-list{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;padding:0 14px;display:flex;flex-direction:column;gap:10px}
 .ins-list::-webkit-scrollbar{display:none}
-.ins-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.ins-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04);opacity:0;transform:translateY(10px);transition:opacity .34s ease,transform .34s ease}
+/* 进入这一步时，视角列表逐条出现 */
+.screen.is-active .ins-item,.step-visual .ins-item{opacity:1;transform:none}
+.screen.is-active .ins-item:nth-child(1){transition-delay:.05s}
+.screen.is-active .ins-item:nth-child(2){transition-delay:.11s}
+.screen.is-active .ins-item:nth-child(3){transition-delay:.17s}
+.screen.is-active .ins-item:nth-child(4){transition-delay:.23s}
+.screen.is-active .ins-item:nth-child(5){transition-delay:.29s}
+.screen.is-active .ins-item:nth-child(6){transition-delay:.35s}
+.screen.is-active .ins-item:nth-child(7){transition-delay:.41s}
 .ins-item>div{flex:1;min-width:0}
 .ins-ico{flex:none;width:24px;height:24px;color:var(--green)}
 .ins-ico svg{width:100%;height:100%}
@@ -301,7 +318,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 
 /* 问笔记 */
 .ui-ask{background:#f5f5f7}
-.ask-body{flex:1;min-height:0;overflow:hidden;padding:30px 14px 0;display:flex;flex-direction:column;align-items:center}
+.ask-body{flex:1;min-height:0;overflow:hidden;padding:30px 14px 0;display:flex;flex-direction:column;align-items:center;position:relative}
 .ask-hero{text-align:center}
 .ask-hero svg{width:46px;height:46px;color:var(--green)}
 .ask-hero b{display:block;margin-top:12px;font-size:17px;font-weight:700}
@@ -310,9 +327,23 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ask-sug{align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding:14px;border-radius:12px;background:#fff;font-size:13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
 .ask-sug svg{flex:none;width:14px;height:14px;color:var(--green)}
 .ask-bar{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px 14px;border-top:1px solid #e4e4e8}
-.ask-input{flex:1;padding:11px 14px;border-radius:12px;background:#fff;font-size:13px;color:#9a9aa0}
+.ask-input{flex:1;padding:11px 14px;border-radius:12px;background:#fff;font-size:13px;color:#1c1c1e}
+.ask-input:empty::before{content:"问问你的笔记…";color:#9a9aa0}
 .ask-send{flex:none;width:38px;height:38px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center}
 .ask-send svg{width:18px;height:18px}
+/* 提问发出后的对话态：问题气泡 + 逐句给出的回答。
+   不用 display:none 切换，否则里面的段落没有过渡前的样式，动画不会触发 */
+.ask-chat{position:absolute;left:14px;right:14px;top:30px;display:flex;flex-direction:column;gap:12px;visibility:hidden;opacity:0;transition:opacity .3s ease}
+.ui-ask.is-asking .ask-hero,.ui-ask.is-asking .ask-label,.ui-ask.is-asking .ask-sug{display:none}
+.ui-ask.is-asking .ask-chat{visibility:visible;opacity:1}
+.ask-q{align-self:flex-end;max-width:82%;padding:9px 13px;border-radius:14px 14px 4px 14px;background:var(--green);color:#fff;font-size:13px;line-height:1.5}
+.ask-a{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:14px 14px 14px 4px;background:#fff;font-size:12.5px;line-height:1.65;color:#1c1c1e;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.ask-a p{opacity:0;transform:translateY(6px);transition:opacity .4s ease,transform .4s ease}
+.ui-ask.is-asking .ask-a p{opacity:1;transform:none}
+.ui-ask.is-asking .ask-a p:nth-child(1){transition-delay:.15s}
+.ui-ask.is-asking .ask-a p:nth-child(2){transition-delay:.6s}
+.ui-ask.is-asking .ask-a p:nth-child(3){transition-delay:1.05s}
+.ask-src{font-size:11px;color:#8e8e93}
 
 /* 自带密钥：设置页 */
 .ui-key{background:#f5f5f7}
@@ -363,7 +394,7 @@ section{padding:clamp(64px,9vw,120px) 0}
   .showcase-track{height:auto}
   .showcase-pin{position:static;height:auto;display:block}
   .stage{margin:0 0 28px}
-  .stage .screen-demo{opacity:1;visibility:visible}
+  .stage .screen-demo{opacity:1;visibility:visible;transform:none}
   .stage-note{opacity:1}
   .stage-dots{display:none}
   .phone,.stage .phone,.step-visual .phone{width:min(320px,78vw)}
@@ -493,6 +524,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .reveal{opacity:1;transform:none;transition:none}
   .shots .phone,.btn,.promise,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
+  .ins-item,.ask-a p,.walk-src::after,.walk-tree::before,.walk-node::before{transition:none}
 }
 @media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
@@ -723,9 +755,18 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
                   <div class="ask-sug"><span>我这周主要在关注什么？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></div>
                   <div class="ask-sug"><span>关于运动，我的记录里有哪些进展？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></div>
                   <div class="ask-sug"><span>我最早关于运动的笔记是什么时候？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></div>
+                  <div class="ask-chat">
+                    <div class="ask-q">我这周主要在关注什么？</div>
+                    <div class="ask-a">
+                      <p>这周 23 条笔记里，出现最多的是运动和作息。</p>
+                      <p>周二、周四各记了一次跑步，周四那条提到配速比上周快 20 秒。</p>
+                      <p>另外「早起」出现了 4 次，都和运动安排写在一起。</p>
+                      <span class="ask-src">依据你本机的 6 条笔记</span>
+                    </div>
+                  </div>
                 </div>
                 <div class="ask-bar">
-                  <div class="ask-input">问问你的笔记…</div>
+                  <div class="ask-input"></div>
                   <span class="ask-send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V6M6 12l6-6 6 6"/></svg></span>
                 </div>
               </div>
@@ -1072,12 +1113,44 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     var active=-1;
     var dotsBox=document.getElementById('stage-dots');
     var dots=[];
+
+    // 问笔记：进入这一步时先把问题打进输入框，发出后逐句给出回答
+    var askUI=document.querySelector('.stage .ui-ask');
+    var askInput=askUI && askUI.querySelector('.ask-input');
+    var askTimer=null, askDelay=null;
+    var stopAsk=function(){
+      clearInterval(askTimer);
+      clearTimeout(askDelay);
+      if(askUI) askUI.classList.remove('is-asking');
+      if(askInput) askInput.textContent='';
+    };
+    var runAsk=function(){
+      stopAsk();
+      if(!askUI || !askInput) return;
+      if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var question='我这周主要在关注什么？', typed=0;
+      askTimer=setInterval(function(){
+        typed++;
+        askInput.textContent=question.slice(0,typed);
+        if(typed<question.length) return;
+        clearInterval(askTimer);
+        askDelay=setTimeout(function(){
+          askInput.textContent='';
+          askUI.classList.add('is-asking');
+        },420);
+      },60);
+    };
+
     var apply=function(i){
       if(i===active) return;
       active=i;
       for(var a=0;a<steps.length;a++) steps[a].classList.toggle('is-active',a===i);
-      for(var b=0;b<screens.length;b++) screens[b].classList.toggle('is-active',b===i);
+      for(var b=0;b<screens.length;b++){
+        screens[b].classList.toggle('is-active',b===i);
+        screens[b].classList.toggle('is-past',b<i);
+      }
       for(var n=0;n<dots.length;n++) dots[n].classList.toggle('on',n===i);
+      if(screens[i] && screens[i].querySelector('.ui-ask')) runAsk(); else stopAsk();
     };
     var pick=function(){
       var total=track.offsetHeight-pin.offsetHeight;
@@ -1119,7 +1192,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       if(bar) body.appendChild(bar.cloneNode(true));
       var layer=document.createElement('div');
       layer.className='phone-screens';
-      layer.appendChild(src.cloneNode(true));
+      var copy=src.cloneNode(true);
+      copy.classList.remove('is-active','is-past');
+      layer.appendChild(copy);
       body.appendChild(layer);
     }
 

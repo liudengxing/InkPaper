@@ -14,6 +14,9 @@ import 'package:inkpaper/utils/notes_context_builder.dart';
 import 'package:provider/provider.dart';
 
 class _ScopeProvider extends AppProvider {
+  _ScopeProvider({this.snapshotReady});
+
+  final Future<void>? snapshotReady;
   final samples = <Note>[
     Note(
       id: 'older',
@@ -35,7 +38,10 @@ class _ScopeProvider extends AppProvider {
   AppConfig get appConfig => AppConfig(aiApiPreset: AppConfig.AI_PRESET_CUSTOM);
 
   @override
-  Future<List<Note>> loadAllNotesSnapshot() async => samples;
+  Future<List<Note>> loadAllNotesSnapshot() async {
+    await snapshotReady;
+    return samples;
+  }
 }
 
 class _RecordingQa extends NotesQaService {
@@ -64,12 +70,16 @@ class _RecordingQa extends NotesQaService {
   }
 }
 
-Future<void> _mount(WidgetTester tester, _RecordingQa service) async {
+Future<void> _mount(
+  WidgetTester tester,
+  _RecordingQa service, {
+  _ScopeProvider? provider,
+}) async {
   tester.view.physicalSize = const Size(1000, 1800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final provider = _ScopeProvider();
+  provider ??= _ScopeProvider();
   addTearDown(provider.dispose);
   await tester.pumpWidget(
     ChangeNotifierProvider<AppProvider>.value(
@@ -230,6 +240,28 @@ void main() {
       ),
     );
     expect(button.onPressed, isNull);
+    service.pending!.complete();
+    await tester.pumpAndSettle();
+    await _unmount(tester);
+  });
+
+  testWidgets('加载笔记期间开始发送时不打开范围弹窗', (tester) async {
+    final snapshotReady = Completer<void>();
+    final service = _RecordingQa()..pending = Completer<void>();
+    await _mount(
+      tester,
+      service,
+      provider: _ScopeProvider(snapshotReady: snapshotReady.future),
+    );
+    await tester.tap(find.byIcon(Icons.date_range_outlined));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '加载期间提问');
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    snapshotReady.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(service.histories, hasLength(1));
+    expect(find.text('选择发送范围'), findsNothing);
     service.pending!.complete();
     await tester.pumpAndSettle();
     await _unmount(tester);

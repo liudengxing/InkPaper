@@ -198,7 +198,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         await Provider.of<AppProvider>(context, listen: false)
             .loadAllNotesSnapshot();
     _allNotesSnapshot = notes;
-    if (!mounted) {
+    if (!mounted || _isSending) {
       return;
     }
     final availableTags = _collectTags(notes);
@@ -218,7 +218,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         availableTags: availableTags,
       ),
     );
-    if (result == null || !mounted) {
+    if (result == null || !mounted || _isSending) {
       return;
     }
     final scopeChanged = _range.isActive != result.range.isActive ||

@@ -267,7 +267,9 @@ section{padding:clamp(64px,9vw,120px) 0}
 .walk-src .note-head svg{width:13px;height:13px;color:var(--green)}
 .walk-src .note-text{font-size:12px}
 .walk-tree{position:relative;display:flex;flex-direction:column;gap:8px}
-.walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+/* 关联笔记等连线到了再浮现 */
+.walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04);opacity:0;transform:translateX(-6px);transition:opacity .4s ease,transform .4s ease;transition-delay:var(--node-delay,0s)}
+.screen.is-active .walk-node,.step-visual .walk-node{opacity:1;transform:none}
 .walk-node .note-head{font-size:10px}
 .walk-node .note-text{margin-top:5px;font-size:10.5px;line-height:1.62}
 /* 连线到达之后，这条笔记的关联原因再浮现出来 */
@@ -526,7 +528,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .reveal{opacity:1;transform:none;transition:none}
   .shots .phone,.btn,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
-  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-why{transition:none}
+  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-node,.walk-why{transition:none}
 }
 @media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
@@ -1294,34 +1296,38 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       var svg=walks[i].querySelector('.walk-links');
       var src=walks[i].querySelector('.walk-src');
       if(!canvas||!svg||!src) continue;
-      var cb=canvas.getBoundingClientRect();
-      var sb=src.getBoundingClientRect();
+      // 关联笔记入场时带位移，量位置要用不受 transform 影响的 offset 值
+      var box=function(el){
+        var x=0,y=0,e=el;
+        while(e&&e!==canvas){ x+=e.offsetLeft; y+=e.offsetTop; e=e.offsetParent; }
+        return {left:x,top:y,width:el.offsetWidth,height:el.offsetHeight};
+      };
+      var sb=box(src);
       var nodes=[].filter.call(walks[i].querySelectorAll('.walk-node'),function(node){
-        return node.getBoundingClientRect().width>0;
+        return node.offsetWidth>0;
       });
-      if(!cb.width||!sb.width||!nodes.length){ svg.innerHTML=''; continue; }
+      if(!canvas.offsetWidth||!sb.width||!nodes.length){ svg.innerHTML=''; continue; }
       var num=function(v){ return Math.round(v*10)/10; };
-      var cy=function(node){ var b=node.getBoundingClientRect(); return b.top+b.height/2-cb.top; };
-      var mid=nodes[Math.floor((nodes.length-1)/2)];
-      var sx=num(sb.right-cb.left);
-      var ty=num(Math.max(sb.top+14-cb.top,Math.min(sb.bottom-14-cb.top,cy(mid))));
-      var nx=num(mid.getBoundingClientRect().left-cb.left);
+      var cy=function(node){ var b=box(node); return b.top+b.height/2; };
+      var sx=num(sb.left+sb.width);
+      var ty=num(sb.top+sb.height/2);
+      var nx=num(box(nodes[0]).left);
       var spineX=num(sx+(nx-sx)/2);
       var top=cy(nodes[0]), bottom=cy(nodes[nodes.length-1]);
       var seg=function(d,delay){ return '<path pathLength="1" style="transition-delay:'+num(delay)+'s" d="'+d+'"/>'; };
       var html=seg('M'+sx+' '+ty+'L'+spineX+' '+ty,.15);
-      html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(top),.7);
-      html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(bottom),.7);
+      if(ty-top>.5) html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(top),.7);
+      if(bottom-ty>.5) html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(bottom),.7);
       html+='<circle cx="'+sx+'" cy="'+ty+'" r="3" style="transition-delay:.1s"/>';
       for(var j=0;j<nodes.length;j++){
-        var node=nodes[j], y=num(cy(node)), reach;
-        if(node===mid) reach=.7;
-        else if(y<ty) reach=.7+(ty-y)/((ty-top)||1)*.55;
-        else reach=.7+(y-ty)/((bottom-ty)||1)*.55;
+        var node=nodes[j], y=num(cy(node));
+        var len=y<ty?ty-top:bottom-ty;
+        var reach=len>.5?.7+Math.abs(y-ty)/len*.55:.7;
         html+=seg('M'+spineX+' '+y+'L'+nx+' '+y,reach);
         html+='<circle cx="'+nx+'" cy="'+y+'" r="2.5" style="transition-delay:'+num(reach+.5)+'s"/>';
+        node.style.setProperty('--node-delay',num(reach+.5)+'s');
         var why=node.querySelector('.walk-why');
-        if(why) why.style.setProperty('--why-delay',num(reach+.55)+'s');
+        if(why) why.style.setProperty('--why-delay',num(reach+.75)+'s');
       }
       svg.innerHTML=html;
     }

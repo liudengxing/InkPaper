@@ -228,6 +228,9 @@ section{padding:clamp(64px,9vw,120px) 0}
 .demo-chips svg{width:13px;height:13px;flex:none}
 .demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 78px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none}
 .demo-notes::-webkit-scrollbar{display:none}
+/* 随手记：笔记一条条浮现 */
+.demo-notes .note{opacity:0;transform:translateY(10px);transition:opacity .45s ease,transform .45s ease}
+.screen.is-active .demo-notes.is-in .note{opacity:1;transform:none}
 .note{background:#fff;border-radius:14px;padding:14px 16px 13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
 .note-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#8e8e93;white-space:nowrap}
 .note-dots{color:#1c1c1e;font-size:12px;letter-spacing:1px;line-height:1}
@@ -407,6 +410,7 @@ section{padding:clamp(64px,9vw,120px) 0}
   .showcase-pin{position:static;height:auto;display:block}
   .stage{margin:0 0 28px}
   .stage .screen-demo{opacity:1;visibility:visible;transform:none}
+  .demo-notes .note{opacity:1;transform:none}
   .stage-note{opacity:1}
   .stage-dots{display:none}
   .phone,.stage .phone,.step-visual .phone{width:min(320px,78vw)}
@@ -536,7 +540,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .reveal{opacity:1;transform:none;transition:none}
   .shots .phone,.btn,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
-  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-node,.walk-why,.review-list .note{transition:none}
+  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-node,.walk-why,.review-list .note,.demo-notes .note{transition:none}
 }
 @media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
@@ -1262,8 +1266,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     }catch(err){}
     var drawNotes=function(){
       notesBox.textContent='';
-      notes.forEach(function(n){
+      notes.forEach(function(n,i){
         var card=el('div','note');
+        card.style.transitionDelay=(.1+Math.min(i,6)*.16).toFixed(2)+'s';
         var head=el('div','note-head');
         head.appendChild(el('span','',n.time));
         head.appendChild(el('span','note-dots','···'));
@@ -1294,6 +1299,20 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       });
     }
     drawNotes();
+    // 舞台第一次进入视口时，笔记才一条条浮现
+    var stageBox=document.querySelector('.stage');
+    if('IntersectionObserver' in window && stageBox){
+      var seen=new IntersectionObserver(function(list){
+        for(var s=0;s<list.length;s++){
+          if(!list[s].isIntersecting) continue;
+          notesBox.classList.add('is-in');
+          seen.disconnect();
+        }
+      },{threshold:.25});
+      seen.observe(stageBox);
+    }else{
+      notesBox.classList.add('is-in');
+    }
   }
 
   // 随机漫步：连线按实际布局画进 svg —— 源笔记 → 竖线 → 每条关联笔记

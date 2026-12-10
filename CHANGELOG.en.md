@@ -25,7 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Improved
 
-- **Ask Notes upgrade**: Filter by time and tags, and set the number and length of notes sent.
+- **Ask Notes upgrade**: Choose time, tags, note count and length. Let your AI understand you better.
+- **Refreshed pages**: Improved page layouts and interactions.
 
 ### Fixed
 

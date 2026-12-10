@@ -254,38 +254,35 @@ section{padding:clamp(64px,9vw,120px) 0}
 .review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px}
 .ui-walk{background:#f5f5f7}
 /* 漫步：点阵背景固定，笔记整体作为一层可以拖动 */
-.walk{position:relative;flex:1;min-height:0;overflow:hidden;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px;--grow:0}
-/* 进入这一步时，连线从源笔记往关联笔记一段段长出来 */
-.screen.is-active .walk,.step-visual .walk{--grow:1}
-.walk-canvas{position:absolute;inset:0;display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:center;padding:0 14px 62px;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;will-change:transform}
+.walk{position:relative;flex:1;min-height:0;overflow:hidden;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px}
+.walk-canvas{position:absolute;inset:0;display:grid;grid-template-columns:40% 1fr;gap:24px;align-items:center;padding:0 14px 62px;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;will-change:transform}
 .walk-canvas.is-drag{cursor:grabbing}
+/* 连线由脚本按实际布局画进这张 svg：源笔记 → 竖线 → 每条关联笔记 */
+.walk-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.walk-links path{fill:none;stroke:#9db8ad;stroke-width:1.5;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .55s ease}
+.walk-links circle{fill:var(--green);opacity:0;transition:opacity .3s ease}
+.screen.is-active .walk-links path,.step-visual .walk-links path{stroke-dashoffset:0}
+.screen.is-active .walk-links circle,.step-visual .walk-links circle{opacity:1}
 .walk-src{position:relative;background:#eff4ee;border:1.5px solid #3d7d68;border-radius:12px;padding:12px 12px 10px}
-.walk-src::after{content:"";position:absolute;right:-18px;top:50%;width:18px;height:1px;background:#d5d3cb;transform:scaleX(var(--grow));transform-origin:left center;transition:transform .4s ease}
 .walk-src .note-head svg{width:13px;height:13px;color:var(--green)}
 .walk-src .note-text{font-size:12px}
-.walk-tree{position:relative;display:flex;flex-direction:column;gap:8px;padding-left:18px}
-.walk-tree::before{content:"";position:absolute;left:0;top:9%;bottom:9%;width:1px;background:#d5d3cb;transform:scaleY(var(--grow));transform-origin:top center;transition:transform .5s ease .12s}
+.walk-tree{position:relative;display:flex;flex-direction:column;gap:8px}
 .walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
-.walk-node::before{content:"";position:absolute;left:-18px;top:50%;width:18px;height:1px;background:#d5d3cb;transform:scaleX(var(--grow));transform-origin:left center;transition:transform .32s ease}
-.walk-node:nth-child(1)::before{transition-delay:.3s}
-.walk-node:nth-child(2)::before{transition-delay:.42s}
-.walk-node:nth-child(3)::before{transition-delay:.54s}
-.walk-node:nth-child(4)::before{transition-delay:.66s}
 .walk-node .note-head{font-size:10px}
 .walk-node .note-text{margin-top:5px;font-size:10.5px;line-height:1.62}
-.walk-why{margin-top:6px;padding:5px 7px;border-radius:6px;background:#eaeFe9;color:#3b5f52;font-size:9.5px;line-height:1.45}
+/* 连线到达之后，这条笔记的关联原因再浮现出来 */
+.walk-why{margin-top:6px;padding:5px 7px;border-radius:6px;background:#eaeFe9;color:#3b5f52;font-size:9.5px;line-height:1.45;opacity:0;transform:translateY(4px);transition:opacity .35s ease,transform .35s ease;transition-delay:var(--why-delay,0s)}
+.screen.is-active .walk-why,.step-visual .walk-why{opacity:1;transform:none}
 .walk-foot{position:absolute;left:14px;right:14px;bottom:14px;display:flex;align-items:center;justify-content:space-between}
 .walk-ctrl{display:flex;align-items:center;gap:16px;padding:9px 16px;border-radius:14px;background:#fff;box-shadow:0 10px 22px -14px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.05)}
 .walk-ctrl svg{width:16px;height:16px;color:var(--green)}
 .walk-sum{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--green)}
 .walk-sum svg{width:15px;height:15px}
 @container (max-width:330px){
-  .walk-canvas{grid-template-columns:40% 1fr;gap:14px}
-  .walk-src::after{right:-14px;width:14px}
+  .walk-canvas{grid-template-columns:38% 1fr;gap:20px}
   .walk-src .note-head{font-size:10px}
   .walk-src .note-text{font-size:11px}
-  .walk-tree{gap:7px;padding-left:14px}
-  .walk-node::before{left:-14px;width:14px}
+  .walk-tree{gap:7px}
   .walk-node .note-text{font-size:10px}
   .walk-why{font-size:9px}
   .walk-node:nth-child(4){display:none}
@@ -529,7 +526,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .reveal{opacity:1;transform:none;transition:none}
   .shots .phone,.btn,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
-  .ins-item,.ask-a p,.walk-src::after,.walk-tree::before,.walk-node::before{transition:none}
+  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-why{transition:none}
 }
 @media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
@@ -655,6 +652,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
               <div class="ui ui-walk">
                 <div class="walk">
                   <div class="walk-canvas">
+                  <svg class="walk-links" aria-hidden="true"></svg>
                   <div class="walk-src">
                     <div class="note-head"><span>2021年9月15日</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg></div>
                     <div class="note-text">我们总以为戒不掉的习惯是因为人不够自律，而不是环境让人无处可躲…</div>
@@ -1287,6 +1285,50 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     }
     drawNotes();
   }
+
+  // 随机漫步：连线按实际布局画进 svg —— 源笔记 → 竖线 → 每条关联笔记
+  var drawWalkLinks=function(){
+    var walks=document.querySelectorAll('.walk');
+    for(var i=0;i<walks.length;i++){
+      var canvas=walks[i].querySelector('.walk-canvas');
+      var svg=walks[i].querySelector('.walk-links');
+      var src=walks[i].querySelector('.walk-src');
+      if(!canvas||!svg||!src) continue;
+      var cb=canvas.getBoundingClientRect();
+      var sb=src.getBoundingClientRect();
+      var nodes=[].filter.call(walks[i].querySelectorAll('.walk-node'),function(node){
+        return node.getBoundingClientRect().width>0;
+      });
+      if(!cb.width||!sb.width||!nodes.length){ svg.innerHTML=''; continue; }
+      var num=function(v){ return Math.round(v*10)/10; };
+      var cy=function(node){ var b=node.getBoundingClientRect(); return b.top+b.height/2-cb.top; };
+      var mid=nodes[Math.floor((nodes.length-1)/2)];
+      var sx=num(sb.right-cb.left);
+      var ty=num(Math.max(sb.top+14-cb.top,Math.min(sb.bottom-14-cb.top,cy(mid))));
+      var nx=num(mid.getBoundingClientRect().left-cb.left);
+      var spineX=num(sx+(nx-sx)/2);
+      var top=cy(nodes[0]), bottom=cy(nodes[nodes.length-1]);
+      var seg=function(d,delay){ return '<path pathLength="1" style="transition-delay:'+num(delay)+'s" d="'+d+'"/>'; };
+      var html=seg('M'+sx+' '+ty+'L'+spineX+' '+ty,.15);
+      html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(top),.7);
+      html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(bottom),.7);
+      html+='<circle cx="'+sx+'" cy="'+ty+'" r="3" style="transition-delay:.1s"/>';
+      for(var j=0;j<nodes.length;j++){
+        var node=nodes[j], y=num(cy(node)), reach;
+        if(node===mid) reach=.7;
+        else if(y<ty) reach=.7+(ty-y)/((ty-top)||1)*.55;
+        else reach=.7+(y-ty)/((bottom-ty)||1)*.55;
+        html+=seg('M'+spineX+' '+y+'L'+nx+' '+y,reach);
+        html+='<circle cx="'+nx+'" cy="'+y+'" r="2.5" style="transition-delay:'+num(reach+.5)+'s"/>';
+        var why=node.querySelector('.walk-why');
+        if(why) why.style.setProperty('--why-delay',num(reach+.55)+'s');
+      }
+      svg.innerHTML=html;
+    }
+  };
+  drawWalkLinks();
+  window.addEventListener('resize',drawWalkLinks);
+  if(document.fonts && document.fonts.ready) document.fonts.ready.then(drawWalkLinks);
 
   var items=document.querySelectorAll('.reveal');
   if(!('IntersectionObserver' in window)){

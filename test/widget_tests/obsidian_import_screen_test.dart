@@ -85,7 +85,6 @@ ObsidianImportDiagnostic _warning(
     ObsidianImportDiagnostic(
       code: code,
       message: message,
-      severity: ObsidianDiagnosticSeverity.warning,
       sourceKey: _sourceKey(path),
       relativePath: _rel(path),
     );
@@ -1626,8 +1625,7 @@ void main() {
       ],
     );
     service.planFor = (_) => plan;
-    service.summaryFor =
-        (_) => _summary(outcome: ObsidianImportOutcome.completed, imported: 2);
+    service.summaryFor = (_) => _summary(imported: 2);
 
     await _pumpScreen(
       tester,

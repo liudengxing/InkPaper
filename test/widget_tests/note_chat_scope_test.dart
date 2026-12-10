@@ -172,7 +172,7 @@ void main() {
 
   for (final field in <(String, int, int)>[
     ('100', 2, 400),
-    ('400', 100, 200)
+    ('400', 100, 200),
   ]) {
     testWidgets('改变发送长度 ${field.$1} 后清空旧会话', (tester) async {
       final service = _RecordingQa();
@@ -184,7 +184,9 @@ void main() {
       );
       await tester.ensureVisible(input);
       await tester.enterText(
-          input, '${field.$1 == '100' ? field.$2 : field.$3}');
+        input,
+        '${field.$1 == '100' ? field.$2 : field.$3}',
+      );
       await _confirmScope(tester);
       await _send(tester, '第二轮问题');
       expect(service.histories.last, isEmpty);

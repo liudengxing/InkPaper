@@ -13,7 +13,7 @@
 <meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="小纸 InkPaper · 写下来的，都还在你手里">
 <meta property="og:description" content="本地优先的开源 Android 笔记应用。断网能写，源码可查，数据能带走。">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="小纸 InkPaper · 写下来的，都还在你手里">
 <meta name="twitter:description" content="本地优先的开源 Android 笔记应用。断网能写，源码可查，数据能带走。">
 <link rel="icon" type="image/png" href="assets/icon.png">
@@ -24,8 +24,9 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="小纸 InkPaper：本地优先的开源 Android 笔记应用">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
-<script type="application/ld+json">
+<script type="application/ld+json" id="app-schema">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -53,7 +54,7 @@
   --card:#ffffff;
   --ink:#1e2a27;
   --ink-2:#55605c;
-  --ink-3:#8b938f;
+  --ink-3:#636d69;
   --line:#e5e1d8;
   --line-soft:#efecE4;
   --green:#2f7d66;
@@ -67,7 +68,6 @@
   --wrap:1120px;
   --radius:20px;
   --shadow-phone:0 38px 70px -36px rgba(2,72,62,.38),0 4px 12px rgba(30,42,39,.05);
-  --shadow-card:0 18px 40px -28px rgba(30,42,39,.28);
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
@@ -92,12 +92,24 @@ section[id]{scroll-margin-top:88px}
 .brand .ver{font-size:12px;font-weight:400;color:var(--ink-3);padding:1px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
 .nav nav{margin-left:auto;display:flex;align-items:center;gap:26px;font-size:14px;color:var(--ink-2)}
 .nav nav a:hover{color:var(--green-deep)}
+.nav-links{display:flex;align-items:center;gap:26px}
 .nav .gh{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
 .nav .gh:hover{border-color:var(--green);color:var(--green-deep)}
 .nav .dl{padding:7px 16px;border-radius:999px;background:var(--green);color:#fff;font-weight:500}
 .nav .dl:hover{background:var(--green-deep);color:#fff}
-@media (max-width:720px){.nav nav a:not(.gh):not(.dl){display:none}}
+/* 窄屏：锚点另起一行占满宽度，GitHub 与下载留在第一行 */
+@media (max-width:720px){
+  .nav .wrap{flex-wrap:wrap;height:auto;padding-top:10px;padding-bottom:10px;row-gap:8px;column-gap:12px}
+  .nav nav{display:contents}
+  .nav .gh{order:2;margin-left:auto}
+  .nav .dl{order:3}
+  .nav-links{order:4;width:100%;gap:22px;overflow-x:auto;scrollbar-width:none}
+  .nav-links::-webkit-scrollbar{display:none}
+  .nav-links a{flex:none}
+}
 @media (max-width:420px){.brand .ver{display:none}}
+@media (max-width:370px){.brand small{display:none}.nav-links{gap:18px}}
+@media (max-width:720px){section[id]{scroll-margin-top:112px}}
 
 /* 通用 */
 .eyebrow{display:inline-flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.12em;color:var(--green-deep);margin:0 0 16px}
@@ -108,6 +120,8 @@ h2{font-size:clamp(26px,3.4vw,40px);line-height:1.3}
 h3{font-size:20px;line-height:1.45}
 p{margin:0}
 .lead{font-size:clamp(16px,1.5vw,19px);color:var(--ink-2);line-height:1.85}
+.hero .lead{margin-top:22px}
+.sec-head .lead{margin-top:16px}
 section{padding:clamp(64px,9vw,120px) 0}
 .sec-head{max-width:660px;margin-bottom:clamp(48px,6vw,84px)}
 .sec-head.center{margin-left:auto;margin-right:auto;text-align:center}
@@ -158,14 +172,20 @@ section{padding:clamp(64px,9vw,120px) 0}
   .shots .phone-main{animation:none;transform:none}
 }
 
-/* 三条承诺 */
-.promises{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
-.promise{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:32px 30px 34px;transition:border-color .25s,transform .25s,box-shadow .25s}
-.promise:hover{border-color:var(--green);transform:translateY(-3px);box-shadow:var(--shadow-card)}
-.promise .no{position:absolute;top:26px;right:28px;font-family:var(--serif);font-size:14px;letter-spacing:.1em;color:var(--ink-3)}
-.promise .ico{width:40px;height:40px;border-radius:11px;background:var(--green-soft);color:var(--green-deep);display:flex;align-items:center;justify-content:center;margin-bottom:20px}
-.promise p{margin-top:10px;color:var(--ink-2);font-size:15px}
-@media (max-width:860px){.promises{grid-template-columns:1fr}}
+/* 三条承诺：不套卡片，三栏文字用竖线分开 */
+.pledges{padding-top:0;padding-bottom:clamp(48px,6vw,80px)}
+.pledge-list{display:grid;grid-template-columns:repeat(3,1fr)}
+.pledge{padding:0 clamp(20px,2.6vw,36px);border-left:1px solid var(--line)}
+.pledge:first-child{padding-left:0;border-left:0}
+.pledge:last-child{padding-right:0}
+.pledge .no{display:block;font-family:var(--serif);font-size:14px;letter-spacing:.1em;color:var(--green);margin-bottom:10px}
+.pledge h3{font-family:var(--serif);font-size:22px;line-height:1.4;margin:0 0 10px}
+.pledge p{margin:0;color:var(--ink-2);font-size:15px;line-height:1.8}
+@media (max-width:860px){
+  .pledge-list{grid-template-columns:1fr;gap:26px}
+  .pledge{padding:26px 0 0;border-left:0;border-top:1px solid var(--line)}
+  .pledge:first-child{padding-top:0;border-top:0}
+}
 
 /* 功能：整块钉住，滚动只驱动手机与文字逐条刷新 */
 .showcase{--step-len:60vh}
@@ -173,7 +193,8 @@ section{padding:clamp(64px,9vw,120px) 0}
 .showcase-pin{position:sticky;top:66px;height:calc(100vh - 66px);display:grid;grid-template-columns:minmax(0,.92fr) 1.08fr;gap:clamp(32px,6vw,84px);align-items:center}
 .stage{position:relative;display:flex;flex-direction:column;align-items:center;gap:14px}
 .stage::before{content:"";position:absolute;inset:8% 12% 20%;background:radial-gradient(closest-side,rgba(47,125,102,.16),transparent);filter:blur(18px);pointer-events:none}
-.stage .phone{width:min(360px,78vw,calc((100vh - 210px) * .4719))}
+/* 钉住区高度 = 100vh - 66px；说明文字、进度点与间距占 59~81px，其余留给手机 */
+.stage .phone{width:min(360px,78vw,calc((100vh - 167px) * .4719))}
 .phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f5f5f7;--bar-h:48px}
 /* 所有屏幕共用的外框：顶栏不动，只有下面的内容区切换 */
 .phone-bar{position:relative;z-index:2;height:var(--bar-h);display:flex;align-items:center;gap:10px;padding:18px 16px 6px;color:#1c1c1e}
@@ -183,8 +204,10 @@ section{padding:clamp(64px,9vw,120px) 0}
 .phone-icons{margin-left:auto;display:flex;align-items:center;gap:14px}
 .phone-icons .ai{width:20px;height:20px}
 .phone-screens{position:absolute;inset:0}
-.screen{position:absolute;inset:0;opacity:0;visibility:hidden;transition:opacity .42s ease,visibility .42s}
-.screen.is-active{opacity:1;visibility:visible}
+/* 滚动方向感：已经走过的屏往上退，还没到的屏在下面等着 */
+.screen{position:absolute;inset:0;opacity:0;visibility:hidden;transform:translateY(18px);transition:opacity .42s ease,transform .42s ease,visibility .42s}
+.screen.is-past{transform:translateY(-18px)}
+.screen.is-active{opacity:1;visibility:visible;transform:none}
 .stage-note{margin:0;text-align:center;font-size:13px;line-height:1.7;color:var(--ink-3);opacity:0;transition:opacity .3s ease}
 .stage:has(.screen-demo.is-active) .stage-note{opacity:1}
 .stage-note button{font:inherit;color:var(--green);background:none;border:0;padding:0 0 1px;border-bottom:1px solid currentColor;cursor:pointer}
@@ -205,6 +228,9 @@ section{padding:clamp(64px,9vw,120px) 0}
 .demo-chips svg{width:13px;height:13px;flex:none}
 .demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 78px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none}
 .demo-notes::-webkit-scrollbar{display:none}
+/* 随手记：笔记一条条浮现 */
+.demo-notes .note{opacity:0;transform:translateY(10px);transition:opacity .45s ease,transform .45s ease}
+.screen.is-active .demo-notes.is-in .note{opacity:1;transform:none}
 .note{background:#fff;border-radius:14px;padding:14px 16px 13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
 .note-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#8e8e93;white-space:nowrap}
 .note-dots{color:#1c1c1e;font-size:12px;letter-spacing:1px;line-height:1}
@@ -229,39 +255,52 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ui-tags{margin-top:8px;font-size:11.5px;color:var(--green)}
 .ui-review{background:#f5f5f7}
 .review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px}
+/* 回顾：笔记一条条浮现 */
+.review-list .note{opacity:0;transform:translateY(10px);transition:opacity .45s ease,transform .45s ease}
+.screen.is-active .review-list .note,.step-visual .review-list .note{opacity:1;transform:none}
+.review-list .note:nth-child(1){transition-delay:.1s}
+.review-list .note:nth-child(2){transition-delay:.26s}
+.review-list .note:nth-child(3){transition-delay:.42s}
+.review-list .note:nth-child(4){transition-delay:.58s}
+.review-list .note:nth-child(5){transition-delay:.74s}
 .ui-walk{background:#f5f5f7}
 /* 漫步：点阵背景固定，笔记整体作为一层可以拖动 */
 .walk{position:relative;flex:1;min-height:0;overflow:hidden;background-image:radial-gradient(rgba(30,42,39,.1) 1px,transparent 1.3px);background-size:13px 13px}
-.walk-canvas{position:absolute;inset:0;display:grid;grid-template-columns:42% 1fr;gap:18px;align-items:center;padding:0 14px 62px;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;will-change:transform}
+.walk-canvas{position:absolute;inset:0;display:grid;grid-template-columns:40% 1fr;gap:24px;align-items:center;padding:0 14px 62px;cursor:grab;touch-action:pan-y;-webkit-user-select:none;user-select:none;will-change:transform}
 .walk-canvas.is-drag{cursor:grabbing}
+/* 连线由脚本按实际布局画进这张 svg：源笔记 → 竖线 → 每条关联笔记 */
+.walk-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.walk-links path{fill:none;stroke:#9db8ad;stroke-width:1.5;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .55s ease}
+.walk-links circle{fill:var(--green);opacity:0;transition:opacity .3s ease}
+.screen.is-active .walk-links path,.step-visual .walk-links path{stroke-dashoffset:0}
+.screen.is-active .walk-links circle,.step-visual .walk-links circle{opacity:1}
 .walk-src{position:relative;background:#eff4ee;border:1.5px solid #3d7d68;border-radius:12px;padding:12px 12px 10px}
-.walk-src::after{content:"";position:absolute;right:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
 .walk-src .note-head svg{width:13px;height:13px;color:var(--green)}
 .walk-src .note-text{font-size:12px}
-.walk-tree{position:relative;display:flex;flex-direction:column;gap:8px;padding-left:18px}
-.walk-tree::before{content:"";position:absolute;left:0;top:9%;bottom:9%;width:1px;background:#d5d3cb}
-.walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
-.walk-node::before{content:"";position:absolute;left:-18px;top:50%;width:18px;height:1px;background:#d5d3cb}
+.walk-tree{position:relative;display:flex;flex-direction:column;gap:8px}
+/* 关联笔记等连线到了再浮现 */
+.walk-node{position:relative;background:#fff;border-radius:12px;padding:10px 11px;box-shadow:0 1px 2px rgba(0,0,0,.04);opacity:0;transform:translateX(-6px);transition:opacity .4s ease,transform .4s ease;transition-delay:var(--node-delay,0s)}
+.screen.is-active .walk-node,.step-visual .walk-node{opacity:1;transform:none}
 .walk-node .note-head{font-size:10px}
 .walk-node .note-text{margin-top:5px;font-size:10.5px;line-height:1.62}
-.walk-why{margin-top:6px;padding:5px 7px;border-radius:6px;background:#eaeFe9;color:#3b5f52;font-size:9.5px;line-height:1.45}
+/* 连线到达之后，这条笔记的关联原因再浮现出来 */
+.walk-why{margin-top:6px;padding:5px 7px;border-radius:6px;background:#eaeFe9;color:#3b5f52;font-size:9.5px;line-height:1.45;opacity:0;transform:translateY(4px);transition:opacity .35s ease,transform .35s ease;transition-delay:var(--why-delay,0s)}
+.screen.is-active .walk-why,.step-visual .walk-why{opacity:1;transform:none}
 .walk-foot{position:absolute;left:14px;right:14px;bottom:14px;display:flex;align-items:center;justify-content:space-between}
 .walk-ctrl{display:flex;align-items:center;gap:16px;padding:9px 16px;border-radius:14px;background:#fff;box-shadow:0 10px 22px -14px rgba(0,0,0,.4),0 1px 3px rgba(0,0,0,.05)}
 .walk-ctrl svg{width:16px;height:16px;color:var(--green)}
 .walk-sum{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--green)}
 .walk-sum svg{width:15px;height:15px}
 @container (max-width:330px){
-  .walk-canvas{grid-template-columns:40% 1fr;gap:14px}
-  .walk-src::after{right:-14px;width:14px}
+  .walk-canvas{grid-template-columns:38% 1fr;gap:20px}
   .walk-src .note-head{font-size:10px}
   .walk-src .note-text{font-size:11px}
-  .walk-tree{gap:7px;padding-left:14px}
-  .walk-node::before{left:-14px;width:14px}
+  .walk-tree{gap:7px}
   .walk-node .note-text{font-size:10px}
   .walk-why{font-size:9px}
   .walk-node:nth-child(4){display:none}
 }
-.step-visual .screen{opacity:1;visibility:visible}
+.step-visual .screen{opacity:1;visibility:visible;transform:none}
 
 /* AI 洞察 */
 .ui-insight{background:#f5f5f7}
@@ -275,7 +314,16 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ins-head p{margin-top:4px;font-size:11.5px;color:#8e8e93}
 .ins-list{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;padding:0 14px;display:flex;flex-direction:column;gap:10px}
 .ins-list::-webkit-scrollbar{display:none}
-.ins-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.ins-item{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.04);opacity:0;transform:translateY(10px);transition:opacity .34s ease,transform .34s ease}
+/* 进入这一步时，视角列表逐条出现 */
+.screen.is-active .ins-item,.step-visual .ins-item{opacity:1;transform:none}
+.screen.is-active .ins-item:nth-child(1){transition-delay:.05s}
+.screen.is-active .ins-item:nth-child(2){transition-delay:.11s}
+.screen.is-active .ins-item:nth-child(3){transition-delay:.17s}
+.screen.is-active .ins-item:nth-child(4){transition-delay:.23s}
+.screen.is-active .ins-item:nth-child(5){transition-delay:.29s}
+.screen.is-active .ins-item:nth-child(6){transition-delay:.35s}
+.screen.is-active .ins-item:nth-child(7){transition-delay:.41s}
 .ins-item>div{flex:1;min-width:0}
 .ins-ico{flex:none;width:24px;height:24px;color:var(--green)}
 .ins-ico svg{width:100%;height:100%}
@@ -285,7 +333,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 
 /* 问笔记 */
 .ui-ask{background:#f5f5f7}
-.ask-body{flex:1;min-height:0;overflow:hidden;padding:30px 14px 0;display:flex;flex-direction:column;align-items:center}
+.ask-body{flex:1;min-height:0;overflow:hidden;padding:30px 14px 0;display:flex;flex-direction:column;align-items:center;position:relative}
 .ask-hero{text-align:center}
 .ask-hero svg{width:46px;height:46px;color:var(--green)}
 .ask-hero b{display:block;margin-top:12px;font-size:17px;font-weight:700}
@@ -294,9 +342,23 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ask-sug{align-self:stretch;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding:14px;border-radius:12px;background:#fff;font-size:13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
 .ask-sug svg{flex:none;width:14px;height:14px;color:var(--green)}
 .ask-bar{flex:none;display:flex;align-items:center;gap:10px;padding:10px 14px 14px;border-top:1px solid #e4e4e8}
-.ask-input{flex:1;padding:11px 14px;border-radius:12px;background:#fff;font-size:13px;color:#9a9aa0}
+.ask-input{flex:1;padding:11px 14px;border-radius:12px;background:#fff;font-size:13px;color:#1c1c1e}
+.ask-input:empty::before{content:"问问你的笔记…";color:#9a9aa0}
 .ask-send{flex:none;width:38px;height:38px;border-radius:50%;background:var(--green);color:#fff;display:flex;align-items:center;justify-content:center}
 .ask-send svg{width:18px;height:18px}
+/* 提问发出后的对话态：问题气泡 + 逐句给出的回答。
+   不用 display:none 切换，否则里面的段落没有过渡前的样式，动画不会触发 */
+.ask-chat{position:absolute;left:14px;right:14px;top:30px;display:flex;flex-direction:column;gap:12px;visibility:hidden;opacity:0;transition:opacity .3s ease}
+.ui-ask.is-asking .ask-hero,.ui-ask.is-asking .ask-label,.ui-ask.is-asking .ask-sug{display:none}
+.ui-ask.is-asking .ask-chat{visibility:visible;opacity:1}
+.ask-q{align-self:flex-end;max-width:82%;padding:9px 13px;border-radius:14px 14px 4px 14px;background:var(--green);color:#fff;font-size:13px;line-height:1.5}
+.ask-a{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:14px 14px 14px 4px;background:#fff;font-size:12.5px;line-height:1.65;color:#1c1c1e;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+.ask-a p{opacity:0;transform:translateY(6px);transition:opacity .4s ease,transform .4s ease}
+.ui-ask.is-asking .ask-a p{opacity:1;transform:none}
+.ui-ask.is-asking .ask-a p:nth-child(1){transition-delay:.15s}
+.ui-ask.is-asking .ask-a p:nth-child(2){transition-delay:.6s}
+.ui-ask.is-asking .ask-a p:nth-child(3){transition-delay:1.05s}
+.ask-src{font-size:11px;color:#8e8e93}
 
 /* 自带密钥：设置页 */
 .ui-key{background:#f5f5f7}
@@ -347,14 +409,14 @@ section{padding:clamp(64px,9vw,120px) 0}
   .showcase-track{height:auto}
   .showcase-pin{position:static;height:auto;display:block}
   .stage{margin:0 0 28px}
-  .stage .screen-demo{opacity:1;visibility:visible}
+  .stage .screen-demo{opacity:1;visibility:visible;transform:none}
+  .demo-notes .note{opacity:1;transform:none}
   .stage-note{opacity:1}
   .stage-dots{display:none}
-  .stage .phone{width:min(320px,78vw)}
+  .phone,.stage .phone,.step-visual .phone{width:min(320px,78vw)}
   .steps{height:auto}
   .step{position:static;opacity:1;transform:none;pointer-events:auto;padding:0 0 60px}
   .step-visual{display:flex;justify-content:center;margin-bottom:26px}
-  .step-visual .phone{width:min(300px,72vw)}
 }
 
 /* 本地优先（深色） */
@@ -367,6 +429,8 @@ section{padding:clamp(64px,9vw,120px) 0}
   background-size:auto,26px 26px;
 }
 .local .wrap{position:relative}
+.local .eyebrow{color:var(--mint)}
+.local .eyebrow .dot{background:var(--mint)}
 .local-grid{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:start}
 .local h2{color:#fff}
 .local ul{list-style:none;padding:0;margin:24px 0 0;display:grid;gap:14px}
@@ -401,7 +465,8 @@ section{padding:clamp(64px,9vw,120px) 0}
 
 /* FAQ */
 .faq{max-width:780px;margin:0 auto}
-.faq h2{margin-bottom:36px}
+.faq .eyebrow{display:flex;justify-content:center}
+.faq h2{text-align:center;margin-bottom:68px}
 details{border-bottom:1px solid var(--line);padding:20px 0}
 details:first-of-type{border-top:1px solid var(--line)}
 summary{cursor:pointer;font-size:17px;font-weight:500;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center;transition:color .2s}
@@ -414,6 +479,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 /* 更新日志 */
 .changelog{background:var(--paper-2);border-top:1px solid var(--line)}
 .rel-panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:6px clamp(20px,3.4vw,38px)}
+.rel-list{list-style:none;margin:0;padding:0}
+.rel-noscript{padding:22px 0;color:var(--ink-2);font-size:15px}
 .rel{display:grid;grid-template-columns:170px 1fr;gap:32px;padding:26px 0;border-top:1px solid var(--line-soft)}
 .rel:first-child{border-top:0}
 .rel[hidden]{display:none}
@@ -457,7 +524,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 .btn-ghost-dark{border-color:rgba(255,255,255,.38);background:transparent;color:#fff}
 .btn-ghost-dark:hover{border-color:#fff;transform:translateY(-1px)}
 .download .meta{margin-top:24px;font-size:13px;color:rgba(255,255,255,.72)}
-.download .tip{margin-top:8px;font-size:13px;color:rgba(255,255,255,.6)}
+.download .tip{margin-top:8px;font-size:13px;color:rgba(255,255,255,.72)}
 
 /* 页脚 */
 .footer{padding:36px 0 56px;font-size:13px;color:var(--ink-3)}
@@ -471,9 +538,11 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   .reveal{opacity:1;transform:none;transition:none}
-  .shots .phone,.btn,.promise,.interop .row span{animation:none;transition:none}
+  .shots .phone,.btn,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
+  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-node,.walk-why,.review-list .note,.demo-notes .note{transition:none}
 }
+@media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
 </head>
 <body>
@@ -486,10 +555,12 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <span class="ver">v<span data-version>1.1.156</span></span>
     </a>
     <nav>
-      <a href="#features">功能</a>
-      <a href="#local">本地优先</a>
-      <a href="#faq">常见问题</a>
-      <a href="#changelog">更新日志</a>
+      <div class="nav-links">
+        <a href="#features">功能</a>
+        <a href="#local">本地优先</a>
+        <a href="#faq">常见问题</a>
+        <a href="#changelog">更新日志</a>
+      </div>
       <a class="gh" href="https://github.com/liudengxing/InkPaper" target="_blank" rel="noopener">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         GitHub
@@ -506,7 +577,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     <div class="txt">
       <p class="eyebrow"><i class="dot"></i>本地优先 · 开源 · 无需注册</p>
       <h1>写下来的，<br><span class="mark">都还在你手里。</span></h1>
-      <p class="lead" style="margin-top:22px">小纸是一款安静的 Android 笔记应用。没有网络也能随手记下想法，所有数据都存在你自己的手机里，源码全部公开可查。</p>
+      <p class="lead">小纸是一款安静的 Android 笔记应用。没有网络也能随手记下想法，所有数据都存在你自己的手机里，源码全部公开可查。</p>
       <div class="tags">
         <span class="tag">离线可用</span>
         <span class="tag">MIT 开源</span>
@@ -525,32 +596,32 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <p class="hero-note">当前版本 <span data-version>1.1.156</span> · 仅支持 Android · 免费，无账号无订阅</p>
     </div>
     <div class="shots">
-      <div class="phone phone-main"><img src="assets/home.jpg" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager"></div>
-      <div class="phone phone-sub"><img src="assets/walk.jpg" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="lazy"></div>
+      <div class="phone phone-main"><img src="assets/home.webp" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager" fetchpriority="high"></div>
+      <div class="phone phone-sub"><img src="assets/walk.webp" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="eager"></div>
     </div>
   </div>
 </section>
 
-<section class="reveal">
-  <div class="wrap promises">
-    <article class="promise">
-      <span class="no">01</span>
-      <div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 8 15.5 17 5"/></svg></div>
-      <h3>纯净本地</h3>
-      <p>飞行模式下照常记录、搜索、回顾。笔记和图片都存在本机数据库里，断网不影响任何一项日常操作。</p>
-    </article>
-    <article class="promise">
-      <span class="no">02</span>
-      <div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6 3 10l4 4M13 6l4 4-4 4"/></svg></div>
-      <h3>开源可查</h3>
-      <p>MIT 协议，全部源码公开在 GitHub。它怎么存你的数据、怎么发网络请求，都可以自己读一遍。</p>
-    </article>
-    <article class="promise">
-      <span class="no">03</span>
-      <div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13v2.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V13M10 3v9m0 0L6.5 8.5M10 12l3.5-3.5"/></svg></div>
-      <h3>数据能带走</h3>
-      <p>WebDAV 备份到自己的服务器，也能导出 JSON / ZIP。换手机、换工具，笔记不会跟着应用一起消失。</p>
-    </article>
+<section class="reveal pledges">
+  <div class="wrap">
+    <p class="eyebrow"><i class="dot"></i>三条承诺</p>
+    <div class="pledge-list">
+      <article class="pledge">
+        <span class="no">01</span>
+        <h3>纯净本地</h3>
+        <p>飞行模式下照常记录、搜索、回顾。笔记和图片都存在本机数据库里，断网不影响任何一项日常操作。</p>
+      </article>
+      <article class="pledge">
+        <span class="no">02</span>
+        <h3>开源可查</h3>
+        <p>MIT 协议，全部源码公开在 GitHub。它怎么存你的数据、怎么发网络请求，都可以自己读一遍。</p>
+      </article>
+      <article class="pledge">
+        <span class="no">03</span>
+        <h3>数据能带走</h3>
+        <p>WebDAV 备份到自己的服务器，也能导出 JSON / ZIP。换手机、换工具，笔记不会跟着应用一起消失。</p>
+      </article>
+    </div>
   </div>
 </section>
 
@@ -559,7 +630,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     <div class="sec-head reveal">
       <p class="eyebrow"><i class="dot"></i>功能</p>
       <h2>安静，但足够好用。</h2>
-      <p class="lead" style="margin-top:16px">从随手记到回顾、关联、提问，每一步都围绕你写下的字展开。</p>
+      <p class="lead">从随手记到回顾、关联、提问，每一步都围绕你写下的字展开。</p>
     </div>
 
     <div class="showcase reveal">
@@ -595,6 +666,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
               <div class="ui ui-walk">
                 <div class="walk">
                   <div class="walk-canvas">
+                  <svg class="walk-links" aria-hidden="true"></svg>
                   <div class="walk-src">
                     <div class="note-head"><span>2021年9月15日</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/></svg></div>
                     <div class="note-text">我们总以为戒不掉的习惯是因为人不够自律，而不是环境让人无处可躲…</div>
@@ -700,9 +772,18 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
                   <div class="ask-sug"><span>我这周主要在关注什么？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></div>
                   <div class="ask-sug"><span>关于运动，我的记录里有哪些进展？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></div>
                   <div class="ask-sug"><span>我最早关于运动的笔记是什么时候？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg></div>
+                  <div class="ask-chat">
+                    <div class="ask-q">我这周主要在关注什么？</div>
+                    <div class="ask-a">
+                      <p>这周 23 条笔记里，出现最多的是运动和作息。</p>
+                      <p>周二、周四各记了一次跑步，周四那条提到配速比上周快 20 秒。</p>
+                      <p>另外「早起」出现了 4 次，都和运动安排写在一起。</p>
+                      <span class="ask-src">依据你本机的 6 条笔记</span>
+                    </div>
+                  </div>
                 </div>
                 <div class="ask-bar">
-                  <div class="ask-input">问问你的笔记…</div>
+                  <div class="ask-input"></div>
                   <span class="ask-send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V6M6 12l6-6 6 6"/></svg></span>
                 </div>
               </div>
@@ -820,7 +901,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 <section class="local reveal" id="local">
   <div class="wrap local-grid">
     <div>
-      <p class="eyebrow" style="color:var(--mint)"><i class="dot" style="background:var(--mint)"></i>本地优先</p>
+      <p class="eyebrow"><i class="dot"></i>本地优先</p>
       <h2>你的数据，<br>只在你自己的手机里。</h2>
       <ul>
         <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg><span>笔记正文、图片、标签都存在本机数据库，不依赖任何账号。</span></li>
@@ -882,9 +963,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 
 <section class="reveal" id="faq">
   <div class="wrap faq">
-    <p class="eyebrow" style="display:flex;justify-content:center"><i class="dot"></i>常见问题</p>
-    <h2 style="text-align:center">用之前，可能想先问几句</h2>
-    <div style="height:32px"></div>
+    <p class="eyebrow"><i class="dot"></i>常见问题</p>
+    <h2>用之前，可能想先问几句</h2>
     <details>
       <summary>不联网真的能用吗？</summary>
       <p>能。记录、搜索、标签、图片、随机漫步、随机回顾、相关笔记都在本机完成，飞行模式下照常使用。需要联网的只有 AI 对话、AI 洞察、微信读书同步和备份上传这几项。</p>
@@ -913,14 +993,11 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     <div class="sec-head center">
       <p class="eyebrow"><i class="dot"></i>更新日志</p>
       <h2>一直在写，也一直在更新。</h2>
-      <p class="lead" style="margin-top:16px">版本号跟着仓库走，下面是最近几个版本里你能感知到的变化。</p>
+      <p class="lead">版本号跟着仓库走，下面是最近几个版本里你能感知到的变化。</p>
     </div>
     <div class="rel-panel">
-      <ol class="rel-list" id="releases" style="list-style:none;margin:0;padding:0">
-        <noscript>
-          <li class="rel"><div><span class="rel-ver">更新日志</span></div><div><p class="cat li">当前页面需要启用 JavaScript 才能展示更新记录，完整内容见仓库的 CHANGELOG.md。</p></div></li>
-        </noscript>
-      </ol>
+      <noscript><p class="rel-noscript">当前页面需要启用 JavaScript 才能展示更新记录，完整内容见仓库的 CHANGELOG.md。</p></noscript>
+      <ol class="rel-list" id="releases"></ol>
     </div>
     <div class="more" id="more" hidden>
       <button class="btn btn-ghost" type="button" id="more-btn">展开更多版本</button>
@@ -977,6 +1054,14 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     if(latest && latest.date){
       var dates=document.querySelectorAll('[data-date]');
       for(var j=0;j<dates.length;j++) dates[j].textContent=latest.date;
+    }
+    var schema=document.getElementById('app-schema');
+    if(schema){
+      try{
+        var info=JSON.parse(schema.textContent);
+        info.softwareVersion=data.version;
+        schema.textContent=JSON.stringify(info);
+      }catch(err){}
     }
     renderReleases(data.releases || []);
   }
@@ -1045,12 +1130,44 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     var active=-1;
     var dotsBox=document.getElementById('stage-dots');
     var dots=[];
+
+    // 问笔记：进入这一步时先把问题打进输入框，发出后逐句给出回答
+    var askUI=document.querySelector('.stage .ui-ask');
+    var askInput=askUI && askUI.querySelector('.ask-input');
+    var askTimer=null, askDelay=null;
+    var stopAsk=function(){
+      clearInterval(askTimer);
+      clearTimeout(askDelay);
+      if(askUI) askUI.classList.remove('is-asking');
+      if(askInput) askInput.textContent='';
+    };
+    var runAsk=function(){
+      stopAsk();
+      if(!askUI || !askInput) return;
+      if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      var question='我这周主要在关注什么？', typed=0;
+      askTimer=setInterval(function(){
+        typed++;
+        askInput.textContent=question.slice(0,typed);
+        if(typed<question.length) return;
+        clearInterval(askTimer);
+        askDelay=setTimeout(function(){
+          askInput.textContent='';
+          askUI.classList.add('is-asking');
+        },420);
+      },60);
+    };
+
     var apply=function(i){
       if(i===active) return;
       active=i;
       for(var a=0;a<steps.length;a++) steps[a].classList.toggle('is-active',a===i);
-      for(var b=0;b<screens.length;b++) screens[b].classList.toggle('is-active',b===i);
+      for(var b=0;b<screens.length;b++){
+        screens[b].classList.toggle('is-active',b===i);
+        screens[b].classList.toggle('is-past',b<i);
+      }
       for(var n=0;n<dots.length;n++) dots[n].classList.toggle('on',n===i);
+      if(screens[i] && screens[i].querySelector('.ui-ask')) runAsk(); else stopAsk();
     };
     var pick=function(){
       var total=track.offsetHeight-pin.offsetHeight;
@@ -1092,7 +1209,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       if(bar) body.appendChild(bar.cloneNode(true));
       var layer=document.createElement('div');
       layer.className='phone-screens';
-      layer.appendChild(src.cloneNode(true));
+      var copy=src.cloneNode(true);
+      copy.classList.remove('is-active','is-past');
+      layer.appendChild(copy);
       body.appendChild(layer);
     }
 
@@ -1147,8 +1266,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     }catch(err){}
     var drawNotes=function(){
       notesBox.textContent='';
-      notes.forEach(function(n){
+      notes.forEach(function(n,i){
         var card=el('div','note');
+        card.style.transitionDelay=(.1+Math.min(i,6)*.16).toFixed(2)+'s';
         var head=el('div','note-head');
         head.appendChild(el('span','',n.time));
         head.appendChild(el('span','note-dots','···'));
@@ -1179,21 +1299,86 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       });
     }
     drawNotes();
+    // 舞台第一次进入视口时，笔记才一条条浮现
+    var stageBox=document.querySelector('.stage');
+    if('IntersectionObserver' in window && stageBox){
+      var seen=new IntersectionObserver(function(list){
+        for(var s=0;s<list.length;s++){
+          if(!list[s].isIntersecting) continue;
+          notesBox.classList.add('is-in');
+          seen.disconnect();
+        }
+      },{threshold:.25});
+      seen.observe(stageBox);
+    }else{
+      notesBox.classList.add('is-in');
+    }
   }
+
+  // 随机漫步：连线按实际布局画进 svg —— 源笔记 → 竖线 → 每条关联笔记
+  var drawWalkLinks=function(){
+    var walks=document.querySelectorAll('.walk');
+    for(var i=0;i<walks.length;i++){
+      var canvas=walks[i].querySelector('.walk-canvas');
+      var svg=walks[i].querySelector('.walk-links');
+      var src=walks[i].querySelector('.walk-src');
+      if(!canvas||!svg||!src) continue;
+      // 关联笔记入场时带位移，量位置要用不受 transform 影响的 offset 值
+      var box=function(el){
+        var x=0,y=0,e=el;
+        while(e&&e!==canvas){ x+=e.offsetLeft; y+=e.offsetTop; e=e.offsetParent; }
+        return {left:x,top:y,width:el.offsetWidth,height:el.offsetHeight};
+      };
+      var sb=box(src);
+      var nodes=[].filter.call(walks[i].querySelectorAll('.walk-node'),function(node){
+        return node.offsetWidth>0;
+      });
+      if(!canvas.offsetWidth||!sb.width||!nodes.length){ svg.innerHTML=''; continue; }
+      var num=function(v){ return Math.round(v*10)/10; };
+      var cy=function(node){ var b=box(node); return b.top+b.height/2; };
+      var sx=num(sb.left+sb.width);
+      var ty=num(sb.top+sb.height/2);
+      var nx=num(box(nodes[0]).left);
+      var spineX=num(sx+(nx-sx)/2);
+      var top=cy(nodes[0]), bottom=cy(nodes[nodes.length-1]);
+      var seg=function(d,delay){ return '<path pathLength="1" style="transition-delay:'+num(delay)+'s" d="'+d+'"/>'; };
+      var html=seg('M'+sx+' '+ty+'L'+spineX+' '+ty,.15);
+      if(ty-top>.5) html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(top),.7);
+      if(bottom-ty>.5) html+=seg('M'+spineX+' '+ty+'L'+spineX+' '+num(bottom),.7);
+      html+='<circle cx="'+sx+'" cy="'+ty+'" r="3" style="transition-delay:.1s"/>';
+      for(var j=0;j<nodes.length;j++){
+        var node=nodes[j], y=num(cy(node));
+        var len=y<ty?ty-top:bottom-ty;
+        var reach=len>.5?.7+Math.abs(y-ty)/len*.55:.7;
+        html+=seg('M'+spineX+' '+y+'L'+nx+' '+y,reach);
+        html+='<circle cx="'+nx+'" cy="'+y+'" r="2.5" style="transition-delay:'+num(reach+.5)+'s"/>';
+        node.style.setProperty('--node-delay',num(reach+.5)+'s');
+        var why=node.querySelector('.walk-why');
+        if(why) why.style.setProperty('--why-delay',num(reach+.75)+'s');
+      }
+      svg.innerHTML=html;
+    }
+  };
+  drawWalkLinks();
+  window.addEventListener('resize',drawWalkLinks);
+  if(document.fonts && document.fonts.ready) document.fonts.ready.then(drawWalkLinks);
 
   var items=document.querySelectorAll('.reveal');
   if(!('IntersectionObserver' in window)){
     for(var m=0;m<items.length;m++) items[m].classList.add('in');
     return;
   }
+  var fired=false;
   var io=new IntersectionObserver(function(entries){
+    fired=true;
     entries.forEach(function(e){
       if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); }
     });
   },{rootMargin:'0px 0px -8% 0px',threshold:.08});
   items.forEach(function(node){ io.observe(node); });
-  // 兜底：截图工具、预览器等不滚动环境不会触发 IO，超时后全部显示，避免整页空白
+  // 兜底：只有 IO 完全不回调的环境（极少数截图工具）才整体显示；IO 正常时交给滚动逐块渐显
   setTimeout(function(){
+    if(fired) return;
     for(var n=0;n<items.length;n++) items[n].classList.add('in');
   },1500);
 })();

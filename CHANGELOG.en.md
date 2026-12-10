@@ -17,6 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.157] - 2026-12-11
+
+### Added
+
+- **Obsidian import**: Import Markdown notes, images and note links from a local folder.
+
+### Fixed
+
+Fixed known issues, improved stability and runtime efficiency.
+
+---
+
 ## [1.1.156] - 2026-12-05
 
 ### Improved

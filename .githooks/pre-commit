@@ -9,10 +9,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-# 只校验暂存区里的 Dart 文件；没有 .dart_tool 时 dart format 会退回 tall style
-# 产生上百个假差异（见 tool/inkpaper.dart 里 _format 的注释），所以先用镜像装依赖。
-staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.dart' || true)
-if [ -z "$staged" ]; then
+# 只校验暂存区里的 Dart 文件。把暂存 blob 展开到临时目录，避免工作区里的
+# 后续修改绕过门禁，也避免把工作区副本误判为本次提交内容。
+staged_list=$(mktemp "${TMPDIR:-/tmp}/inkpaper-precommit-list.XXXXXX")
+format_dir=$(mktemp -d "${TMPDIR:-/tmp}/inkpaper-precommit.XXXXXX")
+trap 'rm -f "$staged_list"; rm -rf "$format_dir"' EXIT
+git diff --cached --name-only -z --diff-filter=ACMR -- '*.dart' >"$staged_list" || true
+if [ ! -s "$staged_list" ]; then
   exit 0
 fi
 
@@ -21,14 +24,33 @@ if [ ! -f .dart_tool/package_config.json ]; then
   flutter pub get >/dev/null 2>&1 || dart pub get >/dev/null 2>&1 || true
 fi
 
-# 只检查本次暂存的文件，避免因无关历史文件被连带拦下。
+mkdir -p "$format_dir/lib" "$format_dir/test" "$format_dir/tool" "$format_dir/.dart_tool"
+if [ -f .dart_tool/package_config.json ]; then
+  cp .dart_tool/package_config.json "$format_dir/.dart_tool/package_config.json"
+fi
+if [ -f analysis_options.yaml ]; then
+  cp analysis_options.yaml "$format_dir/analysis_options.yaml"
+fi
+
+while IFS= read -r -d '' path <&3; do
+  destination="$format_dir/$path"
+  mkdir -p "$(dirname "$destination")"
+  git show ":$path" >"$destination"
+done 3<"$staged_list"
+
 # --output=none 不改写；--set-exit-if-changed 有差异即非 0 退出。
-if ! printf '%s\n' "$staged" | xargs -r dart format --output=none --set-exit-if-changed >/tmp/precommit_format.log 2>&1; then
+# 用绝对路径传入暂存文件，保留相对于入口目录的配置查找和报告路径。
+format_args=()
+while IFS= read -r -d '' path <&3; do
+  format_args+=("$format_dir/$path")
+done 3<"$staged_list"
+
+if ! dart format --output=none --set-exit-if-changed "${format_args[@]}" >/tmp/precommit_format.log 2>&1; then
   echo "" >&2
-  echo "✖ 提交被拦截：以下 Dart 文件格式不符合规范" >&2
+  echo "✖ 提交被拦截：以下暂存 Dart 文件格式不符合规范" >&2
   cat /tmp/precommit_format.log >&2
   echo "" >&2
-  echo "  修复：dart format <上面列出的文件>" >&2
+  echo "  修复：dart format <上面列出的文件> 然后重新 git add" >&2
   echo "  或一键：dart tool/inkpaper.dart format --fix  然后重新 git add" >&2
   echo "  （确实要跳过：git commit --no-verify）" >&2
   exit 1

@@ -13,7 +13,7 @@
 <meta property="og:locale" content="zh_CN">
 <meta property="og:title" content="小纸 InkPaper · 写下来的，都还在你手里">
 <meta property="og:description" content="本地优先的开源 Android 笔记应用。断网能写，源码可查，数据能带走。">
-<meta name="twitter:card" content="summary">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="小纸 InkPaper · 写下来的，都还在你手里">
 <meta name="twitter:description" content="本地优先的开源 Android 笔记应用。断网能写，源码可查，数据能带走。">
 <link rel="icon" type="image/png" href="assets/icon.png">
@@ -24,8 +24,9 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="小纸 InkPaper：本地优先的开源 Android 笔记应用">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
-<script type="application/ld+json">
+<script type="application/ld+json" id="app-schema">
 {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
@@ -53,7 +54,7 @@
   --card:#ffffff;
   --ink:#1e2a27;
   --ink-2:#55605c;
-  --ink-3:#8b938f;
+  --ink-3:#636d69;
   --line:#e5e1d8;
   --line-soft:#efecE4;
   --green:#2f7d66;
@@ -92,12 +93,24 @@ section[id]{scroll-margin-top:88px}
 .brand .ver{font-size:12px;font-weight:400;color:var(--ink-3);padding:1px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
 .nav nav{margin-left:auto;display:flex;align-items:center;gap:26px;font-size:14px;color:var(--ink-2)}
 .nav nav a:hover{color:var(--green-deep)}
+.nav-links{display:flex;align-items:center;gap:26px}
 .nav .gh{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
 .nav .gh:hover{border-color:var(--green);color:var(--green-deep)}
 .nav .dl{padding:7px 16px;border-radius:999px;background:var(--green);color:#fff;font-weight:500}
 .nav .dl:hover{background:var(--green-deep);color:#fff}
-@media (max-width:720px){.nav nav a:not(.gh):not(.dl){display:none}}
+/* 窄屏：锚点另起一行占满宽度，GitHub 与下载留在第一行 */
+@media (max-width:720px){
+  .nav .wrap{flex-wrap:wrap;height:auto;padding-top:10px;padding-bottom:10px;row-gap:8px;column-gap:12px}
+  .nav nav{display:contents}
+  .nav .gh{order:2;margin-left:auto}
+  .nav .dl{order:3}
+  .nav-links{order:4;width:100%;gap:22px;overflow-x:auto;scrollbar-width:none}
+  .nav-links::-webkit-scrollbar{display:none}
+  .nav-links a{flex:none}
+}
 @media (max-width:420px){.brand .ver{display:none}}
+@media (max-width:370px){.brand small{display:none}.nav-links{gap:18px}}
+@media (max-width:720px){section[id]{scroll-margin-top:112px}}
 
 /* 通用 */
 .eyebrow{display:inline-flex;align-items:center;gap:9px;font-size:13px;letter-spacing:.12em;color:var(--green-deep);margin:0 0 16px}
@@ -108,6 +121,8 @@ h2{font-size:clamp(26px,3.4vw,40px);line-height:1.3}
 h3{font-size:20px;line-height:1.45}
 p{margin:0}
 .lead{font-size:clamp(16px,1.5vw,19px);color:var(--ink-2);line-height:1.85}
+.hero .lead{margin-top:22px}
+.sec-head .lead{margin-top:16px}
 section{padding:clamp(64px,9vw,120px) 0}
 .sec-head{max-width:660px;margin-bottom:clamp(48px,6vw,84px)}
 .sec-head.center{margin-left:auto;margin-right:auto;text-align:center}
@@ -173,7 +188,8 @@ section{padding:clamp(64px,9vw,120px) 0}
 .showcase-pin{position:sticky;top:66px;height:calc(100vh - 66px);display:grid;grid-template-columns:minmax(0,.92fr) 1.08fr;gap:clamp(32px,6vw,84px);align-items:center}
 .stage{position:relative;display:flex;flex-direction:column;align-items:center;gap:14px}
 .stage::before{content:"";position:absolute;inset:8% 12% 20%;background:radial-gradient(closest-side,rgba(47,125,102,.16),transparent);filter:blur(18px);pointer-events:none}
-.stage .phone{width:min(360px,78vw,calc((100vh - 210px) * .4719))}
+/* 钉住区高度 = 100vh - 66px；说明文字、进度点与间距占 59~81px，其余留给手机 */
+.stage .phone{width:min(360px,78vw,calc((100vh - 167px) * .4719))}
 .phone-body{position:relative;aspect-ratio:640/1356;border-radius:26px;overflow:hidden;background:#f5f5f7;--bar-h:48px}
 /* 所有屏幕共用的外框：顶栏不动，只有下面的内容区切换 */
 .phone-bar{position:relative;z-index:2;height:var(--bar-h);display:flex;align-items:center;gap:10px;padding:18px 16px 6px;color:#1c1c1e}
@@ -350,11 +366,10 @@ section{padding:clamp(64px,9vw,120px) 0}
   .stage .screen-demo{opacity:1;visibility:visible}
   .stage-note{opacity:1}
   .stage-dots{display:none}
-  .stage .phone{width:min(320px,78vw)}
+  .phone,.stage .phone,.step-visual .phone{width:min(320px,78vw)}
   .steps{height:auto}
   .step{position:static;opacity:1;transform:none;pointer-events:auto;padding:0 0 60px}
   .step-visual{display:flex;justify-content:center;margin-bottom:26px}
-  .step-visual .phone{width:min(300px,72vw)}
 }
 
 /* 本地优先（深色） */
@@ -367,6 +382,8 @@ section{padding:clamp(64px,9vw,120px) 0}
   background-size:auto,26px 26px;
 }
 .local .wrap{position:relative}
+.local .eyebrow{color:var(--mint)}
+.local .eyebrow .dot{background:var(--mint)}
 .local-grid{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:start}
 .local h2{color:#fff}
 .local ul{list-style:none;padding:0;margin:24px 0 0;display:grid;gap:14px}
@@ -401,7 +418,8 @@ section{padding:clamp(64px,9vw,120px) 0}
 
 /* FAQ */
 .faq{max-width:780px;margin:0 auto}
-.faq h2{margin-bottom:36px}
+.faq .eyebrow{display:flex;justify-content:center}
+.faq h2{text-align:center;margin-bottom:68px}
 details{border-bottom:1px solid var(--line);padding:20px 0}
 details:first-of-type{border-top:1px solid var(--line)}
 summary{cursor:pointer;font-size:17px;font-weight:500;list-style:none;display:flex;justify-content:space-between;gap:16px;align-items:center;transition:color .2s}
@@ -414,6 +432,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 /* 更新日志 */
 .changelog{background:var(--paper-2);border-top:1px solid var(--line)}
 .rel-panel{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:6px clamp(20px,3.4vw,38px)}
+.rel-list{list-style:none;margin:0;padding:0}
+.rel-noscript{padding:22px 0;color:var(--ink-2);font-size:15px}
 .rel{display:grid;grid-template-columns:170px 1fr;gap:32px;padding:26px 0;border-top:1px solid var(--line-soft)}
 .rel:first-child{border-top:0}
 .rel[hidden]{display:none}
@@ -457,7 +477,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 .btn-ghost-dark{border-color:rgba(255,255,255,.38);background:transparent;color:#fff}
 .btn-ghost-dark:hover{border-color:#fff;transform:translateY(-1px)}
 .download .meta{margin-top:24px;font-size:13px;color:rgba(255,255,255,.72)}
-.download .tip{margin-top:8px;font-size:13px;color:rgba(255,255,255,.6)}
+.download .tip{margin-top:8px;font-size:13px;color:rgba(255,255,255,.72)}
 
 /* 页脚 */
 .footer{padding:36px 0 56px;font-size:13px;color:var(--ink-3)}
@@ -474,6 +494,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .shots .phone,.btn,.promise,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
 }
+@media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
 </head>
 <body>
@@ -486,10 +507,12 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <span class="ver">v<span data-version>1.1.156</span></span>
     </a>
     <nav>
-      <a href="#features">功能</a>
-      <a href="#local">本地优先</a>
-      <a href="#faq">常见问题</a>
-      <a href="#changelog">更新日志</a>
+      <div class="nav-links">
+        <a href="#features">功能</a>
+        <a href="#local">本地优先</a>
+        <a href="#faq">常见问题</a>
+        <a href="#changelog">更新日志</a>
+      </div>
       <a class="gh" href="https://github.com/liudengxing/InkPaper" target="_blank" rel="noopener">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         GitHub
@@ -506,7 +529,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     <div class="txt">
       <p class="eyebrow"><i class="dot"></i>本地优先 · 开源 · 无需注册</p>
       <h1>写下来的，<br><span class="mark">都还在你手里。</span></h1>
-      <p class="lead" style="margin-top:22px">小纸是一款安静的 Android 笔记应用。没有网络也能随手记下想法，所有数据都存在你自己的手机里，源码全部公开可查。</p>
+      <p class="lead">小纸是一款安静的 Android 笔记应用。没有网络也能随手记下想法，所有数据都存在你自己的手机里，源码全部公开可查。</p>
       <div class="tags">
         <span class="tag">离线可用</span>
         <span class="tag">MIT 开源</span>
@@ -525,8 +548,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <p class="hero-note">当前版本 <span data-version>1.1.156</span> · 仅支持 Android · 免费，无账号无订阅</p>
     </div>
     <div class="shots">
-      <div class="phone phone-main"><img src="assets/home.jpg" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager"></div>
-      <div class="phone phone-sub"><img src="assets/walk.jpg" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="lazy"></div>
+      <div class="phone phone-main"><img src="assets/home.webp" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager" fetchpriority="high"></div>
+      <div class="phone phone-sub"><img src="assets/walk.webp" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="eager"></div>
     </div>
   </div>
 </section>
@@ -559,7 +582,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     <div class="sec-head reveal">
       <p class="eyebrow"><i class="dot"></i>功能</p>
       <h2>安静，但足够好用。</h2>
-      <p class="lead" style="margin-top:16px">从随手记到回顾、关联、提问，每一步都围绕你写下的字展开。</p>
+      <p class="lead">从随手记到回顾、关联、提问，每一步都围绕你写下的字展开。</p>
     </div>
 
     <div class="showcase reveal">
@@ -820,7 +843,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 <section class="local reveal" id="local">
   <div class="wrap local-grid">
     <div>
-      <p class="eyebrow" style="color:var(--mint)"><i class="dot" style="background:var(--mint)"></i>本地优先</p>
+      <p class="eyebrow"><i class="dot"></i>本地优先</p>
       <h2>你的数据，<br>只在你自己的手机里。</h2>
       <ul>
         <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8.5 6 12l7.5-8"/></svg><span>笔记正文、图片、标签都存在本机数据库，不依赖任何账号。</span></li>
@@ -882,9 +905,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 
 <section class="reveal" id="faq">
   <div class="wrap faq">
-    <p class="eyebrow" style="display:flex;justify-content:center"><i class="dot"></i>常见问题</p>
-    <h2 style="text-align:center">用之前，可能想先问几句</h2>
-    <div style="height:32px"></div>
+    <p class="eyebrow"><i class="dot"></i>常见问题</p>
+    <h2>用之前，可能想先问几句</h2>
     <details>
       <summary>不联网真的能用吗？</summary>
       <p>能。记录、搜索、标签、图片、随机漫步、随机回顾、相关笔记都在本机完成，飞行模式下照常使用。需要联网的只有 AI 对话、AI 洞察、微信读书同步和备份上传这几项。</p>
@@ -913,14 +935,11 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     <div class="sec-head center">
       <p class="eyebrow"><i class="dot"></i>更新日志</p>
       <h2>一直在写，也一直在更新。</h2>
-      <p class="lead" style="margin-top:16px">版本号跟着仓库走，下面是最近几个版本里你能感知到的变化。</p>
+      <p class="lead">版本号跟着仓库走，下面是最近几个版本里你能感知到的变化。</p>
     </div>
     <div class="rel-panel">
-      <ol class="rel-list" id="releases" style="list-style:none;margin:0;padding:0">
-        <noscript>
-          <li class="rel"><div><span class="rel-ver">更新日志</span></div><div><p class="cat li">当前页面需要启用 JavaScript 才能展示更新记录，完整内容见仓库的 CHANGELOG.md。</p></div></li>
-        </noscript>
-      </ol>
+      <noscript><p class="rel-noscript">当前页面需要启用 JavaScript 才能展示更新记录，完整内容见仓库的 CHANGELOG.md。</p></noscript>
+      <ol class="rel-list" id="releases"></ol>
     </div>
     <div class="more" id="more" hidden>
       <button class="btn btn-ghost" type="button" id="more-btn">展开更多版本</button>
@@ -977,6 +996,14 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     if(latest && latest.date){
       var dates=document.querySelectorAll('[data-date]');
       for(var j=0;j<dates.length;j++) dates[j].textContent=latest.date;
+    }
+    var schema=document.getElementById('app-schema');
+    if(schema){
+      try{
+        var info=JSON.parse(schema.textContent);
+        info.softwareVersion=data.version;
+        schema.textContent=JSON.stringify(info);
+      }catch(err){}
     }
     renderReleases(data.releases || []);
   }
@@ -1186,14 +1213,17 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
     for(var m=0;m<items.length;m++) items[m].classList.add('in');
     return;
   }
+  var fired=false;
   var io=new IntersectionObserver(function(entries){
+    fired=true;
     entries.forEach(function(e){
       if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); }
     });
   },{rootMargin:'0px 0px -8% 0px',threshold:.08});
   items.forEach(function(node){ io.observe(node); });
-  // 兜底：截图工具、预览器等不滚动环境不会触发 IO，超时后全部显示，避免整页空白
+  // 兜底：只有 IO 完全不回调的环境（极少数截图工具）才整体显示；IO 正常时交给滚动逐块渐显
   setTimeout(function(){
+    if(fired) return;
     for(var n=0;n<items.length;n++) items[n].classList.add('in');
   },1500);
 })();

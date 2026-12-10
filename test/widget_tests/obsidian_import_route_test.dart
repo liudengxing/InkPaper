@@ -63,7 +63,8 @@ void main() {
       sqfliteFfiInit();
       final root = await Directory.systemTemp.createTemp('obsidian_route_');
       final snapshot = await Directory(p.join(root.path, 'snapshot')).create();
-      await File(p.join(snapshot.path, '测试笔记.md')).writeAsString('合成正文 #测试');
+      await File(p.join(snapshot.path, '测试笔记.md'))
+          .writeAsString('---\ntags: [\n---\n合成正文 #测试');
       final db = await databaseFactoryFfi.openDatabase(
         p.join(root.path, 'notes.db'),
         options: OpenDatabaseOptions(
@@ -154,11 +155,20 @@ void main() {
     await tap('选择文件夹');
     await tap('确认来源');
     await tap('预览导入');
+    await tap('查看警告', type: TextButton);
+    expect(find.textContaining('属性无法解析'), findsOneWidget);
+    expect(find.textContaining('测试笔记.md'), findsWidgets);
+    Navigator.of(tester.element(find.textContaining('属性无法解析'))).pop();
+    await tester.pumpAndSettle();
     await tap('开始导入');
     await _waitFor(tester, find.text('导入完成'));
     expect(find.text('笔记已写入，1 条来源映射未保存。'), findsOneWidget);
     await _waitFor(tester, find.textContaining('笔记已写入，但刷新笔记列表失败'));
     expect(provider.refreshCalls, 1);
+    await tap('查看警告', type: TextButton);
+    expect(find.textContaining('属性无法解析'), findsOneWidget);
+    Navigator.of(tester.element(find.textContaining('属性无法解析'))).pop();
+    await tester.pumpAndSettle();
     final notes = (await tester.runAsync(() => db.query('notes')))!;
     expect(notes.single['content'], contains('# 测试笔记'));
 
@@ -172,6 +182,10 @@ void main() {
       isNull,
     );
     expect(provider.refreshCalls, 1);
+    await tap('查看警告', type: TextButton);
+    expect(find.textContaining('属性无法解析'), findsOneWidget);
+    Navigator.of(tester.element(find.textContaining('属性无法解析'))).pop();
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     expect(methods, ['pickVault', 'releaseVault']);

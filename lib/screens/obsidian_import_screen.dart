@@ -1279,7 +1279,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                 ),
               ),
             ],
-            _warningsSection(text, warnings),
+            if (_summary == null) _warningsSection(text, warnings),
             const SizedBox(height: 12),
             Row(
               children: [

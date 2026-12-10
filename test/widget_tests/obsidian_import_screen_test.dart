@@ -1763,7 +1763,7 @@ void main() {
 
     // 打开结果卡的警告详情：能看到属性警告，看不到缺图错误与来源映射失败。
     final warningButtons = find.widgetWithText(TextButton, '查看警告');
-    expect(warningButtons, findsWidgets);
+    expect(warningButtons, findsOneWidget);
     await tester.ensureVisible(warningButtons.last);
     await tester.tap(warningButtons.last);
     await tester.pumpAndSettle();

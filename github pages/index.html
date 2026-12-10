@@ -68,7 +68,6 @@
   --wrap:1120px;
   --radius:20px;
   --shadow-phone:0 38px 70px -36px rgba(2,72,62,.38),0 4px 12px rgba(30,42,39,.05);
-  --shadow-card:0 18px 40px -28px rgba(30,42,39,.28);
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
@@ -173,14 +172,20 @@ section{padding:clamp(64px,9vw,120px) 0}
   .shots .phone-main{animation:none;transform:none}
 }
 
-/* 三条承诺 */
-.promises{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
-.promise{position:relative;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:32px 30px 34px;transition:border-color .25s,transform .25s,box-shadow .25s}
-.promise:hover{border-color:var(--green);transform:translateY(-3px);box-shadow:var(--shadow-card)}
-.promise .no{position:absolute;top:26px;right:28px;font-family:var(--serif);font-size:14px;letter-spacing:.1em;color:var(--ink-3)}
-.promise .ico{width:40px;height:40px;border-radius:11px;background:var(--green-soft);color:var(--green-deep);display:flex;align-items:center;justify-content:center;margin-bottom:20px}
-.promise p{margin-top:10px;color:var(--ink-2);font-size:15px}
-@media (max-width:860px){.promises{grid-template-columns:1fr}}
+/* 三条承诺：不套卡片，三栏文字用竖线分开 */
+.pledges{padding-top:0;padding-bottom:clamp(48px,6vw,80px)}
+.pledge-list{display:grid;grid-template-columns:repeat(3,1fr)}
+.pledge{padding:0 clamp(20px,2.6vw,36px);border-left:1px solid var(--line)}
+.pledge:first-child{padding-left:0;border-left:0}
+.pledge:last-child{padding-right:0}
+.pledge .no{display:block;font-family:var(--serif);font-size:14px;letter-spacing:.1em;color:var(--green);margin-bottom:10px}
+.pledge h3{font-family:var(--serif);font-size:22px;line-height:1.4;margin:0 0 10px}
+.pledge p{margin:0;color:var(--ink-2);font-size:15px;line-height:1.8}
+@media (max-width:860px){
+  .pledge-list{grid-template-columns:1fr;gap:26px}
+  .pledge{padding:26px 0 0;border-left:0;border-top:1px solid var(--line)}
+  .pledge:first-child{padding-top:0;border-top:0}
+}
 
 /* 功能：整块钉住，滚动只驱动手机与文字逐条刷新 */
 .showcase{--step-len:60vh}
@@ -522,7 +527,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   .reveal{opacity:1;transform:none;transition:none}
-  .shots .phone,.btn,.promise,.interop .row span{animation:none;transition:none}
+  .shots .phone,.btn,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
   .ins-item,.ask-a p,.walk-src::after,.walk-tree::before,.walk-node::before{transition:none}
 }
@@ -586,26 +591,26 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   </div>
 </section>
 
-<section class="reveal">
-  <div class="wrap promises">
-    <article class="promise">
-      <span class="no">01</span>
-      <div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 8 15.5 17 5"/></svg></div>
-      <h3>纯净本地</h3>
-      <p>飞行模式下照常记录、搜索、回顾。笔记和图片都存在本机数据库里，断网不影响任何一项日常操作。</p>
-    </article>
-    <article class="promise">
-      <span class="no">02</span>
-      <div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6 3 10l4 4M13 6l4 4-4 4"/></svg></div>
-      <h3>开源可查</h3>
-      <p>MIT 协议，全部源码公开在 GitHub。它怎么存你的数据、怎么发网络请求，都可以自己读一遍。</p>
-    </article>
-    <article class="promise">
-      <span class="no">03</span>
-      <div class="ico"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13v2.5A1.5 1.5 0 0 0 5.5 17h9a1.5 1.5 0 0 0 1.5-1.5V13M10 3v9m0 0L6.5 8.5M10 12l3.5-3.5"/></svg></div>
-      <h3>数据能带走</h3>
-      <p>WebDAV 备份到自己的服务器，也能导出 JSON / ZIP。换手机、换工具，笔记不会跟着应用一起消失。</p>
-    </article>
+<section class="reveal pledges">
+  <div class="wrap">
+    <p class="eyebrow"><i class="dot"></i>三条承诺</p>
+    <div class="pledge-list">
+      <article class="pledge">
+        <span class="no">01</span>
+        <h3>纯净本地</h3>
+        <p>飞行模式下照常记录、搜索、回顾。笔记和图片都存在本机数据库里，断网不影响任何一项日常操作。</p>
+      </article>
+      <article class="pledge">
+        <span class="no">02</span>
+        <h3>开源可查</h3>
+        <p>MIT 协议，全部源码公开在 GitHub。它怎么存你的数据、怎么发网络请求，都可以自己读一遍。</p>
+      </article>
+      <article class="pledge">
+        <span class="no">03</span>
+        <h3>数据能带走</h3>
+        <p>WebDAV 备份到自己的服务器，也能导出 JSON / ZIP。换手机、换工具，笔记不会跟着应用一起消失。</p>
+      </article>
+    </div>
   </div>
 </section>
 

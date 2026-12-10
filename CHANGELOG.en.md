@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Obsidian import**: Import Markdown notes, images and note links from a local folder.
 
+### Improved
+
+- **Ask Notes upgrade**: Filter by time and tags, and set the number and length of notes sent.
+
 ### Fixed
 
 Fixed known issues, improved stability and runtime efficiency.

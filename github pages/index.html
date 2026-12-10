@@ -159,17 +159,25 @@ section{padding:clamp(64px,9vw,120px) 0}
 .tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:26px}
 .tag{font-size:13px;padding:5px 12px;border-radius:999px;background:var(--green-soft);color:var(--green-deep)}
 .hero-note{margin-top:18px;font-size:13px;color:var(--ink-3)}
-.shots{position:relative;display:flex;justify-content:center;padding:10px 0 44px}
+.shots{position:relative;display:flex;justify-content:center;padding:10px 0 44px;perspective:1100px}
+/* 首屏手机随指针轻微转头：--nx / --ny 是指针相对这台手机的归一化位置，浮动动画照常跑 */
+.tilt{--nx:0;--ny:0;--gx:50%;--gy:50%;--glare:0;transform:rotateX(calc(var(--ny) * -6deg)) rotateY(calc(var(--nx) * 8deg));transition:transform .35s ease}
+.shots .tilt-sub{position:absolute;right:0;bottom:0;transform:rotateX(calc(var(--ny) * -9deg)) rotateY(calc(var(--nx) * 12deg))}
 .phone{position:relative;z-index:1;width:min(310px,74vw);border-radius:34px;padding:8px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-phone)}
 .phone img{border-radius:26px;width:100%}
+/* 转头时屏幕表面跟着有一层很淡的受光 */
+.shots .phone::after{
+  content:"";position:absolute;inset:8px;border-radius:26px;pointer-events:none;opacity:var(--glare);transition:opacity .35s ease;
+  background:radial-gradient(120% 90% at var(--gx) var(--gy),rgba(255,255,255,.3),rgba(255,255,255,0) 55%,rgba(12,32,28,.1));
+}
 .shots .phone-main{transform:rotate(-2.5deg);animation:float-a 7s ease-in-out infinite}
-.shots .phone-sub{position:absolute;right:0;bottom:0;width:min(208px,44vw);transform:rotate(4deg);animation:float-b 8s ease-in-out infinite}
+.shots .phone-sub{width:min(208px,44vw);transform:rotate(4deg);animation:float-b 8s ease-in-out infinite}
 @keyframes float-a{0%,100%{transform:translateY(0) rotate(-2.5deg)}50%{transform:translateY(-10px) rotate(-2deg)}}
 @keyframes float-b{0%,100%{transform:translateY(0) rotate(4deg)}50%{transform:translateY(-8px) rotate(4.6deg)}}
 @media (max-width:900px){
   .hero-grid{grid-template-columns:1fr}
   .shots{margin-top:12px;padding:6px 0 12px}
-  .shots .phone-sub{display:none}
+  .shots .tilt-sub{display:none}
   .shots .phone-main{animation:none;transform:none}
 }
 
@@ -525,6 +533,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .shots .phone,.btn,.promise,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
   .ins-item,.ask-a p,.walk-src::after,.walk-tree::before,.walk-node::before{transition:none}
+  .tilt{transform:none;transition:none}
+  .shots .phone::after{display:none}
 }
 @media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
@@ -580,8 +590,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       <p class="hero-note">当前版本 <span data-version>1.1.156</span> · 仅支持 Android · 免费，无账号无订阅</p>
     </div>
     <div class="shots">
-      <div class="phone phone-main"><img src="assets/home.webp" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager" fetchpriority="high"></div>
-      <div class="phone phone-sub"><img src="assets/walk.webp" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="eager"></div>
+      <div class="tilt"><div class="phone phone-main"><img src="assets/home.webp" alt="小纸首页：笔记卡片流与快速输入框" width="640" height="1356" loading="eager" fetchpriority="high"></div></div>
+      <div class="tilt tilt-sub"><div class="phone phone-sub"><img src="assets/walk.webp" alt="随机漫步：一张笔记关联出多条旧笔记" width="640" height="1331" loading="eager"></div></div>
     </div>
   </div>
 </section>
@@ -1281,6 +1291,40 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       });
     }
     drawNotes();
+  }
+
+  // 首屏手机随指针轻微转头，指针离开后回正；触屏和减弱动效时不动
+  var hero=document.querySelector('.hero');
+  var tilts=hero ? [].slice.call(hero.querySelectorAll('.tilt')) : [];
+  if(hero && tilts.length && window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+    var px=0, py=0, frame=null;
+    var paint=function(){
+      frame=null;
+      for(var t=0;t<tilts.length;t++){
+        var box=tilts[t].getBoundingClientRect();
+        var nx=Math.max(-1,Math.min(1,(px-(box.left+box.width/2))/(box.width/2)));
+        var ny=Math.max(-1,Math.min(1,(py-(box.top+box.height/2))/(box.height/2)));
+        var s=tilts[t].style;
+        s.setProperty('--nx',nx.toFixed(3));
+        s.setProperty('--ny',ny.toFixed(3));
+        s.setProperty('--gx',(50+nx*42).toFixed(1)+'%');
+        s.setProperty('--gy',(50+ny*42).toFixed(1)+'%');
+        s.setProperty('--glare','1');
+      }
+    };
+    hero.addEventListener('pointermove',function(ev){
+      px=ev.clientX; py=ev.clientY;
+      if(frame===null) frame=requestAnimationFrame(paint);
+    });
+    hero.addEventListener('pointerleave',function(){
+      if(frame!==null){ cancelAnimationFrame(frame); frame=null; }
+      for(var t=0;t<tilts.length;t++){
+        var s=tilts[t].style;
+        s.setProperty('--nx','0');
+        s.setProperty('--ny','0');
+        s.setProperty('--glare','0');
+      }
+    });
   }
 
   var items=document.querySelectorAll('.reveal');

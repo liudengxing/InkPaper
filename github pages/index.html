@@ -232,7 +232,10 @@ section{padding:clamp(64px,9vw,120px) 0}
 /* 首页笔记演示：尽量贴近 App 首页截图 */
 .demo{position:relative;display:flex;flex-direction:column;height:100%;padding-top:var(--bar-h);background:#f5f5f7;color:#1c1c1e;font-size:12px;line-height:1.6;overflow:hidden}
 .demo-chips{display:flex;gap:8px;padding:10px 14px 14px}
-.demo-chips span{flex:none;display:inline-flex;align-items:center;gap:5px;padding:8px 12px;border-radius:12px;background:#fff;font-size:12.5px;color:#1c1c1e;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+/* 三个入口在首页这一屏里是真按钮：点了直接跳到对应的功能步骤 */
+.demo-chips button{flex:none;display:inline-flex;align-items:center;gap:5px;padding:8px 12px;border:0;border-radius:12px;background:#fff;font:inherit;font-size:12.5px;color:#1c1c1e;box-shadow:0 1px 3px rgba(0,0,0,.06);cursor:pointer;transition:background .2s}
+.demo-chips button:hover{background:#f1f6f4}
+.demo-chips button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .demo-chips svg{width:13px;height:13px;flex:none}
 .demo-notes{flex:1;min-height:0;overflow-y:auto;padding:0 14px 78px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none}
 .demo-notes::-webkit-scrollbar{display:none}
@@ -261,7 +264,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 .demo-composer input::placeholder{color:#9a9aa0}
 @media (max-width:480px){
   .demo-chips{gap:6px;padding:10px 12px 12px}
-  .demo-chips span{gap:4px;padding:7px 9px;font-size:11.5px}
+  .demo-chips button{gap:4px;padding:7px 9px;font-size:11.5px}
   .demo-chips svg{width:12px;height:12px}
 }
 
@@ -455,6 +458,8 @@ section{padding:clamp(64px,9vw,120px) 0}
   .steps{height:auto}
   .step{position:static;opacity:1;transform:none;pointer-events:auto;padding:0 0 60px}
   .step-visual{display:flex;justify-content:center;margin-bottom:26px}
+  /* 从首页那台手机跳过来时，别让目标手机被吸顶导航盖住 */
+  .stage,.step-visual{scroll-margin-top:120px}
 }
 
 /* 本地优先（深色） */
@@ -692,9 +697,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
             <div class="screen screen-demo is-active">
               <div class="demo">
                 <div class="demo-chips">
-                  <span><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l1.7 4.5L16 9.2l-4.3 1.7L10 15.4l-1.7-4.5L4 9.2l4.3-1.7z"/><path d="M18 13.6l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z"/></svg>AI 洞察</span>
-                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 6h8M7.4 7.7 11 16M16.6 7.7 13 16"/></svg>随机漫步</span>
-                  <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M21 3l-6.5 6.5M16 21h5v-5M21 21l-6.5-6.5M3 4l5.5 5.5M3 20l5.5-5.5"/></svg>随机回顾</span>
+                  <button type="button" data-step="3"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 3l1.7 4.5L16 9.2l-4.3 1.7L10 15.4l-1.7-4.5L4 9.2l4.3-1.7z"/><path d="M18 13.6l.9 2.2 2.2.9-2.2.9-.9 2.2-.9-2.2-2.2-.9 2.2-.9z"/></svg>AI 洞察</button>
+                  <button type="button" data-step="1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 6h8M7.4 7.7 11 16M16.6 7.7 13 16"/></svg>随机漫步</button>
+                  <button type="button" data-step="2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5M21 3l-6.5 6.5M16 21h5v-5M21 21l-6.5-6.5M3 4l5.5 5.5M3 20l5.5-5.5"/></svg>随机回顾</button>
                 </div>
                 <div class="demo-search" id="demo-search" hidden>
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-3.6-3.6"/></svg>
@@ -1230,6 +1235,25 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       var top=track.getBoundingClientRect().top+window.scrollY;
       window.scrollTo({top:top+total*(idx+0.5)/steps.length,behavior:'smooth'});
     };
+    // 窄屏是静态堆叠，没有钉住区可滚，改成滚到那一屏自己的手机
+    var goScreen=function(idx){
+      if(!(window.matchMedia && window.matchMedia('(max-width:900px)').matches)){
+        goStep(idx);
+        return;
+      }
+      var target=idx===0 ? document.querySelector('.stage') : document.querySelector('.step-visual[data-clone="'+idx+'"]');
+      if(target) target.scrollIntoView({behavior:'smooth',block:'start'});
+    };
+
+    // 首页那台手机里的三个入口：点一下跳到对应的功能步骤
+    var chips=document.querySelectorAll('.stage .demo-chips button[data-step]');
+    for(var ch=0;ch<chips.length;ch++){
+      (function(chip){
+        chip.addEventListener('click',function(){
+          goScreen(Number(chip.getAttribute('data-step')));
+        });
+      })(chips[ch]);
+    }
 
     // 钉住区下方的进度点：点一下直接跳到对应步骤
     if(dotsBox){
@@ -1399,13 +1423,8 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       var demoScreen=document.querySelector('.stage .screen-demo');
       searchBtn.addEventListener('click',function(){
         var open=searchBox.hidden;
-        if(open && demoScreen && !demoScreen.classList.contains('is-active')){
-          if(window.matchMedia && window.matchMedia('(max-width:900px)').matches){
-            var stage=document.querySelector('.stage');
-            if(stage) stage.scrollIntoView({behavior:'smooth',block:'start'});
-          }else if(typeof goStep==='function'){
-            goStep(0);
-          }
+        if(open && demoScreen && !demoScreen.classList.contains('is-active') && typeof goScreen==='function'){
+          goScreen(0);
         }
         setSearch(open);
         if(open) searchInput.focus();

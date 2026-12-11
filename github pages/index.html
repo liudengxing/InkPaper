@@ -231,6 +231,8 @@ section{padding:clamp(64px,9vw,120px) 0}
 /* 随手记：笔记一条条浮现 */
 .demo-notes .note{opacity:0;transform:translateY(10px);transition:opacity .45s ease,transform .45s ease}
 .screen.is-active .demo-notes.is-in .note{opacity:1;transform:none}
+/* 新加的那条先停在起点，插入后下一拍再撤掉，浏览器才会给过渡 */
+.screen.is-active .demo-notes.is-in .note.is-new{opacity:0;transform:translateY(10px)}
 .note{background:#fff;border-radius:14px;padding:14px 16px 13px;box-shadow:0 1px 2px rgba(0,0,0,.04)}
 .note-head{display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:#8e8e93;white-space:nowrap}
 .note-dots{color:#1c1c1e;font-size:12px;letter-spacing:1px;line-height:1}
@@ -254,7 +256,7 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ui-sub{display:flex;align-items:center;justify-content:space-between;padding:6px 16px 10px;font-size:11.5px;color:#8e8e93}
 .ui-tags{margin-top:8px;font-size:11.5px;color:var(--green)}
 .ui-review{background:#f5f5f7}
-.review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px}
+.review-list{flex:1;min-height:0;overflow:hidden;padding:0 14px;display:flex;flex-direction:column;gap:12px;-webkit-mask-image:linear-gradient(#000 calc(100% - 40px),transparent);mask-image:linear-gradient(#000 calc(100% - 40px),transparent)}
 /* 回顾：笔记一条条浮现 */
 .review-list .note{opacity:0;transform:translateY(10px);transition:opacity .45s ease,transform .45s ease}
 .screen.is-active .review-list .note,.step-visual .review-list .note{opacity:1;transform:none}
@@ -330,6 +332,13 @@ section{padding:clamp(64px,9vw,120px) 0}
 .ins-item b{display:block;font-size:13.5px;font-weight:600}
 .ins-item p{margin-top:2px;font-size:11.5px;line-height:1.55;color:#55605c}
 .ins-item .go{flex:none;width:14px;height:14px;color:#b4b4ba}
+/* 钉住区里的列表不抢滚轮：超出时底部渐隐，而不是变成可滚动区域。
+   移动端是静态排版，没有钉住，列表照常可滚 */
+@media (min-width:901px){
+  .stage .demo-notes:not(.is-used),.stage .ins-list{overflow:hidden}
+  .stage .demo-notes{-webkit-mask-image:linear-gradient(#000 calc(100% - 78px),transparent);mask-image:linear-gradient(#000 calc(100% - 78px),transparent)}
+  .stage .ins-list{-webkit-mask-image:linear-gradient(#000 calc(100% - 40px),transparent);mask-image:linear-gradient(#000 calc(100% - 40px),transparent)}
+}
 
 /* 问笔记 */
 .ui-ask{background:#f5f5f7}
@@ -379,6 +388,9 @@ section{padding:clamp(64px,9vw,120px) 0}
 .set-field svg{flex:none;width:16px;height:16px;color:#8e8e93}
 .set-field span{flex:1;min-width:0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .set-field .dots{letter-spacing:3px}
+/* 设置页：进入这一步时逐项浮现 */
+.ui-key>*{opacity:0;transform:translateY(8px);transition:opacity .34s ease,transform .34s ease;transition-delay:calc(.05s * var(--i,0))}
+.screen.is-active .ui-key>*,.step-visual .ui-key>*{opacity:1;transform:none}
 
 /* 微信读书同步 */
 .ui-weread{background:#f5f5f7;overflow-y:auto;scrollbar-width:none}
@@ -400,6 +412,9 @@ section{padding:clamp(64px,9vw,120px) 0}
 .wr-info span:first-child{color:#8e8e93}
 .wr-sync{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:12px;padding:11px;border-radius:999px;background:var(--green);color:#fff;font-size:14px}
 .wr-sync svg{width:15px;height:15px}
+/* 微信读书：卡片一张张浮现 */
+.ui-weread>*{opacity:0;transform:translateY(8px);transition:opacity .34s ease,transform .34s ease;transition-delay:calc(.1s * var(--i,0))}
+.screen.is-active .ui-weread>*,.step-visual .ui-weread>*{opacity:1;transform:none}
 
 /* 钉住区的进度点 */
 .stage-dots{display:flex;align-items:center;justify-content:center;gap:7px}
@@ -540,7 +555,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
   .reveal{opacity:1;transform:none;transition:none}
   .shots .phone,.btn,.interop .row span{animation:none;transition:none}
   .screen,.step{transition:none}
-  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-node,.walk-why,.review-list .note,.demo-notes .note{transition:none}
+  .ins-item,.ask-a p,.walk-links path,.walk-links circle,.walk-node,.walk-why,.review-list .note,.demo-notes .note,.ui-key>*,.ui-weread>*{transition:none}
 }
 @media print{.reveal{opacity:1!important;transform:none!important}}
 </style>
@@ -1169,8 +1184,10 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       for(var n=0;n<dots.length;n++) dots[n].classList.toggle('on',n===i);
       if(screens[i] && screens[i].querySelector('.ui-ask')) runAsk(); else stopAsk();
     };
+    // 钉住区的可滚动距离只跟视口有关，量一次存起来，滚动时不再强制回流
+    var total=0;
+    var measure=function(){ total=track.offsetHeight-pin.offsetHeight; };
     var pick=function(){
-      var total=track.offsetHeight-pin.offsetHeight;
       var p=total>0?-track.getBoundingClientRect().top/total:0;
       p=p<0?0:(p>1?1:p);
       apply(Math.min(steps.length-1,Math.floor(p*steps.length)));
@@ -1185,7 +1202,6 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
           dot.type='button';
           dot.setAttribute('aria-label', eyebrow ? eyebrow.textContent.replace(/^\s*\d+\s*/,'') : '第 '+(idx+1)+' 步');
           dot.addEventListener('click',function(){
-            var total=track.offsetHeight-pin.offsetHeight;
             var top=track.getBoundingClientRect().top+window.scrollY;
             window.scrollTo({top:top+total*(idx+0.5)/steps.length,behavior:'smooth'});
           });
@@ -1195,9 +1211,9 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       }
     }
 
-    pick();
+    measure();
     window.addEventListener('scroll',pick,{passive:true});
-    window.addEventListener('resize',pick);
+    window.addEventListener('resize',function(){ measure(); pick(); });
 
     // 移动端每条功能自带一台手机，把外框和对应屏幕一起复制过去
     var bar=document.querySelector('.stage .phone-bar');
@@ -1214,6 +1230,7 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       layer.appendChild(copy);
       body.appendChild(layer);
     }
+    measure();
 
     // 随机漫步：点阵背景不动，整组笔记作为一层可以拖动
     var canvases=document.querySelectorAll('.walk-canvas');
@@ -1264,19 +1281,24 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       var saved=JSON.parse(localStorage.getItem(KEY)||'null');
       if(Array.isArray(saved) && saved.length) notes=saved.slice(0,20);
     }catch(err){}
+    var makeNote=function(n){
+      var card=el('div','note');
+      var head=el('div','note-head');
+      head.appendChild(el('span','',n.time));
+      head.appendChild(el('span','note-dots','···'));
+      card.appendChild(head);
+      card.appendChild(el('div','note-text',n.text));
+      if(n.text.length>36) card.appendChild(el('div','note-more','展开'));
+      return card;
+    };
+    var setNoteDelays=function(){
+      var cards=notesBox.children;
+      for(var k=0;k<cards.length;k++) cards[k].style.transitionDelay=(.1+Math.min(k,6)*.16).toFixed(2)+'s';
+    };
     var drawNotes=function(){
       notesBox.textContent='';
-      notes.forEach(function(n,i){
-        var card=el('div','note');
-        card.style.transitionDelay=(.1+Math.min(i,6)*.16).toFixed(2)+'s';
-        var head=el('div','note-head');
-        head.appendChild(el('span','',n.time));
-        head.appendChild(el('span','note-dots','···'));
-        card.appendChild(head);
-        card.appendChild(el('div','note-text',n.text));
-        if(n.text.length>36) card.appendChild(el('div','note-more','展开'));
-        notesBox.appendChild(card);
-      });
+      notes.forEach(function(n){ notesBox.appendChild(makeNote(n)); });
+      setNoteDelays();
       notesBox.scrollTop=0;
     };
     demoForm.addEventListener('submit',function(ev){
@@ -1289,12 +1311,23 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       if(notes.length>20) notes.length=20;
       demoInput.value='';
       try{ localStorage.setItem(KEY,JSON.stringify(notes)); }catch(err){}
-      drawNotes();
+      // 只插入新的一条，aria-live 才不会把整列表重播一遍
+      var card=makeNote(notes[0]);
+      card.classList.add('is-new');
+      notesBox.insertBefore(card,notesBox.firstChild);
+      while(notesBox.children.length>notes.length) notesBox.removeChild(notesBox.lastChild);
+      setNoteDelays();
+      void card.offsetWidth;
+      card.classList.remove('is-new');
+      notesBox.scrollTop=0;
+      // 自己加过笔记之后才允许列表滚动，演示数据本身不抢滚轮
+      notesBox.classList.add('is-used');
     });
     if(demoReset){
       demoReset.addEventListener('click',function(){
         notes=SAMPLES.slice();
         try{ localStorage.removeItem(KEY); }catch(err){}
+        notesBox.classList.remove('is-used');
         drawNotes();
       });
     }
@@ -1359,8 +1392,24 @@ details p{margin-top:12px;color:var(--ink-2);font-size:15px;max-width:66ch}
       svg.innerHTML=html;
     }
   };
+  // 设置页 / 微信读书：给每一项排好入场次序
+  var stagger=document.querySelectorAll('.ui-key,.ui-weread');
+  for(var g=0;g<stagger.length;g++){
+    var kids=stagger[g].children;
+    for(var h=0;h<kids.length;h++) kids[h].style.setProperty('--i',h);
+  }
+
   drawWalkLinks();
-  window.addEventListener('resize',drawWalkLinks);
+  // 拖动窗口时 resize 事件很密，连线重画并到下一帧
+  var redraw=null;
+  var queueDraw=function(){
+    if(redraw) return;
+    redraw=window.requestAnimationFrame(function(){
+      redraw=null;
+      drawWalkLinks();
+    });
+  };
+  window.addEventListener('resize',queueDraw);
   if(document.fonts && document.fonts.ready) document.fonts.ready.then(drawWalkLinks);
 
   var items=document.querySelectorAll('.reveal');

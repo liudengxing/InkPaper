@@ -820,10 +820,9 @@ packages:
   liquid_glass_renderer:
     dependency: "direct main"
     description:
-      name: liquid_glass_renderer
-      sha256: b8702093e30ec5d4aded2307994342b30bc5d003ff9b5964764fc0db2f1f888c
-      url: "https://pub.flutter-io.cn"
-    source: hosted
+      path: "vendor/liquid_glass_renderer"
+      relative: true
+    source: path
     version: "1.0.0-dev.1"
   logging:
     dependency: transitive

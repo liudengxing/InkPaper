@@ -173,6 +173,9 @@ hooks:
 # 钉在本地验证过的 2.12.2；要升级先本地跑通 `build android-release` 再放开。
 dependency_overrides:
   video_player_android: 2.12.2
+  # Keep the vivo/Mali shader fix until upgrading the renderer.
+  liquid_glass_renderer:
+    path: vendor/liquid_glass_renderer
 
 flutter:
   uses-material-design: true

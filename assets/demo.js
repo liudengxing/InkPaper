@@ -57,6 +57,14 @@ const key = 'inkpaper-demo-notes';
 let saved = [];
 try {
   const stored = JSON.parse(localStorage.getItem(key));
+  // Remove only the paired test entries from the previous local preview.
+  const localPreview = location.protocol === 'file:' || ['localhost','127.0.0.1','[::1]'].includes(location.hostname);
+  if (localPreview && Array.isArray(stored) &&
+      stored[0]?.time === '16:31' && stored[0].text === '123123' &&
+      stored[1]?.time === '16:31' && stored[1].text === '测试') {
+    stored.splice(0,2);
+    storage.write(key,JSON.stringify(stored));
+  }
   if (Array.isArray(stored)) saved = stored.filter(n => typeof n?.text === 'string').slice(0,20);
 } catch { /* Start with samples if local storage is unavailable. */ }
 const demo = byId('demo');

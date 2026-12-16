@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/analytics/analytics_clock.dart';
 import 'package:inkpaper/services/analytics/analytics_config.dart';
 import 'package:inkpaper/services/analytics/analytics_event.dart';
@@ -273,19 +274,44 @@ class AnalyticsEventRepository {
   }
 
   /// 取下一批待上传事件：install 优先，其次按发生时间升序，跳过未到重试时间的。
-  Future<List<AnalyticsEvent>> fetchBatch({required int limit}) async {
+  ///
+  /// [installId] 非空时只取这个身份的事件：撤回并重新同意之后，上一轮残留的
+  /// 事件（哪怕因为清理失败还躺在表里）不会被新一轮当成自己的数据发出去。
+  Future<List<AnalyticsEvent>> fetchBatch({
+    required int limit,
+    String? installId,
+  }) async {
     final db = await _db;
     final nowMs = _clock.now().millisecondsSinceEpoch;
+    final where = StringBuffer(
+      'WHERE (next_retry_at IS NULL OR next_retry_at <= ?)',
+    );
+    final args = <Object?>[nowMs];
+    if (installId != null) {
+      where.write(' AND install_id = ?');
+      args.add(installId);
+    }
+    args.add(limit);
     final rows = await db.rawQuery(
       '''
       SELECT * FROM $_table
-      WHERE next_retry_at IS NULL OR next_retry_at <= ?
+      $where
       ORDER BY CASE event_type WHEN 'install' THEN 0 ELSE 1 END, occurred_at ASC
       LIMIT ?
       ''',
-      [nowMs, limit],
+      args,
     );
     return rows.map(_fromRow).toList(growable: false);
+  }
+
+  /// 某个身份在队列里还剩多少条（清理后校验用）。
+  Future<int> pendingCountForInstall(String installId) async {
+    final db = await _db;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS c FROM $_table WHERE install_id = ?',
+      <Object?>[installId],
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
   }
 
   /// 最早一条「尚未到重试时间」的事件的可重试时刻（用于安排下一次唤醒）。
@@ -429,11 +455,37 @@ class AnalyticsEventRepository {
   /// 不能直接调 [clear]：它会经过 `_db` 打开数据库，SQLite 一打开就建文件，
   /// 等于给一个拒绝过统计的用户凭空留下一个 `analytics.db`。
   Future<void> clearLocalDataIfPresent() async {
+    await clearQueueIfPresent();
+    await resetReportedDatesIfPresent();
+  }
+
+  /// 清空队列；没有库文件就什么都不做（绝不打开数据库建文件）。
+  ///
+  /// 与 [resetReportedDatesIfPresent] 分开，是为了让撤回流程能把「清队列」和
+  /// 「清已上报日期」当两个独立步骤执行：任意一步失败都不影响另一步。
+  Future<int> clearQueueIfPresent() async {
+    if (_debugFailQueueCleanup) {
+      throw StateError('debug: queue cleanup interrupted');
+    }
+    if (!await hasLocalDatabase) {
+      return 0;
+    }
+    return clear();
+  }
+
+  bool _debugFailQueueCleanup = false;
+
+  /// 测试用：让队列清理抛异常，用来验证「单步失败不拖垮其它清理步骤」。
+  @visibleForTesting
+  void debugFailQueueCleanup([bool fail = true]) =>
+      _debugFailQueueCleanup = fail;
+
+  /// 清空已上报日期快照；没有库文件时只清内存缓存。
+  Future<void> resetReportedDatesIfPresent() async {
     if (!await hasLocalDatabase) {
       _reportedActiveDates.clear();
       return;
     }
-    await clear();
     await resetReportedDates();
   }
 

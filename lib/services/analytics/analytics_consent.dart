@@ -44,6 +44,7 @@ class ConsentState {
     this.consentedAt,
     this.declinedAt,
     this.roundId,
+    this.pendingCleanup = false,
   });
 
   /// 尚未作出任何选择时的初始快照。
@@ -69,9 +70,19 @@ class ConsentState {
   /// 「已上报日期」。为空表示老版本写下的状态（没有标识，不做这层判定）。
   final String? roundId;
 
+  /// 上一轮授权留下的数据是否还没清干净。
+  ///
+  /// 撤回授权与「删掉旧身份/旧事件」不是一次原子操作：授权文件先落盘、清理随后
+  /// 执行。只要清理没有确认完成，这个标记就一直留在文件里，**进程被杀也不会丢**，
+  /// 下次启动能接着清，而且在清完之前不允许开始新一轮统计。
+  final bool pendingCleanup;
+
   /// 用户是否已同意参与。**只回答授权这一半**，完整判断见
   /// [AnalyticsConsentManager.isEnabled]。
   bool get isAccepted => status == ConsentStatus.accepted;
+
+  /// 是否真的可以开始统计：已同意 **且** 上一轮的数据清理已经完成。
+  bool get allowsCollection => isAccepted && !pendingCleanup;
 
   /// 用户是否已经作出过明确选择（用于决定要不要弹首次告知）。
   bool get hasDecided => status != ConsentStatus.unknown;
@@ -91,11 +102,13 @@ class ConsentState {
         'consented_at': consentedAt?.toIso8601String(),
         'declined_at': declinedAt?.toIso8601String(),
         'round_id': roundId,
+        if (pendingCleanup) 'pending_cleanup': true,
       };
 
   @override
   String toString() =>
-      'ConsentState(${status.wireName}, v=$version, round=$roundId)';
+      'ConsentState(${status.wireName}, v=$version, round=$roundId'
+      '${pendingCleanup ? ', cleanup-pending' : ''})';
 }
 
 /// 用户体验改善计划的授权状态管理。
@@ -202,6 +215,7 @@ class AnalyticsConsentManager {
         consentedAt: _parseUtc(payload['consented_at'] as String?),
         declinedAt: _parseUtc(payload['declined_at'] as String?),
         roundId: payload['round_id'] as String?,
+        pendingCleanup: payload['pending_cleanup'] == true,
       );
     } on Object catch (error) {
       // 文件损坏 / 权限异常：当作「没同意过」处理，并保留现场供排查。
@@ -230,7 +244,7 @@ class AnalyticsConsentManager {
       return false;
     }
     final state = await read(refresh: true);
-    return state.isAccepted;
+    return state.allowsCollection;
   }
 
   /// 用户点击「参与体验改善计划」或打开设置里的开关。
@@ -241,7 +255,8 @@ class AnalyticsConsentManager {
     final current = await read();
     if (current.status == ConsentStatus.accepted &&
         current.version == currentVersion &&
-        current.consentedAt != null) {
+        current.consentedAt != null &&
+        !current.pendingCleanup) {
       return current;
     }
     final now = _clock.now().toUtc();
@@ -253,6 +268,10 @@ class AnalyticsConsentManager {
       roundId: _newRoundId(),
       // declinedAt 不传：默认 null。明确同意后必须清掉上一次的拒绝时间，
       // 否则「当前已参与，却还有一条拒绝时间」会让隐私说明与状态自相矛盾。
+      //
+      // pendingCleanup 原样带过来：上一轮的旧数据没清完之前，即使授权写成
+      // accepted 也不能开始统计（协调器会先补完清理再重写一次）。
+      pendingCleanup: current.pendingCleanup,
     );
     await _persist(state);
     _log.info('Consent accepted', data: {'version': currentVersion});
@@ -268,6 +287,9 @@ class AnalyticsConsentManager {
   /// declined（否则下次启动会反复弹窗），但不写 `declined_at`，便于区分意图。
   Future<ConsentState> decline({bool explicit = true}) async {
     final current = await read();
+    // 之前同意过（有轮次）就说明本地可能已经有身份和事件：撤回必须留下「还没清
+    // 干净」的持久标记，清理失败或被进程打断时才有人接着做。
+    final needsCleanup = current.isAccepted || current.roundId != null;
     final state = ConsentState(
       status: ConsentStatus.declined,
       // 记录「用户面对的是哪一版告知」。首次就拒绝时 current.version 为空，
@@ -277,6 +299,7 @@ class AnalyticsConsentManager {
       // 会让隐私说明与状态矛盾。用户重新同意时会写入新的时间。
       consentedAt: explicit ? null : current.consentedAt,
       declinedAt: explicit ? _clock.now().toUtc() : current.declinedAt,
+      pendingCleanup: needsCleanup || current.pendingCleanup,
     );
     await _persist(state);
     _log.info(
@@ -291,6 +314,35 @@ class AnalyticsConsentManager {
   /// 对「拒绝后重启」要求不反复弹窗。两条合起来只有一种自洽实现：关页也落成
   /// declined。记录上仍区分意图：`declined_at` **只**在明确拒绝/退出时写入。
   Future<ConsentState> recordImplicitDecline() => decline(explicit: false);
+
+  /// 标记「上一轮的数据已经清干净」。
+  ///
+  /// 只有清理确实完成时才能调用；写盘失败返回 false，标记会留在文件里，下次启动
+  /// 继续清（清理本身是幂等的）。
+  Future<bool> markCleanupComplete() async {
+    final current = await read(refresh: true);
+    if (!current.pendingCleanup) {
+      return true;
+    }
+    final next = ConsentState(
+      status: current.status,
+      version: current.version,
+      consentedAt: current.consentedAt,
+      declinedAt: current.declinedAt,
+      roundId: current.roundId,
+    );
+    try {
+      await _persist(next);
+      _log.info('Analytics cleanup completed');
+      return true;
+    } on Object catch (error) {
+      _log.warning(
+        'Marking analytics cleanup complete failed',
+        data: {'error': '$error'},
+      );
+      return false;
+    }
+  }
 
   /// 彻底清除授权记录（供「重置统计」类路径使用）。
   Future<void> clear() async {

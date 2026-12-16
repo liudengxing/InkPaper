@@ -301,20 +301,32 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
     setState(() => _busy = true);
 
     if (next) {
-      final ok = await coordinator.grantConsent();
-      if (mounted && !ok) {
-        // 编译期总开关关闭时 grantConsent 返回 false：如实告知，不改 UI 状态。
+      final report = await coordinator.grantConsentDetailed();
+      if (mounted && !report.granted) {
+        // 编译期总开关关闭 / 上一轮清理没做完：如实告知，不改 UI 状态。
+        final blocked =
+            report.status == AnalyticsGrantStatus.blockedByPendingCleanup;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前版本未开放统计功能')),
+          SnackBar(
+            content: Text(
+              blocked ? '上一次退出的数据还没清理完，请稍后重试' : '当前版本未开放统计功能',
+            ),
+          ),
         );
       }
     } else {
-      final persisted = await coordinator.withdrawConsent();
-      if (mounted && !persisted) {
-        // 退出状态没写进磁盘：本次已经停发，但下次启动可能还要再问一次，
-        // 得让用户知道这一步没记住。
+      final report = await coordinator.withdrawConsentDetailed();
+      if (mounted && !report.fullyComplete) {
+        // 两种「没完全成功」必须分开说：授权没记住，和清理没做完，用户看到
+        // 的后果不一样（前者下次启动还会被问一次，后者已经停发但本地还有残留）。
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('未能保存退出状态，请稍后重试')),
+          SnackBar(
+            content: Text(
+              report.consentPersisted
+                  ? '已停止统计；本地数据清理未完成，下次启动会自动重试'
+                  : '未能保存退出状态，请稍后重试',
+            ),
+          ),
         );
       }
     }

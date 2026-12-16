@@ -43,11 +43,14 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
     setState(() => _busy = true);
     // 用户明确点「暂不参与」：记录为 declined。此时本机还没有统计库，清理会先
     // 看文件在不在——不能为了「清空」把 analytics.db 打开并建出来。
-    final persisted = await AnalyticsCoordinator.instance.declineConsent();
+    // 首次提示时本机通常还没有身份与队列，真正要确认的只是「选择记住了没有」；
+    // 清理失败不该被说成「选择没保存」。
+    final report =
+        await AnalyticsCoordinator.instance.withdrawConsentDetailed();
     if (!mounted) {
       return;
     }
-    if (!persisted) {
+    if (!report.consentPersisted) {
       // 没记住这次选择就离开，等于什么都没答应过：留在页面上让用户重试。
       setState(() => _busy = false);
       ScaffoldMessenger.of(context).showSnackBar(

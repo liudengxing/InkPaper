@@ -58,13 +58,15 @@ class AnalyticsUploader {
     Random? random,
     Future<bool> Function()? isAllowed,
     Future<String?> Function()? currentRoundId,
+    Future<String?> Function()? currentInstallId,
   })  : _repository = repository,
         _apiClient = apiClient,
         _gate = gate,
         _clock = clock ?? const AnalyticsClock(),
         _random = random ?? Random(),
         _isAllowed = isAllowed,
-        _currentRoundId = currentRoundId;
+        _currentRoundId = currentRoundId,
+        _currentInstallId = currentInstallId;
 
   final AnalyticsEventRepository _repository;
   final AnalyticsApiClient _apiClient;
@@ -80,6 +82,13 @@ class AnalyticsUploader {
   /// 批次归属靠它判断：前后台两个实例共享队列，后台取出的批次在「撤回 → 重新
   /// 同意」之后已经属于上一轮，不能再发出去，迟到的回包也不能改新一轮的已报日期。
   final Future<String?> Function()? _currentRoundId;
+
+  /// 当前这一轮统计使用的安装身份（未建身份时返回 null）。
+  ///
+  /// 取批时按它过滤：上一轮残留的事件即使还在表里（清理失败、进程被杀），也不会
+  /// 被新一轮当成自己的数据发出去。
+  final Future<String?> Function()? _currentInstallId;
+
   int _generation = 0;
   final Logger _log = Log.analytics;
 
@@ -168,8 +177,17 @@ class AnalyticsUploader {
       List<AnalyticsEvent> batch;
       // 取批之前记下「这批属于哪一轮授权」，发送前后各比一次。
       final round = await _currentRoundId?.call();
+      // 有身份解析器时必须拿到身份：没有身份就无从判断这批事件属于谁，宁可不发。
+      final installId = await _currentInstallId?.call();
+      if (_currentInstallId != null && installId == null) {
+        _log.debug('Analytics upload skipped: install identity unavailable');
+        break;
+      }
       try {
-        batch = await _repository.fetchBatch(limit: batchSize);
+        batch = await _repository.fetchBatch(
+          limit: batchSize,
+          installId: installId,
+        );
       } on Object catch (error) {
         _log.warning(
           'Reading analytics queue failed',
@@ -259,7 +277,10 @@ class AnalyticsUploader {
 
       // 只有真的还有下一批时才等待，避免空等拖慢启动路径。
       if (granted >= batch.length) {
-        final more = await _repository.fetchBatch(limit: 1);
+        final more = await _repository.fetchBatch(
+          limit: 1,
+          installId: installId,
+        );
         if (more.isEmpty) {
           break;
         }

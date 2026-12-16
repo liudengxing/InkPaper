@@ -94,21 +94,32 @@ class InstallIdentityManager {
   /// 「标识是什么」，两者不会不一致。规则是「进程内只要身份已经存在（读盘得到
   /// 或本进程建过），后续调用都不算新建」——这样 APP 重启后也不会误判为首次安装。
   Future<({String installId, bool createdNow, DateTime firstLaunchAt})>
-      getOrCreateInstallIdWithState() async {
+      getOrCreateInstallIdWithState({String? consentRound}) async {
     final cached = _cached;
-    if (cached != null) {
+    if (cached != null && _roundMatches(cached, consentRound)) {
       return (
         installId: cached.installId,
         createdNow: false,
         firstLaunchAt: cached.firstLaunchAt,
       );
     }
-    final identity = await _loadOrCreate();
+    final identity = await _loadOrCreate(consentRound: consentRound);
     return (
       installId: identity.installId,
       createdNow: identity.createdNow,
       firstLaunchAt: identity.firstLaunchAt,
     );
+  }
+
+  /// 身份是否属于这一轮同意。
+  ///
+  /// `consentRound` 为空表示调用方不关心归属（纯存储用途）；记录里没有轮次时
+  /// 说明是老版本写下的身份，可以沿用（见 [_loadOrCreateOnce]）。
+  static bool _roundMatches(_InstallIdentity identity, String? consentRound) {
+    if (consentRound == null) {
+      return true;
+    }
+    return identity.consentRound == consentRound;
   }
 
   /// 首次启动时间（北京时间的 UTC 时刻）；身份不存在时为 null。
@@ -157,27 +168,46 @@ class InstallIdentityManager {
     _loading = null;
   }
 
-  Future<_InstallIdentity> _loadOrCreate() {
+  Future<_InstallIdentity> _loadOrCreate({String? consentRound}) {
     final cached = _cached;
-    if (cached != null) {
+    if (cached != null && _roundMatches(cached, consentRound)) {
       return Future.value(cached);
     }
-    return _loading ??= _loadOrCreateOnce().whenComplete(() {
+    return _loading ??=
+        _loadOrCreateOnce(consentRound: consentRound).whenComplete(() {
       _loading = null;
     });
   }
 
-  Future<_InstallIdentity> _loadOrCreateOnce() async {
+  Future<_InstallIdentity> _loadOrCreateOnce({String? consentRound}) async {
     final existing = await _read();
     if (existing != null) {
-      _cached = existing;
-      return existing;
+      if (consentRound == null || existing.consentRound == consentRound) {
+        _cached = existing;
+        return existing;
+      }
+      if (existing.consentRound == null) {
+        // 老版本写下的身份没有轮次归属：此刻能走到这里，说明授权状态是 accepted
+        // 且没有待清理的撤回，它就是本轮的身份。补写轮次后继续用。
+        final adopted = existing.copyWith(consentRound: consentRound);
+        await _write(adopted);
+        _cached = adopted;
+        _log.info('Adopted legacy install identity into current round');
+        return adopted;
+      }
+      // 属于**别的**授权轮次：绝不复用。换一个新 UUID，旧事件随之作废。
+      _log.info('Install identity belongs to a previous round; rotating');
+      return _rotate(
+        consentRound: consentRound,
+        firstLaunchAt: existing.firstLaunchAt,
+      );
     }
 
     final created = _InstallIdentity(
       installId: _uuidGenerator.generate(),
       firstLaunchAt: _clock.now().toUtc(),
       createdNow: true,
+      consentRound: consentRound,
     );
     await _write(created);
     _cached = created;
@@ -185,6 +215,26 @@ class InstallIdentityManager {
     _log.info(
       'Created install identity ${_masked(created.installId)}',
       data: {'firstLaunchAt': created.firstLaunchAt.toIso8601String()},
+    );
+    return created;
+  }
+
+  /// 换一个新 UUID（旧身份属于上一轮授权时使用）。
+  Future<_InstallIdentity> _rotate({
+    required String? consentRound,
+    required DateTime firstLaunchAt,
+  }) async {
+    final created = _InstallIdentity(
+      installId: _uuidGenerator.generate(),
+      firstLaunchAt: _clock.now().toUtc(),
+      createdNow: true,
+      consentRound: consentRound,
+    );
+    await _write(created);
+    _cached = created;
+    _log.info(
+      'Rotated install identity ${_masked(created.installId)}',
+      data: {'previousFirstLaunchAt': firstLaunchAt.toIso8601String()},
     );
     return created;
   }
@@ -215,11 +265,13 @@ class InstallIdentityManager {
       final parsed = firstLaunchRaw == null
           ? null
           : DateTime.tryParse(firstLaunchRaw)?.toUtc();
+      final roundRaw = decoded['consent_round_id']?.toString().trim() ?? '';
       return _InstallIdentity(
         installId: installId,
         // 首次启动时间缺失时以文件修改时间兜底，仍不改变已存在的值。
         firstLaunchAt: parsed ?? _clock.now().toUtc(),
         createdNow: false,
+        consentRound: roundRaw.isEmpty ? null : roundRaw,
       );
     } on Object catch (error) {
       _log.warning(
@@ -237,6 +289,8 @@ class InstallIdentityManager {
       'version': _fileVersion,
       'install_id': identity.installId,
       'first_launch_at': identity.firstLaunchAt.toIso8601String(),
+      if (identity.consentRound != null)
+        'consent_round_id': identity.consentRound,
     });
     try {
       await file.parent.create(recursive: true);
@@ -288,6 +342,7 @@ class _InstallIdentity {
     required this.installId,
     required this.firstLaunchAt,
     required this.createdNow,
+    this.consentRound,
   });
 
   final String installId;
@@ -295,4 +350,14 @@ class _InstallIdentity {
 
   /// 是否是本次调用创建的（只在内存里，不落盘）。
   final bool createdNow;
+
+  /// 这份身份属于哪一轮同意（老版本文件里没有这个字段）。
+  final String? consentRound;
+
+  _InstallIdentity copyWith({String? consentRound}) => _InstallIdentity(
+        installId: installId,
+        firstLaunchAt: firstLaunchAt,
+        createdNow: createdNow,
+        consentRound: consentRound ?? this.consentRound,
+      );
 }

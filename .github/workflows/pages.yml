@@ -6,8 +6,8 @@ on:
     branches: ["main"]
     paths:
       - "github pages/**"
-      - "docs/releases/CHANGELOG.md"
-      - "docs/releases/CHANGELOG.en.md"
+      - "CHANGELOG.md"
+      - "CHANGELOG.en.md"
       - "pubspec.yaml"
       - "scripts/build_landing_releases.py"
       - ".github/workflows/pages.yml"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从仓库的 docs/releases/CHANGELOG.md 与 pubspec.yaml 生成发布页需要的版本数据。
+"""从仓库的 CHANGELOG.md 与 pubspec.yaml 生成发布页需要的版本数据。
 
 输出 `github pages/assets/releases.js`，页面用它渲染更新日志和版本号；
 同时把 index.html 里的静态兜底版本号（无 JS 时的显示、JSON-LD）一起刷新。
@@ -19,7 +19,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
-CHANGELOG = ROOT / "docs" / "releases" / "CHANGELOG.md"
+CHANGELOG = ROOT / "CHANGELOG.md"
 PUBSPEC = ROOT / "pubspec.yaml"
 PAGE_DIR = ROOT / "github pages"
 DATA_FILE = PAGE_DIR / "assets" / "releases.js"

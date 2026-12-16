@@ -201,7 +201,7 @@ dart tool/inkpaper.dart build android-debug
 dart tool/inkpaper.dart build android-release
 ```
 
-See [docs/MAINTENANCE.md](development/MAINTENANCE.md) for CI, Android signing, and release workflow.
+See [release instructions](../README.md#发布) for CI, Android signing, and release workflow.
 
 ### Project Structure
 
@@ -244,7 +244,7 @@ improvements are listed one per line with the value the user can feel.
 When a problem takes more than a few minutes to diagnose, record it before moving on:
 
 1. Document reproducible symptoms and fixes in the relevant public guide, such as
-   the [debugging guide](development/debugging.md).
+   the [developer setup and checks](../README.md#开发).
 2. Update an existing entry when it already covers the same issue.
 
 `CHANGELOG` is for users; these two files are for whoever touches the code next — including
@@ -444,6 +444,6 @@ Thank you for contributing to InkPaper! Every contribution, no matter how small,
 
 **Happy Coding!** 🚀
 
-[Back to README](overview/README.zh-CN.md) · [View License](../LICENSE) · [Code of Conduct](CODE_OF_CONDUCT.md)
+[Back to README](../README.md) · [View License](../LICENSE) · [Code of Conduct](CODE_OF_CONDUCT.md)
 
 </div>

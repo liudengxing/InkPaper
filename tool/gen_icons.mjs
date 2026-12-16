@@ -1,6 +1,6 @@
 // InkPaper 图标生成脚本（零依赖，仅用 Node 内置 zlib）
 // 用法: node tool/gen_icons.mjs [master.png]
-// 默认母版: docs/picture/launcher-icon.png
+// 默认母版: tool/assets/launcher-icon.png
 // 输出: Android 方形、圆形和自适应启动图标
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const MASTER = path.resolve(ROOT, process.argv[2] ?? 'docs/picture/launcher-icon.png');
+const MASTER = path.resolve(ROOT, process.argv[2] ?? 'tool/assets/launcher-icon.png');
 
 /* ---------------- PNG 解码 ---------------- */
 function decodePNG(buf) {

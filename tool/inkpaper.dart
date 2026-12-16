@@ -500,8 +500,8 @@ class InkPaperCli {
   /// 只好让校验兜住；中英两份都要求对齐，避免只改一份。
   Future<void> _assertReadmeVersion(String semanticVersion) async {
     const sections = <String, String>{
-      'docs/overview/README.zh-CN.md': '## 当前版本',
-      'docs/overview/README.en.md': '## Current Version',
+      'README.md': '## 当前版本',
+      'README.en.md': '## Current Version',
     };
     for (final entry in sections.entries) {
       final file = File(entry.key);

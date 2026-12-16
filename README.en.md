@@ -2,7 +2,7 @@
 
 InkPaper is an Android note-taking app for personal knowledge capture. Notes live on the device: you can take notes offline. If you used Memos before, "Import from Memos" under Backup & Import reads your old notes into the app once; attachments downloaded during that import stay available offline, while ordinary external links in note content still need a network connection. The app supports Markdown, images, tags, reminders, search, WebDAV backup, import/export, system sharing, widgets, and optional AI-assisted writing.
 
-[Latest release](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [Landing page](https://liudengxing.github.io/InkPaper/) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.zh-CN.md)
+[Latest release](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [Landing page](https://liudengxing.github.io/InkPaper/) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.md)
 
 ## Current Version
 
@@ -47,21 +47,19 @@ The repository keeps the Android platform only and has no other build targets.
 
 ## Development
 
-See the [maintenance guide](../development/MAINTENANCE.md) for development and releases.
+See the [Chinese README](README.md#开发) for setup and release commands, and the [development roadmap](README.md#当前版本开发进度) for work in progress.
 
 ## Documentation
 
-- [Project structure and build guide](../development/PROJECT_STRUCTURE_AND_BUILD.md)
-- [Maintenance guide](../development/MAINTENANCE.md)
-- [Store compliance checklist](../releases/STORE_COMPLIANCE.md)
-- [Changelog](../releases/CHANGELOG.en.md)
-- [Security policy](../SECURITY.md)
-- [Contributing](../CONTRIBUTING.md)
+- [English changelog](CHANGELOG.en.md)
+- [Store compliance checklist](.github/STORE_COMPLIANCE.md)
+- [Security policy](.github/SECURITY.md)
+- [Contributing](.github/CONTRIBUTING.md)
 
-## Legal and Privacy
+## Legal and privacy
 
-Privacy, user-agreement, and account/data-deletion terms follow the in-repository [SECURITY.md](../SECURITY.md) and [CONTRIBUTING.md](../CONTRIBUTING.md).
+For privacy, user terms, and account or data deletion, see the [privacy policy](https://inkpaper.cn/privacy.html), [user agreement](https://inkpaper.cn/agreement.html), and [data deletion page](https://inkpaper.cn/account-deletion.html). See the [security policy](.github/SECURITY.md) for vulnerability reporting.
 
 ## License
 
-InkPaper is released under the MIT License. See [LICENSE](../../LICENSE).
+InkPaper is released under the MIT License. See [LICENSE](LICENSE).

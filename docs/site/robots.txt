@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://inkpaper.cn/sitemap.xml

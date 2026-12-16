@@ -153,50 +153,13 @@ _backup/
 /BASELINE.md
 /BLOCKERS.md
 /PROGRESS.md
-/docs/BUILD_AND_DEVICE_TESTING.md
-/docs/BUSINESS_OVERVIEW.md
-/docs/FLUTTER_AUDIT_PROMPT.md
-/docs/HANDOFF.md
-/docs/MEMOS_IMPORT_MIGRATION.md
-/docs/PROJECT_INSTRUCTIONS.md
-/docs/REQUIREMENTS.md
-/docs/ROADMAP.md
-/docs/ROADMAP.template.md
-/docs/ROADMAP_SPEC.md
-/docs/VERIFY_*.md
-/docs/architecture/ENGINEERING_AUDIT.md
-/docs/development/LESSONS_LEARNED.md
-/docs/development/troubleshooting.md
 
 # Unprocessed screenshots and legacy installer source artifacts
 /marketing/real/raw/
 /marketing/real/raw*-contact-sheet.jpg
 
-/docs/development/FLOMO_IMPORT_REPAIR_PLAN.md
-/docs/development/FLOMO_ANDROID_SAF_PLAN.md
-/docs/development/NOTE_CARD_SPLIT_PLAN.md
-/docs/development/COGNITIVE_MAP_PLAN.md
-/docs/development/PARALLEL_TASK_WORKFLOW.md
-/docs/development/DEVELOPMENT_STATUS.md
-/docs/development/OBSIDIAN_IMPORT_PLAN.md
-
-# Private cloud-sync and mini-program planning
-/docs/development/CLOUDBASE_MINIPROGRAM_PLAN.md
-/docs/development/NEW_CHAT_HANDOFF.md
-
 # DSH sandbox ACL report (local only)
 /.acl-report/
-
-# Internal future development plan
-/docs/development/FUTURE_DEVELOPMENT_PLAN.md
-
-# Internal documentation: local machine/device notes, planning inputs and historical evidence
-/docs/local/
-/docs/archive/internal/
-/docs/CloudBase/
-/docs/development/STATS_PRODUCT_INTEGRATION_20261211.md
-/docs/development/FLOMO_IMPORT_PLAN.md
-/docs/development/MEMOS_IMPORT_PLAN.md
 
 # Local scratch: emulator logs, adb screenshots and UI dumps (never project source)
 .emulator_qb_boot*.err
@@ -204,3 +167,6 @@ _backup/
 /device_screen.png
 /emu_screen.png
 /ui_dump.xml
+
+# 本机开发文档、验收材料和归档
+/docs/

@@ -1,4 +1,4 @@
-# <img src="docs/overview/assets/inkpaper-icon.png" width="36" height="36" alt=""> 小纸 InkPaper
+# <img src="github%20pages/assets/icon.png" width="36" height="36" alt=""> 小纸 InkPaper
 
 > **随手记下，偶然重逢。**
 > 本地优先的 Android 笔记，笔记留在手机里，把想法记下来，也能在以后重新遇见。
@@ -9,17 +9,41 @@
 
 小纸是一款面向个人知识记录的 Android 笔记应用。笔记保存在本机，日常记笔记可以离线使用。曾经用过 Memos 的用户可以在「备份与导入」里用「从 Memos 导入」把旧笔记一次性读到本机；导入时下载下来的附件可以离线使用，正文里的普通外链仍需联网。应用提供 Markdown、图片、标签、提醒、搜索、WebDAV 备份、导入导出、系统分享、小组件和可选 AI 辅助等能力。
 
-[下载最新版本](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [发布页](https://liudengxing.github.io/InkPaper/) · [GitHub 仓库](https://github.com/liudengxing/InkPaper) · [问题反馈](https://github.com/liudengxing/InkPaper/issues) · [English](docs/overview/README.en.md)
+[下载最新版本](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [发布页](https://liudengxing.github.io/InkPaper/) · [GitHub 仓库](https://github.com/liudengxing/InkPaper) · [问题反馈](https://github.com/liudengxing/InkPaper/issues) · [English](README.en.md)
 
 <p align="center">
-  <img src="docs/overview/assets/cover.webp" alt="小纸 InkPaper 官网首页：写下来的，都还在你手里。">
+  <img src="marketing/readme-cover.webp" alt="小纸 InkPaper 官网首页：写下来的，都还在你手里。">
 </p>
 
 ## 当前版本
 
 `1.1.157`
 
-当前源码已通过 Android 真机安装验收。公开安装包以发行页为准。
+已发布的 Android 安装包以发行页为准。历史交付见[更新日志](CHANGELOG.md)。
+
+## 当前版本开发进度
+
+更新于 2026-12-16。最近发布的是 **1.1.157+10260**，包含 Obsidian 本地导入、问笔记筛选与范围设置、页面焕新。当前开发基于该版本，源码包版本仍为 1.1.157+10260，下一次发布的正式版本号和日期待定。
+
+| 事项 | 进展 | 待验收 |
+|---|---|---|
+| 应用锁 | 已实现 PIN、图案和系统生物识别，二次复核修复已并入本地 main。 | 最终候选包上的生物识别变更、凭据回退和锁定恢复。 |
+| 捐赠 | 设置与关于页已接入捐赠。模拟器验证了微信、支付宝切换及二维码保存。 | 真机相册行为和扫码结果。 |
+| 用户反馈 | 已实现反馈页面、匿名提交和邮件入口，已有相关定向测试记录。 | 最终候选包的真机提交、失败反馈和服务端接收。 |
+| 匿名统计 V1.1 | 已实现授权、撤回和补传。隔离验证已通过，保存策略数据库迁移已完成。上传默认关闭。 | 清理调度、备份及恢复核验、生产接口冒烟、历史数据请求流程与隐私说明。启用范围和时间待确认。 |
+| 界面修复 | vivo X200 Pro mini 的玻璃效果已真机确认。问笔记角色对齐已在小米 14 的普通态和键盘态实测。 | 最终候选包回归及其他设备覆盖。 |
+| 联网与错误记录 | 待发布日志记录了关闭启动自动请求和将错误记录保留在本机的变更。 | 按最终候选包核对冷启动、用户主动联网、授权任务和错误日志行为。 |
+
+## 后续版本开发计划
+
+以下方向已列入候选，优先级、版本归属和发布日期待确认。
+
+| 候选 | 拟做范围与待定项 |
+|---|---|
+| **本地语音识别** | 内置轻量中文模型，支持离线口述、转写预览，并保存可编辑文字和可回放录音。模型选型、分发许可、包体增量及真机表现待验证。 |
+| **图片动态排版** | 按图片数量优化多图布局。各页面的适用范围、缩略图解码和拖拽落点待评审。 |
+| **发版脚本化** | 串联版本同步、双语日志、检查、构建和验收归档。自动化范围与续跑方式待定。 |
+| **项目主页与 Pages** | 补充能反映当前版本的界面截图。素材、语言覆盖和更新频率待定。 |
 
 ## 功能
 
@@ -119,18 +143,13 @@ dart tool/inkpaper.dart release-gitee vX.Y.Z
 
 Gitee 镜像仓的代码、tag 和发行说明由 CI 同步；安装包因为 Actions 机房到 Gitee 的上传带宽只有约 10 KB/s，改由本机的 `release-gitee` 补传（需要 Python 3，令牌取 `GITEE_TOKEN` 环境变量或 `.git/gitee_token`）。
 
-## 文档
+## 项目资料
 
-- [项目结构与构建指南](docs/development/PROJECT_STRUCTURE_AND_BUILD.md)
-- [维护指南](docs/development/MAINTENANCE.md)
-- [商店合规清单](docs/releases/STORE_COMPLIANCE.md)
-- [更新日志](docs/releases/CHANGELOG.md)
-- [安全政策](docs/SECURITY.md)
-- [贡献指南](docs/CONTRIBUTING.md)
+[中文更新日志](CHANGELOG.md) · [English changelog](CHANGELOG.en.md) · [商店合规检查](.github/STORE_COMPLIANCE.md) · [贡献指南](.github/CONTRIBUTING.md) · [社区行为准则](.github/CODE_OF_CONDUCT.md)
 
 ## 法律与隐私
 
-本项目隐私、用户协议与账号数据删除等法律条款以仓库内 [SECURITY.md](docs/SECURITY.md) 与 [CONTRIBUTING.md](docs/CONTRIBUTING.md) 为准。
+隐私、用户协议和账号或数据删除请参阅[隐私政策](https://inkpaper.cn/privacy.html)、[用户协议](https://inkpaper.cn/agreement.html)及[数据删除说明](https://inkpaper.cn/account-deletion.html)。安全问题的反馈方式见[安全政策](.github/SECURITY.md)。
 
 ## 许可证
 

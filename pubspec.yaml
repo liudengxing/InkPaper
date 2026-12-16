@@ -71,6 +71,9 @@ dependencies:
   
   # 安全存储
   flutter_secure_storage: ^8.1.0
+
+  # 启动锁的指纹解锁（Android BiometricPrompt）
+  local_auth: ^3.0.3
   
   # 保存图片到相册
   image_gallery_saver_plus: ^4.0.1
@@ -104,8 +107,8 @@ dependencies:
   uuid: ^4.5.1
   
   
-  # 错误追踪和监控
-  sentry_flutter: ^8.9.0
+  # ⚠️ 已移除 sentry_flutter：正式包从来没注入过 SENTRY_DSN，等于一直是关的。
+  #    错误处理走 lib/utils/error_handler.dart 的本地日志。
   
   
   # ⚠️ 移除Firebase依赖（iOS不使用，Android也未真正使用）
@@ -185,6 +188,7 @@ flutter:
 
   assets:
     - assets/images/
+    - assets/images/donation/
     - assets/audio/
     - assets/cognitive_map/
     - assets/fonts/SourceHanSerif-OFL.txt

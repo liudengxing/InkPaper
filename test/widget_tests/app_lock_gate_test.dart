@@ -1,0 +1,206 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/screens/app_lock/widgets/pattern_pad.dart';
+import 'package:inkpaper/services/app_lock/app_lock_record.dart';
+import 'package:inkpaper/services/app_lock/app_lock_service.dart';
+import 'package:inkpaper/services/app_lock/app_lock_store.dart';
+import 'package:inkpaper/services/app_lock/biometric_auth.dart';
+import 'package:inkpaper/state/app_lock_controller.dart';
+import 'package:inkpaper/widgets/app_lock_gate.dart';
+import 'package:provider/provider.dart';
+
+class _FakeBiometrics implements BiometricAuthenticator {
+  _FakeBiometrics({
+    this.available = true,
+    this.outcome = BiometricOutcome.success,
+  });
+
+  bool available;
+  List<String> enrolled = const ['fingerprint'];
+  BiometricOutcome outcome;
+  int calls = 0;
+
+  @override
+  Future<BiometricOutcome> authenticate({required String reason}) async {
+    calls++;
+    return outcome;
+  }
+
+  @override
+  Future<List<String>> enrolledBiometrics() async => enrolled;
+
+  @override
+  Future<bool> isAvailable() async => available;
+}
+
+Future<AppLockController> _buildController({
+  LockMethod method = LockMethod.pin,
+  String secret = '123456',
+  _FakeBiometrics? biometrics,
+}) async {
+  final store = InMemoryAppLockStore();
+  final service = AppLockService(store: store, iterations: 500);
+  await service.setCredential(method: method, secret: secret);
+  final bio = biometrics ?? _FakeBiometrics(available: false);
+  if (bio.available) {
+    await service.setBiometricEnabled(true, enrolledBiometrics: bio.enrolled);
+  }
+  final controller = AppLockController(
+    service: service,
+    biometrics: bio,
+  );
+  await controller.initialize();
+  return controller;
+}
+
+Widget _app(AppLockController controller) {
+  return ChangeNotifierProvider<AppLockController>.value(
+    value: controller,
+    child: MaterialApp(
+      locale: const Locale('zh', 'CN'),
+      supportedLocales: const [Locale('zh', 'CN')],
+      localizationsDelegates: const [
+        AppLocalizationsSimple.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      home: AppLockGate(
+        controller: controller,
+        child: const Scaffold(body: Center(child: Text('笔记正文'))),
+      ),
+    ),
+  );
+}
+
+Future<void> _enterPin(WidgetTester tester, String pin) async {
+  for (final digit in pin.split('')) {
+    await tester.tap(find.text(digit));
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+Future<void> _drawPattern(WidgetTester tester, List<int> indices) async {
+  final pad = find.byType(PatternPad);
+  final topLeft = tester.getTopLeft(pad);
+  final size = tester.getSize(pad).width;
+  final points = [
+    for (final index in indices) topLeft + PatternPad.centerOf(index, size),
+  ];
+  final gesture = await tester.startGesture(points.first);
+  await tester.pump(const Duration(milliseconds: 20));
+  for (final point in points.skip(1)) {
+    await gesture.moveTo(point);
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  await gesture.up();
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  // 原生窗口防护通道：widget 测试里没有 Android 端，得自己挂一个假实现，
+  // 否则 MethodChannel.invokeMethod 的 Future 永远不会完成（await 卡死）。
+  const secureChannel = MethodChannel('com.didichou.inkpaper/secure_window');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  setUp(() {
+    messenger.setMockMethodCallHandler(secureChannel, (call) async => true);
+  });
+
+  tearDown(() {
+    messenger.setMockMethodCallHandler(secureChannel, null);
+  });
+
+  testWidgets('锁屏挡住内容，输入正确密码后进入', (tester) async {
+    final controller = await _buildController();
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    expect(find.text('小纸已上锁'), findsOneWidget);
+    expect(find.text('笔记正文'), findsOneWidget); // 仍在树里，但被门禁盖住
+
+    await _enterPin(tester, '123456');
+    expect(find.text('小纸已上锁'), findsNothing);
+    expect(controller.locked, isFalse);
+  });
+
+  testWidgets('密码错误时提示并保持锁定', (tester) async {
+    final controller = await _buildController();
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    await _enterPin(tester, '000000');
+    expect(find.textContaining('密码不正确'), findsOneWidget);
+    expect(controller.locked, isTrue);
+  });
+
+  testWidgets('指纹通过自动进入', (tester) async {
+    final biometrics = _FakeBiometrics();
+    final controller = await _buildController(biometrics: biometrics);
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    // 锁屏挂载后延迟 320ms 弹指纹。
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(biometrics.calls, 1);
+    expect(controller.locked, isFalse);
+    expect(find.text('小纸已上锁'), findsNothing);
+  });
+
+  testWidgets('指纹连续失败 3 次后收起指纹入口，回到密码盘', (tester) async {
+    final biometrics = _FakeBiometrics(outcome: BiometricOutcome.failed);
+    final controller = await _buildController(biometrics: biometrics);
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 50));
+    // 自动那一次失败后，指纹键仍在，用户可手动再试两次。
+    await tester.tap(find.byIcon(Icons.fingerprint_rounded));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byIcon(Icons.fingerprint_rounded));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(biometrics.calls, 3);
+    expect(find.textContaining('指纹连续失败'), findsOneWidget);
+    expect(find.byIcon(Icons.fingerprint_rounded), findsNothing);
+    // 密码盘仍然可用。
+    expect(find.text('1'), findsOneWidget);
+    expect(controller.locked, isTrue);
+  });
+
+  testWidgets('九点图案按顺序解锁', (tester) async {
+    final controller = await _buildController(
+      method: LockMethod.pattern,
+      secret: '0-1-2-5',
+    );
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    await _drawPattern(tester, const [0, 1, 2, 5]);
+    expect(controller.locked, isFalse);
+    expect(find.text('小纸已上锁'), findsNothing);
+  });
+
+  testWidgets('错误的九点图案会被拒绝', (tester) async {
+    final controller = await _buildController(
+      method: LockMethod.pattern,
+      secret: '0-1-2-5',
+    );
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    await _drawPattern(tester, const [0, 1, 5, 2]);
+    expect(controller.locked, isTrue);
+    expect(find.textContaining('图案不正确'), findsOneWidget);
+  });
+}

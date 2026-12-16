@@ -27,9 +27,6 @@ env:
   PUB_HOSTED_URL: https://pub.flutter-io.cn
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   ANDROID_RELEASE_CERT_SHA256: "D0:99:DD:07:FE:66:B0:A2:DD:6E:7E:CC:16:62:D9:1F:96:DF:9E:03:67:4E:55:6A:9E:60:FB:6C:67:AF:56:C1"
-  UMENG_ANDROID_APPKEY: ${{ secrets.UMENG_ANDROID_APPKEY }}
-  UMENG_CHANNEL: ${{ secrets.UMENG_CHANNEL }}
-  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
 
 jobs:
   prepare:
@@ -73,11 +70,11 @@ jobs:
             | python3 -c 'import json,sys;print(json.load(sys.stdin).get("tag_name",""))' || true)"
           if [ -n "$prev_tag" ]; then
             echo "Previous release: $prev_tag, merging notes since ${prev_tag#v}."
-            python3 scripts/release_notes.py CHANGELOG.md "${{ steps.version.outputs.version }}" \
+            python3 scripts/release_notes.py docs/releases/CHANGELOG.md "${{ steps.version.outputs.version }}" \
               --since "${prev_tag#v}" > release_notes.md
           else
             echo "No previous release found, using single-version notes."
-            python3 scripts/release_notes.py CHANGELOG.md "${{ steps.version.outputs.version }}" > release_notes.md
+            python3 scripts/release_notes.py docs/releases/CHANGELOG.md "${{ steps.version.outputs.version }}" > release_notes.md
           fi
           {
             echo 'notes<<EOF'

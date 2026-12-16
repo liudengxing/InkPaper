@@ -8,6 +8,7 @@ import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/services/update_check_diagnostics.dart';
 import 'package:inkpaper/services/update_check_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
+import 'package:inkpaper/utils/support_email.dart';
 import 'package:inkpaper/widgets/menu_list.dart';
 import 'package:inkpaper/widgets/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -285,7 +286,7 @@ class AboutScreen extends StatelessWidget {
                     label: AppLocalizationsSimple.of(context)?.emailAddress ??
                         '电子邮件',
                     value: AppConfig.supportEmail,
-                    onTap: () => context.push('/feedback'),
+                    onTap: () => openSupportEmail(context),
                   ),
                   const SizedBox(height: 8),
                   _buildContactItem(
@@ -302,6 +303,22 @@ class AboutScreen extends StatelessWidget {
                         AppLocalizationsSimple.of(context)?.feedback ?? '意见反馈',
                     value: '问题和建议直达',
                     onTap: () => context.push('/feedback'),
+                  ),
+                  const SizedBox(height: 8),
+                  _buildContactItem(
+                    icon: Icons.favorite_border_rounded,
+                    label: '赞助捐赠',
+                    value: '支持 InkPaper 持续开发',
+                    onTap: () => context.push('/settings/donate'),
+                  ),
+                  const SizedBox(height: 8),
+                  // 隐私政策入口（V1.1 新增）：用户体验改善计划的告知页会链接到
+                  // 这里。放在「关于」里而不是新建页面，是为了不改变现有导航结构。
+                  _buildContactItem(
+                    icon: Icons.privacy_tip_outlined,
+                    label: '隐私政策',
+                    value: '了解我们收集什么、如何使用',
+                    onTap: () => context.push('/settings/privacy'),
                   ),
                 ],
               ),

@@ -29,7 +29,7 @@ subprojects {
 }
 
 // Kotlin 2.2 已彻底移除对 languageVersion 1.6 的支持，而部分 Flutter 插件仍把它
-// 钉在 1.6（sentry_flutter 8.14.2 的 android/build.gradle 里就是 1.6），构建直接报
+// 钉在 1.6（历史上 sentry_flutter 8.14.2 的 android/build.gradle 里就是 1.6），构建直接报
 //   e: Language version 1.6 is no longer supported; please, use version 1.8 or greater.
 // 注意这个错**只在 CI 出现**：本机 pub cache 曾被手工改成 1.8，而 pub cache 不在
 // 版本控制里，CI 每次都是全新下载的原始包。所以修在项目侧，统一抬到 Kotlin 2.x

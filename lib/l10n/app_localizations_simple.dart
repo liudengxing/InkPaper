@@ -2755,6 +2755,122 @@ class AppLocalizationsSimple {
         'noteCardSplitErrorInvalidOutput',
         fallback: 'AI 返回的内容读不出来，可以重试一次',
       );
+
+  // ===== 启动锁 =====
+  String get appLock => _t('appLock', fallback: '启动锁');
+  String get appLockEntrySubtitle =>
+      _t('appLockEntrySubtitle', fallback: '密码、图案或指纹');
+  String get appLockDescription => _t(
+        'appLockDescription',
+        fallback: '打开小纸前先验证密码、图案或指纹',
+      );
+  String get appLockOn => _t('appLockOn', fallback: '已开启');
+  String get appLockOff => _t('appLockOff', fallback: '未开启');
+  String get appLockUnlockMethod => _t('appLockUnlockMethod', fallback: '解锁方式');
+  String get appLockMethodPin => _t('appLockMethodPin', fallback: '6 位数字密码');
+  String get appLockMethodPattern =>
+      _t('appLockMethodPattern', fallback: '九点图案');
+  String get appLockChangeCredential =>
+      _t('appLockChangeCredential', fallback: '修改密码或图案');
+  String get appLockBiometric => _t('appLockBiometric', fallback: '指纹解锁');
+  String get appLockBiometricUnavailable => _t(
+        'appLockBiometricUnavailable',
+        fallback: '这台设备不支持指纹，或还没有录入',
+      );
+  String get appLockBiometricHint => _t(
+        'appLockBiometricHint',
+        fallback: '指纹失败时仍可用密码或图案',
+      );
+  String get appLockImmediate => _t('appLockImmediate', fallback: '立即锁定');
+  String get appLockImmediateHint =>
+      _t('appLockImmediateHint', fallback: '每次离开小纸，回来都要重新解锁');
+  String get appLockSecurityNote => _t(
+        'appLockSecurityNote',
+        fallback: '启动锁挡的是 App 入口，不会加密本地笔记库。设备被 root、或存储文件被直接拿走，仍可能读到内容。',
+      );
+  String get appLockSetTitle => _t('appLockSetTitle', fallback: '设置启动锁');
+  String get appLockChangeTitle => _t('appLockChangeTitle', fallback: '修改解锁方式');
+  String get appLockSetupSubtitle =>
+      _t('appLockSetupSubtitle', fallback: '设置后每次打开小纸都需要解锁');
+  String get appLockEnterPin => _t('appLockEnterPin', fallback: '输入 6 位数字密码');
+  String get appLockConfirmPin => _t('appLockConfirmPin', fallback: '再输入一次');
+  String get appLockEnterPattern =>
+      _t('appLockEnterPattern', fallback: '绘制解锁图案');
+  String get appLockConfirmPattern =>
+      _t('appLockConfirmPattern', fallback: '再绘制一次');
+  String get appLockPatternHint =>
+      _t('appLockPatternHint', fallback: '至少连接 4 个点');
+  String get appLockPinMismatch => _t(
+        'appLockPinMismatch',
+        fallback: '两次密码不一致，请重新输入',
+      );
+  String get appLockPatternMismatch => _t(
+        'appLockPatternMismatch',
+        fallback: '两次图案不一致，请重新绘制',
+      );
+  String get appLockWrongPin => _t('appLockWrongPin', fallback: '密码不正确');
+  String get appLockWrongPattern =>
+      _t('appLockWrongPattern', fallback: '图案不正确');
+  String get appLockWrongCurrent =>
+      _t('appLockWrongCurrent', fallback: '当前密码或图案不正确');
+  String get appLockTooManyAttempts => _t(
+        'appLockTooManyAttempts',
+        fallback: '尝试次数过多，请 %s 后再试',
+      );
+  String get appLockAttemptsLeft =>
+      _t('appLockAttemptsLeft', fallback: '还可以尝试 %d 次');
+  String get appLockBiometricReason =>
+      _t('appLockBiometricReason', fallback: '验证指纹以解锁小纸');
+  String get appLockBiometricFailed =>
+      _t('appLockBiometricFailed', fallback: '指纹没有通过，请重试');
+  String get appLockBiometricFallback => _t(
+        'appLockBiometricFallback',
+        fallback: '指纹连续失败，请使用密码或图案',
+      );
+  String get appLockUseBiometric => _t('appLockUseBiometric', fallback: '使用指纹');
+  String get appLockEnterToContinue =>
+      _t('appLockEnterToContinue', fallback: '输入密码继续');
+  String get appLockDrawToContinue =>
+      _t('appLockDrawToContinue', fallback: '绘制图案继续');
+  String get appLockForgot => _t('appLockForgot', fallback: '忘记密码？');
+  String get appLockForgotTitle =>
+      _t('appLockForgotTitle', fallback: '启动锁无法找回');
+  String get appLockForgotBody => _t(
+        'appLockForgotBody',
+        fallback:
+            '密码和图案只保存在这台设备上，没有服务器可以帮你找回。如果确实想不起来，只能卸载重装并用备份恢复笔记；在此之前，本机笔记打不开。',
+      );
+  String get appLockTurnOff => _t('appLockTurnOff', fallback: '关闭启动锁');
+  String get appLockEnableBiometricTitle => _t(
+        'appLockEnableBiometricTitle',
+        fallback: '开启指纹解锁？',
+      );
+  String get appLockEnableBiometricBody => _t(
+        'appLockEnableBiometricBody',
+        fallback: '设置完成后可以用指纹快速解锁；指纹失败 3 次会回到密码或图案。',
+      );
+  String get appLockLater => _t('appLockLater', fallback: '以后再说');
+  String get appLockEnable => _t('appLockEnable', fallback: '开启');
+  String get appLockDone => _t('appLockDone', fallback: '完成');
+  String get appLockLockedTitle => _t('appLockLockedTitle', fallback: '小纸已上锁');
+  String get appLockLockedSubtitle =>
+      _t('appLockLockedSubtitle', fallback: '你的笔记只有你能打开');
+  String get appLockSaveFailed => _t('appLockSaveFailed', fallback: '保存失败，请重试');
+  String get appLockBiometricReenable => _t(
+        'appLockBiometricReenable',
+        fallback: '密码已更换，指纹解锁已关闭，可在安全设置里重新开启。',
+      );
+  String get appLockVerifyTitle => _t('appLockVerifyTitle', fallback: '验证身份');
+  String get appLockBack => _t('appLockBack', fallback: '返回');
+  String get appLockDelete => _t('appLockDelete', fallback: '删除');
+  String get appLockPatternTooShort =>
+      _t('appLockPatternTooShort', fallback: '至少连接 4 个点');
+  String get appLockSettingUp => _t('appLockSettingUp', fallback: '正在保存…');
+  String get appLockVerifying => _t('appLockVerifying', fallback: '正在验证…');
+  String get appLockBetaWarning => _t(
+        'appLockBetaWarning',
+        fallback: '当前功能还在测试阶段，开启此功能请启用数据备份。',
+      );
 }
 
 class _AppLocalizationsDelegate

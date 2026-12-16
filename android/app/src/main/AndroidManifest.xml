@@ -26,6 +26,10 @@
     <!-- Android 13+推送通知权限 (备用) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 启动锁的指纹解锁（local_auth / BiometricPrompt）。不申请
+         USE_FINGERPRINT：那是已废弃的 23–27 旧权限，现代设备走这条即可。 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- 应用内更新：下载完 APK 后要拉起系统安装器，缺这条会被系统静默拒绝。
          上架 Google Play 时建议只在侧载渠道声明（Play 该权限受政策限制）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -35,7 +39,9 @@
         android:label="InkPaper"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round">
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules">
 
         <!-- 应用内更新下载的 APK 落在私有 cache 里，安装器读不到 file://，
              必须经 FileProvider 换成带临时授权的 content:// 才能安装。 -->

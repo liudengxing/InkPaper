@@ -12,21 +12,32 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 
-class MainActivity: FlutterActivity() {
+class MainActivity: FlutterFragmentActivity() {
     private val CHANNEL = "com.didichou.inkpaper/native_alarm"
+
+    /** 启动锁的窗口防护通道，Dart 侧见 lib/services/app_lock/secure_screen.dart。 */
+    private val SECURE_CHANNEL = "com.didichou.inkpaper/secure_window"
 
     /** HEIC/HEIF 缩略图解码通道，Dart 侧见 lib/utils/native_thumb_decoder.dart。 */
     private val THUMB_CHANNEL = "com.didichou.inkpaper/thumbnail"
+
+    /** 统计后台补报调度通道，与 `analytics_upload_worker.dart` 的 channelName 一致。 */
+    private val ANALYTICS_CHANNEL = "com.didichou.inkpaper/analytics"
     private var methodChannel: MethodChannel? = null
     private var thumbnailChannel: MethodChannel? = null
+    private var secureChannel: MethodChannel? = null
+
+    /** 匿名统计的后台补报调度通道，Dart 侧见 `lib/services/analytics/analytics_upload_worker.dart`。 */
+    private var analyticsChannel: MethodChannel? = null
 
     /**
      * 冷启动期间缓存的提醒点击载荷，由 Dart 的 `getInitialPayload` 一次取走。
@@ -123,6 +134,20 @@ class MainActivity: FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // 启动锁：锁屏期间禁止截屏、禁止出现在最近任务缩略图里。
+        // 只锁定时加 FLAG_SECURE，解锁后立刻清掉，不影响用户截图笔记。
+        secureChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, SECURE_CHANNEL)
+        secureChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "setSecure") {
+                // Dart 侧 invokeMethod('setSecure', locked) 传的是裸 bool。
+                applySecureFlag(call.arguments as? Boolean ?: false)
+                result.success(true)
+            } else {
+                result.notImplemented()
+            }
+        }
         
         // HEIC/HEIF 缩略图：Dart 侧的 image 包没有 HEVC 解码器，只能借平台。
         // 解码在后台线程，result 必须回主线程回调。
@@ -291,6 +316,37 @@ class MainActivity: FlutterActivity() {
             }
         }
 
+        // 匿名统计的后台补报调度（docs/CloudBase/STATS_PHASE2_ARCHITECTURE.md）。
+        // 只负责「什么时候唤醒」：上传协议、限流、部分成功的实现都在 Dart 侧，
+        // 这里不碰任何统计业务逻辑，也不读写事件数据。
+        analyticsChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            ANALYTICS_CHANNEL,
+        )
+        analyticsChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "ensureUploadWorker" -> {
+                    AnalyticsUploadWorker.schedulePeriodic(
+                        applicationContext,
+                        entrypoint = call.argument<String>("entrypoint"),
+                    )
+                    result.success(true)
+                }
+                "expediteUploadWorker" -> {
+                    AnalyticsUploadWorker.enqueueNow(
+                        applicationContext,
+                        entrypoint = call.argument<String>("entrypoint"),
+                    )
+                    result.success(true)
+                }
+                "cancelUploadWorker" -> {
+                    AnalyticsUploadWorker.cancelAll(applicationContext)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
         // 🔥 处理从通知点击进入的情况
         handleIntent(intent)
 
@@ -378,8 +434,34 @@ class MainActivity: FlutterActivity() {
             obsidianImportChannel = null
             obsidianVaultImporter?.dispose()
             obsidianVaultImporter = null
+
+            // 统计通道只是调度器入口，不持有任何会话状态，直接摘掉即可；
+            // 后台补报任务本身由 WorkManager 持久化，不随 Activity 结束而丢失。
+            analyticsChannel?.setMethodCallHandler(null)
+            analyticsChannel = null
+
+            secureChannel?.setMethodCallHandler(null)
+            secureChannel = null
         }
         super.onDestroy()
+    }
+
+    /**
+     * 锁屏期间的窗口防护。
+     *
+     * FLAG_SECURE 会同时挡住截屏和最近任务缩略图；Android 13 起再显式关掉
+     * 系统「最近任务里保留截图」的开关，避免解锁前在任务切换器里看到笔记内容。
+     * 解锁后两条都要撤销——用户正常截图笔记的权利不该被启动锁长期拿走。
+     */
+    private fun applySecureFlag(secure: Boolean) {
+        if (secure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            setRecentsScreenshotEnabled(!secure)
+        }
     }
     
     /** 应用内更新的下载目录：私有 cache 下，系统清理缓存时会一起回收。 */

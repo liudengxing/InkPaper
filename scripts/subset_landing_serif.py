@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""给发布页生成标题衬线字体子集。
+"""给发布页生成标题与演示笔记的思源宋体子集。
 
-页面只在 h1/h2/h3 与少量 strong 上用衬线体，全量思源宋体有 12MB，
-所以按页面里实际出现的字裁一份 woff2。改动标题文案后重新跑一次：
+分别从 HTML 与 demo.js 收集字形。改动标题或演示文案后重新跑一次：
 
     python scripts/subset_landing_serif.py
 """
@@ -10,37 +9,44 @@
 from __future__ import annotations
 
 import re
-import sys
+import shutil
+from html import unescape
 from pathlib import Path
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = ROOT / "assets" / "fonts" / "SourceHanSerifCN-Bold.otf"
-TARGET = ROOT / "github pages" / "assets" / "serif.woff2"
+FONTS = ROOT / "assets" / "fonts"
+ASSETS = ROOT / "github pages" / "assets"
 INDEX = ROOT / "github pages" / "index.html"
 
-SERIF_TAGS = re.compile(r"<(h1|h2|h3|strong)\b[^>]*>(.*?)</\1>", re.S | re.I)
+# Keep in sync with the --serif selectors in site.css, including the floating card.
+SERIF_TAGS = re.compile(
+    r'<(h[123]|strong|a(?=\s+class="brand")|div(?=\s+class="float-note"))\b[^>]*>(.*?)</\1>',
+    re.S | re.I,
+)
 TAG = re.compile(r"<[^>]+>")
+ASCII = {chr(c) for c in range(0x20, 0x7F)}
 
 
-def collect_chars() -> str:
-    html = INDEX.read_text("utf-8")
-    chars = set()
-    for _, inner in SERIF_TAGS.findall(html):
-        chars.update(TAG.sub("", inner))
-    # 衬线体还会用在版本号、序号等位置，补齐可打印 ASCII。
-    chars.update(chr(c) for c in range(0x20, 0x7F))
+def collect_chars(demo: str) -> str:
+    chars = ASCII.copy()
+    for page in (INDEX, INDEX.with_name("changelog.html")):
+        for match in SERIF_TAGS.finditer(page.read_text("utf-8")):
+            chars.update(unescape(TAG.sub("", match.group(2))))
+            for translation in re.findall(r'data-en="([^"]*)"', match.group()):
+                chars.update(unescape(translation))
+    # The empty #demo-heading is filled from the feature list after page load.
+    features = re.search(r"const\s+features\s*=\s*\[(.*?)\n\];", demo, re.S)
+    if not features:
+        raise ValueError("找不到演示标题，请检查 demo.js 的 features 定义")
+    chars.update(features.group(1))
     return "".join(sorted(chars))
 
 
-def main() -> None:
-    if not SOURCE.exists():
-        sys.exit(f"找不到字体源文件：{SOURCE}")
-
-    text = collect_chars()
-    font = TTFont(SOURCE)
+def build_subset(style: str, text: str, target: Path) -> None:
+    font = TTFont(FONTS / f"SourceHanSerifCN-{style}.otf", recalcTimestamp=False)
     options = subset.Options()
     options.flavor = "woff2"
     options.layout_features = ["*"]
@@ -50,12 +56,32 @@ def main() -> None:
     subsetter.populate(text=text)
     subsetter.subset(font)
 
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
+    # Give the modified fonts their own family name and retain the OFL notices.
+    family = "InkPaper Web Serif"
+    ps_name = f"InkPaperWebSerif-{style}"
+    names = {1: family, 3: ps_name, 4: f"{family} {style}", 6: ps_name}
+    for record in font["name"].names:
+        if record.nameID in names:
+            record.string = names[record.nameID].encode(record.getEncoding())
+    cff = font["CFF "].cff
+    cff.fontNames[0] = ps_name
+    top = cff.topDictIndex[0]
+    top.FamilyName, top.FullName = family, names[4]
+    for i, fd in enumerate(top.FDArray):
+        fd.FontName = f"{ps_name}-{i}"
     font.flavor = "woff2"
-    font.save(TARGET)
+    font.save(target)
 
-    size_kb = TARGET.stat().st_size / 1024
-    print(f"已生成 {TARGET.relative_to(ROOT)}：{len(text)} 个字符，{size_kb:.0f} KB")
+    size_kb = target.stat().st_size / 1024
+    print(f"已生成 {target.relative_to(ROOT)}：{len(font.getBestCmap())} 个字符，{size_kb:.0f} KB")
+
+
+def main() -> None:
+    demo = (ASSETS / "demo.js").read_text("utf-8")
+    chars = set(demo) | ASCII
+    build_subset("Regular", "".join(sorted(chars)), ASSETS / "note.woff2")
+    build_subset("Bold", collect_chars(demo), ASSETS / "serif.woff2")
+    shutil.copyfile(FONTS / "SourceHanSerif-OFL.txt", ASSETS / "SourceHanSerif-OFL.txt")
 
 
 if __name__ == "__main__":

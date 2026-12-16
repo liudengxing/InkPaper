@@ -1,0 +1,391 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:inkpaper/services/analytics/analytics_api_client.dart';
+import 'package:inkpaper/services/analytics/analytics_clock.dart';
+import 'package:inkpaper/services/analytics/analytics_config.dart';
+import 'package:inkpaper/services/analytics/analytics_event.dart';
+import 'package:inkpaper/services/analytics/analytics_event_repository.dart';
+import 'package:inkpaper/services/analytics/analytics_upload_gate.dart';
+import 'package:inkpaper/utils/logger.dart';
+
+/// 一次上传循环的统计结果（供测试与诊断使用，不影响业务）。
+class AnalyticsUploadReport {
+  const AnalyticsUploadReport({
+    this.batches = 0,
+    this.sent = 0,
+    this.accepted = 0,
+    this.retried = 0,
+    this.dropped = 0,
+    this.stoppedByGate = false,
+    this.lastError,
+  });
+
+  final int batches;
+  final int sent;
+  final int accepted;
+  final int retried;
+  final int dropped;
+
+  /// 是否因为限流闸门关闭而提前结束（事件仍留在队列里，等窗口滑动）。
+  final bool stoppedByGate;
+  final String? lastError;
+
+  bool get isEmpty => batches == 0 && sent == 0;
+
+  @override
+  String toString() => 'AnalyticsUploadReport(batches=$batches, sent=$sent, '
+      'accepted=$accepted, retried=$retried, dropped=$dropped, '
+      'gate=$stoppedByGate${lastError == null ? '' : ', error=$lastError'})';
+}
+
+/// 串行上传器：取批 → 过闸门 → POST → 按 accepted / rejected 逐条处理。
+///
+/// 设计要点（对应任务书 §8）：
+/// - **串行**：同一时间只有一个上传循环，多次触发会合并到正在跑的那次之后；
+/// - **部分成功**：HTTP 200 时只删 `accepted` 与「永久失败」的条目，
+///   `rejected` 里可重试的条目按 `index` 单独退避，**绝不整批删除**；
+/// - **失败不丢**：网络异常 / 超时 / 503 / 4xx / 坏响应一律整批保留；
+/// - **退避**：30s 起翻倍，上限 1h，±20% 抖动，避免同时唤醒打爆服务端。
+class AnalyticsUploader {
+  AnalyticsUploader({
+    required AnalyticsEventRepository repository,
+    required AnalyticsApiClient apiClient,
+    required AnalyticsUploadGate gate,
+    AnalyticsClock? clock,
+    this.batchSize = AnalyticsConfig.maxBatchSize,
+    this.batchInterval = AnalyticsConfig.batchInterval,
+    Random? random,
+  })  : _repository = repository,
+        _apiClient = apiClient,
+        _gate = gate,
+        _clock = clock ?? const AnalyticsClock(),
+        _random = random ?? Random();
+
+  final AnalyticsEventRepository _repository;
+  final AnalyticsApiClient _apiClient;
+  final AnalyticsUploadGate _gate;
+  final AnalyticsClock _clock;
+  final int batchSize;
+  final Duration batchInterval;
+  final Random _random;
+  final Logger _log = Log.analytics;
+
+  /// 进程内互斥：null 表示空闲，否则是正在执行的循环。
+  Future<AnalyticsUploadReport>? _running;
+
+  /// 是否正在上传。
+  bool get isRunning => _running != null;
+
+  /// 触发一次上传。若已有循环在跑，返回同一个 Future（不会并发发送）。
+  Future<AnalyticsUploadReport> run() {
+    final running = _running;
+    if (running != null) {
+      return running;
+    }
+    final future = _runOnce().whenComplete(() {
+      _running = null;
+    });
+    _running = future;
+    return future;
+  }
+
+  Future<AnalyticsUploadReport> _runOnce() async {
+    var batches = 0;
+    var sent = 0;
+    var acceptedTotal = 0;
+    var retriedTotal = 0;
+    var droppedTotal = 0;
+    String? lastError;
+
+    // 先做本地维护：清理过期事件、裁剪超限队列。
+    try {
+      final purged = await _repository.purgeExpired();
+      final trimmed = await _repository.trimToLimit();
+      if (purged > 0 || trimmed > 0) {
+        _log.info(
+          'Analytics queue maintenance',
+          data: {'purged': purged, 'trimmed': trimmed},
+        );
+      }
+    } on Object catch (error) {
+      _log.warning(
+        'Analytics queue maintenance failed',
+        data: {'error': '$error'},
+      );
+    }
+
+    while (true) {
+      List<AnalyticsEvent> batch;
+      try {
+        batch = await _repository.fetchBatch(limit: batchSize);
+      } on Object catch (error) {
+        _log.warning(
+          'Reading analytics queue failed',
+          data: {'error': '$error'},
+        );
+        lastError = 'QUEUE_READ_FAILED';
+        break;
+      }
+      if (batch.isEmpty) {
+        break;
+      }
+
+      // 限流闸门：只能放行剩余额度，超出部分留在队列里等下一轮。
+      final granted = await _gate.reserve(batch.length);
+      if (granted <= 0) {
+        _log.info('Analytics upload throttled; waiting for window to slide');
+        return AnalyticsUploadReport(
+          batches: batches,
+          sent: sent,
+          accepted: acceptedTotal,
+          retried: retriedTotal,
+          dropped: droppedTotal,
+          stoppedByGate: true,
+          lastError: lastError,
+        );
+      }
+      final toSend =
+          granted >= batch.length ? batch : batch.sublist(0, granted);
+
+      batches++;
+      sent += toSend.length;
+
+      final outcome = await _apiClient.send(toSend);
+      switch (outcome.status) {
+        case AnalyticsUploadStatus.ok:
+          final result = await _applyOutcome(toSend, outcome);
+          acceptedTotal += result.accepted;
+          retriedTotal += result.retried;
+          droppedTotal += result.dropped;
+        case AnalyticsUploadStatus.networkError:
+        case AnalyticsUploadStatus.serverUnavailable:
+        case AnalyticsUploadStatus.requestRejected:
+        case AnalyticsUploadStatus.invalidResponse:
+          lastError = outcome.errorCode ?? outcome.status.name;
+          final scheduled = await _scheduleBatchRetry(toSend, lastError);
+          retriedTotal += scheduled;
+          _log.warning(
+            'Analytics upload failed; batch kept for retry',
+            data: {
+              'status': outcome.status.name,
+              'code': lastError,
+              'http': outcome.httpStatus,
+              'count': toSend.length,
+            },
+          );
+          // 失败后不再继续下一批：网络或服务端已经不可用，继续打只会更快触发限流。
+          break;
+      }
+
+      if (outcome.status != AnalyticsUploadStatus.ok) {
+        break;
+      }
+
+      // 只有真的还有下一批时才等待，避免空等拖慢启动路径。
+      if (granted >= batch.length) {
+        final more = await _repository.fetchBatch(limit: 1);
+        if (more.isEmpty) {
+          break;
+        }
+        await Future<void>.delayed(batchInterval);
+      }
+    }
+
+    if (batches > 0) {
+      _log.info(
+        'Analytics upload cycle finished',
+        data: {
+          'batches': batches,
+          'sent': sent,
+          'accepted': acceptedTotal,
+          'retried': retriedTotal,
+          'dropped': droppedTotal,
+        },
+      );
+    }
+
+    return AnalyticsUploadReport(
+      batches: batches,
+      sent: sent,
+      accepted: acceptedTotal,
+      retried: retriedTotal,
+      dropped: droppedTotal,
+      lastError: lastError,
+    );
+  }
+
+  /// 处理 HTTP 200 的部分成功：按 `index` 区分「接受 / 可重试 / 永久失败」。
+  ///
+  /// 判定规则：
+  /// 1. 出现在 `rejected` 里的条目，按 code 分成「可重试」与「永久失败」；
+  /// 2. 没出现在 `rejected` 里的条目，只有在 `accepted` 计数范围内才算确认接受；
+  /// 3. `accepted + rejected` 与批大小对不上（响应被截断 / 来自别的服务）时，
+  ///    超出的部分一律**按可重试处理**——宁可重发（服务端幂等）也不能丢。
+  Future<_ApplyResult> _applyOutcome(
+    List<AnalyticsEvent> batch,
+    AnalyticsUploadOutcome outcome,
+  ) async {
+    final rejectedByIndex = <int, String>{};
+    for (final item in outcome.rejected) {
+      if (item.index >= 0 && item.index < batch.length) {
+        rejectedByIndex[item.index] = item.code;
+      }
+    }
+
+    final declaredAccepted = outcome.accepted.clamp(0, batch.length);
+    final countsConsistent =
+        declaredAccepted + rejectedByIndex.length == batch.length;
+    if (!countsConsistent) {
+      _log.warning(
+        'Analytics response counts inconsistent; unconfirmed events kept',
+        data: {
+          'batch': batch.length,
+          'accepted': outcome.accepted,
+          'rejected': rejectedByIndex.length,
+        },
+      );
+    }
+
+    final confirmedIds = <int>[];
+    final retryCodes = <int, String>{};
+    final dropIds = <int>[];
+    var confirmed = 0;
+
+    for (var i = 0; i < batch.length; i++) {
+      final event = batch[i];
+      final code = rejectedByIndex[i];
+      if (code != null) {
+        if (isRetryableCode(code)) {
+          retryCodes[event.localId] = code;
+        } else {
+          dropIds.add(event.localId);
+        }
+        continue;
+      }
+      if (confirmed < declaredAccepted) {
+        confirmedIds.add(event.localId);
+        confirmed++;
+      } else {
+        retryCodes[event.localId] = 'UNCONFIRMED';
+      }
+    }
+
+    final deleted = await _repository.deleteByIds(confirmedIds);
+    await _markReportedDates(batch, confirmedIds);
+    final retried = await _scheduleWithCodes(retryCodes);
+    final dropped = await _dropCodes(dropIds);
+    return _ApplyResult(
+      accepted: deleted,
+      retried: retried,
+      dropped: dropped,
+    );
+  }
+
+  /// 记录已上报的 active 日期，供「当天只产生一次」判断使用。
+  Future<void> _markReportedDates(
+    List<AnalyticsEvent> batch,
+    Iterable<int> deletedIds,
+  ) async {
+    final deleted = deletedIds.toSet();
+    for (final event in batch) {
+      if (event.type == AnalyticsEventType.active &&
+          event.statDate != null &&
+          deleted.contains(event.localId)) {
+        await _repository.markActiveReported(event.statDate!);
+      }
+    }
+  }
+
+  Future<int> _scheduleWithCodes(Map<int, String> codes) async {
+    if (codes.isEmpty) {
+      return 0;
+    }
+    // 同一批里可重试的条目失败原因相同，退避时刻一致即可；各自保留 retry_count。
+    final next = _nextRetryAt(1);
+    final grouped = <String, List<int>>{};
+    codes.forEach((id, code) {
+      grouped.putIfAbsent(code, () => <int>[]).add(id);
+    });
+    for (final entry in grouped.entries) {
+      await _repository.scheduleRetry(
+        ids: entry.value,
+        nextRetryAt: next,
+        errorCode: entry.key,
+      );
+    }
+    return codes.length;
+  }
+
+  Future<int> _dropCodes(List<int> ids) async {
+    if (ids.isEmpty) {
+      return 0;
+    }
+    return _repository.dropPermanently(ids: ids, errorCode: 'PERMANENT');
+  }
+
+  /// 整批可重试失败：统一推迟。
+  Future<int> _scheduleBatchRetry(
+    List<AnalyticsEvent> batch,
+    String errorCode,
+  ) async {
+    if (batch.isEmpty) {
+      return 0;
+    }
+    final maxRetry =
+        batch.map((event) => event.retryCount).reduce((a, b) => a > b ? a : b);
+    final next = _nextRetryAt(maxRetry + 1);
+    await _repository.scheduleRetry(
+      ids: batch.map((event) => event.localId),
+      nextRetryAt: next,
+      errorCode: errorCode,
+    );
+    return batch.length;
+  }
+
+  /// 第 [attempt] 次失败后的重试时刻：`30s * 2^(attempt-1)`，上限 1h，±20% 抖动。
+  DateTime _nextRetryAt(int attempt) {
+    final exponent = (attempt - 1).clamp(0, AnalyticsConfig.retryMaxExponent);
+    var delayMs = AnalyticsConfig.retryBaseDelay.inMilliseconds *
+        pow(2, exponent).toInt();
+    if (delayMs > AnalyticsConfig.retryMaxDelay.inMilliseconds) {
+      delayMs = AnalyticsConfig.retryMaxDelay.inMilliseconds;
+    }
+    final jitter = (delayMs *
+            AnalyticsConfig.retryJitterRatio *
+            (2 * _random.nextDouble() - 1))
+        .round();
+    final jittered = (delayMs + jitter).clamp(1000, 2 * delayMs);
+    return _clock.now().toUtc().add(Duration(milliseconds: jittered));
+  }
+
+  /// 哪些服务端错误码值得重试。
+  ///
+  /// 参考第一阶段接口文档的错误码表：限流与临时不可用是暂时性的；
+  /// `INVALID_*` / `OCCURRED_AT_*` 属于事件本身不合规，重试一万次也一样，
+  /// 只能记日志后丢弃，否则会永久堵住队列（install 排在最前面）。
+  static bool isRetryableCode(String code) {
+    switch (code) {
+      case 'RATE_LIMITED_INSTALL':
+      case 'RATE_LIMITED':
+      case 'TEMPORARILY_UNAVAILABLE':
+      case 'INTERNAL_ERROR':
+      case 'UNCONFIRMED':
+        return true;
+      default:
+        return false;
+    }
+  }
+}
+
+class _ApplyResult {
+  const _ApplyResult({
+    required this.accepted,
+    required this.retried,
+    required this.dropped,
+  });
+
+  final int accepted;
+  final int retried;
+  final int dropped;
+}

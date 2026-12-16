@@ -13,7 +13,10 @@ import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
+import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
+import 'package:inkpaper/services/analytics/analytics_worker_entry.dart';
 import 'package:inkpaper/services/app_info_service.dart';
+import 'package:inkpaper/services/app_lock/app_lock_service.dart';
 import 'package:inkpaper/services/cold_start_probes.dart';
 import 'package:inkpaper/services/deep_link_entrypoints.dart';
 import 'package:inkpaper/services/feature_flag_service.dart';
@@ -25,6 +28,7 @@ import 'package:inkpaper/services/reminder_tap_entrypoints.dart';
 import 'package:inkpaper/services/reminder_tap_payload.dart';
 import 'package:inkpaper/services/startup_update_service.dart';
 import 'package:inkpaper/services/weread_sync_service.dart';
+import 'package:inkpaper/state/app_lock_controller.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 // 🚀 大厂标准：新增工具
 import 'package:inkpaper/utils/attachment_cache.dart';
@@ -36,8 +40,8 @@ import 'package:inkpaper/utils/shared_payload_utils.dart';
 import 'package:inkpaper/utils/startup_essentials.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
+import 'package:inkpaper/widgets/app_lock_gate.dart';
 import 'package:provider/provider.dart';
-import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:timeago/timeago.dart' as timeago;
 
 // 🔥 全局NavigatorKey，用于通知点击跳转
@@ -135,26 +139,9 @@ void main() async {
   // 单一真源：初始化版本信息（来自 pubspec.yaml）
   await AppInfoService.init();
 
-  // 🚀 大厂标准：Sentry 错误监控
-  await SentryFlutter.init(
-    (options) {
-      // ✅ 从配置中心读取Sentry配置
-      options.dsn = Config.AppConfig.sentryDsn;
-      options.tracesSampleRate = Config.AppConfig.sentrySampleRate;
-      options.environment = Config.AppConfig.environment;
-      options.release =
-          '${Config.AppConfig.appName}@${Config.AppConfig.appVersion}';
-      options.enableAutoSessionTracking = true;
-      options.attachStacktrace = true;
-      options.sendDefaultPii = false; // 不发送个人信息
-
-      // 🔥 关键修复：禁用 Firebase 集成（避免 Firebase 未初始化错误）
-      options.enableAutoPerformanceTracing = false; // 禁用自动性能追踪（需要 Firebase）
-    },
-    appRunner: () async {
-      await _runApp();
-    },
-  );
+  // 2026-12 起不再初始化 Sentry：正式包从来没注入过 SENTRY_DSN，等于一直是关的；
+  // 错误走 GlobalErrorCatcher → ErrorHandler 的本地日志。
+  await _runApp();
 }
 
 // 提取应用初始化逻辑到独立函数
@@ -175,6 +162,9 @@ Future<void> _runApp() async {
   }
 
   // 设置全局 Flutter 错误处理
+  //
+  // 这里覆盖的是 `GlobalErrorCatcher.initialize()` 装好的回调：那个版本走
+  // ErrorHandler 写本地日志，这个版本额外补一条 Log.custom。两边都不联网。
   FlutterError.onError = (FlutterErrorDetails details) {
     FlutterError.presentError(details);
     Log.custom('FlutterError').error(
@@ -183,7 +173,6 @@ Future<void> _runApp() async {
       stackTrace: details.stack,
     );
 
-    // 🚀 大厂标准：错误日志记录
     StructuredLogger().error(
       'Flutter Error',
       category: 'system',
@@ -193,12 +182,6 @@ Future<void> _runApp() async {
         'library': details.library,
         'context': details.context?.toString(),
       },
-    );
-
-    // 🚀 发送到 Sentry
-    Sentry.captureException(
-      details.exception,
-      stackTrace: details.stack,
     );
   };
 
@@ -293,6 +276,11 @@ Future<void> _initializeApp() async {
   final essentials = await essentialsFuture;
   final cachedFeed = essentials.feedSnapshot;
   final initialConfig = essentials.appConfig;
+
+  // 启动锁必须在 runApp 之前定下来：有锁时第一帧就应该是锁屏，否则会先闪
+  // 一帧首页笔记再被盖住。secure storage 的一次读取通常在 10ms 量级。
+  final appLockController = AppLockController(service: AppLockService());
+  await appLockController.initialize();
 
   // 🚀 大厂标准：记录初始化完成
   PerformanceMonitorService().trackAppLaunch('init_completed');
@@ -495,7 +483,13 @@ Future<void> _initializeApp() async {
   PerformanceMonitorService().trackAppLaunch('app_created');
 
   // 运行应用
-  runApp(MyApp(appProvider: appProvider, appRouter: appRouter));
+  runApp(
+    MyApp(
+      appProvider: appProvider,
+      appRouter: appRouter,
+      appLockController: appLockController,
+    ),
+  );
 
   // 🚀 大厂标准：记录应用运行
   PerformanceMonitorService().trackAppLaunch('app_running');
@@ -520,10 +514,38 @@ Future<void> _initializeApp() async {
   // 退到后台就暂停补齐，回前台接着补（避免锁屏后空耗电）。监听器构造时
   // 会把自己注册进 WidgetsBinding 的观察者列表，引擎那边持有引用，所以
   // 这里不需要再存变量。
+  //
+  // 匿名统计（安装量 / DAU）也挂在同一个监听器上：它不自己注册
+  // WidgetsBindingObserver，避免出现两套前后台判定；统计故障全部在模块内部
+  // 吞掉，不影响这里原有的缩略图补齐。
   AppLifecycleListener(
-    onPause: ThumbCache.instance.pauseBackfill,
-    onResume: ThumbCache.instance.resumeBackfill,
+    onPause: () {
+      ThumbCache.instance.pauseBackfill();
+      AnalyticsCoordinator.instance.onAppPaused();
+      unawaited(appLockController.onAppPaused());
+    },
+    onResume: () {
+      ThumbCache.instance.resumeBackfill();
+      AnalyticsCoordinator.instance.onAppResumed();
+      unawaited(appLockController.onAppResumed());
+    },
   );
+
+  // 匿名统计启动（V1.1：先看授权）。
+  //
+  // `start()` 内部第一件事是读授权状态：**用户没同意就什么都不做**——不建身份、
+  // 不建库、不排后台任务、不发请求，直接返回。只有「构建开放统计 + 用户明确
+  // 同意」两个条件同时满足，才会生成/读取安装标识、补 install 事件、开始前台
+  // 10 秒计时、排期后台补报并尝试上报一次。
+  //
+  // 放在首帧之后且不 await —— 统计再慢也不能拖慢首屏，更不能影响离线使用。
+  unawaited(AnalyticsCoordinator.instance.start());
+
+  // 后台补报入口的引用（不执行上传）：WorkManager 会在独立 headless 引擎里按
+  // 字符串调用它，编译器看不到那个调用方，这里显式引用一次，保证 release 的
+  // AOT 不会把它裁掉。函数自身是幂等且轻量的，主进程调用会立刻因为「已由前台
+  // 负责」或「未授权」而返回。
+  unawaited(inkpaperAnalyticsUpload());
 
   // 微信读书笔记同步（实验室）。延迟 8 秒再跑：开屏这几秒正在读库、解码
   // 图片、拉更新，同步再压上来会让首屏明显变慢。6 小时节流与「没配 Key /
@@ -672,9 +694,15 @@ class FadeTransitionPageRoute<T> extends PageRouteBuilder<T> {
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({required this.appProvider, required this.appRouter, super.key});
+  const MyApp({
+    required this.appProvider,
+    required this.appRouter,
+    required this.appLockController,
+    super.key,
+  });
   final AppProvider appProvider;
   final AppRouter appRouter;
+  final AppLockController appLockController;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -704,8 +732,14 @@ class _MyAppState extends State<MyApp> {
   }
 
   @override
-  Widget build(BuildContext context) => ChangeNotifierProvider.value(
-        value: widget.appProvider,
+  Widget build(BuildContext context) => MultiProvider(
+        providers: [
+          ChangeNotifierProvider<AppProvider>.value(value: widget.appProvider),
+          // 安全设置页要读启动锁状态，挂在 MaterialApp 外面一层即可。
+          ChangeNotifierProvider<AppLockController>.value(
+            value: widget.appLockController,
+          ),
+        ],
         child: Selector<AppProvider, _AppChrome>(
           selector: (_, provider) => _AppChrome(
             isDark: provider.isDarkMode,
@@ -844,7 +878,12 @@ class _MyAppState extends State<MyApp> {
                   data: MediaQuery.of(context).copyWith(
                     textScaler: TextScaler.linear(clampedFontScale),
                   ),
-                  child: routeChild,
+                  // 门禁放在 Navigator 之上：冷启动、深链、热启动回到前台都
+                  // 先看到锁屏，下层路由的状态原样保留。
+                  child: AppLockGate(
+                    controller: widget.appLockController,
+                    child: routeChild,
+                  ),
                 );
               },
             );

@@ -1,819 +1,707 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
-import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/services/feedback/feedback_api_client.dart';
+import 'package:inkpaper/services/feedback/feedback_config.dart';
+import 'package:inkpaper/services/feedback/feedback_identity.dart';
+import 'package:inkpaper/services/feedback/feedback_submitter.dart';
 import 'package:inkpaper/themes/app_theme.dart';
-import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+/// 意见反馈页（Phase 3B）。
+///
+/// 相对旧版的根本变化：旧版 `_submitFeedback()` 拼一条 `mailto:` 丢给邮件客户端，
+/// 依赖用户自己配好邮件 App，实际转化极低。新版直接 POST 到 CloudBase 的
+/// `/api/feedback`。
+///
+/// 本页只做三件事：收集输入、展示身份、把结果翻译成人话。所有网络与隐私判断都在
+/// `lib/services/feedback/` 里，界面层不承担这些职责。
 class FeedbackScreen extends StatefulWidget {
-  const FeedbackScreen({super.key});
+  const FeedbackScreen({
+    super.key,
+    this.submitterOverride,
+    this.identityOverride,
+  });
+
+  /// 供测试注入替身。生产环境走默认构造（两者均为 null，由 initState 装配）。
+  final FeedbackSubmitter? submitterOverride;
+  final Future<FeedbackIdentity> Function()? identityOverride;
 
   @override
   State<FeedbackScreen> createState() => _FeedbackScreenState();
 }
 
-class _FeedbackScreenState extends State<FeedbackScreen>
-    with TickerProviderStateMixin {
-  final _formKey = GlobalKey<FormState>();
+class _FeedbackScreenState extends State<FeedbackScreen> {
+  final _contentController = TextEditingController();
   final _contactController = TextEditingController();
-  final _feedbackController = TextEditingController();
 
-  int _selectedTypeIndex = 0;
-  bool _isSubmitting = false;
+  FeedbackApiClient? _ownedClient;
+  late final FeedbackSubmitter _submitter;
+  late final Future<FeedbackIdentity> Function() _resolveIdentity;
 
-  late AnimationController _fadeController;
-  late AnimationController _slideController;
-  late Animation<double> _fadeAnimation;
-  late Animation<Offset> _slideAnimation;
+  FeedbackCategory _category = FeedbackCategory.bug;
+  FeedbackIdentity? _identity;
+  bool _identityLoading = true;
+  bool _submitting = false;
 
-  List<String> _getFeedbackTypes(BuildContext context) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return [
-      l10n?.featureSuggestion ?? '功能建议',
-      l10n?.problemReport ?? '问题反馈',
-      l10n?.uiOptimization ?? '界面优化',
-      l10n?.performanceIssue ?? '性能问题',
-      l10n?.other ?? '其他',
-    ];
-  }
+  /// 429 限流后，在这个时间点之前不允许再提交。
+  DateTime? _rateLimitedUntil;
 
-  List<Map<String, dynamic>> _getQuickFeedbacks(BuildContext context) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return [
-      {
-        'text': l10n?.uiBeautiful ?? '界面很漂亮，体验很棒！',
-        'icon': Icons.thumb_up_rounded,
-        'color': Colors.green,
-      },
-      {
-        'text': l10n?.moreTemplates ?? '希望增加更多笔记模板',
-        'icon': Icons.extension_rounded,
-        'color': Colors.blue,
-      },
-      {
-        'text': l10n?.fasterSync ?? '备份速度可以更快一些',
-        'icon': Icons.speed_rounded,
-        'color': Colors.orange,
-      },
-      {
-        'text': l10n?.moreFormats ?? '希望支持更多文件格式',
-        'icon': Icons.file_present_rounded,
-        'color': Colors.purple,
-      },
-    ];
-  }
+  /// 每秒刷新一次倒计时文案。
+  Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
 
-    _fadeController = AnimationController(
-      duration: const Duration(milliseconds: 800),
-      vsync: this,
-    );
+    if (widget.submitterOverride != null) {
+      _submitter = widget.submitterOverride!;
+    } else {
+      final client = _ownedClient = FeedbackApiClient();
+      _submitter = FeedbackSubmitter(
+        apiClient: client,
+        identityResolver: FeedbackIdentityResolver(),
+      );
+    }
+    _resolveIdentity =
+        widget.identityOverride ?? FeedbackIdentityResolver().resolve;
 
-    _slideController = AnimationController(
-      duration: const Duration(milliseconds: 1000),
-      vsync: this,
-    );
-
-    _fadeAnimation = CurvedAnimation(
-      parent: _fadeController,
-      curve: Curves.easeOutCubic,
-    );
-
-    _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 0.3),
-      end: Offset.zero,
-    ).animate(
-      CurvedAnimation(
-        parent: _slideController,
-        curve: Curves.easeOutBack,
-      ),
-    );
-
-    _fadeController.forward();
-    _slideController.forward();
+    _contentController.addListener(_onContentChanged);
+    _loadIdentity();
   }
 
   @override
   void dispose() {
-    _fadeController.dispose();
-    _slideController.dispose();
+    _countdownTimer?.cancel();
+    _ownedClient?.dispose();
+    _contentController.removeListener(_onContentChanged);
+    _contentController.dispose();
     _contactController.dispose();
-    _feedbackController.dispose();
     super.dispose();
   }
 
-  Future<void> _submitFeedback() async {
-    if (!_formKey.currentState!.validate()) {
+  void _onContentChanged() {
+    // 只为了让字数统计与按钮可用状态跟着变。
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  /// 读取身份。**只读**——不触发授权、不生成 UUID。
+  Future<void> _loadIdentity() async {
+    try {
+      final identity = await _resolveIdentity();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _identity = identity;
+        _identityLoading = false;
+      });
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      // 读身份失败不该阻止用户反馈：降级为匿名并继续。
+      setState(() {
+        _identity = const FeedbackIdentity.anonymous();
+        _identityLoading = false;
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 提交
+  // ---------------------------------------------------------------------------
+
+  Future<void> _submit() async {
+    if (_identityLoading || _submitting || _isRateLimited) {
       return;
     }
 
-    setState(() {
-      _isSubmitting = true;
-    });
+    final content = _contentController.text;
+    final contact = _contactController.text;
 
-    try {
-      // 构建邮件内容
-      final feedbackTypes = _getFeedbackTypes(context);
-      final subject = Uri.encodeComponent(
-        'InkPaper 用户反馈 - ${feedbackTypes[_selectedTypeIndex]}',
-      );
-      final body = Uri.encodeComponent('''
-亲爱的开发团队，
+    final validation = FeedbackSubmitter.validate(
+      content: content,
+      contact: contact,
+    );
+    if (!validation.valid) {
+      SnackBarUtils.showWarning(context, validation.message ?? '请检查输入内容');
+      return;
+    }
 
-反馈类型：${feedbackTypes[_selectedTypeIndex]}
-联系方式：${_contactController.text}
+    setState(() => _submitting = true);
 
-反馈内容：
-${_feedbackController.text}
-
----
-来自 InkPaper 应用的用户反馈
-发送时间：${DateTime.now().toString().split('.')[0]}
-''');
-
-      final emailUrl =
-          'mailto:${AppConfig.supportEmail}?subject=$subject&body=$body';
-
-      if (await canLaunchUrl(Uri.parse(emailUrl))) {
-        await launchUrl(Uri.parse(emailUrl));
-
-        // 显示成功提示
-        if (mounted) {
-          _showSuccessDialog();
+    final result = await _submitter.submit(
+      acceptIdentity: (current) {
+        if (!mounted) {
+          return false;
         }
-      } else {
-        // 如果无法打开邮件客户端，复制到剪贴板
-        _copyToClipboard();
-      }
-    } on Object {
-      if (mounted) {
-        SnackBarUtils.showError(
-          context,
-          AppLocalizationsSimple.of(context)?.feedbackFailed ??
-              '发送失败，已为您复制反馈内容到剪贴板',
-        );
-        _copyToClipboard();
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSubmitting = false;
-        });
-      }
+        if (current.mode == _identity?.mode &&
+            current.installId == _identity?.installId) {
+          return true;
+        }
+        setState(() => _identity = current);
+        SnackBarUtils.showWarning(context, '反馈身份已变更，请核对后重新提交');
+        return false;
+      },
+      category: _category,
+      content: content,
+      contact: contact,
+      appVersion: AppConfig.appVersion,
+    );
+
+    if (!mounted) {
+      return;
+    }
+    setState(() => _submitting = false);
+
+    // null = 身份变化或重复提交，什么都没发，界面保持原样。
+    if (result == null) {
+      return;
+    }
+
+    if (result.isSuccess) {
+      _handleSuccess(result);
+    } else {
+      _handleFailure(result);
     }
   }
 
-  void _copyToClipboard() {
-    final feedbackTypes = _getFeedbackTypes(context);
-    final content = '''
-反馈类型：${feedbackTypes[_selectedTypeIndex]}
-联系方式：${_contactController.text}
-反馈内容：${_feedbackController.text}
+  void _handleSuccess(FeedbackSubmitResult result) {
+    // 成功才清空表单。失败路径绝不触碰输入内容。
+    _contentController.clear();
+    _contactController.clear();
+    // 表单已清空，用户可以立刻写第二条，不该被 800ms 防连点窗口挡住。
+    _submitter.resetDuplicateGuard();
 
-开发团队邮箱：${AppConfig.supportEmail}
-''';
-
-    Clipboard.setData(ClipboardData(text: content));
-    SnackBarUtils.showSuccess(
-      context,
-      '${AppLocalizationsSimple.of(context)?.feedbackCopied ?? '反馈内容已复制到剪贴板\n您可以直接发送到：'}${AppConfig.supportEmail}',
-    );
+    _showSuccessDialog(result.feedbackId);
   }
 
-  void _showSuccessDialog() {
+  void _handleFailure(FeedbackSubmitResult result) {
+    // 限流：记下解禁时间，按钮进入倒计时。
+    if (result.status == FeedbackSubmitStatus.rateLimited ||
+        result.status == FeedbackSubmitStatus.rateLimitedGlobal) {
+      final seconds = result.retryAfterSeconds ?? 60;
+      setState(() {
+        _rateLimitedUntil = DateTime.now().add(Duration(seconds: seconds));
+      });
+      _startCountdown();
+      SnackBarUtils.showWarning(
+        context,
+        '提交太频繁了，请 ${_formatDuration(seconds)} 后再试',
+      );
+      return;
+    }
+
+    SnackBarUtils.showError(context, _messageFor(result));
+  }
+
+  void _startCountdown() {
+    _countdownTimer?.cancel();
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (!_isRateLimited) {
+        timer.cancel();
+      }
+      setState(() {});
+    });
+  }
+
+  /// 把失败结果翻译成用户能理解的话。
+  String _messageFor(FeedbackSubmitResult result) {
+    switch (result.status) {
+      case FeedbackSubmitStatus.success:
+        return '提交成功';
+      case FeedbackSubmitStatus.invalidResponse:
+        return '无法确认是否已收到反馈，内容已保留，请勿重复提交';
+      case FeedbackSubmitStatus.rateLimited:
+      case FeedbackSubmitStatus.rateLimitedGlobal:
+        return '提交太频繁了，请稍后再试';
+      case FeedbackSubmitStatus.badRequest:
+        return '内容不符合要求，请检查后重试';
+      case FeedbackSubmitStatus.tooLarge:
+        return '反馈内容过长，请精简后再试';
+      case FeedbackSubmitStatus.serviceUnavailable:
+        return '服务暂时不可用，请稍后再试';
+      case FeedbackSubmitStatus.timeout:
+        return '请求超时，无法确认是否已收到反馈，内容已保留';
+      case FeedbackSubmitStatus.networkError:
+        return '网络异常，无法确认是否已收到反馈，内容已保留';
+      case FeedbackSubmitStatus.unexpected:
+        return '提交失败，请稍后重试';
+    }
+  }
+
+  bool get _isRateLimited {
+    final until = _rateLimitedUntil;
+    return until != null && DateTime.now().isBefore(until);
+  }
+
+  int get _remainingRateLimitSeconds {
+    final until = _rateLimitedUntil;
+    if (until == null) {
+      return 0;
+    }
+    final diff = until.difference(DateTime.now()).inSeconds;
+    return diff < 0 ? 0 : diff;
+  }
+
+  static String _formatDuration(int seconds) {
+    if (seconds < 60) {
+      return '$seconds 秒';
+    }
+    final minutes = (seconds / 60).ceil();
+    return '$minutes 分钟';
+  }
+
+  void _showSuccessDialog(String? feedbackId) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         backgroundColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(16)),
         ),
-        contentPadding: ResponsiveUtils.responsivePadding(context, all: 24),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+        title: const Row(
           children: [
-            // 成功图标
-            Container(
-              width: ResponsiveUtils.responsiveIconSize(context, 80),
-              height: ResponsiveUtils.responsiveIconSize(context, 80),
-              decoration: BoxDecoration(
-                color: Colors.green.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(40),
-              ),
-              child: Icon(
-                Icons.check_circle_rounded,
-                size: ResponsiveUtils.responsiveIconSize(context, 50),
-                color: Colors.green,
-              ),
+            Icon(
+              Icons.check_circle_rounded,
+              color: AppTheme.primaryColor,
+              size: 22,
             ),
-
-            SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 20)),
-
-            Text(
-              AppLocalizationsSimple.of(context)?.feedbackSuccess ?? '反馈发送成功！',
-              style: TextStyle(
-                fontSize: ResponsiveUtils.responsiveFontSize(context, 20),
-                fontWeight: FontWeight.bold,
-                color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-              ),
-            ),
-
-            SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 12)),
-
-            Text(
-              AppLocalizationsSimple.of(context)?.feedbackSuccessMessage ??
-                  '感谢您的宝贵意见！\n我们会认真考虑您的建议，\n并在后续版本中进行优化。',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-                color: isDarkMode ? Colors.white70 : Colors.black54,
-                height: 1.5,
-              ),
-            ),
-
-            SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 24)),
-
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  context.pop();
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryColor,
-                  foregroundColor: Colors.white,
-                  padding:
-                      ResponsiveUtils.responsivePadding(context, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-                child: Text(
-                  AppLocalizationsSimple.of(context)?.complete ?? '完成',
-                  style: TextStyle(
-                    fontSize: ResponsiveUtils.responsiveFontSize(context, 16),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ),
+            SizedBox(width: 8),
+            Text('反馈已收到', style: TextStyle(fontSize: 17)),
           ],
         ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '感谢你的反馈，我们会认真阅读。',
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.6,
+                color: isDarkMode
+                    ? AppTheme.darkTextSecondaryColor
+                    : AppTheme.textSecondaryColor,
+              ),
+            ),
+            if (feedbackId != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                '编号：${feedbackId.substring(0, feedbackId.length > 8 ? 8 : feedbackId.length)}…',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDarkMode
+                      ? AppTheme.darkTimestampColor
+                      : AppTheme.textTertiaryColor,
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              // 提交完成后回到上一页，避免用户对着空表单再点一次。
+              // 用 `canPop()` 先判断：本页也可能作为首屏被直接打开（例如测试
+              // 环境、或将来嵌入别的导航容器），那种情况下没有可返回的栈，
+              // 直接 pop 会抛异常。
+              if (!mounted) {
+                return;
+              }
+              final router = GoRouter.maybeOf(context);
+              if (router != null && router.canPop()) {
+                context.pop();
+              }
+            },
+            child: const Text('好的'),
+          ),
+        ],
       ),
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // 界面
+  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : Colors.white;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final surface = isDark ? AppTheme.darkBackgroundColor : Colors.white;
 
     return Scaffold(
-      backgroundColor: backgroundColor,
-      appBar: _buildAppBar(isDarkMode),
-      body: FadeTransition(
-        opacity: _fadeAnimation,
-        child: SlideTransition(
-          position: _slideAnimation,
-          child: _buildBody(isDarkMode),
+      backgroundColor: surface,
+      appBar: AppBar(
+        leading: CloseButton(
+          onPressed: () {
+            // 与成功弹窗同理：没有可返回的栈时用 Navigator 兜底。
+            final router = GoRouter.maybeOf(context);
+            if (router != null && router.canPop()) {
+              context.pop();
+            } else {
+              Navigator.of(context).maybePop();
+            }
+          },
+        ),
+        title: const Text('意见反馈'),
+        centerTitle: true,
+        scrolledUnderElevation: 0,
+        backgroundColor: surface,
+      ),
+      body: SafeArea(
+        top: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+              children: [
+                _buildIdentityCard(context),
+                const SizedBox(height: 16),
+                _buildCategorySection(context),
+                const SizedBox(height: 16),
+                _buildContentSection(context),
+                const SizedBox(height: 16),
+                _buildContactSection(context),
+                const SizedBox(height: 12),
+                _buildPrivacyNote(context),
+                const SizedBox(height: 20),
+                _buildSubmitButton(context),
+              ],
+            ),
+          ),
         ),
       ),
     );
   }
 
-  PreferredSizeWidget _buildAppBar(bool isDarkMode) {
-    return AppBar(
-      title: Text(
-        AppLocalizationsSimple.of(context)?.feedbackTitle ?? '意见反馈',
-        style: TextStyle(
-          fontSize: ResponsiveUtils.responsiveFontSize(context, 18),
-          fontWeight: FontWeight.w600,
-          color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-        ),
+  Widget _buildIdentityCard(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final identity = _identity;
+
+    final String title;
+    final String body;
+    final IconData icon;
+    if (_identityLoading) {
+      title = '正在确认身份…';
+      body = '';
+      icon = Icons.hourglass_empty_rounded;
+    } else if (identity != null && identity.isParticipant) {
+      title = '参与者身份';
+      body = identity.description;
+      icon = Icons.verified_user_outlined;
+    } else {
+      title = '匿名身份';
+      body = identity?.description ?? '当前为匿名身份：反馈不附带任何安装标识，也不与统计系统关联。';
+      icon = Icons.visibility_off_outlined;
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : AppTheme.backgroundColor,
+        borderRadius: BorderRadius.circular(12),
       ),
-      backgroundColor: isDarkMode ? AppTheme.darkBackgroundColor : Colors.white,
-      elevation: 0,
-      automaticallyImplyLeading: false,
-      leading: IconButton(
-        icon: Icon(
-          Icons.arrow_back_ios_rounded,
-          color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-          size: ResponsiveUtils.responsiveIconSize(context, 20),
-        ),
-        onPressed: () => context.pop(),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _copyToClipboard,
-          child: Text(
-            AppLocalizationsSimple.of(context)?.copyEmail ?? '复制邮箱',
-            style: TextStyle(
-              color: AppTheme.primaryColor,
-              fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-              fontWeight: FontWeight.w500,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: AppTheme.primaryColor),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white : AppTheme.textPrimaryColor,
+                  ),
+                ),
+                if (body.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    body,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.6,
+                      color: isDark
+                          ? AppTheme.darkTimestampColor
+                          : AppTheme.textSecondaryColor,
+                    ),
+                  ),
+                ],
+              ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCategorySection(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return _section(
+      context,
+      title: '反馈类型',
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final category in FeedbackCategory.values)
+            ChoiceChip(
+              label: Text(category.label),
+              selected: _category == category,
+              onSelected: _submitting
+                  ? null
+                  : (selected) {
+                      if (selected) {
+                        setState(() => _category = category);
+                      }
+                    },
+              labelStyle: TextStyle(
+                fontSize: 13,
+                color: _category == category
+                    ? Colors.white
+                    : (isDark
+                        ? AppTheme.darkTextSecondaryColor
+                        : AppTheme.textSecondaryColor),
+              ),
+              selectedColor: AppTheme.primaryColor,
+              backgroundColor: isDark
+                  ? Colors.white.withValues(alpha: 0.06)
+                  : AppTheme.backgroundColor,
+              side: BorderSide.none,
+              showCheckmark: false,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContentSection(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final length = _contentController.text.runes.length;
+    final overLimit = length > FeedbackConfig.maxContentLength;
+
+    return _section(
+      context,
+      title: '反馈内容',
+      trailing: Text(
+        '$length/${FeedbackConfig.maxContentLength}',
+        style: TextStyle(
+          fontSize: 12,
+          color: overLimit
+              ? Colors.redAccent
+              : (isDark
+                  ? AppTheme.darkTimestampColor
+                  : AppTheme.textTertiaryColor),
         ),
+      ),
+      child: TextField(
+        controller: _contentController,
+        enabled: !_submitting,
+        maxLines: 8,
+        minLines: 6,
+        // 不设 maxLength：让用户能继续输入并看到超限计数，而不是被硬截断。
+        // 超限时提交按钮不可用，并在下方给出提示。
+        textInputAction: TextInputAction.newline,
+        style: const TextStyle(fontSize: 14, height: 1.6),
+        decoration: InputDecoration(
+          hintText: '请描述你遇到的问题或建议…',
+          hintStyle: TextStyle(
+            fontSize: 14,
+            color: isDark
+                ? AppTheme.darkTimestampColor
+                : AppTheme.textTertiaryColor,
+          ),
+          filled: true,
+          fillColor: isDark
+              ? Colors.white.withValues(alpha: 0.04)
+              : AppTheme.backgroundColor,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide.none,
+          ),
+          contentPadding: const EdgeInsets.all(14),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContactSection(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return _section(
+      context,
+      title: '联系方式（选填）',
+      child: TextField(
+        controller: _contactController,
+        enabled: !_submitting,
+        // 输入框层面就挡掉换行，避免用户粘贴多行内容后被服务端拒。
+        inputFormatters: const [SingleLineFormatter()],
+        keyboardType: TextInputType.emailAddress,
+        style: const TextStyle(fontSize: 14),
+        decoration: InputDecoration(
+          hintText: '邮箱或其他联系方式，方便我们回复你',
+          hintStyle: TextStyle(
+            fontSize: 13,
+            color: isDark
+                ? AppTheme.darkTimestampColor
+                : AppTheme.textTertiaryColor,
+          ),
+          filled: true,
+          fillColor: isDark
+              ? Colors.white.withValues(alpha: 0.04)
+              : AppTheme.backgroundColor,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: BorderSide.none,
+          ),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrivacyNote(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Text(
+        '将发送反馈类型、正文、你填写的联系方式、应用版本和 Android 平台信息。不会自动附带笔记、图片或日志。'
+        '提交反馈不需要参与用户体验改善计划，也不会改变你的统计设置。',
+        style: TextStyle(
+          fontSize: 11.5,
+          height: 1.6,
+          color:
+              isDark ? AppTheme.darkTimestampColor : AppTheme.textTertiaryColor,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubmitButton(BuildContext context) {
+    final length = _contentController.text.runes.length;
+    final overLimit = length > FeedbackConfig.maxContentLength;
+    final rateLimited = _isRateLimited;
+
+    final String label;
+    if (_submitting) {
+      label = '提交中…';
+    } else if (rateLimited) {
+      label = '请等待 $_remainingRateLimitSeconds 秒';
+    } else {
+      label = '提交反馈';
+    }
+
+    final enabled =
+        !_identityLoading && !_submitting && !overLimit && !rateLimited;
+
+    return SizedBox(
+      width: double.infinity,
+      height: 48,
+      child: FilledButton(
+        onPressed: enabled ? _submit : null,
+        style: FilledButton.styleFrom(
+          backgroundColor: AppTheme.primaryColor,
+          disabledBackgroundColor: AppTheme.primaryColor.withValues(alpha: 0.4),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: _submitting
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget _section(
+    BuildContext context, {
+    required String title,
+    required Widget child,
+    Widget? trailing,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: isDark ? Colors.white : AppTheme.textPrimaryColor,
+                  ),
+                ),
+              ),
+              if (trailing != null) trailing,
+            ],
+          ),
+        ),
+        child,
       ],
     );
   }
+}
 
-  Widget _buildBody(bool isDarkMode) => SingleChildScrollView(
-        padding: ResponsiveUtils.responsivePadding(context, all: 20),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildWelcomeCard(isDarkMode),
-              SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 24)),
-              _buildQuickFeedbacks(isDarkMode),
-              SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 24)),
-              _buildFeedbackTypeSelector(isDarkMode),
-              SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 20)),
-              _buildContactField(isDarkMode),
-              SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 20)),
-              _buildFeedbackField(isDarkMode),
-              SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 32)),
-              _buildSubmitButton(isDarkMode),
-              SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 16)),
-              _buildFooterInfo(isDarkMode),
-            ],
-          ),
-        ),
-      );
+/// 把换行与制表符过滤掉，保证联系方式是单行。
+class SingleLineFormatter extends TextInputFormatter {
+  const SingleLineFormatter();
 
-  Widget _buildWelcomeCard(bool isDarkMode) => Container(
-        width: double.infinity,
-        padding: ResponsiveUtils.responsivePadding(context, all: 20),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [
-              AppTheme.primaryColor.withValues(alpha: 0.1),
-              AppTheme.primaryLightColor.withValues(alpha: 0.05),
-            ],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: AppTheme.primaryColor.withValues(alpha: 0.1),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: ResponsiveUtils.responsivePadding(context, all: 8),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(
-                    Icons.favorite_rounded,
-                    color: AppTheme.primaryColor,
-                    size: ResponsiveUtils.responsiveIconSize(context, 20),
-                  ),
-                ),
-                SizedBox(width: ResponsiveUtils.responsiveSpacing(context, 12)),
-                Expanded(
-                  child: Text(
-                    AppLocalizationsSimple.of(context)?.yourOpinionMatters ??
-                        '您的意见很重要',
-                    style: TextStyle(
-                      fontSize: ResponsiveUtils.responsiveFontSize(context, 18),
-                      fontWeight: FontWeight.bold,
-                      color:
-                          isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 12)),
-            Text(
-              AppLocalizationsSimple.of(context)?.feedbackWelcome ??
-                  '我们致力于为您提供最好的体验。您的每一个建议和反馈，都是我们前进的动力！',
-              style: TextStyle(
-                fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-                color: isDarkMode ? Colors.white70 : Colors.black54,
-                height: 1.5,
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _buildQuickFeedbacks(bool isDarkMode) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            AppLocalizationsSimple.of(context)?.quickFeedback ?? '快速反馈',
-            style: TextStyle(
-              fontSize: ResponsiveUtils.responsiveFontSize(context, 16),
-              fontWeight: FontWeight.w600,
-              color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-            ),
-          ),
-          SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 12)),
-          Wrap(
-            spacing: ResponsiveUtils.responsiveSpacing(context, 8),
-            runSpacing: ResponsiveUtils.responsiveSpacing(context, 8),
-            children: _getQuickFeedbacks(context)
-                .map(
-                  (feedback) => _buildQuickFeedbackChip(
-                    feedback['text'],
-                    feedback['icon'],
-                    feedback['color'],
-                    isDarkMode,
-                  ),
-                )
-                .toList(),
-          ),
-        ],
-      );
-
-  Widget _buildQuickFeedbackChip(
-    String text,
-    IconData icon,
-    Color color,
-    bool isDarkMode,
-  ) =>
-      InkWell(
-        onTap: () {
-          _feedbackController.text = text;
-          _selectedTypeIndex = 0;
-        },
-        borderRadius: BorderRadius.circular(20),
-        child: Container(
-          padding: ResponsiveUtils.responsivePadding(
-            context,
-            horizontal: 12,
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: color.withValues(alpha: 0.3),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: ResponsiveUtils.responsiveIconSize(context, 16),
-                color: color,
-              ),
-              SizedBox(width: ResponsiveUtils.responsiveSpacing(context, 6)),
-              Text(
-                text,
-                style: TextStyle(
-                  fontSize: ResponsiveUtils.responsiveFontSize(context, 12),
-                  color: color,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _buildFeedbackTypeSelector(bool isDarkMode) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            AppLocalizationsSimple.of(context)?.feedbackTypeRequired ?? '反馈类型',
-            style: TextStyle(
-              fontSize: ResponsiveUtils.responsiveFontSize(context, 16),
-              fontWeight: FontWeight.w600,
-              color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-            ),
-          ),
-          SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 12)),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: isDarkMode ? AppTheme.darkCardColor : Colors.grey[50],
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isDarkMode ? Colors.grey[700]! : Colors.grey[200]!,
-              ),
-            ),
-            child: DropdownButton<int>(
-              value: _selectedTypeIndex,
-              isExpanded: true,
-              underline: const SizedBox(),
-              icon: Icon(
-                Icons.expand_more_rounded,
-                color: isDarkMode ? Colors.white70 : Colors.black54,
-              ),
-              padding: ResponsiveUtils.responsivePadding(
-                context,
-                horizontal: 16,
-                vertical: 4,
-              ),
-              style: TextStyle(
-                fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-                color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-              ),
-              dropdownColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-              items: _getFeedbackTypes(context)
-                  .asMap()
-                  .entries
-                  .map(
-                    (entry) => DropdownMenuItem<int>(
-                      value: entry.key,
-                      child: Text(entry.value),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() {
-                    _selectedTypeIndex = value;
-                  });
-                }
-              },
-            ),
-          ),
-        ],
-      );
-
-  Widget _buildContactField(bool isDarkMode) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            AppLocalizationsSimple.of(context)?.contactMethod ?? '联系方式',
-            style: TextStyle(
-              fontSize: ResponsiveUtils.responsiveFontSize(context, 16),
-              fontWeight: FontWeight.w600,
-              color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-            ),
-          ),
-          SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 8)),
-          TextFormField(
-            controller: _contactController,
-            decoration: InputDecoration(
-              hintText:
-                  AppLocalizationsSimple.of(context)?.enterEmailOrWechat ??
-                      '请输入您的邮箱或微信号（选填）',
-              hintStyle: TextStyle(
-                color: isDarkMode ? Colors.white38 : Colors.black38,
-                fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-              ),
-              filled: true,
-              fillColor: isDarkMode ? AppTheme.darkCardColor : Colors.grey[50],
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: isDarkMode ? Colors.grey[700]! : Colors.grey[200]!,
-                ),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: isDarkMode ? Colors.grey[700]! : Colors.grey[200]!,
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: AppTheme.primaryColor,
-                  width: 2,
-                ),
-              ),
-              contentPadding: ResponsiveUtils.responsivePadding(
-                context,
-                horizontal: 16,
-                vertical: 12,
-              ),
-              prefixIcon: Icon(
-                Icons.contact_mail_rounded,
-                color: isDarkMode ? Colors.white54 : Colors.black54,
-                size: ResponsiveUtils.responsiveIconSize(context, 20),
-              ),
-            ),
-            style: TextStyle(
-              color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-              fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-            ),
-          ),
-        ],
-      );
-
-  Widget _buildFeedbackField(bool isDarkMode) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                AppLocalizationsSimple.of(context)?.feedbackContentRequired ??
-                    '反馈内容',
-                style: TextStyle(
-                  fontSize: ResponsiveUtils.responsiveFontSize(context, 16),
-                  fontWeight: FontWeight.w600,
-                  color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-                ),
-              ),
-              Text(
-                ' *',
-                style: TextStyle(
-                  fontSize: ResponsiveUtils.responsiveFontSize(context, 16),
-                  color: Colors.red,
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 8)),
-          TextFormField(
-            controller: _feedbackController,
-            maxLines: 6,
-            validator: (value) {
-              if (value == null || value.trim().isEmpty) {
-                return AppLocalizationsSimple.of(context)
-                        ?.enterFeedbackContent ??
-                    '请输入您的反馈内容';
-              }
-              return null;
-            },
-            decoration: InputDecoration(
-              hintText: AppLocalizationsSimple.of(context)
-                      ?.feedbackContentPlaceholder ??
-                  '请详细描述您遇到的问题或建议...\n\n我们会认真阅读每一条反馈，并尽快回复您。',
-              hintStyle: TextStyle(
-                color: isDarkMode ? Colors.white38 : Colors.black38,
-                fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-              ),
-              filled: true,
-              fillColor: isDarkMode ? AppTheme.darkCardColor : Colors.grey[50],
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: isDarkMode ? Colors.grey[700]! : Colors.grey[200]!,
-                ),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide(
-                  color: isDarkMode ? Colors.grey[700]! : Colors.grey[200]!,
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: AppTheme.primaryColor,
-                  width: 2,
-                ),
-              ),
-              errorBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: Colors.red,
-                ),
-              ),
-              contentPadding:
-                  ResponsiveUtils.responsivePadding(context, all: 16),
-            ),
-            style: TextStyle(
-              color: isDarkMode ? Colors.white : AppTheme.textPrimaryColor,
-              fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-              height: 1.5,
-            ),
-          ),
-        ],
-      );
-
-  Widget _buildSubmitButton(bool isDarkMode) => SizedBox(
-        width: double.infinity,
-        height: ResponsiveUtils.responsive<double>(
-          context,
-          mobile: 52,
-          tablet: 56,
-          desktop: 60,
-        ),
-        child: ElevatedButton(
-          onPressed: _isSubmitting ? null : _submitFeedback,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppTheme.primaryColor,
-            foregroundColor: Colors.white,
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            disabledBackgroundColor: Colors.grey,
-          ),
-          child: _isSubmitting
-              ? Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: ResponsiveUtils.responsiveIconSize(context, 20),
-                      height: ResponsiveUtils.responsiveIconSize(context, 20),
-                      child: const CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    ),
-                    SizedBox(
-                      width: ResponsiveUtils.responsiveSpacing(context, 12),
-                    ),
-                    Text(
-                      AppLocalizationsSimple.of(context)?.sending ?? '发送中...',
-                      style: TextStyle(
-                        fontSize:
-                            ResponsiveUtils.responsiveFontSize(context, 16),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                )
-              : Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.send_rounded,
-                      size: ResponsiveUtils.responsiveIconSize(context, 20),
-                    ),
-                    SizedBox(
-                      width: ResponsiveUtils.responsiveSpacing(context, 8),
-                    ),
-                    Text(
-                      AppLocalizationsSimple.of(context)?.sendFeedback ??
-                          '发送反馈',
-                      style: TextStyle(
-                        fontSize:
-                            ResponsiveUtils.responsiveFontSize(context, 16),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-        ),
-      );
-
-  Widget _buildFooterInfo(bool isDarkMode) => Container(
-        padding: ResponsiveUtils.responsivePadding(context, all: 16),
-        decoration: BoxDecoration(
-          color: isDarkMode
-              ? AppTheme.darkCardColor.withValues(alpha: 0.5)
-              : Colors.grey[50],
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.email_rounded,
-                  size: ResponsiveUtils.responsiveIconSize(context, 16),
-                  color: AppTheme.primaryColor,
-                ),
-                SizedBox(width: ResponsiveUtils.responsiveSpacing(context, 8)),
-                Text(
-                  '${AppLocalizationsSimple.of(context)?.developerEmail ?? '开发团队邮箱：'}${AppConfig.supportEmail}',
-                  style: TextStyle(
-                    fontSize: ResponsiveUtils.responsiveFontSize(context, 12),
-                    color: isDarkMode ? Colors.white60 : Colors.black45,
-                  ),
-                ),
-              ],
-            ),
-            SizedBox(height: ResponsiveUtils.responsiveSpacing(context, 8)),
-            Row(
-              children: [
-                Icon(
-                  Icons.schedule_rounded,
-                  size: ResponsiveUtils.responsiveIconSize(context, 16),
-                  color: AppTheme.primaryColor,
-                ),
-                SizedBox(width: ResponsiveUtils.responsiveSpacing(context, 8)),
-                Expanded(
-                  child: Text(
-                    AppLocalizationsSimple.of(context)?.feedbackResponseTime ??
-                        '我们会在 1-3 个工作日内回复您的反馈',
-                    style: TextStyle(
-                      fontSize: ResponsiveUtils.responsiveFontSize(context, 12),
-                      color: isDarkMode ? Colors.white60 : Colors.black45,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final sanitized = newValue.text.replaceAll(RegExp(r'[\r\n\t]'), ' ');
+    if (sanitized == newValue.text) {
+      return newValue;
+    }
+    return newValue.copyWith(
+      text: sanitized,
+      selection: TextSelection.collapsed(offset: sanitized.length),
+    );
+  }
 }

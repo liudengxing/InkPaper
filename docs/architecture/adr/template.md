@@ -4,7 +4,7 @@ Date: YYYY-MM-DD
 
 ## Status
 
-<!-- Choose one: Proposed | Accepted | Deprecated | Superseded by [ADR-NNNN](NNNN-title.md) -->
+<!-- Choose one: Proposed | Accepted | Deprecated | Superseded by ADR-NNNN (replace with the actual decision link) -->
 
 Proposed
 

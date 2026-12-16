@@ -187,6 +187,15 @@ class Log {
   static const performance = Logger('Performance');
   static const security = Logger('Security');
 
+  /// 匿名统计（安装量 / DAU）。日志里只允许出现 UUID 前缀，不允许出现完整标识。
+  static const analytics = Logger('Analytics');
+
+  /// 意见反馈（Phase 3B）。
+  ///
+  /// **日志里绝不允许出现反馈正文、联系方式或完整 install_id**——反馈内容本身
+  /// 就是用户的私人表达，写进日志等于换了个地方泄露。
+  static const feedback = Logger('Feedback');
+
   /// 创建自定义Logger
   static Logger custom(String tag) => Logger(tag);
 }

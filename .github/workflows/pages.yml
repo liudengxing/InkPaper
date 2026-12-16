@@ -6,10 +6,14 @@ on:
     branches: ["main"]
     paths:
       - "github pages/**"
-      - "CHANGELOG.md"
+      - "docs/releases/CHANGELOG.md"
+      - "docs/releases/CHANGELOG.en.md"
       - "pubspec.yaml"
       - "scripts/build_landing_releases.py"
       - ".github/workflows/pages.yml"
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -21,15 +25,18 @@ concurrency:
 
 jobs:
   publish:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     name: Publish landing page
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Build release data
-        run: python scripts/build_landing_releases.py
+        run: python scripts/build_landing_releases.py --refresh-project
       - name: Publish to gh-pages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

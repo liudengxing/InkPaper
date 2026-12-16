@@ -30,9 +30,6 @@ env:
   # video_player_android 2.13.0 就是这么进来的）。
   PUB_HOSTED_URL: https://pub.flutter-io.cn
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-  UMENG_ANDROID_APPKEY: ${{ secrets.UMENG_ANDROID_APPKEY }}
-  UMENG_CHANNEL: ${{ secrets.UMENG_CHANNEL }}
-  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
 
 jobs:
   quality:

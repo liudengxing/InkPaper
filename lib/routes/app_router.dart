@@ -7,8 +7,10 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/about_screen.dart';
 import 'package:inkpaper/screens/ai_insight_screen.dart';
 import 'package:inkpaper/screens/ai_settings_screen.dart';
+import 'package:inkpaper/screens/analytics_consent_screen.dart';
 import 'package:inkpaper/screens/cognitive_map_view.dart';
 import 'package:inkpaper/screens/data_cleanup_screen.dart';
+import 'package:inkpaper/screens/donation_screen.dart';
 import 'package:inkpaper/screens/draft_box_screen.dart';
 import 'package:inkpaper/screens/feedback_screen.dart';
 import 'package:inkpaper/screens/flomo_import_screen.dart';
@@ -32,10 +34,11 @@ import 'package:inkpaper/screens/onboarding_screen.dart';
 import 'package:inkpaper/screens/performance_dashboard_screen.dart';
 import 'package:inkpaper/screens/periodic_review_screen.dart';
 import 'package:inkpaper/screens/preferences_screen.dart';
-
+import 'package:inkpaper/screens/privacy_policy_screen.dart';
 import 'package:inkpaper/screens/random_review_screen.dart';
 import 'package:inkpaper/screens/random_walk_screen.dart';
 import 'package:inkpaper/screens/recently_deleted_screen.dart';
+import 'package:inkpaper/screens/security_settings_screen.dart';
 import 'package:inkpaper/screens/settings_screen.dart';
 import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/screens/tag_notes_screen.dart';
@@ -262,6 +265,21 @@ class AppRouter {
           context: context,
           state: state,
           child: const OnboardingScreen(),
+        ),
+      ),
+
+      // 用户体验改善计划首次告知页（V1.1）。
+      //
+      // 独立于 /onboarding：它可能在引导页之后出现，也可能在已有用户升级到
+      // 本版本后第一次启动时出现。用 go 而不是 push，是因为离开本页一律回到
+      // 主页，不需要保留返回栈。
+      GoRoute(
+        path: '/experience-program',
+        name: 'experienceProgram',
+        pageBuilder: (context, state) => buildSlideTransition(
+          context: context,
+          state: state,
+          child: const AnalyticsConsentScreen(),
         ),
       ),
 
@@ -691,6 +709,52 @@ class AppRouter {
               child: const AboutScreen(),
             ),
           ),
+          GoRoute(
+            path: 'donate',
+            name: 'settingsDonate',
+            pageBuilder: (context, state) => buildSlideTransition(
+              context: context,
+              state: state,
+              begin: const Offset(0.25, 0),
+              child: const DonationScreen(),
+            ),
+          ),
+
+          // 启动锁：开关、解锁方式、指纹都在这一页。
+          GoRoute(
+            path: 'security',
+            name: 'settingsSecurity',
+            pageBuilder: (context, state) => buildSlideTransition(
+              context: context,
+              state: state,
+              begin: const Offset(1, 0),
+              child: const SecuritySettingsScreen(),
+            ),
+          ),
+
+          // 隐私政策（V1.1 新增）：用户体验改善计划告知页与设置页都指向这里。
+          GoRoute(
+            path: 'privacy',
+            name: 'settingsPrivacy',
+            pageBuilder: (context, state) => buildSlideTransition(
+              context: context,
+              state: state,
+              begin: const Offset(1, 0),
+              child: const PrivacyPolicyScreen(),
+            ),
+          ),
+
+          // 设置里的「用户体验改善计划」开关页。
+          GoRoute(
+            path: 'experience-program',
+            name: 'settingsExperienceProgram',
+            pageBuilder: (context, state) => buildSlideTransition(
+              context: context,
+              state: state,
+              begin: const Offset(1, 0),
+              child: const ExperienceProgramScreen(),
+            ),
+          ),
 
           // 导入导出主页面
           GoRoute(
@@ -774,7 +838,8 @@ class AppRouter {
         ],
       ),
 
-      // 添加反馈路由
+      // 意见反馈（Phase 3B）：POST 到 CloudBase /api/feedback。
+      // 设置 → 产品体验、关于页、隐私政策页的「意见反馈」都指向这里。
       GoRoute(
         path: '/feedback',
         name: 'feedback',

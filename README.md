@@ -1,8 +1,19 @@
-# 小纸 (InkPaper)
+# <img src="docs/overview/assets/inkpaper-icon.png" width="36" height="36" alt=""> 小纸 InkPaper
+
+> **随手记下，偶然重逢。**
+> 本地优先的 Android 笔记，笔记留在手机里，把想法记下来，也能在以后重新遇见。
+
+[<kbd>下载 Android 版</kbd>](https://github.com/liudengxing/InkPaper/releases/latest) ·
+[体验在线演示](https://liudengxing.github.io/InkPaper/#features) ·
+[发布页](https://liudengxing.github.io/InkPaper/)
 
 小纸是一款面向个人知识记录的 Android 笔记应用。笔记保存在本机，日常记笔记可以离线使用。曾经用过 Memos 的用户可以在「备份与导入」里用「从 Memos 导入」把旧笔记一次性读到本机；导入时下载下来的附件可以离线使用，正文里的普通外链仍需联网。应用提供 Markdown、图片、标签、提醒、搜索、WebDAV 备份、导入导出、系统分享、小组件和可选 AI 辅助等能力。
 
-[下载最新版本](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [发布页](https://liudengxing.github.io/InkPaper/) · [GitHub 仓库](https://github.com/liudengxing/InkPaper) · [问题反馈](https://github.com/liudengxing/InkPaper/issues) · [English](README.en.md)
+[下载最新版本](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [发布页](https://liudengxing.github.io/InkPaper/) · [GitHub 仓库](https://github.com/liudengxing/InkPaper) · [问题反馈](https://github.com/liudengxing/InkPaper/issues) · [English](docs/overview/README.en.md)
+
+<p align="center">
+  <img src="docs/overview/assets/cover.webp" alt="小纸 InkPaper 官网首页：写下来的，都还在你手里。">
+</p>
 
 ## 当前版本
 
@@ -110,16 +121,16 @@ Gitee 镜像仓的代码、tag 和发行说明由 CI 同步；安装包因为 Ac
 
 ## 文档
 
-- [项目结构与构建指南](docs/PROJECT_STRUCTURE_AND_BUILD.md)
-- [维护指南](docs/MAINTENANCE.md)
-- [商店合规清单](docs/STORE_COMPLIANCE.md)
-- [更新日志](CHANGELOG.md)
-- [安全政策](SECURITY.md)
-- [贡献指南](CONTRIBUTING.md)
+- [项目结构与构建指南](docs/development/PROJECT_STRUCTURE_AND_BUILD.md)
+- [维护指南](docs/development/MAINTENANCE.md)
+- [商店合规清单](docs/releases/STORE_COMPLIANCE.md)
+- [更新日志](docs/releases/CHANGELOG.md)
+- [安全政策](docs/SECURITY.md)
+- [贡献指南](docs/CONTRIBUTING.md)
 
 ## 法律与隐私
 
-本项目隐私、用户协议与账号数据删除等法律条款以仓库内 [SECURITY.md](SECURITY.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 为准。
+本项目隐私、用户协议与账号数据删除等法律条款以仓库内 [SECURITY.md](docs/SECURITY.md) 与 [CONTRIBUTING.md](docs/CONTRIBUTING.md) 为准。
 
 ## 许可证
 

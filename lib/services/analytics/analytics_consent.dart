@@ -1,0 +1,317 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:inkpaper/services/analytics/analytics_clock.dart';
+import 'package:inkpaper/utils/logger.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+/// 用户对「InkPaper 用户体验改善计划」的授权状态。
+///
+/// 三种状态互斥，且**只有 [accepted] 允许统计系统工作**（任务书 V1.1 §4.1）：
+/// - [unknown]：用户还没作出选择（首次启动、或数据被清除）。
+/// - [accepted]：明确同意参与。
+/// - [declined]：明确拒绝、主动退出，或关掉了告知页。
+///
+/// 「关闭告知页 / 返回键」按任务书 §3.2 视为**未同意**，落成 declined 但
+/// 不写 `declined_at`——见 [AnalyticsConsentManager.recordImplicitDecline]。
+enum ConsentStatus {
+  unknown('unknown'),
+  accepted('accepted'),
+  declined('declined');
+
+  const ConsentStatus(this.wireName);
+
+  /// 落盘用字符串。**不要**用 `name`，避免以后改枚举名导致存量状态读不出来。
+  final String wireName;
+
+  static ConsentStatus fromWireName(String? value) {
+    for (final status in ConsentStatus.values) {
+      if (status.wireName == value) {
+        return status;
+      }
+    }
+    return ConsentStatus.unknown;
+  }
+}
+
+/// 一次读取到的完整授权快照。
+class ConsentState {
+  const ConsentState({
+    required this.status,
+    this.version,
+    this.consentedAt,
+    this.declinedAt,
+  });
+
+  /// 尚未作出任何选择时的初始快照。
+  static const ConsentState unknown = ConsentState(
+    status: ConsentStatus.unknown,
+  );
+
+  final ConsentStatus status;
+
+  /// 用户同意时看到的告知文案版本（[AnalyticsConsentManager.currentVersion]）。
+  final int? version;
+
+  /// 同意时刻（UTC）。重新参与时会刷新成新的同意时刻。
+  final DateTime? consentedAt;
+
+  /// 明确拒绝/退出时刻（UTC）。关掉告知页时为空。
+  final DateTime? declinedAt;
+
+  /// 用户是否已同意参与。**只回答授权这一半**，完整判断见
+  /// [AnalyticsConsentManager.isEnabled]。
+  bool get isAccepted => status == ConsentStatus.accepted;
+
+  /// 用户是否已经作出过明确选择（用于决定要不要弹首次告知）。
+  bool get hasDecided => status != ConsentStatus.unknown;
+
+  /// 用户同意时看到的告知版本是否落后于当前版本。
+  ///
+  /// 文案或收集范围变化时应递增 [AnalyticsConsentManager.currentVersion]，
+  /// 届时老用户会命中这里。本阶段不强制重新弹窗（任务书未要求），仅留作判断依据。
+  bool get isOutdated =>
+      isAccepted &&
+      version != null &&
+      version! < AnalyticsConsentManager.currentVersion;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'status': status.wireName,
+        'version': version,
+        'consented_at': consentedAt?.toIso8601String(),
+        'declined_at': declinedAt?.toIso8601String(),
+      };
+
+  @override
+  String toString() => 'ConsentState(${status.wireName}, v=$version)';
+}
+
+/// 用户体验改善计划的授权状态管理。
+///
+/// 这是整个统计模块的**唯一前置条件**：任务书 V1.1 要求「授权状态必须成为所有
+/// 统计行为的统一前置条件」，因此所有会写统计数据的入口（身份生成、事件入队、
+/// 上传、后台任务）都必须先问过这里。
+///
+/// **为什么单独落文件而不是 SharedPreferences**：
+/// Android 的备份规则只能按文件粒度排除，不能排除单个键。授权状态必须做到
+/// 「不随系统备份/换机迁移」（任务书 §4.3），放进 FlutterSharedPreferences.xml
+/// 就只有两种坏选择：排除整个偏好文件（连带丢掉用户的全部设置），或者被一起
+/// 迁移到新设备（新设备直接继承「已同意」，违反 §4.3）。所以独立成
+/// `analytics_consent.json`，按文件排除即可。
+///
+/// 文件内容不含任何设备标识，只有状态、版本号与两个时间戳。
+class AnalyticsConsentManager {
+  AnalyticsConsentManager({
+    Future<Directory> Function()? supportDirectoryProvider,
+    AnalyticsClock? clock,
+  })  : _supportDirectoryProvider =
+            supportDirectoryProvider ?? getApplicationSupportDirectory,
+        _clock = clock ?? const AnalyticsClock();
+
+  /// 与 `backup_rules.xml` / `data_extraction_rules.xml` 的排除项必须一致。
+  static const String fileName = 'analytics_consent.json';
+
+  /// 当前告知文案版本。
+  ///
+  /// 文案或收集范围发生变化时**必须**加一：老用户状态仍是 accepted，但
+  /// `version < currentVersion`，[ConsentState.isOutdated] 会为 true。
+  static const int currentVersion = 1;
+
+  static const int _fileVersion = 1;
+
+  final Future<Directory> Function() _supportDirectoryProvider;
+  final AnalyticsClock _clock;
+  final Logger _log = Log.analytics;
+
+  /// 进程内缓存。授权状态是「用户手动改一次」的低频数据，缓存可以避免每次
+  /// 前台切换都读一次盘；写入时同步更新缓存，保证读写一致。
+  ConsentState? _cached;
+
+  /// 同一进程内的并发读取合并成一次，避免重复 IO。
+  Future<ConsentState>? _loading;
+
+  Future<File> _file() async {
+    final dir = await _supportDirectoryProvider();
+    return File(p.join(dir.path, fileName));
+  }
+
+  /// 读取当前授权状态。任何读取/解析失败一律按 [ConsentStatus.unknown] 处理——
+  /// **失败时宁可少统计，也不能误统计**。
+  Future<ConsentState> read() async {
+    final cached = _cached;
+    if (cached != null) {
+      return cached;
+    }
+    return _loading ??= _readOnce().whenComplete(() {
+      _loading = null;
+    });
+  }
+
+  Future<ConsentState> _readOnce() async {
+    final state = await _readFromDisk();
+    _cached = state;
+    return state;
+  }
+
+  Future<ConsentState> _readFromDisk() async {
+    try {
+      final file = await _file();
+      if (!await file.exists()) {
+        return ConsentState.unknown;
+      }
+      final raw = await file.readAsString();
+      if (raw.trim().isEmpty) {
+        return ConsentState.unknown;
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, Object?>) {
+        return ConsentState.unknown;
+      }
+      // 写入时是 {"version": <fileVersion>, "consent": {...}} 两层结构：
+      // 外层给未来的迁移留版本位，内层才是真正的授权快照。读的时候必须先取出
+      // 内层，否则 status 永远是 null，一切都会被当成 unknown。
+      final payload = decoded['consent'];
+      if (payload is! Map<String, Object?>) {
+        return ConsentState.unknown;
+      }
+      return ConsentState(
+        status: ConsentStatus.fromWireName(payload['status'] as String?),
+        version: (payload['version'] as num?)?.toInt(),
+        consentedAt: _parseUtc(payload['consented_at'] as String?),
+        declinedAt: _parseUtc(payload['declined_at'] as String?),
+      );
+    } on Object catch (error) {
+      // 文件损坏 / 权限异常：当作「没同意过」处理，并保留现场供排查。
+      _log.warning(
+        'Reading consent state failed; treating as unknown',
+        data: {'error': '$error'},
+      );
+      return ConsentState.unknown;
+    }
+  }
+
+  /// 同步读取**已进缓存**的状态。给热路径用（每次前后台切换的快速判定）；
+  /// 缓存未就绪时返回 null，调用方必须把它当成「不允许统计」。
+  ConsentState? get cachedState => _cached;
+
+  /// 当前是否**真正**允许统计系统工作。
+  ///
+  /// 两个条件同时满足（任务书 V1.1 §4.2）：
+  /// 1. 编译期总开关 [buildEnabled]（开发者控制，默认 false）；
+  /// 2. 用户授权 accepted。
+  ///
+  /// 抽成方法而不是让各模块各写一份判断，是为了避免有人漏掉其中一条后
+  /// 统计在未授权时跑起来。
+  Future<bool> isEnabled({required bool buildEnabled}) async {
+    if (!buildEnabled) {
+      return false;
+    }
+    final state = await read();
+    return state.isAccepted;
+  }
+
+  /// 用户点击「参与体验改善计划」或打开设置里的开关。
+  ///
+  /// 幂等：已经 accepted 且版本一致时**不刷新 consentedAt**，避免每次启动都
+  /// 覆盖同意时间（任务书 §3.4「首次参与统计的时间作为 install 事件时间」）。
+  Future<ConsentState> accept() async {
+    final current = await read();
+    if (current.status == ConsentStatus.accepted &&
+        current.version == currentVersion &&
+        current.consentedAt != null) {
+      return current;
+    }
+    final now = _clock.now().toUtc();
+    final state = ConsentState(
+      status: ConsentStatus.accepted,
+      version: currentVersion,
+      consentedAt: now,
+      // declinedAt 不传：默认 null。明确同意后必须清掉上一次的拒绝时间，
+      // 否则「当前已参与，却还有一条拒绝时间」会让隐私说明与状态自相矛盾。
+    );
+    await _persist(state);
+    _log.info('Consent accepted', data: {'version': currentVersion});
+    return state;
+  }
+
+  /// 用户点击「暂不参与」，或在设置里关闭开关。
+  ///
+  /// 本方法**只改授权状态**；「清队列 + 删 UUID + 取消任务」由
+  /// `AnalyticsCoordinator.withdrawConsent()` 负责，授权层不越权碰统计数据。
+  ///
+  /// [explicit] 为 false 表示「用户关掉了告知页、没有作出选择」：状态同样是
+  /// declined（否则下次启动会反复弹窗），但不写 `declined_at`，便于区分意图。
+  Future<ConsentState> decline({bool explicit = true}) async {
+    final current = await read();
+    final state = ConsentState(
+      status: ConsentStatus.declined,
+      // 记录「用户面对的是哪一版告知」。首次就拒绝时 current.version 为空，
+      // 此时写入当前版本——否则 audit 时无法判断用户拒绝的是哪一版文案。
+      version: current.version ?? currentVersion,
+      // 明确拒绝时不保留上一次的同意时间——否则「当前未参与，却有一条同意时间」
+      // 会让隐私说明与状态矛盾。用户重新同意时会写入新的时间。
+      consentedAt: explicit ? null : current.consentedAt,
+      declinedAt: explicit ? _clock.now().toUtc() : current.declinedAt,
+    );
+    await _persist(state);
+    _log.info(
+      explicit ? 'Consent declined' : 'Consent dismissed without choosing',
+    );
+    return state;
+  }
+
+  /// 用户直接关闭告知页 / 按返回键：**视为未同意**。
+  ///
+  /// 任务书 §3.2 对「不选择、关闭页面、返回」给的是同一个结果——不得开始统计；
+  /// 对「拒绝后重启」要求不反复弹窗。两条合起来只有一种自洽实现：关页也落成
+  /// declined。记录上仍区分意图：`declined_at` **只**在明确拒绝/退出时写入。
+  Future<ConsentState> recordImplicitDecline() => decline(explicit: false);
+
+  /// 彻底清除授权记录（供「重置统计」类路径使用）。
+  Future<void> clear() async {
+    try {
+      final file = await _file();
+      if (await file.exists()) {
+        await file.delete();
+      }
+      _cached = ConsentState.unknown;
+      _log.info('Consent state cleared');
+    } on Object catch (error) {
+      _log.warning('Clearing consent state failed', data: {'error': '$error'});
+    }
+  }
+
+  /// 测试用：丢弃进程内缓存，模拟「进程被杀后重新启动」。
+  void debugResetCache() {
+    _cached = null;
+    _loading = null;
+  }
+
+  Future<void> _persist(ConsentState state) async {
+    _cached = state;
+    final file = await _file();
+    final temp = File('${file.path}.tmp');
+    final payload = jsonEncode(<String, Object?>{
+      'version': _fileVersion,
+      'consent': state.toJson(),
+    });
+    try {
+      await file.parent.create(recursive: true);
+      await temp.writeAsString(payload, flush: true);
+      // 同目录 rename 是原子的：要么旧文件、要么新文件，不会读到半截。
+      await temp.rename(file.path);
+    } on Object catch (error) {
+      // 落盘失败时缓存已经更新：本次运行按用户意图工作，下次启动会重新读取。
+      // 统计功能故障不得影响 App 核心功能。
+      _log.error('Persisting consent state failed', data: {'error': '$error'});
+    }
+  }
+
+  static DateTime? _parseUtc(String? value) {
+    if (value == null || value.isEmpty) {
+      return null;
+    }
+    return DateTime.tryParse(value)?.toUtc();
+  }
+}

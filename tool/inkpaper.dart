@@ -7,8 +7,6 @@ Future<void> main(List<String> args) async {
 }
 
 class InkPaperCli {
-  static const String _cloudVerifyAppId = '10002';
-  static const String _cloudVerifyAppKey = 'RLu4EGglybXSgRzK';
   static const String _androidReleaseCertSha256 =
       'D0:99:DD:07:FE:66:B0:A2:DD:6E:7E:CC:16:62:D9:1F:96:DF:9E:03:67:4E:55:6A:9E:60:FB:6C:67:AF:56:C1';
 
@@ -191,16 +189,6 @@ class InkPaperCli {
       '.github/workflows/release.yml',
       'expected release certificate found',
       'Release workflow must verify Android package certificates.',
-    );
-    await _assertFileContains(
-      'lib/config/app_config.dart',
-      "static const String appId = '$_cloudVerifyAppId';",
-      'Cloud verification AppID must stay fixed in source.',
-    );
-    await _assertFileContains(
-      'lib/config/app_config.dart',
-      "defaultValue: '$_cloudVerifyAppKey'",
-      'Cloud verification AppKey must keep the official default in source.',
     );
     // Gitee 的附件上传通道一次只能好好服务一个 50MB 的上传，两个作业同时推会把
     // 后一个的 APK 挤掉（Release 建好了却没资产，而 latest 已指向它 → 下载 404）。
@@ -417,16 +405,12 @@ class InkPaperCli {
 
   List<String> _dartDefines({required bool isRelease}) {
     final defines = <String>[];
-    final cloudVerifyAppKey = _envValue('CLOUD_VERIFY_APP_KEY');
     final environment = _envValue('ENVIRONMENT');
 
     defines.add(
       '--dart-define=ENVIRONMENT=${environment ?? (isRelease ? 'production' : 'development')}',
     );
 
-    if (cloudVerifyAppKey != null) {
-      defines.add('--dart-define=CLOUD_VERIFY_APP_KEY=$cloudVerifyAppKey');
-    }
     for (final key in _optionalBuildDefineKeys) {
       final value = _envValue(key);
       if (value != null) {
@@ -437,9 +421,7 @@ class InkPaperCli {
     return defines;
   }
 
-  static const List<String> _optionalBuildDefineKeys = [
-    'SENTRY_DSN',
-  ];
+  static const List<String> _optionalBuildDefineKeys = [];
 
   bool _isReleaseBuildArgs(List<String> args) =>
       args.contains('--release') ||
@@ -518,8 +500,8 @@ class InkPaperCli {
   /// 只好让校验兜住；中英两份都要求对齐，避免只改一份。
   Future<void> _assertReadmeVersion(String semanticVersion) async {
     const sections = <String, String>{
-      'README.md': '## 当前版本',
-      'README.en.md': '## Current Version',
+      'docs/overview/README.zh-CN.md': '## 当前版本',
+      'docs/overview/README.en.md': '## Current Version',
     };
     for (final entry in sections.entries) {
       final file = File(entry.key);

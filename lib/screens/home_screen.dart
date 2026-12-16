@@ -14,6 +14,7 @@ import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
@@ -310,8 +311,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
     // 在页面加载完成后异步刷新通知
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // 🚀 最优延迟策略：与后台云验证协调（启动后8-10秒）
-      // 此时后台已开始云验证，直接使用缓存数据
+      // 启动后延迟 10 秒刷新通知，避开首帧和冷启动最忙的一段。
       Future.delayed(const Duration(seconds: 10), () {
         if (mounted) {
           _refreshNotifications();
@@ -871,6 +871,42 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     // 初始化应用（纯本地：读库、建首页窗口、刷小组件快照）
     if (!appProvider.isInitialized) {
       await appProvider.initializeApp();
+    }
+
+    // 老用户升级到本版本后补一次告知（V1.1）。
+    //
+    // 新用户走的是「引导页 → 告知页」路径（见 onboarding_screen），但已经装过
+    // 旧版本的用户不会再次进入引导页，如果只挂在引导页上，他们就永远看不到这个
+    // 选项——而任务书要求「首次启动时展示一次」。所以这里在初始化完成后补一次。
+    //
+    // 与引导页共用同一个判定：构建没开放统计、或用户已经选择过，都不弹。
+    // 放在 `initializeApp()` 之后，避免与读库抢启动时间。
+    await _maybeShowConsentPrompt();
+  }
+
+  /// 老用户升级后补一次用户体验改善计划告知。
+  ///
+  /// 只在「构建开放统计 + 用户还没选择过」时跳转，且**不 await 页面**——
+  /// 用户在这个页面停留多久都不影响首页初始化已经完成。
+  Future<void> _maybeShowConsentPrompt() async {
+    if (!mounted || _screenshotMode) {
+      return;
+    }
+    try {
+      final coordinator = AnalyticsCoordinator.instance;
+      if (!coordinator.buildEnabled) {
+        return;
+      }
+      final state = await coordinator.consentState();
+      if (state.hasDecided) {
+        return;
+      }
+      if (!mounted) {
+        return;
+      }
+      context.go('/experience-program');
+    } on Object {
+      // 任何异常都不拦路：首页照常可用。
     }
   }
 

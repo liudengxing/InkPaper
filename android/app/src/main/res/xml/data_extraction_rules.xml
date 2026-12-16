@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+（API 31+）的备份与设备迁移规则，`android:dataExtractionRules`。
+
+  `cloud-backup` 管 Google 云备份，`device-transfer` 管换机直传；两边都要排除，
+  否则用「手机克隆」之类的工具把 App 搬到新机时，安装 UUID 会一起过去，新机
+  与旧机就会被算成同一个安装实例（任务书 §4.2 第 1 条明确禁止）。
+
+  与 `backup_rules.xml`（API 23–30 的 Auto Backup）保持同一组排除项：
+  - analytics.db*：本地事件队列；
+  - analytics_install_identity.json*：安装 UUID 与首次启动时间；
+  - analytics_consent.json*：用户体验改善计划的授权状态（V1.1 新增，任务书 §4.3）。
+
+  授权状态单独落文件而不是放 SharedPreferences，是因为 Android 备份规则只能按
+  文件粒度排除，放偏好里要么整份偏好被排除（牺牲用户设置），要么连带被迁移
+  （违反 §4.3「新设备需要重新选择」）。
+
+  只排除统计文件，不关闭整个 App 的备份：笔记、图片、其它设置照常备份。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="analytics.db" />
+        <exclude domain="database" path="analytics.db-journal" />
+        <exclude domain="database" path="analytics.db-wal" />
+        <exclude domain="database" path="analytics.db-shm" />
+        <exclude domain="file" path="analytics_install_identity.json" />
+        <exclude domain="file" path="analytics_install_identity.json.tmp" />
+        <exclude domain="file" path="analytics_consent.json" />
+        <exclude domain="file" path="analytics_consent.json.tmp" />
+        <!-- 启动锁留在本机，换机/恢复后重新设置。 -->
+        <exclude domain="sharedpref" path="inkpaper_app_lock.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="analytics.db" />
+        <exclude domain="database" path="analytics.db-journal" />
+        <exclude domain="database" path="analytics.db-wal" />
+        <exclude domain="database" path="analytics.db-shm" />
+        <exclude domain="file" path="analytics_install_identity.json" />
+        <exclude domain="file" path="analytics_install_identity.json.tmp" />
+        <exclude domain="file" path="analytics_consent.json" />
+        <exclude domain="file" path="analytics_consent.json.tmp" />
+        <!-- 启动锁留在本机，换机/恢复后重新设置。 -->
+        <exclude domain="sharedpref" path="inkpaper_app_lock.xml" />
+    </device-transfer>
+</data-extraction-rules>

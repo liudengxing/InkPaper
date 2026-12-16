@@ -22,15 +22,6 @@ class AppConfig {
   /// 构建号（单一真源：来自打包元数据 / pubspec.yaml）
   static int get buildNumber => int.tryParse(AppInfoService.buildNumber) ?? 0;
 
-  /// 应用ID
-  static const String appId = '10002';
-
-  /// 应用密钥
-  static const String appKey = String.fromEnvironment(
-    'CLOUD_VERIFY_APP_KEY',
-    defaultValue: 'RLu4EGglybXSgRzK',
-  );
-
   /// 应用包名
   static const String packageName = AppIdentity.packageName;
 
@@ -59,25 +50,6 @@ class AppConfig {
 
   /// 服务器地址输入框默认前缀（不预置任何服务器域名）
   static const String serverUrlPrefix = 'https://';
-
-  /// API基础地址
-  static const String apiBaseUrl = 'https://api.didichou.site';
-
-  /// 云验证API地址
-  static const String cloudVerificationUrl = '$apiBaseUrl/api.php';
-
-  // ==================== 🚀 Sentry监控配置 ====================
-
-  /// Sentry DSN（错误追踪）
-  static const String sentryDsn = String.fromEnvironment(
-    'SENTRY_DSN',
-  );
-
-  /// Sentry追踪采样率
-  static double get sentrySampleRate => isProduction ? 0.2 : 1.0;
-
-  /// Sentry性能分析采样率
-  static double get sentryProfilesSampleRate => isProduction ? 0.2 : 1.0;
 
   // ==================== 🚀 性能监控配置 ====================
 
@@ -366,9 +338,6 @@ class AppConfig {
   /// 官方网站
   static const String officialWebsite = 'https://inkpaper.cn/';
 
-  /// 用户反馈地址
-  static const String feedbackUrl = '$apiBaseUrl/feedback';
-
   /// 帮助文档地址
   static const String helpDocUrl = '$officialWebsite/help';
 
@@ -434,12 +403,6 @@ class AppConfig {
 
   // ==================== 功能开关 ====================
 
-  /// 是否启用云验证
-  /// 公告/配置接口依赖构建时注入的应用 ID 和密钥。
-  /// iOS 仍不使用自有更新检查，但可以读取后端公告。
-  static bool get enableCloudVerification =>
-      appId.isNotEmpty && appKey.isNotEmpty;
-
   /// 是否启用用户行为分析
   static const bool enableAnalytics = false;
 
@@ -479,8 +442,6 @@ class AppConfig {
 
   /// 获取监控配置
   static Map<String, dynamic> getMonitoringConfig() => {
-        'sentryDsn': sentryDsn,
-        'sentrySampleRate': sentrySampleRate,
         'performanceThresholds': performanceThresholds,
         'alertThresholds': alertThresholds,
       };

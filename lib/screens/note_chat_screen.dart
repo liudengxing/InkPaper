@@ -469,31 +469,34 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Stack(
+      body: Column(
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: _messages.isEmpty
-                    ? _buildEmptyState(isDarkMode)
-                    : ListView.builder(
-                        controller: _scrollController,
-                        // 底部只留常规边距：小鲸鱼不再独占一行，内容可以滑到它底下
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                        itemCount: _messages.length,
-                        itemBuilder: (context, index) => _buildBubble(
-                          _messages[index],
-                          isDarkMode,
-                        ),
-                      ),
-              ),
-              _buildInputBar(isDarkMode),
-            ],
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              clipBehavior: Clip.none,
+              children: [
+                if (_messages.isEmpty)
+                  _buildEmptyState(isDarkMode)
+                else
+                  ListView.builder(
+                    controller: _scrollController,
+                    // 角色浮在列表上，消息仍可滑到它身下。
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    itemCount: _messages.length,
+                    itemBuilder: (context, index) => _buildBubble(
+                      _messages[index],
+                      isDarkMode,
+                    ),
+                  ),
+                // 消息区下边就是输入面板上边，自动跟随安全区、键盘和输入高度。
+                if (Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
+                    AppConfig.AI_PRESET_DEEPSEEK)
+                  _buildWhaleOverlay(isDarkMode),
+              ],
+            ),
           ),
-          // 悬浮小鲸鱼：半透明浮在输入栏上方的右下角，不占对话行
-          if (Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
-              AppConfig.AI_PRESET_DEEPSEEK)
-            _buildWhaleOverlay(isDarkMode),
+          _buildInputBar(isDarkMode),
         ],
       ),
     );
@@ -835,7 +838,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     // 列表可以一直滑到屏幕最底部（鲸鱼叠在上面，非鲸鱼区域照常透出内容）。
     return Positioned(
       right: 0,
-      bottom: 64,
+      bottom: 0,
       child: Stack(
         clipBehavior: Clip.none,
         children: [

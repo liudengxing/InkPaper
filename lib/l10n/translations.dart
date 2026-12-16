@@ -2816,6 +2816,149 @@ class Translations {
       'zh': 'AI 返回的内容读不出来，可以重试一次',
       'en': 'The AI reply could not be read — try again',
     },
+    // ===== 启动锁 =====
+    'appLock': {'zh': '启动锁', 'en': 'App lock'},
+    'appLockEntrySubtitle': {
+      'zh': '密码、图案或指纹',
+      'en': 'PIN, pattern, or fingerprint',
+    },
+    'appLockDescription': {
+      'zh': '打开小纸前先验证密码、图案或指纹',
+      'en': 'Ask for a PIN, pattern, or fingerprint before opening InkPaper',
+    },
+    'appLockOn': {'zh': '已开启', 'en': 'On'},
+    'appLockOff': {'zh': '未开启', 'en': 'Off'},
+    'appLockUnlockMethod': {'zh': '解锁方式', 'en': 'Unlock method'},
+    'appLockMethodPin': {'zh': '6 位数字密码', 'en': '6-digit PIN'},
+    'appLockMethodPattern': {'zh': '九点图案', 'en': '9-dot pattern'},
+    'appLockChangeCredential': {
+      'zh': '修改密码或图案',
+      'en': 'Change PIN or pattern',
+    },
+    'appLockBiometric': {'zh': '指纹解锁', 'en': 'Fingerprint unlock'},
+    'appLockBiometricUnavailable': {
+      'zh': '这台设备不支持指纹，或还没有录入',
+      'en': "Fingerprint isn't available on this device",
+    },
+    'appLockBiometricHint': {
+      'zh': '指纹失败时仍可用密码或图案',
+      'en': 'Your PIN or pattern still works if the fingerprint fails',
+    },
+    'appLockImmediate': {'zh': '立即锁定', 'en': 'Lock immediately'},
+    'appLockImmediateHint': {
+      'zh': '每次离开小纸，回来都要重新解锁',
+      'en': 'Lock again whenever you leave InkPaper',
+    },
+    'appLockSecurityNote': {
+      'zh': '启动锁挡的是 App 入口，不会加密本地笔记库。设备被 root、或存储文件被直接拿走，仍可能读到内容。',
+      'en':
+          'App lock guards the entrance, not the database. Rooted devices or copied storage files can still expose your notes.',
+    },
+    'appLockSetTitle': {'zh': '设置启动锁', 'en': 'Set up app lock'},
+    'appLockChangeTitle': {'zh': '修改解锁方式', 'en': 'Change unlock method'},
+    'appLockSetupSubtitle': {
+      'zh': '设置后每次打开小纸都需要解锁',
+      'en': "You'll unlock every time you open InkPaper",
+    },
+    'appLockEnterPin': {'zh': '输入 6 位数字密码', 'en': 'Enter a 6-digit PIN'},
+    'appLockConfirmPin': {'zh': '再输入一次', 'en': 'Enter it again'},
+    'appLockEnterPattern': {'zh': '绘制解锁图案', 'en': 'Draw your unlock pattern'},
+    'appLockConfirmPattern': {'zh': '再绘制一次', 'en': 'Draw it again'},
+    'appLockPatternHint': {
+      'zh': '至少连接 4 个点',
+      'en': 'Connect at least 4 dots',
+    },
+    'appLockPinMismatch': {
+      'zh': '两次密码不一致，请重新输入',
+      'en': "PINs don't match. Try again",
+    },
+    'appLockPatternMismatch': {
+      'zh': '两次图案不一致，请重新绘制',
+      'en': "Patterns don't match. Try again",
+    },
+    'appLockWrongPin': {'zh': '密码不正确', 'en': 'Incorrect PIN'},
+    'appLockWrongPattern': {'zh': '图案不正确', 'en': 'Incorrect pattern'},
+    'appLockWrongCurrent': {
+      'zh': '当前密码或图案不正确',
+      'en': 'Current PIN or pattern is incorrect',
+    },
+    'appLockTooManyAttempts': {
+      'zh': '尝试次数过多，请 %s 后再试',
+      'en': 'Too many attempts. Try again in %s',
+    },
+    'appLockAttemptsLeft': {
+      'zh': '还可以尝试 %d 次',
+      'en': '%d attempts left',
+    },
+    'appLockBiometricReason': {
+      'zh': '验证指纹以解锁小纸',
+      'en': 'Verify your fingerprint to unlock InkPaper',
+    },
+    'appLockBiometricFailed': {
+      'zh': '指纹没有通过，请重试',
+      'en': 'Fingerprint not recognized. Try again',
+    },
+    'appLockBiometricFallback': {
+      'zh': '指纹连续失败，请使用密码或图案',
+      'en': 'Fingerprint failed. Enter your PIN or pattern',
+    },
+    'appLockUseBiometric': {'zh': '使用指纹', 'en': 'Use fingerprint'},
+    'appLockEnterToContinue': {
+      'zh': '输入密码继续',
+      'en': 'Enter your PIN to continue',
+    },
+    'appLockDrawToContinue': {
+      'zh': '绘制图案继续',
+      'en': 'Draw your pattern to continue',
+    },
+    'appLockForgot': {'zh': '忘记密码？', 'en': 'Forgot your PIN?'},
+    'appLockForgotTitle': {
+      'zh': '启动锁无法找回',
+      'en': "This lock can't be recovered",
+    },
+    'appLockForgotBody': {
+      'zh': '密码和图案只保存在这台设备上，没有服务器可以帮你找回。如果确实想不起来，只能卸载重装并用备份恢复笔记；在此之前，本机笔记打不开。',
+      'en':
+          'Your PIN and pattern exist only on this device — no server can recover them. If you truly cannot remember it, reinstalling the app and restoring a backup is the only way back in.',
+    },
+    'appLockTurnOff': {'zh': '关闭启动锁', 'en': 'Turn off app lock'},
+    'appLockEnableBiometricTitle': {
+      'zh': '开启指纹解锁？',
+      'en': 'Enable fingerprint unlock?',
+    },
+    'appLockEnableBiometricBody': {
+      'zh': '设置完成后可以用指纹快速解锁；指纹失败 3 次会回到密码或图案。',
+      'en':
+          'Fingerprint gives you a fast way in. After 3 failed tries you fall back to your PIN or pattern.',
+    },
+    'appLockLater': {'zh': '以后再说', 'en': 'Not now'},
+    'appLockEnable': {'zh': '开启', 'en': 'Enable'},
+    'appLockDone': {'zh': '完成', 'en': 'Done'},
+    'appLockLockedTitle': {'zh': '小纸已上锁', 'en': 'InkPaper is locked'},
+    'appLockLockedSubtitle': {
+      'zh': '你的笔记只有你能打开',
+      'en': 'Only you can open your notes',
+    },
+    'appLockSaveFailed': {'zh': '保存失败，请重试', 'en': "Couldn't save. Try again"},
+    'appLockBiometricReenable': {
+      'zh': '密码已更换，指纹解锁已关闭，可在安全设置里重新开启。',
+      'en':
+          'PIN changed, so fingerprint unlock was turned off. You can enable it again in security settings.',
+    },
+    'appLockVerifyTitle': {'zh': '验证身份', 'en': "Verify it's you"},
+    'appLockBack': {'zh': '返回', 'en': 'Back'},
+    'appLockDelete': {'zh': '删除', 'en': 'Delete'},
+    'appLockPatternTooShort': {
+      'zh': '至少连接 4 个点',
+      'en': 'Connect at least 4 dots',
+    },
+    'appLockSettingUp': {'zh': '正在保存…', 'en': 'Saving…'},
+    'appLockVerifying': {'zh': '正在验证…', 'en': 'Verifying…'},
+    'appLockBetaWarning': {
+      'zh': '当前功能还在测试阶段，开启此功能请启用数据备份。',
+      'en':
+          'This feature is still in beta — please enable data backup before turning it on.',
+    },
   };
 
   /// 获取翻译文本

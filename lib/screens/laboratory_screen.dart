@@ -85,6 +85,14 @@ class LaboratoryScreen extends StatelessWidget {
               context.push('/settings/notion-settings');
             },
           ),
+
+          // 启动锁：测试阶段，先从「设置 → 通用」挪到实验室。
+          MenuRow(
+            icon: Icons.lock_outline_rounded,
+            title: l10n?.appLock ?? '启动锁',
+            subtitle: l10n?.appLockEntrySubtitle ?? '密码、图案或指纹',
+            onTap: () => context.push('/settings/security'),
+          ),
         ],
       ),
     );

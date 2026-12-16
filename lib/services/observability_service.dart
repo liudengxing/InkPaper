@@ -201,8 +201,7 @@ class StructuredLogger {
 
   /// 上报错误
   ///
-  /// 当前只落本地日志缓冲；外部上报走 Dart 侧的 ErrorHandler / Sentry，
-  /// 项目不集成任何第三方统计 SDK。
+  /// 只落本地日志缓冲；项目不集成任何第三方统计 / 崩溃上报 SDK。
   void _reportError(Map<String, dynamic> logEntry) {
     debugPrint(
       '🔴 [${logEntry['level']}] ${logEntry['category']}: ${logEntry['message']}',

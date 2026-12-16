@@ -1,301 +1,39 @@
-# Getting Started with InkPaper
+# 快速开始
 
-Welcome! This guide will help you get up and running with InkPaper in just a few minutes.
+## 安装与首次使用
 
----
+从 [GitHub Releases](https://github.com/liudengxing/InkPaper/releases/latest) 或项目发布页取得Android安装包。安装和覆盖升级按系统提示完成；升级前可先备份重要笔记，不通过卸载应用来处理普通安装失败。
 
-## 📥 Installation
+首次启动按页面完成介绍与必要的隐私流程。本地记录无需注册账号；AI、Memos导入、WebDAV等联网功能由用户单独配置和使用。
 
-### Android
+## 记录、标签与查找
 
-1. Download APK from [GitHub Releases](https://github.com/liudengxing/InkPaper/releases)
-2. Enable "Install from Unknown Sources" if prompted
-3. Install and open InkPaper
+从首页底部记录入口进入编辑器，输入Markdown正文，按需要加入图片、标签或待办，并使用编辑器提供的保存操作完成记录。不要把返回页面直接等同于已提交保存；未完成内容可查看草稿箱。
 
----
+正文中的`#标签`帮助组织内容。首页搜索、标签和时间范围用于查找记录；回顾、随机漫步与实验室功能提供其他浏览方式，入口以所安装版本为准。
 
-## 🚀 First Launch
+## 导入已有资料
 
-### 1. Welcome Screen
+进入「设置 → 备份与导入」，选择相应来源，先查看预览，再确认导入。
 
-When you first open InkPaper, you start in local mode: notes are stored on your device and the app does not connect to any note server.
+- **Memos**：填写自己的服务器地址与访问令牌，执行一次只读导入。它不会将本地修改同步回Memos。成功下载到应用中的附件可离线读取，普通外链仍需网络。
+- **Obsidian**：选择本地vault目录并授予系统目录权限。导入Markdown和支持的图片引用；插件、主题、Canvas和其他Obsidian专属能力不等同于可导入笔记。预览会区分重复、警告和失败，缺图或授权问题修正后再重试。
+- **其他来源**：按页面支持的格式选择文件或目录，不将文件改名视为格式转换。
 
-#### Local Mode
-- ✅ No setup required
-- ✅ Notes stored on your device
-- ✅ Take notes offline. Memos import, optional automatic WebDAV backup, and other online features require a connection
+重导时先检查重复与失败统计，避免自行清空本地数据来处理导入问题。Obsidian当前为单向导入，不能将它用于两端自动同步。
 
-**Choose this if:**
-- You want to start immediately
-- You value privacy and offline access
+## 备份与恢复
 
-#### Coming from Memos?
+在「备份与导入」中选择本机备份或自己配置的WebDAV。备份文件与WebDAV服务器由你保管，建议在另一份合成数据上先核对恢复过程，再处理重要资料。
 
-InkPaper stores notes on your device. If you used Memos before, open **Backup & Import → Import from Memos** and read your old notes into the app once. Attachments downloaded during that import are available offline; ordinary external links in note content still need a network connection.
+导出成功后检查文件是否存在；恢复前阅读覆盖、合并及附件提示。普通笔记导出与完整备份的覆盖范围可能不同，以对应页面说明为准。
 
-### 2. Privacy Policy
+## AI与权限
 
-Read and accept the privacy policy to continue.
+「问笔记」使用你选择的范围作为回答资料；使用前配置AI服务，并阅读发送范围说明。答案可能有误，涉及具体记录时应核对引用与原文。
 
-### 3. Grant Permissions (When Needed)
+相机、麦克风、通知和文件访问在使用相关功能时按系统提示授权。语音是否可用取决于当前版本、配置与服务，不承诺所有设备都能离线识别。AI、WebDAV和其他可选服务的数据处理分别受对应功能说明约束。
 
-InkPaper may request permissions for:
-- 🎤 **Microphone**: For voice input
-- 📷 **Camera**: For taking photos
-- 🖼️ **Photos**: For uploading images
-- 🔔 **Notifications**: For reminders
+遇到问题可通过应用反馈或 [项目Issues](https://github.com/liudengxing/InkPaper/issues) 提交版本、复现步骤和错误提示；不要公开访问令牌、完整备份或私人笔记。
 
-*You can grant these later when you use the features.*
-
----
-
-## 📝 Creating Your First Note
-
-### Step 1: Tap the + Button
-
-Look for the floating **+** button at the bottom of the screen.
-
-### Step 2: Write Your Note
-
-```markdown
-# My First Note
-
-This is my first note in InkPaper!
-
-I can use **bold** and *italic* text.
-
-- [ ] Try voice input
-- [ ] Add an image
-- [ ] Create a tag
-```
-
-### Step 3: Add Tags
-
-Tags help organize your notes. Add them at the end:
-
-```markdown
-#getting-started #important
-```
-
-### Step 4: Save
-
-Notes save automatically! Tap the back arrow to return to the list.
-
----
-
-## 🎯 Essential Features
-
-### Voice Input 🎤
-
-1. Tap the microphone icon in the editor
-2. Speak clearly
-3. Your speech converts to text automatically
-4. Edit as needed
-
-**Tips:**
-- Use in quiet environments for best results
-- Speak naturally, don't rush
-- Works in Chinese and English
-
-### Todo Lists ✅
-
-Create interactive todo lists:
-
-```markdown
-- [ ] Incomplete task
-- [x] Completed task
-- [ ] Another task
-```
-
-**Tap the checkbox** to toggle completion status!
-
-### Adding Images 📷
-
-1. Tap the camera icon in the editor
-2. Choose:
-   - 📷 Take Photo
-   - 🖼️ Choose from Gallery
-3. Image uploads automatically
-4. Long press any image to save it
-
-### Tags 🏷️
-
-Organize with tags:
-
-```markdown
-#work #personal #ideas #urgent
-```
-
-- Tap a tag to see all notes with that tag
-- View all tags in Settings → Tags
-
-### Search 🔍
-
-1. Tap the search icon (🔍)
-2. Type your query
-3. Search across:
-   - Note titles
-   - Note content
-   - Tags
-
----
-
-## 🎨 Customizing InkPaper
-
-### Change Theme
-
-**Settings → Preferences → Appearance**
-
-- ☀️ Light Mode
-- 🌙 Dark Mode
-- 🔄 Auto (Follow System)
-
-### Change Font
-
-**Settings → Preferences → Font**
-
-**Sizes:**
-- Small
-- Standard (default)
-- Large
-- Extra Large
-
-**Fonts:**
-- SF Pro Display
-- Source Han Sans
-- Source Han Serif
-- Kaiti Style
-- Zcool XiaoWei
-- Zcool QingKe
-
-### Change Language
-
-**Settings → Preferences → Language**
-
-- 🇨🇳 Chinese
-- 🇺🇸 English
-
----
-
-## 🔁 Migrating Notes from Memos (Optional)
-
-If you used Memos before, you can read those notes into InkPaper once. This is an import, not a sync: after it finishes, nothing keeps talking to the old server.
-
-### Step 1: Open the import screen
-
-**Backup & Import → Import from Memos**
-
-### Step 2: Fill in the connection
-
-1. Server address, for example `https://your-domain.com`
-2. Access token from your Memos account
-3. Pick a read limit — the size of the complete note list you are willing to read
-
-The token is only used for this import session and is not stored afterwards.
-
-### Step 3: Read the list and write
-
-- The app reads the note list first; if the list does not fit the limit you chose, nothing is written and you can raise the limit and retry
-- Attachments are downloaded to this device during the import, so they stay available offline
-- Ordinary external links in note content still need a network connection
-- Notes already in the app are skipped, so a repeated import does not overwrite your local edits
-- Notes whose attachments could not be completed are skipped as a whole and reported, so you can retry
-
-## 📚 Next Steps
-
-Now that you're set up, explore these features:
-
-### Week 1: Basics
-- [ ] Create 5-10 notes
-- [ ] Try voice input
-- [ ] Add images to notes
-- [ ] Organize with tags
-- [ ] Use todo lists
-
-### Week 2: Organization
-- [ ] Try search function
-- [ ] Pin important notes
-- [ ] Set up reminders
-- [ ] Explore settings
-
-### Week 3: Advanced
-- [ ] Create note references `[[Title]]`
-- [ ] Try AI assistant
-- [ ] Export notes for backup
-
----
-
-## 💡 Quick Tips
-
-### Writing Efficiently
-- Use voice input for quick capture
-- Create note templates for common formats
-- Use consistent tag system
-- Pin frequently accessed notes
-
-### Staying Organized
-- Review notes weekly
-- Archive completed tasks
-- Use descriptive titles
-- Add relevant tags
-
-### Data Safety
-- Export notes regularly (Settings → Import/Export)
-- Keep backups of important notes
-- Optionally configure WebDAV backup, and enable attachment backup if you want images to travel with the archive (only attachments with a usable local copy that are successfully packed can be restored offline)
-
----
-
-## 🆘 Having Issues?
-
-### Common Issues
-
-**Can't save notes?**
-- Check storage space on device
-- Try restarting the app
-- Check permissions
-
-**Voice input not working?**
-- Grant microphone permission
-- Check device microphone
-- Try in quiet environment
-
-**Import from Memos not working?**
-- Check internet connection and that the server address is reachable
-- Make sure the access token is valid and not expired
-- If the note list is larger than your read limit, raise the limit and retry — nothing is written until the whole list fits
-- Attachments larger than the per-file limit are skipped and the affected note is retried on the next import
-
-**Images not loading?**
-- Check storage space
-- Grant photo permissions
-- Restart app
-
-### Get Help
-- 📖 Read [FAQ](https://inkpaper.cn/pages/faq.html)
-- 🔧 Check [Troubleshooting](#-having-issues)
-- 📧 Email: rsbgbn@126.com
-- 💬 GitHub: [Discussions](https://github.com/liudengxing/InkPaper/discussions)
-
----
-
-## 📖 Learn More
-
-Ready to dive deeper? Check out:
-
-- [Markdown Guide](#-creating-your-first-note) - Master Markdown syntax
-- [Todo Lists](#-essential-features) - Advanced task management
-- [AI Assistant](../../README.md) - Smart writing help
-
----
-
-<div align="center">
-
-**You're all set!** 🎉
-
-Start writing amazing notes with InkPaper.
-
-[View All Features](README.md) | [FAQ](https://inkpaper.cn/pages/faq.html) | [Get Support](https://github.com/liudengxing/InkPaper/issues)
-
-</div>
-
+[文档目录](../README.md) · [项目介绍](../overview/README.zh-CN.md)

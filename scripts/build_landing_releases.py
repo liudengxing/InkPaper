@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从仓库的 CHANGELOG.md 与 pubspec.yaml 生成发布页需要的版本数据。
+"""从仓库的 docs/releases/CHANGELOG.md 与 pubspec.yaml 生成发布页需要的版本数据。
 
 输出 `github pages/assets/releases.js`，页面用它渲染更新日志和版本号；
 同时把 index.html 里的静态兜底版本号（无 JS 时的显示、JSON-LD）一起刷新。
@@ -11,20 +11,22 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
 from pathlib import Path
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
-CHANGELOG = ROOT / "CHANGELOG.md"
+CHANGELOG = ROOT / "docs" / "releases" / "CHANGELOG.md"
 PUBSPEC = ROOT / "pubspec.yaml"
 PAGE_DIR = ROOT / "github pages"
 DATA_FILE = PAGE_DIR / "assets" / "releases.js"
 INDEX = PAGE_DIR / "index.html"
 
-# 页面只展示最近若干个版本，更早的版本指向仓库里的完整更新日志。
-MAX_RELEASES = 24
+REPO = "liudengxing/InkPaper"
+METADATA = PAGE_DIR / "assets" / "project.js"
 
 VERSION_HEADING = re.compile(
     r"^## \[(?P<version>\d+\.\d+\.\d+)\](?:\s*-\s*(?P<date>\d{4}-\d{2}-\d{2}))?\s*$"
@@ -51,13 +53,13 @@ def parse_item(line: str) -> dict[str, str]:
     return {"title": "", "text": line.strip()}
 
 
-def parse_changelog() -> list[dict]:
+def parse_changelog(path: Path = CHANGELOG) -> list[dict]:
     """按文件顺序（新版本在前）解析出各版本的分类与条目。"""
     releases: list[dict] = []
     current: dict | None = None
     category: dict | None = None
 
-    for raw in CHANGELOG.read_text("utf-8").splitlines():
+    for raw in path.read_text("utf-8").splitlines():
         line = raw.rstrip()
         heading = VERSION_HEADING.match(line)
         if heading:
@@ -116,7 +118,31 @@ def patch_index(version: str, date: str) -> bool:
     return True
 
 
+def refresh_project(version: str) -> None:
+    """Only advertise an APK whose release asset exists. Keep page builds offline by default."""
+    api = f"https://api.github.com/repos/{REPO}"
+    info = {}
+    for suffix in ("", f"/releases/tags/v{version}"):
+        try:
+            with urlopen(api + suffix, timeout=12) as response:
+                data = json.load(response)
+            if not suffix:
+                info["stars"] = data["stargazers_count"]
+            else:
+                for asset in data["assets"]:
+                    if asset["name"] == f"InkPaper-v{version}-android.apk":
+                        info.update(version=version, apk=asset["browser_download_url"], size=asset["size"])
+                        break
+        except (OSError, ValueError, KeyError) as error:
+            print(f"GitHub metadata unavailable ({suffix or 'stars'}): {error}")
+    if info:
+        METADATA.write_text("window.INKPAPER_PROJECT = " + json.dumps(info) + ";\n", "utf-8")
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh-project", action="store_true", help="Fetch public release and star metadata")
+    args = parser.parse_args()
     version, build = read_version()
     releases = parse_changelog()
     if not releases:
@@ -126,21 +152,26 @@ def main() -> None:
     if version not in known:
         print(f"提示：pubspec 版本 {version} 不在 CHANGELOG 里，页面会显示为当前版本但没有对应日志")
 
+    english = parse_changelog(CHANGELOG.with_name("CHANGELOG.en.md"))
     payload = {
         "version": version,
         "build": build,
         "total": len(releases),
-        "releases": releases[:MAX_RELEASES],
+        "releases": releases,
+        "english": {r["version"]: r["categories"] for r in english},
     }
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
     DATA_FILE.write_text(
         "window.INKPAPER_RELEASES = "
-        + json.dumps(payload, ensure_ascii=False, indent=2)
+        + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         + ";\n",
         "utf-8",
     )
 
-    patched = patch_index(version, releases[0]["date"])
+    if args.refresh_project:
+        refresh_project(version)
+    date = next((r["date"] for r in releases if r["version"] == version), "")
+    patched = patch_index(version, date)
     print(
         f"已生成 {DATA_FILE.relative_to(ROOT)}：当前版本 {version}，"
         f"收录 {len(releases)} 个版本，展示前 {len(payload['releases'])} 个；"

@@ -1,0 +1,316 @@
+import 'dart:math' as math;
+
+import 'package:inkpaper/services/app_lock/app_lock_crypto.dart';
+import 'package:inkpaper/services/app_lock/app_lock_record.dart';
+import 'package:inkpaper/services/app_lock/app_lock_store.dart';
+import 'package:inkpaper/utils/logger.dart';
+
+/// 一次凭据校验的结果。
+class LockVerification {
+  const LockVerification({
+    required this.success,
+    required this.failedAttempts,
+    required this.lockout,
+    this.configured = true,
+  });
+
+  const LockVerification.notConfigured()
+      : success = true,
+        failedAttempts = 0,
+        lockout = Duration.zero,
+        configured = false;
+
+  final bool success;
+
+  /// 连续失败次数（成功后清零，触发冷却后继续累加）。
+  final int failedAttempts;
+
+  /// 还需要等待多久才能再试；为零表示现在可以输入。
+  final Duration lockout;
+
+  final bool configured;
+
+  bool get isLockedOut => lockout > Duration.zero;
+
+  /// 距离触发冷却还剩几次机会。
+  int get attemptsLeftBeforeCooldown => math.max(
+        0,
+        AppLockService.maxAttemptsBeforeCooldown - failedAttempts,
+      );
+}
+
+/// 启动锁的核心逻辑：凭据设置、校验、连续失败冷却、指纹开关。
+///
+/// 这一层不碰 UI 和生命周期，方便单测；锁屏与门禁由 AppLockController 驱动。
+class AppLockService {
+  AppLockService({
+    AppLockStore? store,
+    int iterations = AppLockCrypto.defaultIterations,
+  })  : _store = store ?? SecureAppLockStore(),
+        _iterations = iterations;
+
+  /// 连续失败到这个次数后开始冷却。
+  static const int maxAttemptsBeforeCooldown = 5;
+
+  /// 冷却梯度：第 5 次失败 30 秒，之后逐级加长，封顶 15 分钟。
+  static const List<Duration> cooldownSteps = <Duration>[
+    Duration(seconds: 30),
+    Duration(minutes: 1),
+    Duration(minutes: 2),
+    Duration(minutes: 5),
+    Duration(minutes: 15),
+  ];
+
+  static const int pinLength = 6;
+
+  /// 九点图案至少连接 4 个点（与 Android 系统图案锁一致）。
+  static const int minPatternPoints = 4;
+
+  final AppLockStore _store;
+  final int _iterations;
+
+  AppLockRecord? _record;
+  bool _loaded = false;
+  Future<AppLockRecord?>? _loading;
+
+  /// 当前记录（未加载时为 null）。
+  AppLockRecord? get record => _record;
+
+  bool get isEnabled {
+    final record = _record;
+    return record != null && record.enabled && record.hasCredential;
+  }
+
+  LockMethod get method => _record?.method ?? LockMethod.pin;
+
+  bool get biometricEnabled => isEnabled && (_record?.biometric ?? false);
+
+  int get iterations => _record?.iterations ?? _iterations;
+
+  /// 读一次记录并缓存。并发调用共用同一个 Future。
+  Future<AppLockRecord?> load() {
+    if (_loaded) {
+      return Future<AppLockRecord?>.value(_record);
+    }
+    return _loading ??= _load();
+  }
+
+  Future<AppLockRecord?> _load() async {
+    try {
+      _record = await _store.read();
+    } finally {
+      _loaded = true;
+      _loading = null;
+    }
+    return _record;
+  }
+
+  /// 设置（或更换）密码/图案。成功后立即生效，失败计数清零。
+  Future<void> setCredential({
+    required LockMethod method,
+    required String secret,
+    List<String> enrolledBiometrics = const <String>[],
+  }) async {
+    if (!isValidSecret(method, secret)) {
+      throw ArgumentError('凭据格式不合法');
+    }
+    final salt = AppLockCrypto.randomSalt();
+    final hash = await AppLockCrypto.deriveAsync(
+      secret: secret,
+      salt: salt,
+      iterations: _iterations,
+    );
+    final next = AppLockRecord(
+      enabled: true,
+      method: method,
+      salt: AppLockCrypto.encodeBase64(salt),
+      hash: AppLockCrypto.encodeBase64(hash),
+      iterations: _iterations,
+      // 换密码时不自动继承指纹开关：旧指纹授权可能是在旧密码下给出的，
+      // 让用户在设置页重新显式开启一次更稳妥。
+      enrolledBiometrics: enrolledBiometrics,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _persist(next);
+  }
+
+  /// 关闭启动锁并抹掉凭据。
+  Future<void> disable() async {
+    await _store.clear();
+    _record = null;
+    _loaded = true;
+  }
+
+  /// 开关指纹解锁。开启时必须已经有主凭据。
+  Future<void> setBiometricEnabled(
+    bool enabled, {
+    List<String> enrolledBiometrics = const <String>[],
+  }) async {
+    final current = _record;
+    if (current == null || !current.enabled || !current.hasCredential) {
+      throw StateError('还没有设置密码或图案');
+    }
+    final next = current.copyWith(
+      biometric: enabled,
+      enrolledBiometrics: enabled ? enrolledBiometrics : const <String>[],
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _persist(next);
+  }
+
+  /// 校验数字密码。
+  Future<LockVerification> verifyPin(String pin) => verifySecret(pin);
+
+  /// 校验九点图案。
+  Future<LockVerification> verifyPattern(List<int> indices) {
+    if (indices.length < minPatternPoints || indices.length > 9) {
+      return Future<LockVerification>.value(
+        const LockVerification(
+          success: false,
+          failedAttempts: 0,
+          lockout: Duration.zero,
+        ),
+      );
+    }
+    return verifySecret(AppLockCrypto.patternToString(indices));
+  }
+
+  /// 校验任意凭据。负责冷却判定、失败计数和落盘。
+  Future<LockVerification> verifySecret(String secret) async {
+    await load();
+    final current = _record;
+    if (current == null || !current.enabled || !current.hasCredential) {
+      return const LockVerification.notConfigured();
+    }
+
+    // 冷却期内不计算哈希：既省电，也让「每秒重试一次」没有意义。
+    if (current.isLockedOut) {
+      return LockVerification(
+        success: false,
+        failedAttempts: current.failedAttempts,
+        lockout: current.lockoutRemaining,
+      );
+    }
+
+    final salt = AppLockCrypto.decodeBase64(current.salt);
+    final expected = AppLockCrypto.decodeBase64(current.hash);
+    final actual = await AppLockCrypto.deriveAsync(
+      secret: secret,
+      salt: salt,
+      iterations: current.iterations,
+    );
+
+    if (AppLockCrypto.constantTimeEquals(actual, expected)) {
+      // 已存在的记录可能还是旧的高迭代次数（比如 120000，解锁要等 1 秒）。
+      // 这次校验成功、手里正好有明文，就顺手用新的默认次数量新派生一份并落盘，
+      // 下一次解锁就快了。不改密码本身。
+      var upgraded = current;
+      var didUpgrade = false;
+      if (current.iterations != _iterations) {
+        final newSalt = AppLockCrypto.randomSalt();
+        final newHash = await AppLockCrypto.deriveAsync(
+          secret: secret,
+          salt: newSalt,
+          iterations: _iterations,
+        );
+        upgraded = current.copyWith(
+          salt: AppLockCrypto.encodeBase64(newSalt),
+          hash: AppLockCrypto.encodeBase64(newHash),
+          iterations: _iterations,
+        );
+        didUpgrade = true;
+      }
+      if (upgraded.failedAttempts != 0 ||
+          upgraded.lockedUntilMs != 0 ||
+          didUpgrade) {
+        final reset = upgraded.copyWith(
+          failedAttempts: 0,
+          lockedUntilMs: 0,
+          updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        await _persist(reset);
+      }
+      return const LockVerification(
+        success: true,
+        failedAttempts: 0,
+        lockout: Duration.zero,
+      );
+    }
+
+    final failedAttempts = current.failedAttempts + 1;
+    final cooldown = _cooldownFor(failedAttempts);
+    final next = current.copyWith(
+      failedAttempts: failedAttempts,
+      lockedUntilMs: cooldown == Duration.zero
+          ? 0
+          : DateTime.now().add(cooldown).millisecondsSinceEpoch,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    _record = next;
+    _safeWrite(next);
+    return LockVerification(
+      success: false,
+      failedAttempts: failedAttempts,
+      lockout: cooldown,
+    );
+  }
+
+  /// 记录里的生物识别集合是否仍与设备当前登记的一致。
+  ///
+  /// 用户新增或删除了指纹时，旧记录视为失效：要求重新输入主凭据，并在解锁后
+  /// 由设置页确认是否继续使用指纹。
+  bool biometricEnrollmentMatches(List<String> current) {
+    final recorded = _record?.enrolledBiometrics ?? const <String>[];
+    if (recorded.isEmpty) {
+      return true;
+    }
+    final a = recorded.toSet();
+    final b = current.toSet();
+    return a.length == b.length && a.containsAll(b);
+  }
+
+  static Duration _cooldownFor(int failedAttempts) {
+    if (failedAttempts < maxAttemptsBeforeCooldown) {
+      return Duration.zero;
+    }
+    final index = math.min(
+      failedAttempts - maxAttemptsBeforeCooldown,
+      cooldownSteps.length - 1,
+    );
+    return cooldownSteps[index];
+  }
+
+  static bool isValidSecret(LockMethod method, String secret) {
+    switch (method) {
+      case LockMethod.pin:
+        return RegExp(r'^\d{6}$').hasMatch(secret);
+      case LockMethod.pattern:
+        final indices = AppLockCrypto.parsePattern(secret);
+        if (indices == null) {
+          return false;
+        }
+        if (indices.length < minPatternPoints || indices.length > 9) {
+          return false;
+        }
+        return indices.toSet().length == indices.length;
+    }
+  }
+
+  Future<void> _persist(AppLockRecord next) async {
+    _record = next;
+    _loaded = true;
+    try {
+      await _store.write(next);
+    } on Object catch (error) {
+      Log.custom('AppLock').error('保存启动锁记录失败', error: error);
+      rethrow;
+    }
+  }
+
+  /// 失败计数属于「尽力而为」的写入：写不进去也不能让校验流程崩掉。
+  void _safeWrite(AppLockRecord next) {
+    _store.write(next).catchError((Object error) {
+      Log.custom('AppLock').error('保存启动锁失败计数失败', error: error);
+    });
+  }
+}

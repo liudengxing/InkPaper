@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
@@ -120,7 +121,34 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       _isLoading = false;
     });
 
-    context.go('/');
+    // 引导页结束后，再问一次是否参与「用户体验改善计划」（V1.1）。
+    // 放在引导之后而不是之前：用户刚看完产品介绍，更清楚这个计划在说什么；
+    // 也不会让一个可选的统计选项挡在「开始使用」前面。
+    // 是否真正展示由 `_shouldShowConsentPrompt` 决定（已选择过就不再弹）。
+    final shouldPrompt = await _shouldShowConsentPrompt();
+    if (!mounted) {
+      return;
+    }
+    context.go(shouldPrompt ? '/experience-program' : '/');
+  }
+
+  /// 是否需要展示用户体验改善计划的告知页。
+  ///
+  /// 两个条件（任务书 V1.1 §4.2）：
+  /// 1. 当前构建开放了统计功能（`ANALYTICS_UPLOAD_ENABLED`），否则不打扰用户；
+  /// 2. 用户还没作出选择（`ConsentStatus.unknown`）。
+  Future<bool> _shouldShowConsentPrompt() async {
+    try {
+      final coordinator = AnalyticsCoordinator.instance;
+      if (!coordinator.buildEnabled) {
+        return false;
+      }
+      final state = await coordinator.consentState();
+      return !state.hasDecided;
+    } on Object {
+      // 任何异常都不拦路：直接进入主页。
+      return false;
+    }
   }
 
   @override

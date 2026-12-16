@@ -1,0 +1,529 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/screens/app_lock/widgets/pattern_pad.dart';
+import 'package:inkpaper/screens/app_lock/widgets/pin_dots.dart';
+import 'package:inkpaper/screens/app_lock/widgets/pin_keypad.dart';
+import 'package:inkpaper/services/app_lock/app_lock_record.dart';
+import 'package:inkpaper/services/app_lock/app_lock_service.dart';
+import 'package:inkpaper/services/app_lock/biometric_auth.dart';
+import 'package:inkpaper/state/app_lock_controller.dart';
+
+/// 锁屏。密码/图案是主凭据，指纹只是快捷方式；指纹连续失败 3 次后只留主凭据。
+class AppLockScreen extends StatefulWidget {
+  const AppLockScreen({required this.controller, super.key});
+
+  final AppLockController controller;
+
+  @override
+  State<AppLockScreen> createState() => _AppLockScreenState();
+}
+
+class _AppLockScreenState extends State<AppLockScreen> {
+  /// 指纹最多自动/手动重试的次数。
+  static const int maxBiometricTries = 3;
+
+  String _pin = '';
+  String? _error;
+  bool _verifying = false;
+  int _shakeTick = 0;
+  int _patternResetToken = 0;
+  bool _patternError = false;
+  int _biometricTries = 0;
+  bool _biometricHidden = false;
+
+  DateTime? _cooldownEnd;
+  Timer? _cooldownTimer;
+  Timer? _patternErrorTimer;
+
+  bool get _inCooldown =>
+      _cooldownEnd != null && _cooldownEnd!.isAfter(DateTime.now());
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.controller.biometricReady) {
+        return;
+      }
+      Future<void>.delayed(const Duration(milliseconds: 320), () {
+        if (mounted) {
+          _tryBiometric();
+        }
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _cooldownTimer?.cancel();
+    _patternErrorTimer?.cancel();
+    super.dispose();
+  }
+
+  LockMethod get _method => widget.controller.method;
+
+  bool get _biometricVisible =>
+      widget.controller.biometricReady && !_biometricHidden;
+
+  void _handleDigit(String digit) {
+    if (_verifying || _inCooldown || _pin.length >= AppLockService.pinLength) {
+      return;
+    }
+    setState(() {
+      _pin += digit;
+      _error = null;
+    });
+    if (_pin.length == AppLockService.pinLength) {
+      final pin = _pin;
+      // 让最后一颗圆点先画出来，再开始算哈希。
+      Future<void>.delayed(const Duration(milliseconds: 90), () {
+        if (mounted && _pin == pin) {
+          _submitPin(pin);
+        }
+      });
+    }
+  }
+
+  void _handleDelete() {
+    if (_verifying || _inCooldown || _pin.isEmpty) {
+      return;
+    }
+    setState(() {
+      _pin = _pin.substring(0, _pin.length - 1);
+      _error = null;
+    });
+  }
+
+  Future<void> _submitPin(String pin) async {
+    setState(() => _verifying = true);
+    final result = await widget.controller.submitPin(pin);
+    if (!mounted || result.success) {
+      return;
+    }
+    setState(() {
+      _verifying = false;
+      _pin = '';
+      _error = _failureText(result, isPattern: false);
+      _shakeTick++;
+    });
+    _startCooldown(result.lockout);
+  }
+
+  Future<void> _submitPattern(List<int> indices) async {
+    if (_verifying || _inCooldown) {
+      return;
+    }
+    setState(() {
+      _verifying = true;
+      _patternError = false;
+      _error = null;
+    });
+    final result = await widget.controller.submitPattern(indices);
+    if (!mounted || result.success) {
+      return;
+    }
+    setState(() {
+      _verifying = false;
+      _patternError = true;
+      _patternResetToken++;
+      _error = _failureText(result, isPattern: true);
+      _shakeTick++;
+    });
+    _startCooldown(result.lockout);
+    // 图案盘的红圈过一会儿淡掉，免得一直像报错。
+    _patternErrorTimer?.cancel();
+    _patternErrorTimer = Timer(const Duration(milliseconds: 800), () {
+      if (mounted && _patternError) {
+        setState(() => _patternError = false);
+      }
+    });
+  }
+
+  String _failureText(LockVerification result, {required bool isPattern}) {
+    final l10n = AppLocalizationsSimple.of(context)!;
+    if (result.isLockedOut) {
+      return l10n.appLockTooManyAttempts
+          .replaceAll('%s', _formatDuration(result.lockout));
+    }
+    final base = isPattern ? l10n.appLockWrongPattern : l10n.appLockWrongPin;
+    final left = result.attemptsLeftBeforeCooldown;
+    if (left <= 0) {
+      return base;
+    }
+    return '$base · ${l10n.appLockAttemptsLeft.replaceAll('%d', '$left')}';
+  }
+
+  void _startCooldown(Duration lockout) {
+    _cooldownTimer?.cancel();
+    if (lockout <= Duration.zero) {
+      _cooldownEnd = null;
+      return;
+    }
+    _cooldownEnd = DateTime.now().add(lockout);
+    _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (!_inCooldown) {
+        timer.cancel();
+        setState(() {
+          _cooldownEnd = null;
+          _error = null;
+        });
+        return;
+      }
+      setState(() {});
+    });
+  }
+
+  String _formatDuration(Duration duration) {
+    final seconds = duration.inSeconds.clamp(0, 3599);
+    final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
+    final rest = (seconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$rest';
+  }
+
+  Future<void> _tryBiometric() async {
+    if (_verifying || _inCooldown || !widget.controller.biometricReady) {
+      return;
+    }
+    final l10n = AppLocalizationsSimple.of(context)!;
+    setState(() => _error = null);
+    final outcome = await widget.controller.authenticateWithBiometrics(
+      reason: l10n.appLockBiometricReason,
+    );
+    if (!mounted) {
+      return;
+    }
+    switch (outcome) {
+      case BiometricOutcome.success:
+        return;
+      case BiometricOutcome.cancelled:
+      case BiometricOutcome.fallback:
+        // 用户取消/回退到密码盘：只是这一次不用指纹，指纹入口要留着，
+        // 不然点了取消就再也点不了指纹了。
+        break;
+      case BiometricOutcome.failed:
+        _biometricTries++;
+        final exhausted = _biometricTries >= maxBiometricTries;
+        setState(() {
+          _biometricHidden = exhausted;
+          _error = exhausted
+              ? l10n.appLockBiometricFallback
+              : l10n.appLockBiometricFailed;
+          _shakeTick++;
+        });
+      case BiometricOutcome.lockedOut:
+      case BiometricOutcome.unavailable:
+        setState(() {
+          _biometricHidden = true;
+          _error = l10n.appLockBiometricFallback;
+        });
+    }
+  }
+
+  void _showForgotSheet() {
+    final l10n = AppLocalizationsSimple.of(context)!;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(l10n.appLockForgotTitle),
+        content: Text(l10n.appLockForgotBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(l10n.appLockDone),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final l10n = AppLocalizationsSimple.of(context)!;
+    final isPattern = _method == LockMethod.pattern;
+
+    return Scaffold(
+      backgroundColor: colors.surface,
+      body: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0, -0.9),
+            radius: 1.2,
+            colors: [
+              colors.primary.withValues(alpha: 0.08),
+              colors.surface,
+            ],
+            stops: const [0, 0.75],
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    // 图案盘需要独占手势：高度不够时缩盘，而不是让外层滚动
+                    // 视图抢走竖直方向的拖拽（那会让图案画到一半变成滚动）。
+                    final padSize = math.min(
+                      300.0,
+                      math.max(200.0, constraints.maxHeight - 330),
+                    );
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+                      physics: isPattern
+                          ? const NeverScrollableScrollPhysics()
+                          : null,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: math.max(0, constraints.maxHeight - 24),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _Header(
+                              title: l10n.appLockLockedTitle,
+                              subtitle: l10n.appLockLockedSubtitle,
+                            ),
+                            const SizedBox(height: 30),
+                            if (!isPattern)
+                              ..._buildPinBody(l10n)
+                            else
+                              ..._buildPatternBody(l10n, padSize),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              _ForgotButton(onTap: _showForgotSheet),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildPinBody(AppLocalizationsSimple l10n) {
+    return [
+      PinDots(
+        count: AppLockService.pinLength,
+        filled: _pin.length,
+        error: _error != null && !_verifying,
+      ),
+      const SizedBox(height: 12),
+      _StatusLine(
+        text: _verifying ? l10n.appLockVerifying : _error,
+        tick: _shakeTick,
+        isError: _error != null && _verifying == false,
+      ),
+      const SizedBox(height: 20),
+      PinKeypad(
+        enabled: !_verifying && !_inCooldown,
+        onDigit: _handleDigit,
+        onDelete: _handleDelete,
+        onBiometric: _biometricVisible ? _tryBiometric : null,
+      ),
+    ];
+  }
+
+  List<Widget> _buildPatternBody(
+    AppLocalizationsSimple l10n,
+    double padSize,
+  ) {
+    return [
+      PatternPad(
+        enabled: !_verifying && !_inCooldown,
+        error: _patternError,
+        size: padSize,
+        resetToken: _patternResetToken,
+        onCompleted: _submitPattern,
+      ),
+      const SizedBox(height: 10),
+      Text(
+        l10n.appLockPatternHint,
+        style: TextStyle(
+          fontSize: 12,
+          color:
+              Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
+        ),
+      ),
+      const SizedBox(height: 14),
+      _StatusLine(
+        text: _verifying ? l10n.appLockVerifying : _error,
+        tick: _shakeTick,
+        isError: _error != null && !_verifying,
+      ),
+      if (_biometricVisible)
+        TextButton.icon(
+          onPressed: _verifying || _inCooldown ? null : _tryBiometric,
+          icon: const Icon(Icons.fingerprint_rounded, size: 20),
+          label: Text(l10n.appLockUseBiometric),
+        ),
+    ];
+  }
+}
+
+class _Header extends StatelessWidget {
+  const _Header({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Column(
+      children: [
+        Container(
+          width: 58,
+          height: 58,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: colors.primary.withValues(alpha: 0.08),
+            border: Border.all(
+              color: colors.primary.withValues(alpha: 0.16),
+            ),
+          ),
+          child: Icon(
+            Icons.lock_outline_rounded,
+            size: 26,
+            color: colors.primary,
+          ),
+        ),
+        const SizedBox(height: 18),
+        Text(
+          title,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.4,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurface.withValues(alpha: 0.5),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 错误提示：出现时左右轻抖一下，比单纯变红更容易被注意到。
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({
+    required this.text,
+    required this.tick,
+    required this.isError,
+  });
+
+  final String? text;
+  final int tick;
+  final bool isError;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return SizedBox(
+      height: 30,
+      child: Center(
+        child: _Shake(
+          tick: tick,
+          child: AnimatedOpacity(
+            duration: const Duration(milliseconds: 160),
+            opacity: text == null ? 0 : 1,
+            child: Text(
+              text ?? '',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: isError
+                    ? colors.error
+                    : colors.onSurface.withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Shake extends StatefulWidget {
+  const _Shake({required this.tick, required this.child});
+
+  final int tick;
+  final Widget child;
+
+  @override
+  State<_Shake> createState() => _ShakeState();
+}
+
+class _ShakeState extends State<_Shake> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  );
+
+  @override
+  void didUpdateWidget(covariant _Shake oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tick != widget.tick) {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        final t = _controller.value;
+        final dx = math.sin(t * math.pi * 4) * (1 - t) * 6;
+        return Transform.translate(offset: Offset(dx, 0), child: child);
+      },
+      child: widget.child,
+    );
+  }
+}
+
+class _ForgotButton extends StatelessWidget {
+  const _ForgotButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizationsSimple.of(context)!;
+    return TextButton(
+      onPressed: onTap,
+      child: Text(
+        l10n.appLockForgot,
+        style: TextStyle(
+          fontSize: 13,
+          color:
+              Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.45),
+        ),
+      ),
+    );
+  }
+}

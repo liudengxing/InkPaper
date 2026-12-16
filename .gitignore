@@ -186,3 +186,21 @@ _backup/
 
 # DSH sandbox ACL report (local only)
 /.acl-report/
+
+# Internal future development plan
+/docs/development/FUTURE_DEVELOPMENT_PLAN.md
+
+# Internal documentation: local machine/device notes, planning inputs and historical evidence
+/docs/local/
+/docs/archive/internal/
+/docs/CloudBase/
+/docs/development/STATS_PRODUCT_INTEGRATION_20261211.md
+/docs/development/FLOMO_IMPORT_PLAN.md
+/docs/development/MEMOS_IMPORT_PLAN.md
+
+# Local scratch: emulator logs, adb screenshots and UI dumps (never project source)
+.emulator_qb_boot*.err
+.tmp_untracked_list.txt
+/device_screen.png
+/emu_screen.png
+/ui_dump.xml

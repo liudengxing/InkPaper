@@ -5,15 +5,12 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:inkpaper/config/app_config.dart' as Config;
-import 'package:inkpaper/core/state/cloud_verification_store.dart';
 import 'package:inkpaper/core/state/notes_store.dart';
 import 'package:inkpaper/core/state/notion_store.dart';
 import 'package:inkpaper/core/state/reminder_store.dart';
 import 'package:inkpaper/core/state/webdav_store.dart';
 import 'package:inkpaper/core/state/widget_store.dart';
 import 'package:inkpaper/models/app_config_model.dart';
-import 'package:inkpaper/models/cloud_verification_models.dart';
 import 'package:inkpaper/models/load_more_state.dart';
 import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
@@ -322,13 +319,6 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   // 🎯 大厂标准：暴露preferencesService供登录/注册页使用
   PreferencesService get preferencesService => _preferencesService;
 
-  // 云验证相关（字段已迁入 CloudVerificationStore，此处仅保留转发）
-  final CloudVerificationStore _cloudStore = CloudVerificationStore();
-
-  // 🚀 上次加载云验证数据的时间
-  static const Duration _cloudVerificationCacheDuration =
-      Duration(minutes: 5); // 🚀 缓存5分钟
-
   // 获取排序后的笔记
   List<Note> _getSortedNotes() =>
       sortedNotesCopy(_notesStore.notes, _notesStore.sortOrder);
@@ -584,7 +574,6 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
   /// 未读通知数量（仅统计笔记提醒）
   int get unreadAnnouncementsCount => _reminderStore.unreadAnnouncementsCount;
-  CloudAppConfigData? get cloudAppConfig => _cloudStore.appConfig;
 
   Future<List<Note>> searchNotes(String query) async {
     final results = await _databaseService.searchNotes(query);
@@ -886,9 +875,6 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       notifyUiStateChanged();
       // 给首屏留出渲染时间，再读取小组件需要的全量笔记。
       _scheduleWidgetSnapshotUpdate(delay: const Duration(milliseconds: 750));
-
-      // 🌐 在后台继续处理网络相关操作，不阻塞UI显示
-      unawaited(_initializeNetworkOperationsInBackground());
     } on Object {
       // 初始化应用异常
       // 即使出错也确保初始化标志为true，避免卡在启动页
@@ -981,37 +967,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         ),
       ];
 
-  // 启动后的后台网络操作：只剩云验证（公告/云端开关），与笔记数据无关。
+  // 启动后不再有任何后台网络请求。
   //
-  // MI-01 之前这里还要初始化 Memos API 服务、延迟 3 秒拉一次远端笔记、
-  // 失败再补一次本地→远端同步。账号体系退役后整段删除：启动不再产生任何
-  // Memos 请求，本地库是唯一数据源。
-  Future<void> _initializeNetworkOperationsInBackground() async {
-    try {
-      // 🚀 延迟5秒加载云验证（进一步降低启动负担）
-      Future.delayed(const Duration(seconds: 5), () {
-        if (mounted && Config.AppConfig.enableCloudVerification) {
-          if (kDebugMode) {
-            debugPrint('AppProvider: 延迟加载云验证');
-          }
-          refreshCloudData()
-              .then((_) => refreshUnreadAnnouncementsCount())
-              .catchError((e) {
-            if (kDebugMode) {
-              debugPrint('AppProvider: 加载云验证失败: $e');
-            }
-          });
-        }
-      });
-    } on Object catch (e) {
-      if (kDebugMode) {
-        debugPrint('AppProvider: 后台网络操作失败: $e');
-      }
-    }
-  }
-
+  // MI-01 之前这里要初始化 Memos API 服务、延迟 3 秒拉一次远端笔记、失败再补
+  // 一次本地→远端同步；之后又挂着云验证（公告/云端开关）。两者都已退役：
+  // 本地库是唯一数据源，公告/配置接口的返回值本来也没有任何 UI 消费。
+  //
   // 在后台加载剩余数据
-  // 已废弃的 _loadRemainingData 方法，功能已合并到 initializeApp 和 _initializeNetworkOperationsInBackground 中
+  // 已废弃的 _loadRemainingData 方法，功能已合并到 initializeApp 中
 
   // 设置加载状态
   void _setLoading(bool loading) {
@@ -2460,14 +2423,6 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   @override
   Future<void> refreshUnreadAnnouncementsCount() async {
     try {
-      // 🚀 不立即刷新云验证数据，而是检查缓存
-      // 只有当缓存过期时才刷新（避免启动时网络请求）
-      if (_cloudStore.lastVerificationTime == null ||
-          DateTime.now().difference(_cloudStore.lastVerificationTime!) >
-              _cloudVerificationCacheDuration) {
-        await refreshCloudData();
-      }
-
       // 🔄 使用新的状态管理机制更新通知数量
       await _updateUnreadCount();
       notifyUiStateChanged();
@@ -2501,54 +2456,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
   // 🗑️ 已移除旧的通知ID管理方法，使用新的列表式状态管理
 
-  // ===== 云验证相关方法 =====
-
-  /// 加载云验证数据（应用配置）
-  Future<void> _loadCloudVerificationData() async {
-    try {
-      if (!Config.AppConfig.enableCloudVerification) {
-        _cloudStore.appConfig = null;
-        _cloudStore.lastVerificationTime = DateTime.now();
-        return;
-      }
-
-      // 🚀 缓存检查：如果5分钟内已加载过，直接跳过
-      if (_cloudStore.lastVerificationTime != null) {
-        final duration =
-            DateTime.now().difference(_cloudStore.lastVerificationTime!);
-        if (duration < _cloudVerificationCacheDuration) {
-          return;
-        }
-      }
-
-      if (kDebugMode) {
-        debugPrint('AppProvider: 开始加载云验证数据');
-      }
-
-      // 加载应用配置
-      final configResponse = await _cloudStore.service.fetchAppConfig();
-
-      // 处理配置响应
-      if (configResponse != null && configResponse.isSuccess) {
-        _cloudStore.appConfig = configResponse.msg;
-      } else {
-        if (kDebugMode) {
-          debugPrint('AppProvider: 云配置加载失败');
-        }
-      }
-
-      // 🚀 更新缓存时间
-      _cloudStore.lastVerificationTime = DateTime.now();
-    } on Object {
-      // 加载云验证数据异常
-    }
-  }
-
-  /// 手动刷新云验证数据
-  Future<void> refreshCloudData() async {
-    await _loadCloudVerificationData();
-    notifyListeners();
-  }
+  // 🗑️ 云验证（公告/应用配置）已整体移除：接口返回值没有任何 UI 消费，
+  // 见 CHANGELOG 与 docs/BUSINESS_OVERVIEW.md。
 
   // 在销毁时清理
   @override

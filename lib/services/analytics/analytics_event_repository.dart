@@ -18,9 +18,12 @@ class AnalyticsEventRepository {
   AnalyticsEventRepository({
     Future<Database> Function()? databaseProvider,
     AnalyticsClock? clock,
+    Future<bool> Function()? databaseExistsProvider,
     this.maxQueueSize = AnalyticsConfig.maxQueueSize,
     this.maxEventAge = AnalyticsConfig.maxEventAge,
   })  : _databaseProvider = databaseProvider ?? _openDefaultDatabase,
+        _databaseExistsProvider =
+            databaseExistsProvider ?? _defaultDatabaseExists,
         _clock = clock ?? const AnalyticsClock();
 
   static const int schemaVersion = 1;
@@ -31,6 +34,7 @@ class AnalyticsEventRepository {
   static const String _reportedDatesKey = 'reported_active_dates';
 
   final Future<Database> Function() _databaseProvider;
+  final Future<bool> Function() _databaseExistsProvider;
   final AnalyticsClock _clock;
   final int maxQueueSize;
   final Duration maxEventAge;
@@ -39,6 +43,17 @@ class AnalyticsEventRepository {
   Future<Database>? _database;
 
   Future<Database> get _db => _database ??= _databaseProvider();
+
+  /// 本地是否可能已经有统计库文件（有连接、或默认路径上文件存在）。
+  ///
+  /// 用来把「用户第一次就说不要」和「撤回已经开启过的统计」分开：后者要清库，
+  /// 前者连库都不该存在，更不该为了清空把它建出来。
+  Future<bool> get hasLocalDatabase async {
+    if (_database != null) {
+      return true;
+    }
+    return _databaseExistsProvider();
+  }
 
   /// 测试用：丢弃当前连接（下次访问重新打开）。
   void debugReset() {
@@ -53,6 +68,23 @@ class AnalyticsEventRepository {
       version: schemaVersion,
       onCreate: (db, version) => _createSchema(db),
     );
+  }
+
+  /// 默认路径上是否已经有 `analytics.db`。
+  ///
+  /// 只做存在性探测，绝不打开数据库：`openDatabase` 会顺手新建一个空库文件，
+  /// 而这里恰恰是「用户拒绝了统计、本机一个统计文件都不该有」的那条路径。
+  static Future<bool> _defaultDatabaseExists() async {
+    try {
+      final base = await getDatabasesPath();
+      return await databaseFactory.databaseExists(
+        p.join(base, AnalyticsConfig.databaseName),
+      );
+    } on Object {
+      // 探测不出来就按「存在」处理：宁可多走一次清理，也不能留下用户以为
+      // 已经删掉的数据。
+      return true;
+    }
   }
 
   static Future<void> _createSchema(Database db) => debugCreateSchema(db);
@@ -390,6 +422,19 @@ class AnalyticsEventRepository {
   Future<int> clear() async {
     final db = await _db;
     return db.delete(_table);
+  }
+
+  /// 拒绝 / 撤回授权时清空本地数据；没有库文件就什么都不做。
+  ///
+  /// 不能直接调 [clear]：它会经过 `_db` 打开数据库，SQLite 一打开就建文件，
+  /// 等于给一个拒绝过统计的用户凭空留下一个 `analytics.db`。
+  Future<void> clearLocalDataIfPresent() async {
+    if (!await hasLocalDatabase) {
+      _reportedActiveDates.clear();
+      return;
+    }
+    await clear();
+    await resetReportedDates();
   }
 
   /// 清空「已上报日期」快照（用户退出改善计划时调用）。

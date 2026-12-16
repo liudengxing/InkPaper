@@ -20,9 +20,16 @@ class _FakeBiometrics implements BiometricAuthenticator {
   BiometricOutcome outcome = BiometricOutcome.success;
   int calls = 0;
 
+  /// 验证过程中执行的回调：用来模拟「系统指纹框弹出时 App 被 pause」。
+  Future<void> Function()? whilePrompting;
+
   @override
   Future<BiometricOutcome> authenticate({required String reason}) async {
     calls++;
+    final hook = whilePrompting;
+    if (hook != null) {
+      await hook();
+    }
     return outcome;
   }
 
@@ -93,6 +100,64 @@ void main() {
     expect(controller.locked, isTrue);
   });
 
+  test('解锁后马上切出、再回来，宽限期内也要补锁', () async {
+    final controller = buildController();
+    await controller.initialize();
+    await controller.submitPin('123456');
+    expect(controller.locked, isFalse);
+
+    // 解锁后 100ms 就切出去了：pause 本身不立刻锁（避免弹窗抖动）。
+    now = now.add(const Duration(milliseconds: 100));
+    await controller.onAppPaused();
+    expect(controller.locked, isFalse);
+
+    // 1 秒后回来 —— 已经超过「弹窗抖动」的量级，是一次真实的切出与返回。
+    now = now.add(const Duration(seconds: 1));
+    await controller.onAppResumed();
+    expect(
+      controller.locked,
+      isTrue,
+      reason: '宽限期只该放过抖动，不能放过一次真实的切出与返回',
+    );
+  });
+
+  test('解锁后短暂失焦（500ms 内）不会被误锁', () async {
+    final controller = buildController();
+    await controller.initialize();
+    await controller.submitPin('123456');
+
+    now = now.add(const Duration(milliseconds: 100));
+    await controller.onAppPaused();
+    now = now.add(const Duration(milliseconds: 300));
+    await controller.onAppResumed();
+
+    expect(controller.locked, isFalse);
+  });
+
+  test('指纹弹窗期间的 pause / resume 不会把刚解锁的 App 锁上', () async {
+    await service.setBiometricEnabled(
+      true,
+      enrolledBiometrics: const ['fingerprint'],
+    );
+    final controller = buildController();
+    await controller.initialize();
+
+    // 系统指纹框会盖住 Activity，触发一次 pause；弹窗期间不应该锁。
+    biometrics.whilePrompting = () async {
+      now = now.add(const Duration(milliseconds: 200));
+      await controller.onAppPaused();
+    };
+
+    final outcome = await controller.authenticateWithBiometrics(reason: 'test');
+    expect(outcome, BiometricOutcome.success);
+    expect(controller.locked, isFalse);
+
+    // 认证弹窗收起后的 resume 同样落在宽限期内，不能补锁。
+    now = now.add(const Duration(milliseconds: 200));
+    await controller.onAppResumed();
+    expect(controller.locked, isFalse);
+  });
+
   test('指纹通过即解锁；连续失败会返回失败结果', () async {
     await service.setBiometricEnabled(
       true,
@@ -126,6 +191,48 @@ void main() {
     biometrics.enrolled = const ['fingerprint', 'face'];
     await controller.submitPin('123456');
     expect(controller.biometricEnabled, isFalse);
+  });
+
+  test('指纹通过但登记发生变化时先核验、不解锁', () async {
+    await service.setBiometricEnabled(
+      true,
+      enrolledBiometrics: const ['fingerprint'],
+    );
+    final controller = buildController();
+    await controller.initialize();
+    expect(controller.locked, isTrue);
+
+    // 用户去系统设置里新增了一副人脸：指纹本身能通过，但登记已经变了。
+    biometrics.enrolled = const ['fingerprint', 'face'];
+    final outcome = await controller.authenticateWithBiometrics(reason: 'test');
+
+    expect(outcome, BiometricOutcome.enrollmentChanged);
+    expect(
+      controller.locked,
+      isTrue,
+      reason: '登记变化必须在放行前拦下，先解锁再核验会露出笔记',
+    );
+    expect(controller.biometricEnabled, isFalse);
+    expect(controller.biometricReady, isFalse);
+
+    // 主凭据仍能恢复：这次改动不该把用户挡在自己的笔记外面。
+    final result = await controller.submitPin('123456');
+    expect(result.success, isTrue);
+    expect(controller.locked, isFalse);
+  });
+
+  test('登记没变时指纹照常解锁', () async {
+    await service.setBiometricEnabled(
+      true,
+      enrolledBiometrics: const ['fingerprint'],
+    );
+    final controller = buildController();
+    await controller.initialize();
+
+    final outcome = await controller.authenticateWithBiometrics(reason: 'test');
+    expect(outcome, BiometricOutcome.success);
+    expect(controller.locked, isFalse);
+    expect(controller.biometricEnabled, isTrue);
   });
 
   test('关闭启动锁后不再锁定', () async {

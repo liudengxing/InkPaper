@@ -248,9 +248,9 @@ class AnalyticsCoordinator {
       //    headless 入口也会因为授权检查而直接返回——见 runBackgroundUpload。
       await _worker.cancel();
 
-      // 3. 清队列与已上报日期快照。
-      await _repository.clear();
-      await _repository.resetReportedDates();
+      // 3. 清队列与已上报日期快照。没有库文件就什么都不建（见
+      //    AnalyticsEventRepository.clearLocalDataIfPresent）。
+      await _repository.clearLocalDataIfPresent();
 
       // 4. 删除安装身份。
       await _identityManager.clearInstallId();
@@ -287,6 +287,13 @@ class AnalyticsCoordinator {
       );
     }
   }
+
+  /// 用户在首次提示里选择「暂不参与」。
+  ///
+  /// 行为上和 [withdrawConsent] 一致（写入拒绝状态、停掉所有上报），区别只在
+  /// 本地数据这一步：首次拒绝时本机通常还没有 `analytics.db`，清理会先看文件在
+  /// 不在，不会为了「清空」把这个库打开并建出来。
+  Future<void> declineConsent() => withdrawConsent();
 
   /// 授权状态变化时通知界面刷新（设置页开关、首页告知入口）。
   final ValueNotifier<int> consentRevision = ValueNotifier<int>(0);

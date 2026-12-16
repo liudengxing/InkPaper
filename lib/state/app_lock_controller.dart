@@ -24,6 +24,10 @@ class AppLockController extends ChangeNotifier {
   /// 解锁后这段时间内忽略 pause，防止系统键盘/弹窗收起时的抖动把 App 锁上。
   static const Duration unlockGrace = Duration(seconds: 2);
 
+  /// pause 到 resume 之间超过这个时长，就认为用户真的切出去过，而不是系统弹窗
+  /// 造成的短暂失焦。用于「刚解锁 2 秒内切出再返回」的补锁判定。
+  static const Duration transientFocusLoss = Duration(milliseconds: 500);
+
   final AppLockService _service;
   final BiometricAuthenticator _biometrics;
   final SecureScreen _secureScreen;
@@ -34,6 +38,10 @@ class AppLockController extends ChangeNotifier {
   bool _biometricAvailable = false;
   bool _biometricPromptOpen = false;
   DateTime? _suppressAutoLockUntil;
+
+  /// 宽限期里收到的 pause 时刻。宽限期内不立刻上锁，但必须记住这一刻：
+  /// 如果用户真的切出又回来，resume 时要靠它补上锁屏。
+  DateTime? _suppressedPauseAt;
 
   AppLockService get service => _service;
 
@@ -69,16 +77,34 @@ class AppLockController extends ChangeNotifier {
 
   /// App 进入后台。
   Future<void> onAppPaused() async {
-    if (!enabled || _autoLockSuppressed || _biometricPromptOpen) {
+    if (!enabled || _biometricPromptOpen) {
       return;
     }
+    if (_autoLockSuppressed) {
+      // 解锁后的宽限期里先不锁：这一下可能只是系统弹窗/键盘收起。但要记下
+      // 时刻，真切出去再回来时由 [onAppResumed] 补锁。
+      _suppressedPauseAt ??= _now();
+      return;
+    }
+    _suppressedPauseAt = null;
     await lock();
   }
 
   /// App 回到前台。「立即锁定」在 pause 时就已经上锁，这里兜底处理那些没收到
   /// pause 的进程（比如被系统直接冻结后恢复），保证回来后一定先见到锁屏。
   Future<void> onAppResumed() async {
-    if (!enabled || _autoLockSuppressed || _biometricPromptOpen) {
+    final pausedAt = _suppressedPauseAt;
+    _suppressedPauseAt = null;
+    if (!enabled || _biometricPromptOpen) {
+      return;
+    }
+    if (pausedAt != null && _now().difference(pausedAt) > transientFocusLoss) {
+      // 宽限期里 pause 过、而且离开的时间超过弹窗抖动的量级：这是一次真实的
+      // 切出与返回，回来必须过锁屏，不能因为还在宽限期内就放过去。
+      await lock();
+      return;
+    }
+    if (_autoLockSuppressed) {
       return;
     }
     await lock();
@@ -106,6 +132,8 @@ class AppLockController extends ChangeNotifier {
   ) async {
     final result = await run();
     if (result.success) {
+      // 主凭据已经验证通过，这次放行与指纹登记无关；换过指纹只影响快捷入口。
+      await _reconcileBiometricEnrollment();
       await _markUnlocked();
     }
     return result;
@@ -122,6 +150,14 @@ class AppLockController extends ChangeNotifier {
     try {
       final outcome = await _biometrics.authenticate(reason: reason);
       if (outcome == BiometricOutcome.success) {
+        // 指纹通过只说明「这台设备上登记过的手指按对了」。设备新增/删除了
+        // 指纹，或记录已经读不出来，都说明这次验证的依据变了：必须先核验再
+        // 放行。先解锁再核验会留下一段「笔记已经可见、锁还判定未解锁」的窗口。
+        if (!await _reconcileBiometricEnrollment()) {
+          _biometricAvailable = await _biometrics.isAvailable();
+          notifyListeners();
+          return BiometricOutcome.enrollmentChanged;
+        }
         await _markUnlocked();
       }
       return outcome;
@@ -195,23 +231,36 @@ class AppLockController extends ChangeNotifier {
   Future<void> _markUnlocked() async {
     _locked = false;
     _suppressAutoLockUntil = _now().add(unlockGrace);
+    _suppressedPauseAt = null;
     notifyListeners();
     await _applySecureFlag();
-    await _reconcileBiometricEnrollment();
   }
 
   /// 换过指纹就把指纹开关关掉，下次只认主凭据；用户可回设置页重新开启。
-  Future<void> _reconcileBiometricEnrollment() async {
+  ///
+  /// 返回登记信息是否仍然可信：true 表示没开指纹、或登记与记录一致；false 表示
+  /// 检测到变化并已关闭指纹开关，调用方必须要求主凭据。
+  ///
+  /// 已知限制：`local_auth` 只能拿到识别**类型**（指纹/人脸/虹膜）的集合，拿不到
+  /// 「同一类型下换了一根手指」。要覆盖同类型变更，需要 Android Keystore 里
+  /// `setInvalidatedByBiometricEnrollment(true)` 这类由系统感知登记变化的密钥机制；
+  /// 这里的集合比对至少能把「新增/删除指纹或人脸」这种情况挡在解锁之前。
+  Future<bool> _reconcileBiometricEnrollment() async {
     if (!biometricEnabled) {
-      return;
+      return true;
     }
     final current = await _biometrics.enrolledBiometrics();
     if (_service.biometricEnrollmentMatches(current)) {
-      return;
+      return true;
     }
-    await _service.setBiometricEnabled(false);
+    try {
+      await _service.setBiometricEnabled(false);
+    } on Object {
+      // 开关落盘失败也不能放行：内存里的记录同样已经不再可信。
+    }
     _biometricAvailable = await _biometrics.isAvailable();
     notifyListeners();
+    return false;
   }
 
   Future<void> _applySecureFlag() => _secureScreen.setLocked(_locked);

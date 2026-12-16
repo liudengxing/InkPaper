@@ -2902,6 +2902,11 @@ class Translations {
       'zh': '指纹连续失败，请使用密码或图案',
       'en': 'Fingerprint failed. Enter your PIN or pattern',
     },
+    'appLockBiometricEnrollmentChanged': {
+      'zh': '设备的指纹或人脸信息已变更，请用密码或图案解锁',
+      'en':
+          "Your device's fingerprint or face data changed. Enter your PIN or pattern",
+    },
     'appLockUseBiometric': {'zh': '使用指纹', 'en': 'Use fingerprint'},
     'appLockEnterToContinue': {
       'zh': '输入密码继续',

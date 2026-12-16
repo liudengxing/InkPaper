@@ -7,8 +7,10 @@ import 'package:inkpaper/services/analytics/analytics_config.dart';
 import 'package:inkpaper/services/analytics/analytics_consent.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/analytics/analytics_event.dart';
+import 'package:inkpaper/services/analytics/analytics_event_repository.dart';
 import 'package:inkpaper/services/analytics/analytics_upload_worker.dart';
 import 'package:inkpaper/services/analytics/install_identity_manager.dart';
+import 'package:sqflite/sqflite.dart';
 
 import 'analytics_test_harness.dart';
 
@@ -42,6 +44,7 @@ void main() {
   AnalyticsCoordinator buildCoordinator({
     bool buildEnabled = true,
     AnalyticsConsentManager? consent,
+    AnalyticsEventRepository? repository,
   }) {
     final consentManager = consent ??
         AnalyticsConsentManager(
@@ -50,7 +53,7 @@ void main() {
         );
     return AnalyticsCoordinator(
       identityManager: harness.identityManager(),
-      repository: harness.repository,
+      repository: repository ?? harness.repository,
       consentManager: consentManager,
       apiClient: api,
       gate: harness.unlimitedGate(),
@@ -73,6 +76,79 @@ void main() {
         '${harness.supportDirectory.path}${Platform.pathSeparator}'
         '${InstallIdentityManager.fileName}',
       );
+
+  File analyticsDatabaseFile() => File(
+        '${harness.supportDirectory.path}${Platform.pathSeparator}'
+        '${AnalyticsConfig.databaseName}',
+      );
+
+  // ---------------------------------------------------------------------------
+  // 07：拒绝统计不能在用户机器上留下一个统计库文件
+  // ---------------------------------------------------------------------------
+
+  group('07 拒绝统计不留库文件', () {
+    test('首次拒绝只写授权选择，不创建 analytics.db', () async {
+      final dbFile = analyticsDatabaseFile();
+      final repository = AnalyticsEventRepository(
+        clock: harness.clock,
+        databaseProvider: () => databaseFactory.openDatabase(
+          dbFile.path,
+          options: OpenDatabaseOptions(
+            version: AnalyticsEventRepository.schemaVersion,
+            onCreate: (db, version) =>
+                AnalyticsEventRepository.debugCreateSchema(db),
+          ),
+        ),
+        databaseExistsProvider: dbFile.exists,
+      );
+      final coordinator = buildCoordinator(repository: repository);
+
+      await coordinator.declineConsent();
+
+      expect(
+        await dbFile.exists(),
+        isFalse,
+        reason: '「暂不参与」不该为了清空反而把这个库建出来',
+      );
+      expect((await coordinator.consentState()).status, ConsentStatus.declined);
+      coordinator.dispose();
+    });
+
+    test('已经有统计库时撤回授权会清空它', () async {
+      final dbFile = analyticsDatabaseFile();
+      final db = await databaseFactory.openDatabase(
+        dbFile.path,
+        options: OpenDatabaseOptions(
+          version: AnalyticsEventRepository.schemaVersion,
+          onCreate: (db, version) =>
+              AnalyticsEventRepository.debugCreateSchema(db),
+        ),
+      );
+      final repository = AnalyticsEventRepository(
+        clock: harness.clock,
+        databaseProvider: () async => db,
+        databaseExistsProvider: dbFile.exists,
+      );
+      await repository.enqueueActive(
+        installId: '11111111-1111-4111-8111-000000000001',
+        appVersion: '1.2.3',
+        occurredAt: harness.clock.now(),
+        statDate: harness.clock.todayStatDate(),
+      );
+      expect(await dbFile.exists(), isTrue);
+      expect(await repository.count(), 1);
+
+      final coordinator = buildCoordinator(repository: repository);
+      await coordinator.withdrawConsent();
+
+      expect(await repository.count(), 0);
+      expect((await coordinator.consentState()).status, ConsentStatus.declined);
+
+      coordinator.dispose();
+      // Windows 上不关连接，临时目录会删不掉。
+      await db.close();
+    });
+  });
 
   // ---------------------------------------------------------------------------
   // 场景 1–5：首次启动告知与选择

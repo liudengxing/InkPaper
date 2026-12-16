@@ -41,9 +41,9 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
       return;
     }
     setState(() => _busy = true);
-    // 用户明确点「暂不参与」：记录为 declined，但不需要清理任何数据
-    // （此时还没生成过身份与事件，退出清理是空操作）。
-    await AnalyticsCoordinator.instance.withdrawConsent();
+    // 用户明确点「暂不参与」：记录为 declined。此时本机还没有统计库，清理会先
+    // 看文件在不在——不能为了「清空」把 analytics.db 打开并建出来。
+    await AnalyticsCoordinator.instance.declineConsent();
     if (!mounted) {
       return;
     }

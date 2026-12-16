@@ -36,6 +36,12 @@ updates:
       actions:
         patterns:
           - "*"
+    # gradle/actions/setup-gradle 钉在 v5.0.2：这是最后一个 MIT 许可 + node24
+    # 的版本，v6 起缓存组件受 Gradle 商业条款约束（见 ci.yml / release.yml 里
+    # 同一段注释）。机器人只认版本号，会直接把它提到 v6 并抹掉那行固定版本，
+    # 所以在这里挡掉：真要升级应当是维护者看过许可与构建结果之后手改。
+    ignore:
+      - dependency-name: "gradle/actions"
 
   - package-ecosystem: "gradle"
     directory: "/android"

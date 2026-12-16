@@ -2827,6 +2827,10 @@ class AppLocalizationsSimple {
         'appLockBiometricFallback',
         fallback: '指纹连续失败，请使用密码或图案',
       );
+  String get appLockBiometricEnrollmentChanged => _t(
+        'appLockBiometricEnrollmentChanged',
+        fallback: '设备的指纹或人脸信息已变更，请用密码或图案解锁',
+      );
   String get appLockUseBiometric => _t('appLockUseBiometric', fallback: '使用指纹');
   String get appLockEnterToContinue =>
       _t('appLockEnterToContinue', fallback: '输入密码继续');

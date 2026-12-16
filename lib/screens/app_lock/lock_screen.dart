@@ -223,6 +223,13 @@ class _AppLockScreenState extends State<AppLockScreen> {
           _biometricHidden = true;
           _error = l10n.appLockBiometricFallback;
         });
+      case BiometricOutcome.enrollmentChanged:
+        // 指纹本身通过了，但设备上的登记已经变了：这次不算解锁，只提示改用
+        // 主凭据。指纹入口也一并收起，避免反复弹一个注定不会成功的验证框。
+        setState(() {
+          _biometricHidden = true;
+          _error = l10n.appLockBiometricEnrollmentChanged;
+        });
     }
   }
 

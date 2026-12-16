@@ -124,9 +124,10 @@ class AnalyticsConsentManager {
   final AnalyticsClock _clock;
   final Logger _log = Log.analytics;
 
-  /// 进程内缓存。授权状态是「用户手动改一次」的低频数据，缓存可以避免每次
-  /// 前台切换都读一次盘；写入时同步更新缓存，保证读写一致。
+  /// 界面读取使用进程内缓存；决定是否允许统计时始终重新读盘，
+  /// 避免独立后台实例沿用前台退出之前的授权。
   ConsentState? _cached;
+  int _revision = 0;
 
   /// 同一进程内的并发读取合并成一次，避免重复 IO。
   Future<ConsentState>? _loading;
@@ -138,7 +139,11 @@ class AnalyticsConsentManager {
 
   /// 读取当前授权状态。任何读取/解析失败一律按 [ConsentStatus.unknown] 处理——
   /// **失败时宁可少统计，也不能误统计**。
-  Future<ConsentState> read() async {
+  Future<ConsentState> read({bool refresh = false}) async {
+    // Worker 与前台使用不同实例，授权放行不能复用另一个实例撤回前的缓存。
+    if (refresh) {
+      return _readOnce();
+    }
     final cached = _cached;
     if (cached != null) {
       return cached;
@@ -149,7 +154,12 @@ class AnalyticsConsentManager {
   }
 
   Future<ConsentState> _readOnce() async {
+    final revision = _revision;
     final state = await _readFromDisk();
+    // 读取期间发生了本实例的用户操作，旧磁盘结果不能覆盖新意图。
+    if (revision != _revision) {
+      return _cached ?? ConsentState.unknown;
+    }
     _cached = state;
     return state;
   }
@@ -207,7 +217,7 @@ class AnalyticsConsentManager {
     if (!buildEnabled) {
       return false;
     }
-    final state = await read();
+    final state = await read(refresh: true);
     return state.isAccepted;
   }
 
@@ -270,6 +280,8 @@ class AnalyticsConsentManager {
 
   /// 彻底清除授权记录（供「重置统计」类路径使用）。
   Future<void> clear() async {
+    _revision++;
+    _cached = ConsentState.unknown;
     try {
       final file = await _file();
       if (await file.exists()) {
@@ -289,6 +301,7 @@ class AnalyticsConsentManager {
   }
 
   Future<void> _persist(ConsentState state) async {
+    _revision++;
     _cached = state;
     final file = await _file();
     final temp = File('${file.path}.tmp');

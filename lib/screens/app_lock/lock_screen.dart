@@ -33,6 +33,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
   bool _patternError = false;
   int _biometricTries = 0;
   bool _biometricHidden = false;
+  bool _showForgotHelp = false;
 
   DateTime? _cooldownEnd;
   Timer? _cooldownTimer;
@@ -99,7 +100,22 @@ class _AppLockScreenState extends State<AppLockScreen> {
 
   Future<void> _submitPin(String pin) async {
     setState(() => _verifying = true);
-    final result = await widget.controller.submitPin(pin);
+    LockVerification result;
+    try {
+      result = await widget.controller.submitPin(pin);
+    } on Object {
+      // 校验过程中出现意外异常时，必须回到可输入状态，不能一直「正在验证…」。
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _verifying = false;
+        _pin = '';
+        _error = AppLocalizationsSimple.of(context)!.appLockVerifyFailed;
+        _shakeTick++;
+      });
+      return;
+    }
     if (!mounted || result.success) {
       return;
     }
@@ -121,7 +137,21 @@ class _AppLockScreenState extends State<AppLockScreen> {
       _patternError = false;
       _error = null;
     });
-    final result = await widget.controller.submitPattern(indices);
+    LockVerification result;
+    try {
+      result = await widget.controller.submitPattern(indices);
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _verifying = false;
+        _patternError = false;
+        _error = AppLocalizationsSimple.of(context)!.appLockVerifyFailed;
+        _shakeTick++;
+      });
+      return;
+    }
     if (!mounted || result.success) {
       return;
     }
@@ -234,20 +264,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   void _showForgotSheet() {
-    final l10n = AppLocalizationsSimple.of(context)!;
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.appLockForgotTitle),
-        content: Text(l10n.appLockForgotBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(l10n.appLockDone),
-          ),
-        ],
-      ),
-    );
+    // 门禁挂在 MaterialApp.builder 里、位于 Navigator 之上，这里的 context 没有
+    // Navigator 祖先，showDialog 会直接抛异常。帮助层改为画在锁屏自己的 Stack 里。
+    setState(() => _showForgotHelp = true);
   }
 
   @override
@@ -256,7 +275,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
     final l10n = AppLocalizationsSimple.of(context)!;
     final isPattern = _method == LockMethod.pattern;
 
-    return Scaffold(
+    final screen = Scaffold(
       backgroundColor: colors.surface,
       body: DecoratedBox(
         decoration: BoxDecoration(
@@ -299,7 +318,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
                               subtitle: l10n.appLockLockedSubtitle,
                             ),
                             const SizedBox(height: 30),
-                            if (!isPattern)
+                            if (widget.controller.loadFailed)
+                              ..._buildLoadFailedBody(l10n)
+                            else if (!isPattern)
                               ..._buildPinBody(l10n)
                             else
                               ..._buildPatternBody(l10n, padSize),
@@ -317,6 +338,62 @@ class _AppLockScreenState extends State<AppLockScreen> {
         ),
       ),
     );
+
+    if (!_showForgotHelp) {
+      return screen;
+    }
+    return Stack(
+      children: [screen, _buildForgotHelp(l10n)],
+    );
+  }
+
+  Widget _buildForgotHelp(AppLocalizationsSimple l10n) {
+    return Positioned.fill(
+      child: ColoredBox(
+        color: Colors.black54,
+        child: Center(
+          child: AlertDialog(
+            title: Text(l10n.appLockForgotTitle),
+            content: Text(l10n.appLockForgotBody),
+            actions: [
+              TextButton(
+                onPressed: () => setState(() => _showForgotHelp = false),
+                child: Text(l10n.appLockDone),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildLoadFailedBody(AppLocalizationsSimple l10n) {
+    return [
+      Icon(
+        Icons.error_outline_rounded,
+        size: 40,
+        color: Theme.of(context).colorScheme.error,
+      ),
+      const SizedBox(height: 12),
+      Text(
+        l10n.appLockLoadFailed,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontSize: 14),
+      ),
+      const SizedBox(height: 20),
+      FilledButton(
+        onPressed: _retryLoad,
+        child: Text(l10n.appLockRetry),
+      ),
+    ];
+  }
+
+  Future<void> _retryLoad() async {
+    await widget.controller.retryLoad();
+    if (!mounted) {
+      return;
+    }
+    setState(() {});
   }
 
   List<Widget> _buildPinBody(AppLocalizationsSimple l10n) {

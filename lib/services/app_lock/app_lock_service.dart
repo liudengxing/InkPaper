@@ -5,6 +5,15 @@ import 'package:inkpaper/services/app_lock/app_lock_record.dart';
 import 'package:inkpaper/services/app_lock/app_lock_store.dart';
 import 'package:inkpaper/utils/logger.dart';
 
+/// 读取启动锁记录失败的种类。
+enum AppLockLoadFailure {
+  /// 存储读取失败（安全存储抛错等）。
+  unavailable,
+
+  /// 记录存在但解析不出来（数据损坏）。
+  corrupt,
+}
+
 /// 一次凭据校验的结果。
 class LockVerification {
   const LockVerification({
@@ -72,9 +81,16 @@ class AppLockService {
   AppLockRecord? _record;
   bool _loaded = false;
   Future<AppLockRecord?>? _loading;
+  AppLockLoadFailure? _loadFailure;
 
   /// 当前记录（未加载时为 null）。
   AppLockRecord? get record => _record;
+
+  /// 读取启动锁记录是否失败。失败时 [isEnabled] 为 false，但调用方不能把它
+  /// 当成「没有开锁」——必须继续上锁并允许重试。
+  bool get loadFailed => _loadFailure != null;
+
+  AppLockLoadFailure? get loadFailure => _loadFailure;
 
   bool get isEnabled {
     final record = _record;
@@ -97,9 +113,24 @@ class AppLockService {
 
   Future<AppLockRecord?> _load() async {
     try {
-      _record = await _store.read();
+      final result = await _store.read();
+      switch (result) {
+        case AppLockRecordFound(:final record):
+          _record = record;
+          _loadFailure = null;
+          _loaded = true;
+        case AppLockRecordMissing():
+          _record = null;
+          _loadFailure = null;
+          _loaded = true;
+        case AppLockRecordCorrupt():
+          _record = null;
+          _loadFailure = AppLockLoadFailure.corrupt;
+        case AppLockReadFailed():
+          _record = null;
+          _loadFailure = AppLockLoadFailure.unavailable;
+      }
     } finally {
-      _loaded = true;
       _loading = null;
     }
     return _record;
@@ -178,6 +209,14 @@ class AppLockService {
   /// 校验任意凭据。负责冷却判定、失败计数和落盘。
   Future<LockVerification> verifySecret(String secret) async {
     await load();
+    if (loadFailed) {
+      // 读取失败不等于没设锁：不能返回 notConfigured（success=true）。
+      return const LockVerification(
+        success: false,
+        failedAttempts: 0,
+        lockout: Duration.zero,
+      );
+    }
     final current = _record;
     if (current == null || !current.enabled || !current.hasCredential) {
       return const LockVerification.notConfigured();
@@ -228,7 +267,13 @@ class AppLockService {
           lockedUntilMs: 0,
           updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
-        await _persist(reset);
+        try {
+          await _persist(reset);
+        } on Object catch (error) {
+          // 清零失败次数只是顺手的维护：密码已经校验通过，不能因为这次写入
+          // 失败把用户卡在「正在验证…」里。
+          Log.custom('AppLock').error('清零启动锁失败次数失败', error: error);
+        }
       }
       return const LockVerification(
         success: true,
@@ -297,14 +342,16 @@ class AppLockService {
   }
 
   Future<void> _persist(AppLockRecord next) async {
-    _record = next;
-    _loaded = true;
     try {
       await _store.write(next);
     } on Object catch (error) {
       Log.custom('AppLock').error('保存启动锁记录失败', error: error);
       rethrow;
     }
+    // 只有持久化成功才替换内存记录：写失败时内存与磁盘保持一致（还是旧记录）。
+    _record = next;
+    _loaded = true;
+    _loadFailure = null;
   }
 
   /// 失败计数属于「尽力而为」的写入：写不进去也不能让校验流程崩掉。

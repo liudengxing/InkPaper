@@ -1,6 +1,8 @@
 package com.didichou.inkpaper
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -12,13 +14,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import io.flutter.FlutterInjector
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.dart.DartExecutor
-import io.flutter.plugin.common.BasicMessageChannel
-import io.flutter.plugin.common.StringCodec
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 
 /**
  * 匿名统计的后台补报任务。
@@ -108,58 +108,45 @@ class AnalyticsUploadWorker(
 
         /** 默认 Dart 入口名，与 `analytics_worker_entry.dart` 里的函数名一致。 */
         const val DEFAULT_ENTRYPOINT = "inkpaperAnalyticsUpload"
+
+        /**
+         * Dart 入口所在的库 URI。
+         *
+         * headless 引擎用 `runBundleAndSnapshotFromLibrary` 按「库 + 函数名」定位入口：
+         * 库为空时会退回 root library（main.dart），而 `inkpaperAnalyticsUpload` 定义在
+         * 单独的库里、不在 main 命名空间，因此必须显式给出 package URI，否则运行期会在
+         * root library 里 `Dart_GetField` 失败、报找不到入口。
+         * 必须与 `lib/services/analytics/analytics_worker_entry.dart` 的实际路径一致。
+         */
+        const val ENTRYPOINT_LIBRARY = "package:inkpaper/services/analytics/analytics_worker_entry.dart"
     }
+
+    /** 主线程 Handler，用于把 Flutter 生命周期操作派发回主 Looper。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 由主 Looper 支撑的协程调度器，只用来执行必须在主线程完成的 Flutter 调用。 */
+    private val mainDispatcher: CoroutineDispatcher =
+        Executor { command -> mainHandler.post(command) }.asCoroutineDispatcher()
 
     override suspend fun doWork(): Result {
         // Dart 入口名由 Dart 侧通过 inputData 传入，方便以后改名而不必重发 APK。
-        val entrypoint = inputData.getString("entrypoint") ?: AnalyticsUploadWorker.DEFAULT_ENTRYPOINT
+        val entrypoint = inputData.getString("entrypoint") ?: DEFAULT_ENTRYPOINT
+        val engine =
+            AndroidHeadlessAnalyticsEngine(applicationContext, RESULT_CHANNEL, ENTRYPOINT_LIBRARY)
+        val runner = AnalyticsWorkerRunner(
+            mainDispatcher = mainDispatcher,
+            resultTimeoutMillis = TimeUnit.SECONDS.toMillis(RESULT_TIMEOUT_SECONDS),
+            engine = engine,
+        )
         return try {
-            val ok = runDartUpload(entrypoint)
-            if (ok) Result.success() else Result.retry()
+            if (runner.run(entrypoint)) Result.success() else Result.retry()
+        } catch (e: CancellationException) {
+            // WorkManager 主动取消时不要把 CancellationException 当成失败去 retry。
+            throw e
         } catch (t: Throwable) {
             Log.w(TAG, "analytics upload worker failed: ${t.javaClass.simpleName}")
             // 统计失败绝不能连累主流程；重试交给 WorkManager 的退避。
             Result.retry()
-        }
-    }
-
-    /**
-     * 起一个 headless 引擎跑一次上传，阻塞等待 Dart 回报结果。
-     *
-     * 返回 true 表示「Dart 侧认为这一轮没有可重试的失败」，此时 WorkManager 记为
-     * success；false 表示应稍后重试。
-     */
-    private fun runDartUpload(entrypoint: String): Boolean {
-        val loader = FlutterInjector.instance().flutterLoader()
-        loader.startInitialization(applicationContext)
-        loader.ensureInitializationComplete(applicationContext, null)
-
-        val engine = FlutterEngine(applicationContext)
-        val latch = CountDownLatch(1)
-        val result = booleanArrayOf(false)
-        try {
-            val channel = BasicMessageChannel(
-                engine.dartExecutor.binaryMessenger,
-                RESULT_CHANNEL,
-                StringCodec.INSTANCE,
-            )
-            channel.setMessageHandler { message, reply ->
-                // 约定：Dart 回 "ok" 或 "retry"。
-                result[0] = message == "ok"
-                latch.countDown()
-                reply.reply(null)
-            }
-            engine.dartExecutor.executeDartEntrypoint(
-                DartExecutor.DartEntrypoint(
-                    loader.findAppBundlePath(),
-                    entrypoint,
-                ),
-            )
-            latch.await(RESULT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            return result[0]
-        } finally {
-            // 无论成功、超时还是异常，都释放引擎：headless 引擎常驻没有意义。
-            engine.destroy()
         }
     }
 }

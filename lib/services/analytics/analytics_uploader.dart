@@ -56,11 +56,13 @@ class AnalyticsUploader {
     this.batchSize = AnalyticsConfig.maxBatchSize,
     this.batchInterval = AnalyticsConfig.batchInterval,
     Random? random,
+    Future<bool> Function()? isAllowed,
   })  : _repository = repository,
         _apiClient = apiClient,
         _gate = gate,
         _clock = clock ?? const AnalyticsClock(),
-        _random = random ?? Random();
+        _random = random ?? Random(),
+        _isAllowed = isAllowed;
 
   final AnalyticsEventRepository _repository;
   final AnalyticsApiClient _apiClient;
@@ -69,6 +71,8 @@ class AnalyticsUploader {
   final int batchSize;
   final Duration batchInterval;
   final Random _random;
+  final Future<bool> Function()? _isAllowed;
+  int _generation = 0;
   final Logger _log = Log.analytics;
 
   /// 进程内互斥：null 表示空闲，否则是正在执行的循环。
@@ -83,20 +87,40 @@ class AnalyticsUploader {
     if (running != null) {
       return running;
     }
-    final future = _runOnce().whenComplete(() {
+    final future = _runOnce(_generation).whenComplete(() {
       _running = null;
     });
     _running = future;
     return future;
   }
 
-  Future<AnalyticsUploadReport> _runOnce() async {
+  /// 立即使当前循环失效；已经发送的请求返回后也不能再修改队列。
+  void cancel() {
+    _generation++;
+  }
+
+  Future<bool> _canContinue(int generation) async {
+    if (generation != _generation) {
+      return false;
+    }
+    final allowed = _isAllowed;
+    if (allowed != null && !await allowed()) {
+      return false;
+    }
+    return generation == _generation;
+  }
+
+  Future<AnalyticsUploadReport> _runOnce(int generation) async {
     var batches = 0;
     var sent = 0;
     var acceptedTotal = 0;
     var retriedTotal = 0;
     var droppedTotal = 0;
     String? lastError;
+
+    if (!await _canContinue(generation)) {
+      return const AnalyticsUploadReport();
+    }
 
     // 先做本地维护：清理过期事件、裁剪超限队列。
     try {
@@ -115,7 +139,7 @@ class AnalyticsUploader {
       );
     }
 
-    while (true) {
+    while (await _canContinue(generation)) {
       List<AnalyticsEvent> batch;
       try {
         batch = await _repository.fetchBatch(limit: batchSize);
@@ -127,12 +151,18 @@ class AnalyticsUploader {
         lastError = 'QUEUE_READ_FAILED';
         break;
       }
-      if (batch.isEmpty) {
+      if (batch.isEmpty || !await _canContinue(generation)) {
         break;
       }
 
       // 限流闸门：只能放行剩余额度，超出部分留在队列里等下一轮。
       final granted = await _gate.reserve(batch.length);
+      if (!await _canContinue(generation)) {
+        if (granted > 0) {
+          await _gate.release(granted);
+        }
+        break;
+      }
       if (granted <= 0) {
         _log.info('Analytics upload throttled; waiting for window to slide');
         return AnalyticsUploadReport(
@@ -148,13 +178,19 @@ class AnalyticsUploader {
       final toSend =
           granted >= batch.length ? batch : batch.sublist(0, granted);
 
+      if (generation != _generation) {
+        break;
+      }
       batches++;
       sent += toSend.length;
 
       final outcome = await _apiClient.send(toSend);
+      if (!await _canContinue(generation)) {
+        break;
+      }
       switch (outcome.status) {
         case AnalyticsUploadStatus.ok:
-          final result = await _applyOutcome(toSend, outcome);
+          final result = await _applyOutcome(toSend, outcome, generation);
           acceptedTotal += result.accepted;
           retriedTotal += result.retried;
           droppedTotal += result.dropped;
@@ -163,7 +199,8 @@ class AnalyticsUploader {
         case AnalyticsUploadStatus.requestRejected:
         case AnalyticsUploadStatus.invalidResponse:
           lastError = outcome.errorCode ?? outcome.status.name;
-          final scheduled = await _scheduleBatchRetry(toSend, lastError);
+          final scheduled =
+              await _scheduleBatchRetry(toSend, lastError, generation);
           retriedTotal += scheduled;
           _log.warning(
             'Analytics upload failed; batch kept for retry',
@@ -225,6 +262,7 @@ class AnalyticsUploader {
   Future<_ApplyResult> _applyOutcome(
     List<AnalyticsEvent> batch,
     AnalyticsUploadOutcome outcome,
+    int generation,
   ) async {
     final rejectedByIndex = <int, String>{};
     for (final item in outcome.rejected) {
@@ -271,10 +309,14 @@ class AnalyticsUploader {
       }
     }
 
+    if (!await _canContinue(generation)) {
+      return const _ApplyResult(accepted: 0, retried: 0, dropped: 0);
+    }
     final deleted = await _repository.deleteByIds(confirmedIds);
-    await _markReportedDates(batch, confirmedIds);
-    final retried = await _scheduleWithCodes(retryCodes);
-    final dropped = await _dropCodes(dropIds);
+    await _markReportedDates(batch, confirmedIds, generation);
+    final retried = await _scheduleWithCodes(retryCodes, generation);
+    final dropped =
+        await _canContinue(generation) ? await _dropCodes(dropIds) : 0;
     return _ApplyResult(
       accepted: deleted,
       retried: retried,
@@ -286,18 +328,22 @@ class AnalyticsUploader {
   Future<void> _markReportedDates(
     List<AnalyticsEvent> batch,
     Iterable<int> deletedIds,
+    int generation,
   ) async {
     final deleted = deletedIds.toSet();
     for (final event in batch) {
       if (event.type == AnalyticsEventType.active &&
           event.statDate != null &&
           deleted.contains(event.localId)) {
+        if (!await _canContinue(generation)) {
+          return;
+        }
         await _repository.markActiveReported(event.statDate!);
       }
     }
   }
 
-  Future<int> _scheduleWithCodes(Map<int, String> codes) async {
+  Future<int> _scheduleWithCodes(Map<int, String> codes, int generation) async {
     if (codes.isEmpty) {
       return 0;
     }
@@ -307,14 +353,19 @@ class AnalyticsUploader {
     codes.forEach((id, code) {
       grouped.putIfAbsent(code, () => <int>[]).add(id);
     });
+    var scheduled = 0;
     for (final entry in grouped.entries) {
+      if (!await _canContinue(generation)) {
+        break;
+      }
       await _repository.scheduleRetry(
         ids: entry.value,
         nextRetryAt: next,
         errorCode: entry.key,
       );
+      scheduled += entry.value.length;
     }
-    return codes.length;
+    return scheduled;
   }
 
   Future<int> _dropCodes(List<int> ids) async {
@@ -328,8 +379,9 @@ class AnalyticsUploader {
   Future<int> _scheduleBatchRetry(
     List<AnalyticsEvent> batch,
     String errorCode,
+    int generation,
   ) async {
-    if (batch.isEmpty) {
+    if (batch.isEmpty || !await _canContinue(generation)) {
       return 0;
     }
     final maxRetry =

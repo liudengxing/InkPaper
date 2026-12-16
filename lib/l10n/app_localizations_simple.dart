@@ -2860,6 +2860,13 @@ class AppLocalizationsSimple {
   String get appLockLockedSubtitle =>
       _t('appLockLockedSubtitle', fallback: '你的笔记只有你能打开');
   String get appLockSaveFailed => _t('appLockSaveFailed', fallback: '保存失败，请重试');
+  String get appLockLoadFailed => _t(
+        'appLockLoadFailed',
+        fallback: '启动锁记录读取失败，已保持锁定',
+      );
+  String get appLockRetry => _t('appLockRetry', fallback: '重试');
+  String get appLockVerifyFailed =>
+      _t('appLockVerifyFailed', fallback: '验证失败，请重试');
   String get appLockBiometricReenable => _t(
         'appLockBiometricReenable',
         fallback: '密码已更换，指纹解锁已关闭，可在安全设置里重新开启。',

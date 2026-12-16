@@ -5,10 +5,45 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:inkpaper/services/app_lock/app_lock_record.dart';
 import 'package:inkpaper/utils/logger.dart';
 
+/// 读取启动锁记录的结果。
+///
+/// 必须区分「确认没有记录」和「读取失败 / 记录损坏」：前者可以当作没开锁直接
+/// 进入，后者不能悄悄放行——已经开了锁的用户遇到暂时读取故障时，应当仍然看到
+/// 锁屏并允许重试。
+sealed class AppLockReadResult {
+  const AppLockReadResult();
+}
+
+/// 确认没有启动锁记录（全新安装，或用户关闭过启动锁）。
+class AppLockRecordMissing extends AppLockReadResult {
+  const AppLockRecordMissing();
+}
+
+/// 读到了有效的启动锁记录。
+class AppLockRecordFound extends AppLockReadResult {
+  const AppLockRecordFound(this.record);
+
+  final AppLockRecord record;
+}
+
+/// 记录存在但解析不出来（数据损坏）。
+class AppLockRecordCorrupt extends AppLockReadResult {
+  const AppLockRecordCorrupt(this.error);
+
+  final Object error;
+}
+
+/// 读取本身失败（安全存储抛错等）——不代表没有记录。
+class AppLockReadFailed extends AppLockReadResult {
+  const AppLockReadFailed(this.error);
+
+  final Object error;
+}
+
 /// 启动锁记录的读写入口。抽成接口是为了让单元测试可以塞内存实现，
 /// 不必去 mock secure storage 的 MethodChannel。
 abstract class AppLockStore {
-  Future<AppLockRecord?> read();
+  Future<AppLockReadResult> read();
 
   Future<void> write(AppLockRecord record);
 
@@ -36,22 +71,36 @@ class SecureAppLockStore implements AppLockStore {
   final FlutterSecureStorage _storage;
 
   @override
-  Future<AppLockRecord?> read() async {
+  Future<AppLockReadResult> read() async {
+    String? raw;
     try {
-      final raw = await _storage.read(key: storageKey);
-      if (raw == null || raw.isEmpty) {
-        return null;
-      }
+      raw = await _storage.read(key: storageKey);
+    } on Object catch (error) {
+      Log.custom('AppLock').error('读取启动锁记录失败', error: error);
+      return AppLockReadFailed(error);
+    }
+    if (raw == null || raw.isEmpty) {
+      return const AppLockRecordMissing();
+    }
+    try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map<String, dynamic>) {
-        return null;
+        return const AppLockRecordCorrupt(
+          FormatException('启动锁记录不是 JSON 对象'),
+        );
       }
-      return AppLockRecord.fromJson(decoded);
+      final record = AppLockRecord.fromJson(decoded);
+      if (record == null) {
+        // 结构对得上但缺盐/哈希：同样是「读不懂」，不能当成没开锁。
+        return const AppLockRecordCorrupt(
+          FormatException('启动锁记录缺少必要字段'),
+        );
+      }
+      return AppLockRecordFound(record);
     } on Object catch (error) {
-      // 读坏了就把锁当成没开：宁可少一道门，也不能让用户被一份坏记录永久挡在
-      // 自己的笔记外面。写入端每次都是整份覆盖，下一次保存会自愈。
-      Log.custom('AppLock').error('读取启动锁记录失败', error: error);
-      return null;
+      // 有数据但读不懂：绝不当作「没开锁」直接放行。
+      Log.custom('AppLock').error('启动锁记录已损坏', error: error);
+      return AppLockRecordCorrupt(error);
     }
   }
 
@@ -77,7 +126,13 @@ class InMemoryAppLockStore implements AppLockStore {
   AppLockRecord? record;
 
   @override
-  Future<AppLockRecord?> read() async => record;
+  Future<AppLockReadResult> read() async {
+    final current = record;
+    if (current == null) {
+      return const AppLockRecordMissing();
+    }
+    return AppLockRecordFound(current);
+  }
 
   @override
   Future<void> write(AppLockRecord record) async {

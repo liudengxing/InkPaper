@@ -61,6 +61,7 @@ class AnalyticsCoordinator {
           apiClient: api,
           gate: _gate,
           clock: _clock,
+          isAllowed: _isAuthorized,
         );
     _observer = observer ??
         AnalyticsLifecycleObserver(
@@ -95,6 +96,26 @@ class AnalyticsCoordinator {
 
   bool _started = false;
   bool _disposed = false;
+  bool _withdrawn = false;
+  int _consentGeneration = 0;
+  int _lifecycleGeneration = 0;
+  Future<void> _consentChanges = Future<void>.value();
+
+  // 身份生成、授权写入及退出清理按顺序执行，退出开关则在排队前同步关闭。
+  Future<T> _serializeConsent<T>(Future<T> Function() operation) {
+    final result = Completer<T>();
+    _consentChanges = _consentChanges.then((_) async {
+      try {
+        result.complete(await operation());
+      } on Object catch (error, stack) {
+        result.completeError(error, stack);
+      }
+    });
+    return result.future;
+  }
+
+  bool _isCurrent(int generation) =>
+      !_disposed && !_withdrawn && generation == _consentGeneration;
 
   /// 当前是否允许统计工作。由 [_guard] 维护，供热路径同步判断。
   ///
@@ -102,7 +123,7 @@ class AnalyticsCoordinator {
   bool _allowed = false;
 
   /// 供同步回调（前台计时到点）使用的只读视图。
-  bool get _cachedAllowsWork => _allowed;
+  bool get _cachedAllowsWork => _allowed && !_disposed && !_withdrawn;
 
   /// 是否已经启动过（幂等）。
   bool get isStarted => _started;
@@ -144,15 +165,17 @@ class AnalyticsCoordinator {
   /// 统一授权闸门：刷新 [_allowed] 并返回「现在能不能工作」。
   ///
   /// 所有产生统计副作用的路径都必须先调用它。
-  Future<bool> _guard() async {
-    final allowed = await _consent.isEnabled(buildEnabled: _buildEnabled);
-    _allowed = allowed;
-    return allowed;
-  }
+  Future<bool> _guard() => _isAuthorized();
 
-  /// 不带副作用的只读判断（不刷新缓存）。
   Future<bool> _isAuthorized() async {
+    final generation = _consentGeneration;
+    if (!_isCurrent(generation)) {
+      return false;
+    }
     final allowed = await _consent.isEnabled(buildEnabled: _buildEnabled);
+    if (!_isCurrent(generation)) {
+      return false;
+    }
     _allowed = allowed;
     return allowed;
   }
@@ -165,7 +188,9 @@ class AnalyticsCoordinator {
     if (!await _isAuthorized()) {
       return null;
     }
-    return _identityManager.getInstallId();
+    final generation = _consentGeneration;
+    final id = await _identityManager.getInstallId();
+    return _isCurrent(generation) ? id : null;
   }
 
   // ---------------------------------------------------------------------------
@@ -180,6 +205,29 @@ class AnalyticsCoordinator {
   /// 返回是否成功开启（编译期总开关关闭时返回 false，且不写任何授权状态——
   /// 不开放统计的构建里，用户的选择不应该被记成「已同意」）。
   Future<bool> grantConsent() async {
+    if (_disposed || !_buildEnabled) {
+      return false;
+    }
+    final generation = ++_consentGeneration;
+    final granted = await _serializeConsent(() async {
+      if (_disposed || generation != _consentGeneration) {
+        return false;
+      }
+      _withdrawn = false;
+      return _grantConsent(generation);
+    });
+    if (!granted || !_isCurrent(generation)) {
+      return false;
+    }
+    await requestUpload(reason: 'consent-granted');
+    if (!_isCurrent(generation)) {
+      return false;
+    }
+    _notify();
+    return true;
+  }
+
+  Future<bool> _grantConsent(int generation) async {
     if (_disposed) {
       return false;
     }
@@ -189,12 +237,21 @@ class AnalyticsCoordinator {
     }
     try {
       final state = await _consent.accept();
+      if (!_isCurrent(generation) || !await _guard()) {
+        return false;
+      }
       _allowed = true;
       final consentedAt = state.consentedAt ?? _clock.now().toUtc();
 
       // 身份：退出过的话这里会是全新 UUID（clearInstallId 已清缓存）。
       final identity = await _identityManager.getOrCreateInstallIdWithState();
+      if (!_isCurrent(generation)) {
+        return false;
+      }
       await _repository.loadReportedDates();
+      if (!_isCurrent(generation)) {
+        return false;
+      }
 
       // install：只在「身份刚被创建」时入队。重新参与必然是新身份 → 必然新建
       // → 必然产生一条 install，且时间戳取的是本次同意时间，不是旧的首次启动时间。
@@ -212,12 +269,13 @@ class AnalyticsCoordinator {
         }
       }
 
+      if (!_isCurrent(generation)) {
+        return false;
+      }
       // 开始前台计时（当前就在前台，直接起表）。
       _observer.onResumed();
       await _worker.ensureScheduled();
-      await requestUpload(reason: 'consent-granted');
-      _notify();
-      return true;
+      return _isCurrent(generation);
     } on Object catch (error) {
       _log.warning('Granting consent failed', data: {'error': '$error'});
       return false;
@@ -235,14 +293,32 @@ class AnalyticsCoordinator {
   ///
   /// **顺序很关键**：先把「不再产生新数据」的开关关掉，再清理已有数据。
   /// 反过来会在清理与计时器之间留下竞态窗口。
-  Future<void> withdrawConsent() async {
+  Future<void> withdrawConsent() {
+    if (_disposed) {
+      return Future<void>.value();
+    }
+    _consentGeneration++;
+    _withdrawn = true;
+    _allowed = false;
+    _observer.dispose();
+    _uploader.cancel();
+    return _serializeConsent(_withdrawConsent);
+  }
+
+  /// 用户在首次提示里选择「暂不参与」。
+  ///
+  /// 行为上和 [withdrawConsent] 一致（写入拒绝状态、停掉所有上报），区别只在
+  /// 本地数据这一步：首次拒绝时本机通常还没有 `analytics.db`，清理会先看文件在
+  /// 不在，不会为了「清空」把这个库打开并建出来。
+  Future<void> declineConsent() => withdrawConsent();
+
+  Future<void> _withdrawConsent() async {
     if (_disposed) {
       return;
     }
     try {
-      // 1. 立刻切断：先停计时，再把闸门关掉，之后任何入口都会被 _guard 拦下。
-      _observer.dispose();
-      _allowed = false;
+      // 在等待系统取消任务之前先持久化拒绝，让独立后台引擎也能读到。
+      await _consent.decline();
 
       // 2. 取消后台任务（周期 + 单次）。即使系统已经把 Worker 拉起，
       //    headless 入口也会因为授权检查而直接返回——见 runBackgroundUpload。
@@ -255,8 +331,6 @@ class AnalyticsCoordinator {
       // 4. 删除安装身份。
       await _identityManager.clearInstallId();
 
-      // 5. 落授权状态。
-      await _consent.decline();
       _log.info('Consent withdrawn; local analytics data cleared');
       _notify();
     } on Object catch (error) {
@@ -287,13 +361,6 @@ class AnalyticsCoordinator {
       );
     }
   }
-
-  /// 用户在首次提示里选择「暂不参与」。
-  ///
-  /// 行为上和 [withdrawConsent] 一致（写入拒绝状态、停掉所有上报），区别只在
-  /// 本地数据这一步：首次拒绝时本机通常还没有 `analytics.db`，清理会先看文件在
-  /// 不在，不会为了「清空」把这个库打开并建出来。
-  Future<void> declineConsent() => withdrawConsent();
 
   /// 授权状态变化时通知界面刷新（设置页开关、首页告知入口）。
   final ValueNotifier<int> consentRevision = ValueNotifier<int>(0);
@@ -329,8 +396,27 @@ class AnalyticsCoordinator {
 
   /// 已授权时的启动流程。授权在运行中被打开时也走这里。
   Future<void> _bootstrapAuthorized() async {
+    final generation = _consentGeneration;
+    await _serializeConsent(() async {
+      if (!_isCurrent(generation) || !await _guard()) {
+        return;
+      }
+      await _bootstrapAuthorizedState(generation);
+    });
+    if (_isCurrent(generation)) {
+      await requestUpload(reason: 'startup');
+    }
+  }
+
+  Future<void> _bootstrapAuthorizedState(int generation) async {
     final identity = await _identityManager.getOrCreateInstallIdWithState();
+    if (!_isCurrent(generation)) {
+      return;
+    }
     await _repository.loadReportedDates();
+    if (!_isCurrent(generation)) {
+      return;
+    }
 
     // install：只在身份刚被创建时入队。库里的唯一索引再兜一层。
     if (identity.createdNow) {
@@ -344,12 +430,14 @@ class AnalyticsCoordinator {
       }
     }
 
+    if (!_isCurrent(generation)) {
+      return;
+    }
     _observer.onResumed();
 
     if (_buildEnabled) {
       await _worker.ensureScheduled();
     }
-    await requestUpload(reason: 'startup');
   }
 
   /// App 回到前台。
@@ -358,12 +446,14 @@ class AnalyticsCoordinator {
       return;
     }
     // 前台是重新检查授权的好时机：用户可能在后台期间从系统设置里清过数据。
-    unawaited(_onResumedChecked());
+    unawaited(_onResumedChecked(++_lifecycleGeneration));
   }
 
-  Future<void> _onResumedChecked() async {
+  Future<void> _onResumedChecked(int generation) async {
     try {
-      if (!await _guard()) {
+      if (!await _guard() ||
+          generation != _lifecycleGeneration ||
+          !_cachedAllowsWork) {
         return;
       }
       _observer.onResumed();
@@ -378,6 +468,7 @@ class AnalyticsCoordinator {
     if (_disposed) {
       return;
     }
+    _lifecycleGeneration++;
     try {
       _observer.onPaused();
     } on Object catch (error) {
@@ -445,6 +536,8 @@ class AnalyticsCoordinator {
       return;
     }
     _disposed = true;
+    _consentGeneration++;
+    _uploader.cancel();
     _observer.dispose();
     _apiClient.close();
     _repository.debugReset();

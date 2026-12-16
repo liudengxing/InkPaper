@@ -2945,6 +2945,15 @@ class Translations {
       'en': 'Only you can open your notes',
     },
     'appLockSaveFailed': {'zh': '保存失败，请重试', 'en': "Couldn't save. Try again"},
+    'appLockLoadFailed': {
+      'zh': '启动锁记录读取失败，已保持锁定',
+      'en': "Couldn't read the app lock record. Still locked.",
+    },
+    'appLockRetry': {'zh': '重试', 'en': 'Retry'},
+    'appLockVerifyFailed': {
+      'zh': '验证失败，请重试',
+      'en': 'Verification failed. Try again.',
+    },
     'appLockBiometricReenable': {
       'zh': '密码已更换，指纹解锁已关闭，可在安全设置里重新开启。',
       'en':

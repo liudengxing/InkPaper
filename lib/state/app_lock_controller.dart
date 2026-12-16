@@ -51,6 +51,11 @@ class AppLockController extends ChangeNotifier {
 
   bool get enabled => _service.isEnabled;
 
+  /// 启动时读取启动锁记录失败（读不到或已损坏）。
+  bool get loadFailed => _service.loadFailed;
+
+  AppLockLoadFailure? get loadFailure => _service.loadFailure;
+
   LockMethod get method => _service.method;
 
   bool get biometricEnabled => _service.biometricEnabled;
@@ -69,7 +74,21 @@ class AppLockController extends ChangeNotifier {
     await _service.load();
     // 指纹开关未开时也要探测：设置页要能判断「指纹解锁」这一行是否能点。
     _biometricAvailable = await _biometrics.isAvailable();
-    _locked = enabled;
+    // 读取失败（读取失败或记录损坏）时不能当作没开锁：继续上锁，等待重试。
+    _locked = enabled || loadFailed;
+    _initialized = true;
+    await _applySecureFlag();
+    notifyListeners();
+  }
+
+  /// 读取启动锁记录失败后重试。再次读取成功前始终保持锁定。
+  Future<void> retryLoad() async {
+    if (!loadFailed) {
+      return;
+    }
+    await _service.load();
+    _biometricAvailable = await _biometrics.isAvailable();
+    _locked = enabled || loadFailed;
     _initialized = true;
     await _applySecureFlag();
     notifyListeners();

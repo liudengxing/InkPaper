@@ -131,7 +131,7 @@ def merged_body(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("changelog", help="更新日志路径，例如 docs/releases/CHANGELOG.md")
+    parser.add_argument("changelog", help="更新日志路径，例如 CHANGELOG.md")
     parser.add_argument("version", help="本次发布的版本号，如 1.1.113")
     parser.add_argument(
         "--since",

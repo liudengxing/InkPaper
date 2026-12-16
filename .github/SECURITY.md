@@ -47,4 +47,4 @@ This security-reporting policy is not the complete application privacy policy. S
 
 Permissions must be checked against the actual build manifest and distribution channel. The current source does not declare broad Android13+ photo-library access or exact-alarm special access; camera, microphone, notification and file access are used according to the relevant feature. Do not copy permission lists from old releases into store declarations.
 
-[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Release checks](releases/STORE_COMPLIANCE.md)
+[Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Release checks](STORE_COMPLIANCE.md)

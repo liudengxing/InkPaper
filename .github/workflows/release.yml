@@ -70,11 +70,11 @@ jobs:
             | python3 -c 'import json,sys;print(json.load(sys.stdin).get("tag_name",""))' || true)"
           if [ -n "$prev_tag" ]; then
             echo "Previous release: $prev_tag, merging notes since ${prev_tag#v}."
-            python3 scripts/release_notes.py docs/releases/CHANGELOG.md "${{ steps.version.outputs.version }}" \
+            python3 scripts/release_notes.py "CHANGELOG.md" "${{ steps.version.outputs.version }}" \
               --since "${prev_tag#v}" > release_notes.md
           else
             echo "No previous release found, using single-version notes."
-            python3 scripts/release_notes.py docs/releases/CHANGELOG.md "${{ steps.version.outputs.version }}" > release_notes.md
+            python3 scripts/release_notes.py "CHANGELOG.md" "${{ steps.version.outputs.version }}" > release_notes.md
           fi
           {
             echo 'notes<<EOF'

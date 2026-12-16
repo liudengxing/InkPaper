@@ -1,6 +1,6 @@
 # Changelog
 
-Historical English entries are incomplete. For versions without an English entry, see the [Chinese changelog](CHANGELOG.md).
+Historical English entries are incomplete. For versions without an English entry, see the [Chinese changelog](更新日志.md).
 
 InkPaper release notes, written for the people using the app: what changed, not how it works.
 

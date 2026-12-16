@@ -57,12 +57,14 @@ class AnalyticsUploader {
     this.batchInterval = AnalyticsConfig.batchInterval,
     Random? random,
     Future<bool> Function()? isAllowed,
+    Future<String?> Function()? currentRoundId,
   })  : _repository = repository,
         _apiClient = apiClient,
         _gate = gate,
         _clock = clock ?? const AnalyticsClock(),
         _random = random ?? Random(),
-        _isAllowed = isAllowed;
+        _isAllowed = isAllowed,
+        _currentRoundId = currentRoundId;
 
   final AnalyticsEventRepository _repository;
   final AnalyticsApiClient _apiClient;
@@ -72,6 +74,12 @@ class AnalyticsUploader {
   final Duration batchInterval;
   final Random _random;
   final Future<bool> Function()? _isAllowed;
+
+  /// 当前这一轮同意的标识（未授权时返回 null）。
+  ///
+  /// 批次归属靠它判断：前后台两个实例共享队列，后台取出的批次在「撤回 → 重新
+  /// 同意」之后已经属于上一轮，不能再发出去，迟到的回包也不能改新一轮的已报日期。
+  final Future<String?> Function()? _currentRoundId;
   int _generation = 0;
   final Logger _log = Log.analytics;
 
@@ -110,6 +118,23 @@ class AnalyticsUploader {
     return generation == _generation;
   }
 
+  /// 授权轮次是否还是取批时的那一轮。没有轮次标识（老版本状态）时不做判断。
+  Future<bool> _sameRound(String? round) async {
+    final provider = _currentRoundId;
+    if (provider == null || round == null) {
+      return true;
+    }
+    return await provider() == round;
+  }
+
+  /// 这一批还能不能继续：既没被取消，也还属于当前这一轮授权。
+  Future<bool> _stillOurs(int generation, String? round) async {
+    if (!await _canContinue(generation)) {
+      return false;
+    }
+    return _sameRound(round);
+  }
+
   Future<AnalyticsUploadReport> _runOnce(int generation) async {
     var batches = 0;
     var sent = 0;
@@ -141,6 +166,8 @@ class AnalyticsUploader {
 
     while (await _canContinue(generation)) {
       List<AnalyticsEvent> batch;
+      // 取批之前记下「这批属于哪一轮授权」，发送前后各比一次。
+      final round = await _currentRoundId?.call();
       try {
         batch = await _repository.fetchBatch(limit: batchSize);
       } on Object catch (error) {
@@ -178,19 +205,30 @@ class AnalyticsUploader {
       final toSend =
           granted >= batch.length ? batch : batch.sublist(0, granted);
 
-      if (generation != _generation) {
+      if (!await _stillOurs(generation, round)) {
+        // 取批之后（或在等限流额度时）授权轮次变了：这批数据属于上一轮，直接放弃。
+        // 释放刚占住的额度，免得下一轮无谓地等窗口滑动。
+        if (granted > 0) {
+          await _gate.release(granted);
+        }
+        _log.info(
+          'Analytics consent round changed; fetched batch abandoned',
+        );
         break;
       }
       batches++;
       sent += toSend.length;
 
       final outcome = await _apiClient.send(toSend);
-      if (!await _canContinue(generation)) {
+      if (!await _stillOurs(generation, round)) {
+        // 回包迟到，期间用户已经重新同意：不删条目、不记已报日期、不排重试。
+        _log.info('Analytics consent round changed while waiting for response');
         break;
       }
       switch (outcome.status) {
         case AnalyticsUploadStatus.ok:
-          final result = await _applyOutcome(toSend, outcome, generation);
+          final result =
+              await _applyOutcome(toSend, outcome, generation, round);
           acceptedTotal += result.accepted;
           retriedTotal += result.retried;
           droppedTotal += result.dropped;
@@ -263,6 +301,7 @@ class AnalyticsUploader {
     List<AnalyticsEvent> batch,
     AnalyticsUploadOutcome outcome,
     int generation,
+    String? round,
   ) async {
     final rejectedByIndex = <int, String>{};
     for (final item in outcome.rejected) {
@@ -309,14 +348,14 @@ class AnalyticsUploader {
       }
     }
 
-    if (!await _canContinue(generation)) {
+    if (!await _stillOurs(generation, round)) {
       return const _ApplyResult(accepted: 0, retried: 0, dropped: 0);
     }
     final deleted = await _repository.deleteByIds(confirmedIds);
-    await _markReportedDates(batch, confirmedIds, generation);
+    await _markReportedDates(batch, confirmedIds, generation, round);
     final retried = await _scheduleWithCodes(retryCodes, generation);
     final dropped =
-        await _canContinue(generation) ? await _dropCodes(dropIds) : 0;
+        await _stillOurs(generation, round) ? await _dropCodes(dropIds) : 0;
     return _ApplyResult(
       accepted: deleted,
       retried: retried,
@@ -329,13 +368,14 @@ class AnalyticsUploader {
     List<AnalyticsEvent> batch,
     Iterable<int> deletedIds,
     int generation,
+    String? round,
   ) async {
     final deleted = deletedIds.toSet();
     for (final event in batch) {
       if (event.type == AnalyticsEventType.active &&
           event.statDate != null &&
           deleted.contains(event.localId)) {
-        if (!await _canContinue(generation)) {
+        if (!await _stillOurs(generation, round)) {
           return;
         }
         await _repository.markActiveReported(event.statDate!);

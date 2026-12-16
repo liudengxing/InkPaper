@@ -62,6 +62,7 @@ class AnalyticsCoordinator {
           gate: _gate,
           clock: _clock,
           isAllowed: _isAuthorized,
+          currentRoundId: _currentConsentRound,
         );
     _observer = observer ??
         AnalyticsLifecycleObserver(
@@ -122,6 +123,9 @@ class AnalyticsCoordinator {
   /// 初值 false：**在读到授权状态之前，一律视为不允许**。
   bool _allowed = false;
 
+  /// 最近一次授权检查读到的那一轮同意标识（见 [ConsentState.roundId]）。
+  String? _consentRound;
+
   /// 供同步回调（前台计时到点）使用的只读视图。
   bool get _cachedAllowsWork => _allowed && !_disposed && !_withdrawn;
 
@@ -177,8 +181,18 @@ class AnalyticsCoordinator {
       return false;
     }
     _allowed = allowed;
+    // `isEnabled` 每次都会读盘并把快照写进缓存，这里顺手取走「第几轮同意」，
+    // 不额外做一次 IO：上传器要在取批前后各比一次轮次归属。
+    final state = _consent.cachedState;
+    _consentRound = allowed && state != null ? state.roundId : null;
     return allowed;
   }
+
+  /// 当前这一轮同意的标识（每次重新同意都会变）。未授权时为 null。
+  ///
+  /// 不单独读盘：值总是跟着最近一次 [_isAuthorized] 的结果走，而上传循环在取批
+  /// 前后都会调用它。多读一次盘只会让热路径多出一次 IO。
+  Future<String?> _currentConsentRound() async => _consentRound;
 
   /// 生命周期观察者取 install_id 的唯一入口。
   ///
@@ -293,9 +307,11 @@ class AnalyticsCoordinator {
   ///
   /// **顺序很关键**：先把「不再产生新数据」的开关关掉，再清理已有数据。
   /// 反过来会在清理与计时器之间留下竞态窗口。
-  Future<void> withdrawConsent() {
+  /// 返回「拒绝状态是否已经落盘」。落盘失败时本次运行已经停发（授权层把内存降级
+  /// 为 unknown 并删掉旧文件），但界面必须让用户知道这次退出没有记住。
+  Future<bool> withdrawConsent() {
     if (_disposed) {
-      return Future<void>.value();
+      return Future<bool>.value(false);
     }
     _consentGeneration++;
     _withdrawn = true;
@@ -310,16 +326,27 @@ class AnalyticsCoordinator {
   /// 行为上和 [withdrawConsent] 一致（写入拒绝状态、停掉所有上报），区别只在
   /// 本地数据这一步：首次拒绝时本机通常还没有 `analytics.db`，清理会先看文件在
   /// 不在，不会为了「清空」把这个库打开并建出来。
-  Future<void> declineConsent() => withdrawConsent();
+  Future<bool> declineConsent() => withdrawConsent();
 
-  Future<void> _withdrawConsent() async {
+  Future<bool> _withdrawConsent() async {
     if (_disposed) {
-      return;
+      return false;
     }
+    var persisted = false;
     try {
       // 在等待系统取消任务之前先持久化拒绝，让独立后台引擎也能读到。
       await _consent.decline();
+      persisted = true;
+    } on Object catch (error) {
+      // 写盘失败的现场已经由 AnalyticsConsentManager 处理：旧文件被删掉，下次
+      // 启动读不到授权 = 重新询问。这里继续往下清理，只把「没记住」带回给界面。
+      _log.error(
+        'Persisting consent decline failed',
+        data: {'error': '$error'},
+      );
+    }
 
+    try {
       // 2. 取消后台任务（周期 + 单次）。即使系统已经把 Worker 拉起，
       //    headless 入口也会因为授权检查而直接返回——见 runBackgroundUpload。
       await _worker.cancel();
@@ -332,18 +359,17 @@ class AnalyticsCoordinator {
       await _identityManager.clearInstallId();
 
       _log.info('Consent withdrawn; local analytics data cleared');
-      _notify();
     } on Object catch (error) {
-      // 退出流程任何一步失败都不能让设置页崩掉。授权状态仍是最终依据：
-      // 只要第 5 步成功，统计就不会再工作。
-      _log.warning('Withdrawing consent failed', data: {'error': '$error'});
-      try {
-        await _consent.decline();
-      } on Object catch (_) {
-        // 已经尽力了。
-      }
+      // 清理失败不能让设置页崩掉：授权状态仍是最终依据（内存已停发 + 文件已失效），
+      // 残留的队列数据下次撤回时还会再清一遍。
+      _log.warning(
+        'Clearing analytics data after withdrawal failed',
+        data: {'error': '$error'},
+      );
+    } finally {
       _notify();
     }
+    return persisted;
   }
 
   /// 用户关掉首次告知页（未作出选择）。

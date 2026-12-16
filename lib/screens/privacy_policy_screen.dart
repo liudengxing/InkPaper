@@ -15,7 +15,7 @@ import 'package:inkpaper/widgets/menu_list.dart';
 ///
 /// ⚠️ 本文本是与代码同步维护的**实现口径说明**，不是经过法务审核的正式隐私
 /// 政策。正式文本以发布渠道为准，二者不一致时以发布文本为准（见
-/// `docs/CloudBase/STATS_PHASE2_V11_PRIVACY_DRAFT.md` 的定稿清单）。
+/// `docs/云开发/匿名统计/统计隐私政策草稿.md` 的定稿清单）。
 class PrivacyPolicyScreen extends StatelessWidget {
   const PrivacyPolicyScreen({super.key});
 
@@ -309,7 +309,14 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
         );
       }
     } else {
-      await coordinator.withdrawConsent();
+      final persisted = await coordinator.withdrawConsent();
+      if (mounted && !persisted) {
+        // 退出状态没写进磁盘：本次已经停发，但下次启动可能还要再问一次，
+        // 得让用户知道这一步没记住。
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('未能保存退出状态，请稍后重试')),
+        );
+      }
     }
 
     if (!mounted) {

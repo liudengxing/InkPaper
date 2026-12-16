@@ -79,8 +79,14 @@ class SecureAppLockStore implements AppLockStore {
       Log.custom('AppLock').error('读取启动锁记录失败', error: error);
       return AppLockReadFailed(error);
     }
-    if (raw == null || raw.isEmpty) {
+    if (raw == null) {
       return const AppLockRecordMissing();
+    }
+    if (raw.trim().isEmpty) {
+      // 键在、内容却空了（写到一半、或者被人抹掉）：这不是「从没开过锁」。
+      return const AppLockRecordCorrupt(
+        FormatException('启动锁记录为空'),
+      );
     }
     try {
       final decoded = jsonDecode(raw);
@@ -91,7 +97,7 @@ class SecureAppLockStore implements AppLockStore {
       }
       final record = AppLockRecord.fromJson(decoded);
       if (record == null) {
-        // 结构对得上但缺盐/哈希：同样是「读不懂」，不能当成没开锁。
+        // 结构对得上但缺字段/类型不符：同样是「读不懂」，不能当成没开锁。
         return const AppLockRecordCorrupt(
           FormatException('启动锁记录缺少必要字段'),
         );

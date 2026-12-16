@@ -181,6 +181,11 @@ class AppLockService {
     if (current == null || !current.enabled || !current.hasCredential) {
       throw StateError('还没有设置密码或图案');
     }
+    if (enabled && enrolledBiometrics.isEmpty) {
+      // 空基线会被 [biometricEnrollmentMatches] 当成「任何一按都匹配」，
+      // 等于把指纹解锁变成免验证入口。读不到登记就宁可不开。
+      throw StateError('没有读到设备上已登记的生物识别信息');
+    }
     final next = current.copyWith(
       biometric: enabled,
       enrolledBiometrics: enabled ? enrolledBiometrics : const <String>[],
@@ -306,8 +311,10 @@ class AppLockService {
   /// 由设置页确认是否继续使用指纹。
   bool biometricEnrollmentMatches(List<String> current) {
     final recorded = _record?.enrolledBiometrics ?? const <String>[];
-    if (recorded.isEmpty) {
-      return true;
+    if (recorded.isEmpty || current.isEmpty) {
+      // 基线或本次读数为空：没有任何证据说明「还是同一批手指」。空基线尤其不能
+      // 当作匹配——老版本允许开指纹时把空集合存下来，那样任何指纹都算通过。
+      return false;
     }
     final a = recorded.toSet();
     final b = current.toSet();

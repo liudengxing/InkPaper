@@ -21,11 +21,9 @@ class AppLockController extends ChangeNotifier {
         _secureScreen = secureScreen,
         _now = now ?? DateTime.now;
 
-  /// 解锁后这段时间内忽略 pause，防止系统键盘/弹窗收起时的抖动把 App 锁上。
-  static const Duration unlockGrace = Duration(seconds: 2);
-
-  /// pause 到 resume 之间超过这个时长，就认为用户真的切出去过，而不是系统弹窗
-  /// 造成的短暂失焦。用于「刚解锁 2 秒内切出再返回」的补锁判定。
+  /// 指纹框开着时收到的 pause，到 resume 之间超过这个时长就认为用户真的切出去过。
+  ///
+  /// 只用于「弹着指纹框又被切到后台」这一种情况；平时的 pause 一律立刻上锁。
   static const Duration transientFocusLoss = Duration(milliseconds: 500);
 
   final AppLockService _service;
@@ -37,11 +35,10 @@ class AppLockController extends ChangeNotifier {
   bool _locked = false;
   bool _biometricAvailable = false;
   bool _biometricPromptOpen = false;
-  DateTime? _suppressAutoLockUntil;
 
-  /// 宽限期里收到的 pause 时刻。宽限期内不立刻上锁，但必须记住这一刻：
-  /// 如果用户真的切出又回来，resume 时要靠它补上锁屏。
-  DateTime? _suppressedPauseAt;
+  /// 指纹框开着期间收到的 pause 时刻。指纹框自己会让 Activity 失去前台，
+  /// 这一下不能直接算「用户离开」，但也不能丢——真的切出去要能补锁。
+  DateTime? _pausedDuringPrompt;
 
   AppLockService get service => _service;
 
@@ -64,10 +61,6 @@ class AppLockController extends ChangeNotifier {
 
   /// 锁屏上是否应该主动弹指纹：开了指纹、硬件可用、且没有因为换指纹而失效。
   bool get biometricReady => biometricEnabled && _biometricAvailable;
-
-  bool get _autoLockSuppressed =>
-      _suppressAutoLockUntil != null &&
-      _now().isBefore(_suppressAutoLockUntil!);
 
   /// 启动时调用：读配置，有锁就立刻进入锁定态。
   Future<void> initialize() async {
@@ -95,35 +88,35 @@ class AppLockController extends ChangeNotifier {
   }
 
   /// App 进入后台。
+  ///
+  /// 「退到后台一律先过锁屏」是设置页写明的行为，所以这里不设宽限期：只要真的
+  /// 离开（`paused`，而不是系统弹窗造成的 `inactive`），立刻上锁。唯一的例外是
+  /// 我们自己的指纹框——它会让 Activity 失去前台，那一瞬间要记下来由 resume 判断。
   Future<void> onAppPaused() async {
-    if (!enabled || _biometricPromptOpen) {
+    if (!enabled) {
       return;
     }
-    if (_autoLockSuppressed) {
-      // 解锁后的宽限期里先不锁：这一下可能只是系统弹窗/键盘收起。但要记下
-      // 时刻，真切出去再回来时由 [onAppResumed] 补锁。
-      _suppressedPauseAt ??= _now();
+    if (_biometricPromptOpen) {
+      _pausedDuringPrompt ??= _now();
       return;
     }
-    _suppressedPauseAt = null;
+    _pausedDuringPrompt = null;
     await lock();
   }
 
-  /// App 回到前台。「立即锁定」在 pause 时就已经上锁，这里兜底处理那些没收到
-  /// pause 的进程（比如被系统直接冻结后恢复），保证回来后一定先见到锁屏。
+  /// App 回到前台。
+  ///
+  /// 正常切出在 pause 时就已经上锁，这里只补一种时序：指纹框开着的时候被切到
+  /// 后台——那时 pause 被当成「弹窗抖动」记了下来，回来的这一刻要知道它其实
+  /// 是一次真实离开。
   Future<void> onAppResumed() async {
-    final pausedAt = _suppressedPauseAt;
-    _suppressedPauseAt = null;
-    if (!enabled || _biometricPromptOpen) {
+    final pausedAt = _pausedDuringPrompt;
+    _pausedDuringPrompt = null;
+    if (!enabled || _biometricPromptOpen || pausedAt == null) {
       return;
     }
-    if (pausedAt != null && _now().difference(pausedAt) > transientFocusLoss) {
-      // 宽限期里 pause 过、而且离开的时间超过弹窗抖动的量级：这是一次真实的
-      // 切出与返回，回来必须过锁屏，不能因为还在宽限期内就放过去。
-      await lock();
-      return;
-    }
-    if (_autoLockSuppressed) {
+    if (_now().difference(pausedAt) <= transientFocusLoss) {
+      // 只是一瞬失焦（指纹框自己弹出/收起）：不算离开。
       return;
     }
     await lock();
@@ -210,6 +203,13 @@ class AppLockController extends ChangeNotifier {
         return false;
       }
       final enrolled = await _biometrics.enrolledBiometrics();
+      if (enrolled.isEmpty) {
+        // 读不到设备上的登记（或读取出错）：空基线会让任何一次指纹通过都算匹配，
+        // 宁可不开启，也不留一个免验证入口。
+        _biometricAvailable = available;
+        notifyListeners();
+        return false;
+      }
       await _service.setBiometricEnabled(true, enrolledBiometrics: enrolled);
       _biometricAvailable = true;
       notifyListeners();
@@ -249,8 +249,9 @@ class AppLockController extends ChangeNotifier {
 
   Future<void> _markUnlocked() async {
     _locked = false;
-    _suppressAutoLockUntil = _now().add(unlockGrace);
-    _suppressedPauseAt = null;
+    // 这次解锁本身就是对「刚才那次 pause」的回答：指纹框收起、锁屏消失，
+    // 紧接着到达的 resume 不应再把刚解锁的界面锁回去。
+    _pausedDuringPrompt = null;
     notifyListeners();
     await _applySecureFlag();
   }

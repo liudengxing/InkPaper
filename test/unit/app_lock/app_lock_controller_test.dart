@@ -79,59 +79,55 @@ void main() {
     expect(controller.locked, isTrue);
   });
 
-  test('退到后台立即上锁，解锁宽限期内不重复上锁', () async {
+  test('退到后台立即上锁：解锁后 100ms 切出也锁', () async {
     final controller = buildController();
     await controller.initialize();
     await controller.submitPin('123456');
     expect(controller.locked, isFalse);
 
-    // 刚解锁的一瞬间（宽限期内）收到 pause 不上锁。
-    now = now.add(const Duration(milliseconds: 500));
+    // 解锁后 100ms 就切出去：真实离开没有「刚解锁的宽限期」。
+    now = now.add(const Duration(milliseconds: 100));
     await controller.onAppPaused();
-    expect(controller.locked, isFalse);
-
-    // 超过宽限期后再退后台，立刻锁定。
-    now = now.add(const Duration(seconds: 5));
-    await controller.onAppPaused();
-    expect(controller.locked, isTrue);
+    expect(
+      controller.locked,
+      isTrue,
+      reason: '设置页写的是「每次退到后台都要重新解锁」，再快也不能放过',
+    );
 
     // 回前台仍然锁着。
     await controller.onAppResumed();
     expect(controller.locked, isTrue);
   });
 
-  test('解锁后马上切出、再回来，宽限期内也要补锁', () async {
+  test('指纹框开着时真的被切到后台，回来补锁', () async {
+    await service.setBiometricEnabled(
+      true,
+      enrolledBiometrics: const ['fingerprint'],
+    );
     final controller = buildController();
     await controller.initialize();
     await controller.submitPin('123456');
     expect(controller.locked, isFalse);
 
-    // 解锁后 100ms 就切出去了：pause 本身不立刻锁（避免弹窗抖动）。
-    now = now.add(const Duration(milliseconds: 100));
-    await controller.onAppPaused();
-    expect(controller.locked, isFalse);
+    // 用户在指纹框开着的时候按了 Home：这一下 pause 只能先记下来，
+    // 认证随后被系统取消。
+    biometrics.outcome = BiometricOutcome.cancelled;
+    biometrics.whilePrompting = () async {
+      now = now.add(const Duration(milliseconds: 100));
+      await controller.onAppPaused();
+    };
+    final outcome = await controller.authenticateWithBiometrics(reason: 'test');
+    expect(outcome, BiometricOutcome.cancelled);
+    expect(controller.locked, isFalse, reason: '弹窗自己收起不算离开');
 
-    // 1 秒后回来 —— 已经超过「弹窗抖动」的量级，是一次真实的切出与返回。
+    // 在后台待了 1 秒才回来：这是一次真实离开，必须过锁屏。
     now = now.add(const Duration(seconds: 1));
     await controller.onAppResumed();
     expect(
       controller.locked,
       isTrue,
-      reason: '宽限期只该放过抖动，不能放过一次真实的切出与返回',
+      reason: '指纹框挡住的 pause 不能被当成抖动放过去',
     );
-  });
-
-  test('解锁后短暂失焦（500ms 内）不会被误锁', () async {
-    final controller = buildController();
-    await controller.initialize();
-    await controller.submitPin('123456');
-
-    now = now.add(const Duration(milliseconds: 100));
-    await controller.onAppPaused();
-    now = now.add(const Duration(milliseconds: 300));
-    await controller.onAppResumed();
-
-    expect(controller.locked, isFalse);
   });
 
   test('指纹弹窗期间的 pause / resume 不会把刚解锁的 App 锁上', () async {

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 /// 启动锁的解锁方式。
 enum LockMethod {
   pin,
@@ -7,6 +10,15 @@ enum LockMethod {
     return switch (value) {
       'pattern' => LockMethod.pattern,
       _ => LockMethod.pin,
+    };
+  }
+
+  /// 严格解析：认不出的写法返回 null（调用方按「记录损坏」处理）。
+  static LockMethod? tryParse(String? value) {
+    return switch (value) {
+      'pin' => LockMethod.pin,
+      'pattern' => LockMethod.pattern,
+      _ => null,
     };
   }
 
@@ -102,27 +114,86 @@ class AppLockRecord {
         'updatedAtMs': updatedAtMs,
       };
 
+  /// 解析持久化记录。**任何缺字段或类型不符都返回 null**，由调用方按「损坏」
+  /// 处理（保持锁定 + 提供重试），绝不退化成「没开锁」。
+  ///
+  /// 只校验盐和哈希是不够的：`enabled` 缺失时 `json['enabled'] == true` 会静默
+  /// 变成 false，控制器于是既不认为已启用、也不认为读取失败，直接把笔记露出来。
+  ///
+  /// 必需字段（凭证本身）：`v`、`enabled`、`method`、`salt`、`hash`、`iterations`。
+  /// 其余是簿记信息，缺失时给默认值——它们不影响「能不能解锁」。
   static AppLockRecord? fromJson(Map<String, dynamic> json) {
+    if (json['v'] != currentVersion) {
+      return null;
+    }
+    final enabled = json['enabled'];
+    if (enabled is! bool) {
+      return null;
+    }
+    final method = LockMethod.tryParse(json['method'] as String?);
+    if (method == null) {
+      return null;
+    }
     final salt = json['salt'];
     final hash = json['hash'];
-    if (salt is! String || hash is! String || salt.isEmpty || hash.isEmpty) {
+    if (salt is! String || hash is! String) {
+      return null;
+    }
+    if (!_isUsableSalt(salt) || !_isUsableHash(hash)) {
       return null;
     }
     final iterations = json['iterations'];
+    if (iterations is! int || iterations <= 0 || iterations > _maxIterations) {
+      return null;
+    }
+    final enrolled = json['enrolledBiometrics'];
+    final failedAttempts = json['failedAttempts'];
+    final lockedUntilMs = json['lockedUntilMs'];
+    final updatedAtMs = json['updatedAtMs'];
     return AppLockRecord(
-      enabled: json['enabled'] == true,
-      method: LockMethod.fromName(json['method'] as String?),
+      enabled: enabled,
+      method: method,
       salt: salt,
       hash: hash,
-      iterations: iterations is int && iterations > 0 ? iterations : 120000,
+      iterations: iterations,
       biometric: json['biometric'] == true,
-      enrolledBiometrics: (json['enrolledBiometrics'] as List<dynamic>?)
-              ?.whereType<String>()
-              .toList(growable: false) ??
-          const <String>[],
-      failedAttempts: (json['failedAttempts'] as num?)?.toInt() ?? 0,
-      lockedUntilMs: (json['lockedUntilMs'] as num?)?.toInt() ?? 0,
-      updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
+      enrolledBiometrics: enrolled is List
+          ? enrolled.whereType<String>().toList(growable: false)
+          : const <String>[],
+      failedAttempts:
+          failedAttempts is int && failedAttempts >= 0 ? failedAttempts : 0,
+      lockedUntilMs:
+          lockedUntilMs is int && lockedUntilMs > 0 ? lockedUntilMs : 0,
+      updatedAtMs: updatedAtMs is int ? updatedAtMs : 0,
     );
+  }
+
+  /// 迭代次数的上限：正常是 12 万，超过一百万只可能是记录被改坏了，
+  /// 而按这种次数派生会把解锁流程拖死（等于本机拒绝服务）。
+  static const int _maxIterations = 1000000;
+
+  /// 盐至少要能被 base64 解出来、且不是一两个字节的占位。
+  static bool _isUsableSalt(String value) {
+    final bytes = _tryBase64(value);
+    return bytes != null && bytes.length >= _minSaltBytes;
+  }
+
+  /// 哈希必须是 base64、且长度正好是 SHA-256 的 32 字节。
+  static bool _isUsableHash(String value) {
+    final bytes = _tryBase64(value);
+    return bytes != null && bytes.length == 32;
+  }
+
+  static const int _minSaltBytes = 8;
+
+  static Uint8List? _tryBase64(String value) {
+    if (value.isEmpty) {
+      return null;
+    }
+    try {
+      return base64Decode(value);
+    } on Object {
+      return null;
+    }
   }
 }

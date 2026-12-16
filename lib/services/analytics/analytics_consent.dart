@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:inkpaper/services/analytics/analytics_clock.dart';
 import 'package:inkpaper/utils/logger.dart';
@@ -42,6 +43,7 @@ class ConsentState {
     this.version,
     this.consentedAt,
     this.declinedAt,
+    this.roundId,
   });
 
   /// 尚未作出任何选择时的初始快照。
@@ -59,6 +61,13 @@ class ConsentState {
 
   /// 明确拒绝/退出时刻（UTC）。关掉告知页时为空。
   final DateTime? declinedAt;
+
+  /// 本轮同意的标识。**每次「重新同意」都会换一个新的**。
+  ///
+  /// 用来判断「手上这批待发数据属于哪一轮授权」：后台实例取出批次后，用户可能
+  /// 已经撤回又重新同意，此时旧的批次不能再发出去，迟到的回包也不能去改新一轮的
+  /// 「已上报日期」。为空表示老版本写下的状态（没有标识，不做这层判定）。
+  final String? roundId;
 
   /// 用户是否已同意参与。**只回答授权这一半**，完整判断见
   /// [AnalyticsConsentManager.isEnabled]。
@@ -81,10 +90,12 @@ class ConsentState {
         'version': version,
         'consented_at': consentedAt?.toIso8601String(),
         'declined_at': declinedAt?.toIso8601String(),
+        'round_id': roundId,
       };
 
   @override
-  String toString() => 'ConsentState(${status.wireName}, v=$version)';
+  String toString() =>
+      'ConsentState(${status.wireName}, v=$version, round=$roundId)';
 }
 
 /// 用户体验改善计划的授权状态管理。
@@ -190,6 +201,7 @@ class AnalyticsConsentManager {
         version: (payload['version'] as num?)?.toInt(),
         consentedAt: _parseUtc(payload['consented_at'] as String?),
         declinedAt: _parseUtc(payload['declined_at'] as String?),
+        roundId: payload['round_id'] as String?,
       );
     } on Object catch (error) {
       // 文件损坏 / 权限异常：当作「没同意过」处理，并保留现场供排查。
@@ -237,6 +249,8 @@ class AnalyticsConsentManager {
       status: ConsentStatus.accepted,
       version: currentVersion,
       consentedAt: now,
+      // 新一轮同意：换一个新标识。后台实例手上属于上一轮的数据据此作废。
+      roundId: _newRoundId(),
       // declinedAt 不传：默认 null。明确同意后必须清掉上一次的拒绝时间，
       // 否则「当前已参与，却还有一条拒绝时间」会让隐私说明与状态自相矛盾。
     );
@@ -300,6 +314,8 @@ class AnalyticsConsentManager {
     _loading = null;
   }
 
+  /// 写入授权状态。**写不进去必须抛出去**，否则调用方会把「没落盘」当成「已退出」，
+  /// 下次启动又从旧文件读回 accepted。
   Future<void> _persist(ConsentState state) async {
     _revision++;
     _cached = state;
@@ -315,10 +331,40 @@ class AnalyticsConsentManager {
       // 同目录 rename 是原子的：要么旧文件、要么新文件，不会读到半截。
       await temp.rename(file.path);
     } on Object catch (error) {
-      // 落盘失败时缓存已经更新：本次运行按用户意图工作，下次启动会重新读取。
-      // 统计功能故障不得影响 App 核心功能。
       _log.error('Persisting consent state failed', data: {'error': '$error'});
+      // 旧文件还在磁盘上，下次启动会读到它——而那正是用户刚刚否掉的状态。
+      // 所以先把授权文件删掉：读不到 = unknown = 重新询问，绝不会复活统计；
+      // 同时把内存降级为 unknown，保证本次运行立刻停止上报。
+      _cached = ConsentState.unknown;
+      _revision++;
+      await _discardFiles(<File>[temp, file]);
+      rethrow;
     }
+  }
+
+  Future<void> _discardFiles(List<File> files) async {
+    for (final file in files) {
+      try {
+        if (await file.exists()) {
+          await file.delete();
+        }
+      } on Object catch (error) {
+        _log.error(
+          'Discarding consent file failed',
+          data: {'path': file.path, 'error': '$error'},
+        );
+      }
+    }
+  }
+
+  /// 生成一轮同意的标识：16 字节随机数的十六进制。
+  ///
+  /// 不需要密码学强度的唯一性，只要「不会与上一轮撞上」，随机源仍用
+  /// [Random.secure] 免得多进程同时重新同意时撞号。
+  static String _newRoundId() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
   }
 
   static DateTime? _parseUtc(String? value) {

@@ -119,6 +119,16 @@ class _AppLockScreenState extends State<AppLockScreen> {
     if (!mounted || result.success) {
       return;
     }
+    if (result.cancelled) {
+      // 密码是对的，但这期间 App 进过后台：不报错、不抖、不计冷却，
+      // 只把输入清空，等用户回来重新输入。
+      setState(() {
+        _verifying = false;
+        _pin = '';
+        _error = null;
+      });
+      return;
+    }
     setState(() {
       _verifying = false;
       _pin = '';
@@ -153,6 +163,15 @@ class _AppLockScreenState extends State<AppLockScreen> {
       return;
     }
     if (!mounted || result.success) {
+      return;
+    }
+    if (result.cancelled) {
+      setState(() {
+        _verifying = false;
+        _patternError = false;
+        _patternResetToken++;
+        _error = null;
+      });
       return;
     }
     setState(() {

@@ -21,13 +21,23 @@ class LockVerification {
     required this.failedAttempts,
     required this.lockout,
     this.configured = true,
+    this.cancelled = false,
   });
 
   const LockVerification.notConfigured()
       : success = true,
         failedAttempts = 0,
         lockout = Duration.zero,
-        configured = false;
+        configured = false,
+        cancelled = false;
+
+  /// 凭据其实是对的，但这期间 App 进过后台：这次解锁作废。
+  const LockVerification.cancelled()
+      : success = false,
+        failedAttempts = 0,
+        lockout = Duration.zero,
+        configured = true,
+        cancelled = true;
 
   final bool success;
 
@@ -38,6 +48,12 @@ class LockVerification {
   final Duration lockout;
 
   final bool configured;
+
+  /// 凭据校验通过，却因为它跨越了一次「真实离开」而被丢弃。
+  ///
+  /// UI 必须把它和「密码错了」区分开：不报错、不抖、不累计冷却，只是把输入框
+  /// 清空等用户重新输入。
+  final bool cancelled;
 
   bool get isLockedOut => lockout > Duration.zero;
 

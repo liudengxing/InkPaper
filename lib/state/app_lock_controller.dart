@@ -40,6 +40,17 @@ class AppLockController extends ChangeNotifier {
   /// 这一下不能直接算「用户离开」，但也不能丢——真的切出去要能补锁。
   DateTime? _pausedDuringPrompt;
 
+  /// 解锁请求的版本号：每次「进入锁定」都加一，让所有在途的异步解锁作废。
+  ///
+  /// 只靠 `_locked` 判断是不够的：验证还在跑的时候切后台，`lock()` 会因为「本来
+  /// 就是锁定态」而提前返回，随后验证完成就把界面解开了。
+  int _unlockEpoch = 0;
+
+  void _invalidatePendingUnlocks() => _unlockEpoch++;
+
+  /// 这次解锁请求是否还属于当前这一轮（期间没有进过后台/重新上锁）。
+  bool _unlockStillWanted(int epoch) => epoch == _unlockEpoch;
+
   AppLockService get service => _service;
 
   bool get initialized => _initialized;
@@ -101,6 +112,7 @@ class AppLockController extends ChangeNotifier {
       return;
     }
     _pausedDuringPrompt = null;
+    // 真的离开了：此刻还在跑的解锁请求一律作废（lock() 内部会推进版本号）。
     await lock();
   }
 
@@ -112,7 +124,16 @@ class AppLockController extends ChangeNotifier {
   Future<void> onAppResumed() async {
     final pausedAt = _pausedDuringPrompt;
     _pausedDuringPrompt = null;
-    if (!enabled || _biometricPromptOpen || pausedAt == null) {
+    if (!enabled || pausedAt == null) {
+      return;
+    }
+    if (_biometricPromptOpen) {
+      // 指纹框还没收起就回来了：短于阈值的抖动算弹窗自己造成的失焦，超过阈值
+      // 说明用户真的切出去过——那这张弹出的指纹请求也不能再用。
+      if (_now().difference(pausedAt) > transientFocusLoss) {
+        _invalidatePendingUnlocks();
+        await lock();
+      }
       return;
     }
     if (_now().difference(pausedAt) <= transientFocusLoss) {
@@ -123,6 +144,9 @@ class AppLockController extends ChangeNotifier {
   }
 
   Future<void> lock() async {
+    // 只要进入锁定，之前发起、还没落地的解锁请求全部失效——哪怕此刻本来就已经
+    // 是锁定态（验证还在跑的时候 App 被切到后台，正是这种情况）。
+    _invalidatePendingUnlocks();
     if (_locked || !enabled) {
       return;
     }
@@ -142,10 +166,18 @@ class AppLockController extends ChangeNotifier {
   Future<LockVerification> _submit(
     Future<LockVerification> Function() run,
   ) async {
+    final epoch = _unlockEpoch;
     final result = await run();
     if (result.success) {
+      if (!_unlockStillWanted(epoch)) {
+        return const LockVerification.cancelled();
+      }
       // 主凭据已经验证通过，这次放行与指纹登记无关；换过指纹只影响快捷入口。
       await _reconcileBiometricEnrollment();
+      // 核验登记是一次额外的 await：这中间同样可能切到后台。
+      if (!_unlockStillWanted(epoch)) {
+        return const LockVerification.cancelled();
+      }
       await _markUnlocked();
     }
     return result;
@@ -158,10 +190,15 @@ class AppLockController extends ChangeNotifier {
     if (!biometricReady) {
       return BiometricOutcome.unavailable;
     }
+    final epoch = _unlockEpoch;
     _biometricPromptOpen = true;
     try {
       final outcome = await _biometrics.authenticate(reason: reason);
       if (outcome == BiometricOutcome.success) {
+        if (!_unlockStillWanted(epoch)) {
+          // 弹窗期间真的切出去过：这一按作废，回来后要重新解锁。
+          return BiometricOutcome.cancelled;
+        }
         // 指纹通过只说明「这台设备上登记过的手指按对了」。设备新增/删除了
         // 指纹，或记录已经读不出来，都说明这次验证的依据变了：必须先核验再
         // 放行。先解锁再核验会留下一段「笔记已经可见、锁还判定未解锁」的窗口。
@@ -169,6 +206,9 @@ class AppLockController extends ChangeNotifier {
           _biometricAvailable = await _biometrics.isAvailable();
           notifyListeners();
           return BiometricOutcome.enrollmentChanged;
+        }
+        if (!_unlockStillWanted(epoch)) {
+          return BiometricOutcome.cancelled;
         }
         await _markUnlocked();
       }

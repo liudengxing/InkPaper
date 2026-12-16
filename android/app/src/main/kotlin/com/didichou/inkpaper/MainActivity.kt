@@ -316,7 +316,7 @@ class MainActivity: FlutterFragmentActivity() {
             }
         }
 
-        // 匿名统计的后台补报调度（docs/CloudBase/STATS_PHASE2_ARCHITECTURE.md）。
+        // 匿名统计的后台补报调度（docs/云开发/历史归档/统计第二阶段历史.md）。
         // 只负责「什么时候唤醒」：上传协议、限流、部分成功的实现都在 Dart 侧，
         // 这里不碰任何统计业务逻辑，也不读写事件数据。
         analyticsChannel = MethodChannel(

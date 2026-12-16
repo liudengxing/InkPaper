@@ -8,7 +8,7 @@ import 'package:inkpaper/utils/snackbar_utils.dart';
 
 /// 赞助捐赠页。
 ///
-/// 布局参考 docs/picture/赞助/捐赠截图.jpg：深色页面、左上返回、左对齐标题、
+/// 布局参考 docs/图片素材/赞助/捐赠截图.jpg：深色页面、左上返回、左对齐标题、
 /// 两颗胶囊形渠道切换按钮、白底圆角二维码卡片。两张资源图在入库前已裁掉
 /// 原收款海报的所有文字、品牌色块与装饰，只保留二维码本身（含头像）。
 class DonationScreen extends StatefulWidget {

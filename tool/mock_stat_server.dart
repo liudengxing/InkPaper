@@ -4,7 +4,7 @@
 // 1. `flutter test` 里的契约测试直接起这个 `HttpServer`，走真实 HTTP 往返；
 // 2. 手动联调时 `dart run tool/mock_stat_server.dart` 起在 127.0.0.1:8787，
 //    再用 `--dart-define=ANALYTICS_UPLOAD_ENABLED=true` 与一个把 endpoint 指到
-//    本机的构建去跑（见 `docs/CloudBase/STATS_PHASE2_TEST_REPORT.md`）。
+//    本机的构建去跑（见 `docs/云开发/历史归档/统计第二阶段历史.md`）。
 //
 // 它复刻了第一阶段接口的关键行为，包括最容易踩的几处：
 // - 每个安装实例 5 分钟 30 条上限（超出返回 rejected + RATE_LIMITED_INSTALL）；

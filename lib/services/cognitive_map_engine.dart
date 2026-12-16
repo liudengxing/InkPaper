@@ -11,7 +11,7 @@ typedef CognitiveMapWordBoundaries = Uint8List Function(String text);
 enum CognitiveMapScoring { tfidf, bm25 }
 
 /// 建图参数。默认值由合成中文样本与匿名样本校准，见
-/// `docs/development/COGNITIVE_MAP_MEASUREMENTS.md`。
+/// `docs/架构/测量记录/认知地图算法测量.md`。
 class CognitiveMapTuning {
   const CognitiveMapTuning({
     this.scoring = CognitiveMapScoring.tfidf,

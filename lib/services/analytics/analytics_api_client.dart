@@ -62,7 +62,7 @@ class AnalyticsUploadOutcome {
 
 /// CloudBase 统计接口客户端。
 ///
-/// 协议见 `docs/CloudBase/STATS_PHASE1.md` §4：
+/// 协议见 `docs/云开发/匿名统计/匿名统计云端基线.md` §4：
 /// `POST /api/stat`，请求体 `{"events":[...]}`，响应 `{ok, accepted, rejected[]}`。
 /// **HTTP 200 不代表全部成功**，必须解析 `rejected[].index`。
 class AnalyticsApiClient {

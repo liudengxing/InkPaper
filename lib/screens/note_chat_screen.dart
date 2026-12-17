@@ -914,7 +914,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                   1.0,
                 ),
               child: Image.asset(
-                'assets/images/inkpaper_whale.png',
+                'assets/images/inkpaper_whale.webp',
                 width: 96,
                 height: 96,
                 fit: BoxFit.contain,

@@ -205,7 +205,7 @@ class _StartupCover extends StatelessWidget {
         child: ColoredBox(
           color: _background,
           child: Image.asset(
-            'assets/images/splash_inkpaper.png',
+            'assets/images/splash_inkpaper.webp',
             fit: BoxFit.contain,
             semanticLabel: '记录是为了成为更好的自己',
             frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {

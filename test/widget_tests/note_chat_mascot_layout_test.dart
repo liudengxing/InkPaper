@@ -94,7 +94,7 @@ void main() {
             return false;
           }
           return (widget.image as AssetImage).assetName ==
-              'assets/images/inkpaper_whale.png';
+              'assets/images/inkpaper_whale.webp';
         });
         final panel = find
             .ancestor(

@@ -1,14 +1,4 @@
-# Flutter 相关规则
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.** { *; }
--keep class io.flutter.util.** { *; }
--keep class io.flutter.view.** { *; }
--keep class io.flutter.** { *; }
--keep class io.flutter.plugins.** { *; }
--keep class io.flutter.plugin.editing.** { *; }
-
 # Kotlin 相关规则
--keep class kotlin.** { *; }
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlin.**
 -keepclassmembers class **$WhenMappings {
@@ -82,12 +72,8 @@
 -dontwarn com.google.android.play.core.**
 
 # Google Crypto Tink 相关规则
--keep class com.google.crypto.tink.** { *; }
 -dontwarn com.google.crypto.tink.**
 -dontwarn com.google.errorprone.annotations.**
-
-# Flutter 引擎相关规则
--keep class io.flutter.embedding.** { *; }
 -dontwarn io.flutter.embedding.**
 
 # ===== 保留枚举和内部类 =====

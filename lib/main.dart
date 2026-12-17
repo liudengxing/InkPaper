@@ -258,6 +258,13 @@ Future<void> _initializeApp() async {
   // 又加了一轮「快照/配置里较慢的那个」。
   final essentialsFuture = loadStartupEssentials();
 
+  // 启动锁必须在 runApp 之前定下来：有锁时第一帧就应该是锁屏，否则会先闪
+  // 一帧首页笔记再被盖住。读启动锁记录、探测指纹和上面那组首屏准备互不依赖，
+  // 这里和 essentialsFuture 一起发起：这两项的耗时藏在等首屏准备的时间里，
+  // 不再在首屏准备之后又串行加一轮。
+  final appLockController = AppLockController(service: AppLockService());
+  final appLockReady = appLockController.initialize();
+
   // 初始化timeago库，添加中文支持
   timeago.setLocaleMessages('zh', timeago.ZhCnMessages());
   timeago.setDefaultLocale('zh');
@@ -277,10 +284,8 @@ Future<void> _initializeApp() async {
   final cachedFeed = essentials.feedSnapshot;
   final initialConfig = essentials.appConfig;
 
-  // 启动锁必须在 runApp 之前定下来：有锁时第一帧就应该是锁屏，否则会先闪
-  // 一帧首页笔记再被盖住。secure storage 的一次读取通常在 10ms 量级。
-  final appLockController = AppLockController(service: AppLockService());
-  await appLockController.initialize();
+  // 等启动锁的初始化落地（早已和首屏准备并行跑起来了）。
+  await appLockReady;
 
   // 🚀 大厂标准：记录初始化完成
   PerformanceMonitorService().trackAppLaunch('init_completed');

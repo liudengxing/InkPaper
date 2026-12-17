@@ -338,4 +338,61 @@ void main() {
     await tester.pump();
     handle.dispose();
   });
+
+  testWidgets('锁屏时下层页面跳过绘制、动画静音，解锁后恢复', (tester) async {
+    final controller = await _buildController();
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    final visibility = find.ancestor(
+      of: find.text('笔记正文'),
+      matching: find.byType(Visibility),
+    );
+    final tickers = find.ancestor(
+      of: find.text('笔记正文'),
+      matching: find.byType(TickerMode),
+    );
+    expect(tester.widget<Visibility>(visibility.first).visible, isFalse);
+    expect(
+      tester.widgetList<TickerMode>(tickers).any((mode) => !mode.enabled),
+      isTrue,
+      reason: '锁屏时下层页面的 Ticker 应该被静音',
+    );
+
+    await _enterPin(tester, '123456');
+    expect(find.text('小纸已上锁'), findsNothing);
+    expect(tester.widget<Visibility>(visibility.first).visible, isTrue);
+    expect(
+      tester.widgetList<TickerMode>(tickers).every((mode) => mode.enabled),
+      isTrue,
+    );
+  });
+
+  testWidgets('用户已经开始输密码，自动指纹不再打断', (tester) async {
+    final biometrics = _FakeBiometrics();
+    final controller = await _buildController(biometrics: biometrics);
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    // 自动指纹要等 160ms；这之前先敲一位密码。
+    await tester.tap(find.text('1'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(biometrics.calls, 0);
+    expect(tester.widget<PinDots>(find.byType(PinDots)).filled, 1);
+  });
+
+  testWidgets('英文界面下九点图案的语义标签跟随语言', (tester) async {
+    final handle = tester.ensureSemantics();
+    final controller = await _buildController(
+      method: LockMethod.pattern,
+      secret: '0-1-2-5',
+    );
+    await tester.pumpWidget(_app(controller, locale: const Locale('en')));
+    await tester.pump();
+
+    expect(find.bySemanticsLabel('9-dot pattern'), findsOneWidget);
+
+    handle.dispose();
+  });
 }

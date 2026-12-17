@@ -61,11 +61,24 @@ class _AppLockGateState extends State<AppLockGate> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeSemantics(
-          excluding: locked,
-          child: IgnorePointer(
-            ignoring: locked,
-            child: widget.child,
+        // 锁屏盖住时，下层路由既不该被看见，也不该继续跑动画/重绘：
+        // Visibility 保留 State 和布局（解锁后原地回来，不丢滚动位置），
+        // 但跳过整棵子树的绘制；TickerMode 把下层的动画控制器一起静音，
+        // 锁屏期间不再空转。
+        Visibility(
+          visible: !locked,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          child: TickerMode(
+            enabled: !locked,
+            child: ExcludeSemantics(
+              excluding: locked,
+              child: IgnorePointer(
+                ignoring: locked,
+                child: widget.child,
+              ),
+            ),
           ),
         ),
         if (locked) AppLockScreen(controller: widget.controller),

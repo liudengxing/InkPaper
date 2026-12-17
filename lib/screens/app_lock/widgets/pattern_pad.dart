@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
 
 /// 3×3 九点图案盘。
 ///
@@ -98,6 +99,8 @@ class _PatternPadState extends State<PatternPad> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final active = widget.error ? colors.error : colors.primary;
+    // 语义标签跟随界面语言（以前写死中文，英文界面下读屏会念中文）。
+    final l10n = AppLocalizationsSimple.of(context);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onPanStart: (details) => _addAt(details.localPosition),
@@ -110,7 +113,8 @@ class _PatternPadState extends State<PatternPad> {
         });
       },
       child: Semantics(
-        label: '九点图案',
+        label: l10n?.appLockMethodPattern ?? '九点图案',
+        enabled: widget.enabled,
         child: CustomPaint(
           size: Size.square(widget.size),
           painter: _PatternPainter(

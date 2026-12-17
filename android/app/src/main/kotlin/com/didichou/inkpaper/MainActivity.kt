@@ -35,6 +35,7 @@ class MainActivity: FlutterFragmentActivity() {
     private var methodChannel: MethodChannel? = null
     private var thumbnailChannel: MethodChannel? = null
     private var secureChannel: MethodChannel? = null
+    private var appLockCryptoChannel: MethodChannel? = null
 
     /** 匿名统计的后台补报调度通道，Dart 侧见 `lib/services/analytics/analytics_upload_worker.dart`。 */
     private var analyticsChannel: MethodChannel? = null
@@ -148,7 +149,15 @@ class MainActivity: FlutterFragmentActivity() {
                 result.notImplemented()
             }
         }
-        
+
+        // 启动锁：PBKDF2-HMAC-SHA256 的原生派生（比纯 Dart 快一个数量级）。
+        // Dart 侧见 AppLockCrypto.deriveAsync；原生不可用时 Dart 会回退到 isolate。
+        appLockCryptoChannel =
+            MethodChannel(flutterEngine.dartExecutor.binaryMessenger, AppLockCryptoChannel.CHANNEL)
+        appLockCryptoChannel?.setMethodCallHandler { call, result ->
+            AppLockCryptoChannel.handle(call, result)
+        }
+
         // HEIC/HEIF 缩略图：Dart 侧的 image 包没有 HEVC 解码器，只能借平台。
         // 解码在后台线程，result 必须回主线程回调。
         thumbnailChannel =

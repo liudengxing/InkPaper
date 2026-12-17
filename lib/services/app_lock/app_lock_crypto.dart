@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:inkpaper/utils/logger.dart';
 import 'package:pointycastle/export.dart';
 
 /// 启动锁的凭据派生。
@@ -22,6 +24,10 @@ class AppLockCrypto {
 
   static const int saltLength = 16;
   static const int keyLength = 32;
+
+  /// Android 原生 PBKDF2 通道，Kotlin 侧见 `AppLockCryptoChannel.kt`。
+  static const MethodChannel _nativeChannel =
+      MethodChannel('com.didichou.inkpaper/app_lock_crypto');
 
   static final Random _secureRandom = Random.secure();
 
@@ -51,7 +57,11 @@ class AppLockCrypto {
     return derivator.process(Uint8List.fromList(utf8.encode(secret)));
   }
 
-  /// 在后台 isolate 里派生，避免 120k 次 HMAC 卡住锁屏的点击反馈。
+  /// 在后台派生，避免 30000 次 HMAC 卡住锁屏的点击反馈。
+  ///
+  /// Android 上优先走原生 PBKDF2（系统 Conscrypt 的原生实现）：同样 30000 次
+  /// 迭代，纯 Dart 要一两百毫秒，原生只要几毫秒。原生通道不可用（单元测试、
+  /// 老系统缺算法）时退回后台 isolate 的纯 Dart 实现，两条路径结果一致。
   static Future<Uint8List> deriveAsync({
     required String secret,
     required Uint8List salt,
@@ -61,6 +71,14 @@ class AppLockCrypto {
     if (iterations < 1000) {
       return derive(secret: secret, salt: salt, iterations: iterations);
     }
+    final native = await _deriveOnPlatform(
+      secret: secret,
+      salt: salt,
+      iterations: iterations,
+    );
+    if (native != null) {
+      return native;
+    }
     return compute(
       _deriveInIsolate,
       <String, Object>{
@@ -69,6 +87,40 @@ class AppLockCrypto {
         'iterations': iterations,
       },
     );
+  }
+
+  /// 走 Android 原生 PBKDF2；拿不到合法结果就返回 null，让调用方回退到 Dart 实现。
+  static Future<Uint8List?> _deriveOnPlatform({
+    required String secret,
+    required Uint8List salt,
+    required int iterations,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return null;
+    }
+    final watch = Stopwatch()..start();
+    try {
+      final result = await _nativeChannel.invokeMethod<Uint8List>(
+        'derive',
+        <String, Object>{
+          'secret': secret,
+          'salt': salt,
+          'iterations': iterations,
+          'keyLength': keyLength,
+        },
+      );
+      if (result != null && result.length == keyLength) {
+        Log.custom('AppLock').debug(
+          'PBKDF2 原生派生 $iterations 次耗时 ${watch.elapsedMilliseconds}ms',
+        );
+        return result;
+      }
+      Log.custom('AppLock').warning('PBKDF2 原生派生返回长度不对，回退 Dart isolate');
+    } on Object catch (error) {
+      // 没有原生实现（单元测试、非 Android 平台）或原生派生失败：静默回退。
+      Log.custom('AppLock').warning('PBKDF2 原生派生不可用，回退 Dart isolate: $error');
+    }
+    return null;
   }
 
   /// 常量时间比较；长度不同直接返回 false（长度本身不是秘密）。

@@ -300,13 +300,12 @@ class AppLockService {
           lockedUntilMs: 0,
           updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
-        try {
-          await _persist(reset);
-        } on Object catch (error) {
-          // 清零失败次数只是顺手的维护：密码已经校验通过，不能因为这次写入
-          // 失败把用户卡在「正在验证…」里。
-          Log.custom('AppLock').error('清零启动锁失败次数失败', error: error);
-        }
+        // 清零失败次数只是顺手的维护：先更新内存记录，写盘交给后台（失败也
+        // 只记日志），不让用户为一次 secure storage 写入多等一拍。
+        _record = reset;
+        _loaded = true;
+        _loadFailure = null;
+        _safeWrite(reset);
       }
       return const LockVerification(
         success: true,
@@ -392,7 +391,7 @@ class AppLockService {
   /// 失败计数属于「尽力而为」的写入：写不进去也不能让校验流程崩掉。
   void _safeWrite(AppLockRecord next) {
     _store.write(next).catchError((Object error) {
-      Log.custom('AppLock').error('保存启动锁失败计数失败', error: error);
+      Log.custom('AppLock').error('保存启动锁记录失败', error: error);
     });
   }
 }

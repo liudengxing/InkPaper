@@ -108,6 +108,10 @@ class _AppLockScreenState extends State<AppLockScreen>
         // 还在后台：别在后台弹系统指纹框，等 resume 再弹。
         return;
       }
+      if (_pin.isNotEmpty) {
+        // 用户已经开始敲密码了，别在这时弹指纹框打断输入。
+        return;
+      }
       unawaited(_tryBiometric());
     });
   }
@@ -271,6 +275,9 @@ class _AppLockScreenState extends State<AppLockScreen>
           _cooldownEnd = null;
           _error = null;
         });
+        // 冷却结束、键盘重新可用：像刚进锁屏那样自动弹一次指纹，
+        // 用户不用再自己去找指纹键。
+        _scheduleAutoBiometric();
         return;
       }
       setState(() {});

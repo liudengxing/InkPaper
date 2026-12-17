@@ -1,0 +1,53 @@
+[
+  {
+    "id": "sourceHanSerif",
+    "family": "InkPaperSourceHanSerif",
+    "label": "思源宋体",
+    "faces": [
+      {
+        "name": "SourceHanSerifCN-Regular.otf",
+        "bytes": 11626108,
+        "sha256": "3754ea669c530e2473354f8f6d9f79680a44d7e26ec7d00eeabee4a7e0753c5d"
+      },
+      {
+        "name": "SourceHanSerifCN-Bold.otf",
+        "bytes": 12094680,
+        "sha256": "4ee555ae58b3d22f6a95c2c494f2c36b7cccfc1d2224635f6461a03756f0e3c1"
+      }
+    ]
+  },
+  {
+    "id": "sourceHanSans",
+    "family": "InkPaperSourceHanSans",
+    "label": "思源黑体",
+    "faces": [
+      {
+        "name": "SourceHanSansCN-Regular.otf",
+        "bytes": 8429224,
+        "sha256": "e2bc8a2e7f37474b774fff8db758681ece40bb6947a90d571bce9dd60671a8e4"
+      },
+      {
+        "name": "SourceHanSansCN-Bold.otf",
+        "bytes": 8569308,
+        "sha256": "62383707c086a32f3afd5e293f34c7eff64c7fea31f579fdc6cbe34d920519a6"
+      }
+    ]
+  },
+  {
+    "id": "lxgwWenKai",
+    "family": "InkPaperLxgwWenKai",
+    "label": "霞鹜文楷（轻便版）",
+    "faces": [
+      {
+        "name": "LXGWWenKaiLite-Regular.ttf",
+        "bytes": 13949472,
+        "sha256": "f799a538a3355877e597a0ae04050e897932c9ae7689eb9227c2953c5dd549ea"
+      },
+      {
+        "name": "LXGWWenKaiLite-Medium.ttf",
+        "bytes": 13801408,
+        "sha256": "9282063131640c9558a102560cf6d6f8ecc4bb441e74f2bcff032ce4786238d0"
+      }
+    ]
+  }
+]

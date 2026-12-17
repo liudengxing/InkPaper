@@ -154,12 +154,20 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         children: [
           SettingsSection(
             children: [
-              SettingsSwitchRow(
-                glyph: SettingsGlyph.cloud,
-                title: l10n?.enableWebdavSync ?? '启用 WebDAV 同步',
-                subtitle: '开启后可用云端备份，数据加密传输',
-                value: _enabled,
-                onChanged: (value) => setState(() => _enabled = value),
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _serverUrlController,
+                builder: (context, address, _) {
+                  final uri = Uri.tryParse(address.text.trim());
+                  return SettingsSwitchRow(
+                    glyph: SettingsGlyph.cloud,
+                    title: l10n?.enableWebdavSync ?? '启用 WebDAV 同步',
+                    subtitle: uri?.scheme == 'http'
+                        ? 'HTTP 不加密，账号和备份内容可能被读取。建议使用 HTTPS。'
+                        : '使用 HTTPS 可加密传输账号和备份内容',
+                    value: _enabled,
+                    onChanged: (value) => setState(() => _enabled = value),
+                  );
+                },
               ),
             ],
           ),
@@ -1020,7 +1028,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                       _buildFAQItem(
                         context,
                         question: '🔒 数据安全吗？',
-                        answer: '• WebDAV 使用 HTTPS 加密传输\n'
+                        answer: '• HTTPS 加密传输，局域网或本机 HTTP 连接不加密\n'
                             '• 密码仅存储在本地设备\n'
                             '• 数据存储在你选择的服务器上\n'
                             '• 应用不会收集或上传你的任何数据',
@@ -1134,6 +1142,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       return;
     }
 
+    if (!_validateCurrentConfig()) {
+      return;
+    }
+
     // 显示确认对话框。视频体积大，默认恢复但允许当场关掉：
     // 换机时先拿回笔记和图片、视频再说的用法很常见。
     var restoreVideos = true;
@@ -1196,7 +1208,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       }
       final appProvider = Provider.of<AppProvider>(context, listen: false);
 
-      // 确保配置已保存
+      // 先使用表单里的临时连接，完整恢复成功后才保存。
       final config = WebDavConfig(
         serverUrl: _serverUrlController.text.trim(),
         username: _usernameController.text.trim(),
@@ -1208,13 +1220,6 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
-      // 保存配置（跳过初始化，恢复操作会自动初始化）
-      await appProvider.updateWebDavConfig(config, skipInitialize: true);
-
-      // 🎯 大厂标准：显示真实进度对话框
-      if (!mounted) {
-        return;
-      }
       final progressError = await showDialog<Object>(
         context: context,
         barrierDismissible: false,
@@ -1224,6 +1229,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           onProgress: (callback) async {
             // 执行恢复，传入进度回调
             final stats = await appProvider.restoreFromWebDav(
+              candidate: config,
               onProgress: callback,
               includeVideos: restoreVideos,
             );

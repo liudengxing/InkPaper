@@ -23,6 +23,41 @@ void main() {
     });
   });
 
+  test('恢复使用临时连接，地址非法或恢复中断都不覆盖原配置', () async {
+    final provider = AppProvider();
+    addTearDown(provider.dispose);
+    const saved = WebDavConfig(
+      serverUrl: 'https://saved.example.org/',
+      username: 'old',
+      password: 'secret',
+      syncPath: '/backup/',
+      enabled: true,
+    );
+    await provider.updateWebDavConfig(saved, skipInitialize: true);
+    final prefs = await SharedPreferences.getInstance();
+    final original = prefs.getString('webdav_config');
+    final invalid = saved.copyWith(serverUrl: 'http://outside.example.org/');
+    expect(await provider.restoreFromWebDav(candidate: invalid), isNull);
+
+    final draft = saved.copyWith(serverUrl: 'https://draft.example.org/');
+    // 在第一次进度回调中打断，不发出网络请求。第二次也应能进入恢复。
+    for (var i = 0; i < 2; i++) {
+      final interruption = StateError('interrupted');
+      await expectLater(
+        provider.restoreFromWebDav(
+          candidate: draft,
+          onProgress: (_, __) {
+            expect(provider.webDavConfig.serverUrl, saved.serverUrl);
+            throw interruption;
+          },
+        ),
+        throwsA(same(interruption)),
+      );
+      expect(provider.webDavConfig.serverUrl, saved.serverUrl);
+      expect(prefs.getString('webdav_config'), original);
+    }
+  });
+
   test('保存后重新加载仍保留自动备份开关与时机', () async {
     final first = AppProvider();
     await first.updateWebDavConfig(

@@ -57,6 +57,14 @@ void main() {
             .usesSecureTransport,
         isTrue,
       );
+      for (final address in [
+        'http://10.example.org',
+        'http://192.168.1.2.example.org',
+        'http://172.16.0.999',
+        'https:///missing-host',
+      ]) {
+        expect(WebDavConfig(serverUrl: address).usesSecureTransport, isFalse);
+      }
       expect(
         const WebDavConfig(serverUrl: 'http://dav.example.com')
             .usesSecureTransport,

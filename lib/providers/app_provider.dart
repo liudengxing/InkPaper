@@ -2887,17 +2887,27 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
+  // 恢复使用临时客户端，不能再只靠同一个同步引擎的状态避免并发。
+  bool _webDavTransferActive = false;
+
+  void _beginWebDavTransfer() {
+    if (_webDavTransferActive) {
+      throw StateError('WebDAV 正在传输，请稍后再试');
+    }
+    _webDavTransferActive = true;
+  }
+
   /// 执行 WebDAV 同步
   Future<SyncStats?> syncWithWebDav() async {
     if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
       return null;
     }
 
-    if (_webDavStore.syncEngine == null) {
-      await _initializeWebDavService();
-    }
-
+    _beginWebDavTransfer();
     try {
+      if (_webDavStore.syncEngine == null) {
+        await _initializeWebDavService();
+      }
       final stats = await _webDavStore.syncEngine!.sync();
 
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
@@ -2912,8 +2922,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await updateWebDavConfig(updatedConfig, skipInitialize: true);
 
       return stats;
-    } on Object {
-      rethrow;
+    } finally {
+      _webDavTransferActive = false;
     }
   }
 
@@ -2965,11 +2975,11 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       return null;
     }
 
-    if (_webDavStore.syncEngine == null) {
-      await _initializeWebDavService();
-    }
-
+    _beginWebDavTransfer();
     try {
+      if (_webDavStore.syncEngine == null) {
+        await _initializeWebDavService();
+      }
       final stats = await _webDavStore.syncEngine!.backup(
         onProgress: onProgress,
       );
@@ -3006,6 +3016,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         ),
       );
       rethrow;
+    } finally {
+      _webDavTransferActive = false;
     }
   }
 
@@ -3016,17 +3028,23 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<SyncStats?> restoreFromWebDav({
     void Function(double progress, String message)? onProgress,
     bool includeVideos = true,
+    WebDavConfig? candidate,
   }) async {
-    if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
+    final config = candidate ?? _webDavStore.config;
+    if (!config.enabled ||
+        !config.isValid ||
+        !config.usesSecureTransport ||
+        !config.syncPath.startsWith('/')) {
       return null;
     }
 
-    if (_webDavStore.syncEngine == null) {
-      await _initializeWebDavService();
-    }
-
+    final temporary = WebDavService();
+    _beginWebDavTransfer();
     try {
-      final stats = await _webDavStore.syncEngine!.restore(
+      await temporary.initialize(config);
+      // 只读远端已有备份，避免初始化同步目录时写入错误的服务器。
+      final engine = WebDavSyncEngine(temporary, _databaseService);
+      final stats = await engine.restore(
         onProgress: onProgress,
         includeVideos: includeVideos,
       );
@@ -3034,11 +3052,12 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 恢复完成后重读已浏览的窗口（不是整库，也不重置分页边界）
       await refreshLoadedNotesWindow();
 
-      // 更新最后同步时间（跳过初始化，只更新时间戳）
-      final updatedConfig = _webDavStore.config.copyWith(
-        lastSyncTime: DateTime.now(),
-      );
-      await updateWebDavConfig(updatedConfig, skipInitialize: true);
+      if (stats.errors == 0) {
+        await updateWebDavConfig(
+          config.copyWith(lastSyncTime: DateTime.now()),
+          skipInitialize: true,
+        );
+      }
 
       await _persistWebDavResult(
         WebDavTransferResult(
@@ -3064,6 +3083,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         ),
       );
       rethrow;
+    } finally {
+      _webDavTransferActive = false;
+      temporary.dispose();
     }
   }
 

@@ -88,7 +88,7 @@ class WebDavConfig {
 
   bool get usesSecureTransport {
     final uri = Uri.tryParse(serverUrl.trim());
-    if (uri == null) {
+    if (uri == null || uri.host.isEmpty) {
       return false;
     }
     if (uri.scheme == 'https') {
@@ -98,12 +98,22 @@ class WebDavConfig {
       return false;
     }
     final host = uri.host.toLowerCase();
-    return host == 'localhost' ||
-        host == '127.0.0.1' ||
-        host == '::1' ||
-        host.startsWith('192.168.') ||
-        host.startsWith('10.') ||
-        RegExp(r'^172\.(1[6-9]|2\d|3[0-1])\.').hasMatch(host);
+    if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
+      return true;
+    }
+    // 内网例外只接受完整 IPv4 地址，避免误放行以 10. 等开头的域名。
+    final parts = host.split('.');
+    if (parts.length != 4 ||
+        !parts.every((s) =>
+            RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(s) &&
+            int.parse(s) <= 255)) {
+      return false;
+    }
+    final first = int.parse(parts[0]);
+    final second = int.parse(parts[1]);
+    return first == 10 ||
+        (first == 192 && second == 168) ||
+        (first == 172 && second >= 16 && second <= 31);
   }
 
   /// 获取完整的同步路径（确保以 / 开头和结尾）

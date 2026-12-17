@@ -3,8 +3,9 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
@@ -49,17 +50,8 @@ class _HelpScreenState extends State<HelpScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : Colors.white;
-    final contentBgColor =
-        isDarkMode ? AppTheme.darkSurfaceColor : const Color(0xFFF5F5F5);
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final iconColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
     final categories = _getCategories(context);
+    final isDesktop = ResponsiveUtils.isDesktop(context);
 
     String? currentPath;
     try {
@@ -67,42 +59,25 @@ class _HelpScreenState extends State<HelpScreen> {
     } on Object {
       currentPath = '/settings/help';
     }
-    final isSubPage = ResponsiveUtils.isDesktop(context) &&
-        currentPath.contains('/settings/');
+    final isSubPage = isDesktop && currentPath.contains('/settings/');
 
     return Scaffold(
       key: _scaffoldKey,
+      // 抽屉是 SettingsScaffold 没有的能力：只留一层壳给侧栏，其余版式仍走
+      // 纸本目录的 SettingsScaffold。
       drawer: isSubPage ? null : const Sidebar(),
       drawerEdgeDragWidth:
           isSubPage ? null : MediaQuery.of(context).size.width * 0.2,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leading: _buildLeading(context, isSubPage, backgroundColor, iconColor),
-        title: Text(
-          AppLocalizationsSimple.of(context)?.helpCenter ?? '帮助中心',
-          style: TextStyle(
-            fontWeight: FontWeight.w500,
-            color: textColor,
-          ),
-        ),
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: backgroundColor,
-      ),
-      body: ColoredBox(
-        color: contentBgColor,
-        child: Column(
-          children: [
-            _buildCategoryBar(
-              categories: categories,
-              isDarkMode: isDarkMode,
-              backgroundColor: backgroundColor,
-              textColor: textColor,
-              iconColor: iconColor,
-            ),
-            Expanded(child: _buildScrollableHelpContent(categories.length)),
-          ],
-        ),
+      body: SettingsScaffold(
+        title: AppLocalizationsSimple.of(context)?.helpCenter ?? '帮助中心',
+        // 设置里的帮助页保留返回键；顶层 /help 路由过去用汉堡菜单，这里不再显示返回。
+        showBack: widget.showBackButton && !isDesktop ? null : false,
+        scrollable: false,
+        padding: EdgeInsets.zero,
+        children: [
+          _buildCategoryBar(categories),
+          Expanded(child: _buildScrollableHelpContent(categories.length)),
+        ],
       ),
     );
   }
@@ -183,64 +158,63 @@ class _HelpScreenState extends State<HelpScreen> {
     );
   }
 
-  Widget _buildCategoryBar({
-    required List<String> categories,
-    required bool isDarkMode,
-    required Color backgroundColor,
-    required Color textColor,
-    required Color iconColor,
-  }) =>
-      Container(
-        height: 56,
-        margin: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.05),
-              offset: const Offset(0, 2),
-              blurRadius: 4,
-            ),
-          ],
+  Widget _buildCategoryBar(List<String> categories) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      height: 52,
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: colors.onSurface.withValues(alpha: 0.085)),
         ),
-        child: ListView.builder(
-          controller: _categoryScrollController,
-          scrollDirection: Axis.horizontal,
-          itemCount: categories.length,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          itemBuilder: (context, index) {
-            final isSelected = _selectedIndex == index;
-            return GestureDetector(
-              onTap: () => _selectCategory(index),
-              child: Container(
-                alignment: Alignment.center,
-                margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: isSelected ? iconColor : Colors.transparent,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  categories[index],
-                  style: TextStyle(
-                    color: isSelected
-                        ? (isDarkMode ? Colors.black : Colors.white)
-                        : textColor,
-                    fontWeight:
-                        isSelected ? FontWeight.bold : FontWeight.normal,
+      ),
+      child: ListView.builder(
+        controller: _categoryScrollController,
+        scrollDirection: Axis.horizontal,
+        itemCount: categories.length,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        itemBuilder: (context, index) => _buildCategoryTab(
+          categories[index],
+          index,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryTab(String label, int index) {
+    final isSelected = _selectedIndex == index;
+    final colors = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: () => _selectCategory(index),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: isSelected
+            ? BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: SettingsPalette.accent(context),
+                    width: 2,
                   ),
                 ),
-              ),
-            );
-          },
+              )
+            : null,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            color: colors.onSurface.withValues(alpha: isSelected ? 0.92 : 0.55),
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+          ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget _buildScrollableHelpContent(int categoryCount) =>
       SingleChildScrollView(
         controller: _contentScrollController,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: List.generate(
@@ -253,62 +227,11 @@ class _HelpScreenState extends State<HelpScreen> {
         ),
       );
 
-  Widget? _buildLeading(
-    BuildContext context,
-    bool isSubPage,
-    Color backgroundColor,
-    Color iconColor,
-  ) {
-    if (isSubPage) {
-      return null;
-    }
-
-    if (widget.showBackButton && !ResponsiveUtils.isDesktop(context)) {
-      return IconButton(
-        icon: const Icon(Icons.arrow_back),
-        onPressed: () => context.pop(),
-      );
-    }
-
-    return IconButton(
-      icon: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 16,
-              height: 2,
-              decoration: BoxDecoration(
-                color: iconColor,
-                borderRadius: BorderRadius.circular(1),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Container(
-              width: 10,
-              height: 2,
-              decoration: BoxDecoration(
-                color: iconColor,
-                borderRadius: BorderRadius.circular(1),
-              ),
-            ),
-          ],
-        ),
-      ),
-      onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-    );
-  }
-
   Widget _buildContent(int index) {
     switch (index) {
       case 0:
         return _buildHelpTopic(
-          icon: Icons.start,
+          glyph: SettingsGlyph.sparkle,
           header: _helpText(
             zh: '开始使用',
             en: 'Getting Started',
@@ -330,7 +253,7 @@ class _HelpScreenState extends State<HelpScreen> {
         );
       case 1:
         return _buildHelpTopic(
-          icon: Icons.note_alt,
+          glyph: SettingsGlyph.editNote,
           header: _helpText(zh: '笔记功能', en: 'Note Features'),
           description: _helpText(
             zh: '创建、编辑、渲染和查看笔记的实际能力',
@@ -353,7 +276,7 @@ class _HelpScreenState extends State<HelpScreen> {
         );
       case 2:
         return _buildHelpTopic(
-          icon: Icons.tag,
+          glyph: SettingsGlyph.tag,
           header: _helpText(zh: '标签功能', en: 'Tag Features'),
           description: _helpText(
             zh: '用标签组织和筛选笔记',
@@ -372,7 +295,7 @@ class _HelpScreenState extends State<HelpScreen> {
         );
       case 3:
         return _buildHelpTopic(
-          icon: Icons.backup_outlined,
+          glyph: SettingsGlyph.backup,
           header: _helpText(zh: '数据与备份', en: 'Data and Backup'),
           description: _helpText(
             zh: '笔记存在哪里、怎么备份、怎么换设备',
@@ -395,7 +318,7 @@ class _HelpScreenState extends State<HelpScreen> {
         );
       case 4:
         return _buildHelpTopic(
-          icon: Icons.edit_note,
+          glyph: SettingsGlyph.typeface,
           header: _helpText(zh: '格式编辑', en: 'Formatting'),
           description: _helpText(
             zh: '普通用户用按钮编辑，底层是通用 Markdown',
@@ -414,7 +337,7 @@ class _HelpScreenState extends State<HelpScreen> {
         );
       case 5:
         return _buildHelpTopic(
-          icon: Icons.help_outline,
+          glyph: SettingsGlyph.help,
           header: _helpText(zh: '常见问题', en: 'FAQ'),
           description: _helpText(
             zh: '常见异常和边界说明',
@@ -449,7 +372,7 @@ class _HelpScreenState extends State<HelpScreen> {
   String _helpText({required String zh, required String en}) => _isZh ? zh : en;
 
   Widget _buildHelpTopic({
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String header,
     required String description,
     required List<_HelpSection> sections,
@@ -459,7 +382,7 @@ class _HelpScreenState extends State<HelpScreen> {
         children: [
           _buildContentHeader(
             title: header,
-            icon: icon,
+            glyph: glyph,
             description: description,
           ),
           for (final section in sections)
@@ -955,188 +878,90 @@ InkPaper is a local-first Android note app. Notes, tags, and references live on 
 
   Widget _buildContentHeader({
     required String title,
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String description,
   }) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final secondaryTextColor = isDarkMode ? Colors.grey[400] : Colors.grey[700];
-    final iconColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    final iconBgColor = isDarkMode
-        ? Colors.white.withValues(alpha: 0.06)
-        : Colors.black.withValues(alpha: 0.04);
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 20),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.05),
-            offset: const Offset(0, 2),
-            blurRadius: 6,
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 50,
-            height: 50,
-            decoration: BoxDecoration(
-              color: iconBgColor,
-              borderRadius: BorderRadius.circular(25),
-            ),
-            child: Icon(icon, color: iconColor, size: 24),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: textColor,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  description,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: secondaryTextColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+    return SettingsSection(
+      divided: false,
+      children: [
+        SettingsRow(
+          glyph: glyph,
+          title: title,
+          subtitle: description,
+        ),
+      ],
     );
   }
 
   Widget _buildSection({required String title, required String content}) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final headerBgColor = isDarkMode
-        ? Colors.white.withValues(alpha: 0.06)
-        : Colors.black.withValues(alpha: 0.04);
-    final iconColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    final codeBgColor =
-        isDarkMode ? const Color(0xFF2C2C2C) : const Color(0xFFF5F5F5);
-    final codeBlockBgColor = isDarkMode ? Colors.grey[900] : Colors.grey[200];
-    final codeBlockBorderColor =
-        isDarkMode ? Colors.grey[800] : Colors.grey[300];
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 20),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDarkMode ? 0.2 : 0.05),
-            offset: const Offset(0, 2),
-            blurRadius: 6,
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-            decoration: BoxDecoration(
-              color: headerBgColor,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(12),
-                topRight: Radius.circular(12),
-              ),
-            ),
-            child: Text(
-              title,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: iconColor,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: MarkdownBody(
-              data: content,
-              extensionSet: md.ExtensionSet.gitHubFlavored,
-              checkboxBuilder: (value) {
-                final isDark = Theme.of(context).brightness == Brightness.dark;
-                return Transform.scale(
-                  scale: 0.9,
-                  child: Checkbox(
-                    value: value,
-                    onChanged: null,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                    side: BorderSide(
-                      color: isDark ? Colors.grey[600]! : Colors.grey[400]!,
-                      width: 1.5,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(3),
-                    ),
+    final colors = Theme.of(context).colorScheme;
+    final bodyColor = colors.onSurface.withValues(alpha: 0.72);
+    return SettingsSection(
+      title: title,
+      divided: false,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          child: MarkdownBody(
+            data: content,
+            extensionSet: md.ExtensionSet.gitHubFlavored,
+            checkboxBuilder: (value) {
+              return Transform.scale(
+                scale: 0.9,
+                child: Checkbox(
+                  value: value,
+                  onChanged: null,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  side: BorderSide(
+                    color: colors.onSurface.withValues(alpha: 0.35),
+                    width: 1.5,
                   ),
-                );
-              },
-              styleSheet: MarkdownStyleSheet(
-                h3: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold,
-                  color: textColor,
-                  height: 1.8,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(3),
+                  ),
                 ),
-                p: TextStyle(
-                  fontSize: 14,
-                  height: 1.6,
-                  color: textColor,
-                ),
-                code: TextStyle(
-                  backgroundColor: codeBgColor,
-                  fontFamily: 'monospace',
-                  color: isDarkMode ? Colors.grey[300] : Colors.black87,
-                ),
-                codeblockDecoration: BoxDecoration(
-                  color: codeBlockBgColor,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: codeBlockBorderColor!),
-                ),
-                listBullet: TextStyle(
-                  fontSize: 14,
-                  color: iconColor,
+              );
+            },
+            styleSheet: MarkdownStyleSheet(
+              h3: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: colors.onSurface.withValues(alpha: 0.92),
+                height: 1.7,
+              ),
+              p: TextStyle(
+                fontSize: 14,
+                height: 1.75,
+                color: bodyColor,
+              ),
+              strong: const TextStyle(fontWeight: FontWeight.w600),
+              code: TextStyle(
+                backgroundColor: colors.onSurface.withValues(alpha: 0.05),
+                fontFamily: 'monospace',
+                color: colors.onSurface.withValues(alpha: 0.82),
+              ),
+              codeblockDecoration: BoxDecoration(
+                color: colors.onSurface.withValues(alpha: 0.04),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: colors.onSurface.withValues(alpha: 0.09),
                 ),
               ),
-              onTapLink: (text, href, title) {
-                if (href != null) {
-                  launchUrl(Uri.parse(href));
-                }
-              },
-              selectable: true,
+              listBullet: TextStyle(
+                fontSize: 14,
+                color: colors.onSurface.withValues(alpha: 0.55),
+              ),
             ),
+            onTapLink: (text, href, title) {
+              if (href != null) {
+                launchUrl(Uri.parse(href));
+              }
+            },
+            selectable: true,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

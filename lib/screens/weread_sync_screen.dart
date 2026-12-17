@@ -3,9 +3,9 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/weread_api_service.dart';
 import 'package:inkpaper/services/weread_sync_service.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/logger.dart';
-import 'package:inkpaper/utils/text_style_helper.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -237,475 +237,213 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final secondaryTextColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.grey[50]!;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
     final l10n = AppLocalizationsSimple.of(context);
+    final accent = SettingsPalette.accent(context);
 
-    return Scaffold(
-      backgroundColor: backgroundColor,
-      appBar: AppBar(
-        leading: IconButton(
-          icon: Icon(
-            Icons.arrow_back_ios_new,
-            color: isDarkMode ? Colors.white : null,
-          ),
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Text(
-          l10n?.wereadSync ?? '微信读书笔记同步',
-          style: AppTextStyles.custom(
-            context,
-            17,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
-        ),
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: backgroundColor,
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: [
-                _buildIntro(context, secondaryTextColor),
-                const SizedBox(height: 16),
-                _buildApiKeyCard(
-                  context: context,
-                  cardColor: cardColor,
-                  textColor: textColor,
-                  secondaryTextColor: secondaryTextColor,
-                  iconColor: iconColor,
-                  isDarkMode: isDarkMode,
-                ),
-                const SizedBox(height: 16),
-                _buildSyncOptionsCard(
-                  context: context,
-                  cardColor: cardColor,
-                  textColor: textColor,
-                  secondaryTextColor: secondaryTextColor,
-                  iconColor: iconColor,
-                  isDarkMode: isDarkMode,
-                ),
-                const SizedBox(height: 16),
-                _buildStatusCard(
-                  context: context,
-                  cardColor: cardColor,
-                  textColor: textColor,
-                  secondaryTextColor: secondaryTextColor,
-                  iconColor: iconColor,
-                ),
-                const SizedBox(height: 24),
-                Center(
-                  child: TextButton(
-                    onPressed: _syncing ? null : _resetSyncState,
-                    child: Text(
-                      '重置同步记录',
-                      style: TextStyle(color: secondaryTextColor),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-    );
-  }
-
-  Widget _buildIntro(BuildContext context, Color secondaryTextColor) => Text(
-        '把微信读书里的划线和想法增量拉进来：一条划线一条笔记，带 '
-        '#微信读书 与书名标签。同步用确定性 id 去重，重复跑不会产生副本；'
-        '你删掉的笔记也不会被下一次同步复活。\n\n'
-        '下面每一项都能单独开关，关掉的项同步时不请求、也不生成；重新打开后'
-        '会自动补上，已经导入过的不会重复。\n\n'
-        '读完的书另外生成一条「读完档案」：封面、读完时间、阅读天数、'
-        '累计阅读时长。阅读天数按「开始阅读 → 读完」的自然日跨度算，'
-        '所以起止日期会一起写出来。\n\n'
-        '实验性功能：走的是微信读书对外开放的接口，可能随时变更或失效；'
-        'API Key 只存在本机安全存储，不经过任何第三方服务器。',
-        style: AppTextStyles.bodyMedium(
-          context,
-          color: secondaryTextColor,
-        ).copyWith(height: 1.6),
-      );
-
-  Widget _buildApiKeyCard({
-    required BuildContext context,
-    required Color cardColor,
-    required Color textColor,
-    required Color secondaryTextColor,
-    required Color iconColor,
-    required bool isDarkMode,
-  }) =>
-      _SectionCard(
-        cardColor: cardColor,
-        isDarkMode: isDarkMode,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.key_rounded, size: 20, color: iconColor),
-                const SizedBox(width: 8),
-                Text(
-                  'API Key',
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const Spacer(),
-                if (_keyConfigured)
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.check_circle_rounded,
-                        size: 16,
-                        color: iconColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '已保存',
-                        style: TextStyle(color: iconColor, fontSize: 13),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _apiKeyController,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              style: TextStyle(color: textColor, fontSize: 14),
-              decoration: InputDecoration(
-                hintText: 'wrk-xxxxxxxx',
-                hintStyle: TextStyle(
-                  color: secondaryTextColor.withValues(alpha: 0.6),
-                ),
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide(
-                    color: isDarkMode
-                        ? Colors.white.withValues(alpha: 0.16)
-                        : Colors.black.withValues(alpha: 0.12),
-                  ),
-                ),
+    return SettingsScaffold(
+      title: l10n?.wereadSync ?? '微信读书笔记同步',
+      children: _loading
+          ? const [
+              Padding(
+                padding: EdgeInsets.only(top: 120),
+                child: Center(child: CircularProgressIndicator()),
               ),
-            ),
-            if (_keyError != null) ...[
-              const SizedBox(height: 8),
-              _buildHint(_keyError!, const Color(0xFFE5484D)),
-            ],
-            if (_keySuccess != null) ...[
-              const SizedBox(height: 8),
-              _buildHint(_keySuccess!, iconColor),
-            ],
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                FilledButton(
-                  onPressed: _verifying ? null : _saveAndVerifyKey,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: iconColor,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 10,
-                    ),
+            ]
+          : [
+              const SettingsInfo(
+                '把微信读书里的划线和想法增量拉进来：一条划线一条笔记，带 '
+                '#微信读书 与书名标签。同步用确定性 id 去重，重复跑不会产生副本；'
+                '你删掉的笔记也不会被下一次同步复活。\n\n'
+                '下面每一项都能单独开关，关掉的项同步时不请求、也不生成；重新打开后'
+                '会自动补上，已经导入过的不会重复。\n\n'
+                '读完的书另外生成一条「读完档案」：封面、读完时间、阅读天数、'
+                '累计阅读时长。阅读天数按「开始阅读 → 读完」的自然日跨度算，'
+                '所以起止日期会一起写出来。\n\n'
+                '实验性功能：走的是微信读书对外开放的接口，可能随时变更或失效；'
+                'API Key 只存在本机安全存储，不经过任何第三方服务器。',
+              ),
+              SettingsSection(
+                title: 'API Key',
+                divided: false,
+                children: [
+                  SettingsField(
+                    label: 'API Key',
+                    controller: _apiKeyController,
+                    obscure: true,
+                    hint: 'wrk-xxxxxxxx',
+                    prefixGlyph: SettingsGlyph.key,
+                    helper: _keyConfigured ? '已保存 · 只存在本机安全存储' : '只存在本机安全存储',
                   ),
-                  child: _verifying
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
+                  if (_keyError != null) SettingsInfo(_keyError!, danger: true),
+                  if (_keySuccess != null) SettingsInfo(_keySuccess!),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: SettingsPrimaryButton(
+                            label: '保存并验证',
+                            glyph: SettingsGlyph.check,
+                            busy: _verifying,
+                            onPressed: _verifying ? null : _saveAndVerifyKey,
                           ),
-                        )
-                      : const Text('保存并验证'),
-                ),
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: _openApiKeyHelp,
-                  child: Text(
-                    '如何获取',
-                    style: TextStyle(color: iconColor, fontSize: 13),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: SettingsSecondaryButton(
+                            label: '如何获取',
+                            glyph: SettingsGlyph.link,
+                            onPressed: _openApiKeyHelp,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      );
-
-  Widget _buildSyncOptionsCard({
-    required BuildContext context,
-    required Color cardColor,
-    required Color textColor,
-    required Color secondaryTextColor,
-    required Color iconColor,
-    required bool isDarkMode,
-  }) {
-    final dividerColor = isDarkMode
-        ? Colors.white.withValues(alpha: 0.08)
-        : Colors.black.withValues(alpha: 0.06);
-    return _SectionCard(
-      cardColor: cardColor,
-      isDarkMode: isDarkMode,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Column(
-        children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _autoSync,
-            activeThumbColor: iconColor,
-            title: Text(
-              '开 App 时自动同步',
-              style: TextStyle(
-                color: textColor,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+                ],
               ),
-            ),
-            subtitle: Text(
-              '6 小时内不重复请求，只新增不覆盖',
-              style: TextStyle(color: secondaryTextColor, fontSize: 12.5),
-            ),
-            onChanged: (value) async {
-              setState(() => _autoSync = value);
-              await _service.setAutoSyncEnabled(value);
-            },
-          ),
-          Divider(height: 1, color: dividerColor),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _syncHighlights,
-            activeThumbColor: iconColor,
-            title: Text(
-              '同步划线',
-              style: TextStyle(
-                color: textColor,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+              SettingsSection(
+                title: '同步选项',
+                children: [
+                  SettingsSwitchRow(
+                    glyph: SettingsGlyph.clock,
+                    title: '开 App 时自动同步',
+                    subtitle: '6 小时内不重复请求，只新增不覆盖',
+                    value: _autoSync,
+                    onChanged: (value) async {
+                      setState(() => _autoSync = value);
+                      await _service.setAutoSyncEnabled(value);
+                    },
+                  ),
+                  SettingsSwitchRow(
+                    glyph: SettingsGlyph.paragraph,
+                    title: '同步划线',
+                    subtitle: '书里划过的原文，一条划线生成一条笔记',
+                    value: _syncHighlights,
+                    onChanged: (value) async {
+                      setState(() => _syncHighlights = value);
+                      await _service.setHighlightSyncEnabled(value);
+                    },
+                  ),
+                  SettingsSwitchRow(
+                    glyph: SettingsGlyph.editNote,
+                    title: '同步笔记（想法 / 点评）',
+                    subtitle: '对划线写的想法、整本书评和章节点评，关掉划线时单独成条',
+                    value: _syncReviews,
+                    onChanged: (value) async {
+                      setState(() => _syncReviews = value);
+                      await _service.setReviewSyncEnabled(value);
+                    },
+                  ),
+                  SettingsSwitchRow(
+                    glyph: SettingsGlyph.checkCircle,
+                    title: '同步阅读完成情况',
+                    subtitle: '读完的书生成一条档案笔记：封面、读完时间、阅读天数',
+                    value: _syncFinished,
+                    onChanged: (value) async {
+                      setState(() => _syncFinished = value);
+                      await _service.setFinishedSyncEnabled(value);
+                    },
+                  ),
+                  SettingsSwitchRow(
+                    glyph: SettingsGlyph.history,
+                    title: '同步每周和每月回顾',
+                    subtitle: '上一周 / 上个月的阅读情况各生成一条笔记，没读的那期不生成',
+                    value: _periodReview,
+                    onChanged: (value) async {
+                      setState(() => _periodReview = value);
+                      await _service.setPeriodReviewEnabled(value);
+                    },
+                  ),
+                ],
               ),
-            ),
-            subtitle: Text(
-              '书里划过的原文，一条划线生成一条笔记',
-              style: TextStyle(color: secondaryTextColor, fontSize: 12.5),
-            ),
-            onChanged: (value) async {
-              setState(() => _syncHighlights = value);
-              await _service.setHighlightSyncEnabled(value);
-            },
-          ),
-          Divider(height: 1, color: dividerColor),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _syncReviews,
-            activeThumbColor: iconColor,
-            title: Text(
-              '同步笔记（想法 / 点评）',
-              style: TextStyle(
-                color: textColor,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+              SettingsSection(
+                title: '同步状态',
+                children: [
+                  SettingsRow(
+                    glyph: SettingsGlyph.clock,
+                    title: '上次同步',
+                    value: _formatLastSync(),
+                    showChevron: false,
+                  ),
+                  SettingsRow(
+                    glyph: SettingsGlyph.book,
+                    title: '覆盖范围',
+                    value: _trackedBooks == 0
+                        ? '还没有同步过'
+                        : '$_trackedBooks 本书有变更记录',
+                    showChevron: false,
+                  ),
+                  SettingsRow(
+                    glyph: SettingsGlyph.download,
+                    title: '上次新增',
+                    value: _lastImported == 0 && _lastFinished == 0
+                        ? '—'
+                        : [
+                            if (_lastImported > _lastFinished)
+                              '${_lastImported - _lastFinished} 条笔记',
+                            if (_lastFinished > 0) '$_lastFinished 本读完档案',
+                          ].join(' · '),
+                    showChevron: false,
+                  ),
+                  if (_syncing)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 10, 4, 2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(
+                              value: (_progress?.booksTotal ?? 0) == 0
+                                  ? null
+                                  : _progress!.ratio,
+                              minHeight: 4,
+                              backgroundColor: accent.withValues(alpha: 0.12),
+                              valueColor: AlwaysStoppedAnimation<Color>(accent),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            _progressText(),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              height: 1.4,
+                              color: SettingsPalette.subtitle(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (_syncError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: SettingsInfo(_syncError!, danger: true),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: SettingsPrimaryButton(
+                      label: _syncing ? '同步中…' : '立即同步',
+                      glyph: SettingsGlyph.download,
+                      busy: _syncing,
+                      onPressed: _syncing ? null : _runSync,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            subtitle: Text(
-              '对划线写的想法、整本书评和章节点评，关掉划线时单独成条',
-              style: TextStyle(color: secondaryTextColor, fontSize: 12.5),
-            ),
-            onChanged: (value) async {
-              setState(() => _syncReviews = value);
-              await _service.setReviewSyncEnabled(value);
-            },
-          ),
-          Divider(height: 1, color: dividerColor),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _syncFinished,
-            activeThumbColor: iconColor,
-            title: Text(
-              '同步阅读完成情况',
-              style: TextStyle(
-                color: textColor,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
+              SettingsSection(
+                children: [
+                  SettingsRow(
+                    glyph: SettingsGlyph.refresh,
+                    title: '重置同步记录',
+                    subtitle: '只清空同步进度，已经导入的笔记不会被删除',
+                    enabled: !_syncing,
+                    onTap: _syncing ? null : _resetSyncState,
+                  ),
+                ],
               ),
-            ),
-            subtitle: Text(
-              '读完的书生成一条档案笔记：封面、读完时间、阅读天数',
-              style: TextStyle(color: secondaryTextColor, fontSize: 12.5),
-            ),
-            onChanged: (value) async {
-              setState(() => _syncFinished = value);
-              await _service.setFinishedSyncEnabled(value);
-            },
-          ),
-          Divider(height: 1, color: dividerColor),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _periodReview,
-            activeThumbColor: iconColor,
-            title: Text(
-              '同步每周和每月回顾',
-              style: TextStyle(
-                color: textColor,
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            subtitle: Text(
-              '上一周 / 上个月的阅读情况各生成一条笔记，没读的那期不生成',
-              style: TextStyle(color: secondaryTextColor, fontSize: 12.5),
-            ),
-            onChanged: (value) async {
-              setState(() => _periodReview = value);
-              await _service.setPeriodReviewEnabled(value);
-            },
-          ),
-        ],
-      ),
+            ],
     );
   }
-
-  Widget _buildStatusCard({
-    required BuildContext context,
-    required Color cardColor,
-    required Color textColor,
-    required Color secondaryTextColor,
-    required Color iconColor,
-  }) =>
-      _SectionCard(
-        cardColor: cardColor,
-        isDarkMode: Theme.of(context).brightness == Brightness.dark,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.sync_rounded, size: 20, color: iconColor),
-                const SizedBox(width: 8),
-                Text(
-                  '同步状态',
-                  style: TextStyle(
-                    color: textColor,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            _buildStatusRow('上次同步', _formatLastSync(), secondaryTextColor),
-            _buildStatusRow(
-              '覆盖范围',
-              _trackedBooks == 0 ? '还没有同步过' : '$_trackedBooks 本书有变更记录',
-              secondaryTextColor,
-            ),
-            _buildStatusRow(
-              '上次新增',
-              _lastImported == 0 && _lastFinished == 0
-                  ? '—'
-                  : [
-                      if (_lastImported > _lastFinished)
-                        '${_lastImported - _lastFinished} 条笔记',
-                      if (_lastFinished > 0) '$_lastFinished 本读完档案',
-                    ].join(' · '),
-              secondaryTextColor,
-            ),
-            if (_syncing) ...[
-              const SizedBox(height: 12),
-              LinearProgressIndicator(
-                value:
-                    (_progress?.booksTotal ?? 0) == 0 ? null : _progress!.ratio,
-                minHeight: 4,
-                backgroundColor: iconColor.withValues(alpha: 0.12),
-                valueColor: AlwaysStoppedAnimation<Color>(iconColor),
-              ),
-              const SizedBox(height: 8),
-              _buildHint(_progressText(), secondaryTextColor),
-            ],
-            if (_syncError != null) ...[
-              const SizedBox(height: 12),
-              _buildHint(_syncError!, const Color(0xFFE5484D)),
-            ],
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _syncing ? null : _runSync,
-                style: FilledButton.styleFrom(
-                  backgroundColor: iconColor,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                icon: _syncing
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.download_rounded, size: 18),
-                label: Text(_syncing ? '同步中…' : '立即同步'),
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _buildStatusRow(String label, String value, Color color) => Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 76,
-              child: Text(
-                label,
-                style: TextStyle(color: color, fontSize: 13),
-              ),
-            ),
-            Expanded(
-              child: Text(
-                value,
-                style: TextStyle(color: color, fontSize: 13),
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _buildHint(String text, Color color) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.info_outline_rounded, size: 14, color: color),
-          const SizedBox(width: 4),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(color: color, fontSize: 12.5, height: 1.4),
-            ),
-          ),
-        ],
-      );
 
   String _progressText() {
     final progress = _progress;
@@ -747,33 +485,4 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
     return '${last.year}-${two(last.month)}-${two(last.day)} '
         '${two(last.hour)}:${two(last.minute)}';
   }
-}
-
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({
-    required this.child,
-    required this.cardColor,
-    required this.isDarkMode,
-    this.padding = const EdgeInsets.all(16),
-  });
-
-  final Widget child;
-  final Color cardColor;
-  final bool isDarkMode;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) => Container(
-        padding: padding,
-        decoration: BoxDecoration(
-          color: cardColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isDarkMode
-                ? Colors.white.withValues(alpha: 0.1)
-                : Colors.black.withValues(alpha: 0.05),
-          ),
-        ),
-        child: child,
-      );
 }

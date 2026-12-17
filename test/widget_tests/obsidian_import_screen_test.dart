@@ -22,6 +22,7 @@ import 'package:inkpaper/screens/obsidian_import_screen.dart';
 import 'package:inkpaper/services/obsidian_import_contract.dart';
 import 'package:inkpaper/services/obsidian_staging_reader.dart';
 import 'package:inkpaper/services/obsidian_vault_directory_service.dart' as saf;
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 页面拿到的来源；sourceId 固定，测试不依赖生成的 ID。
 final ObsidianImportSource _source =
@@ -349,16 +350,16 @@ class _Launcher extends StatelessWidget {
 
 /// 选择目录 → 新建来源。
 Future<void> _pickAndConfirmSource(WidgetTester tester) async {
-  await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+  await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
   await tester.pumpAndSettle();
-  await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+  await tester.tap(find.widgetWithText(SettingsPrimaryButton, '确认来源'));
   await tester.pumpAndSettle();
 }
 
 /// 选择目录 → 新建来源 → 预览。
 Future<void> _preview(WidgetTester tester) async {
   await _pickAndConfirmSource(tester);
-  await tester.tap(find.widgetWithText(FilledButton, '预览导入'));
+  await tester.tap(find.widgetWithText(SettingsPrimaryButton, '预览导入'));
   await tester.pumpAndSettle();
 }
 
@@ -525,19 +526,22 @@ void main() {
     await _preview(tester);
 
     expect(_statValue(tester, '将导入'), '0');
-    final importButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '开始导入'),
+    final importButton = tester.widget<SettingsPrimaryButton>(
+      find.widgetWithText(SettingsPrimaryButton, '开始导入'),
     );
     expect(importButton.onPressed, isNotNull);
 
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
 
     expect(service.commitCalls, hasLength(1));
     expect(find.text('导入失败'), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, '重试失败项'), findsOneWidget);
+    expect(
+      find.widgetWithText(SettingsSecondaryButton, '重试失败项'),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(vault.refreshCalls, 1);
@@ -626,7 +630,7 @@ void main() {
     expect(find.text('时间取值'), findsOneWidget);
     expect(find.text('2026-12-01'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
 
     expect(service.commitCalls, hasLength(1));
@@ -738,11 +742,11 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
     expect(find.text('部分成功'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(vault.refreshCalls, 1);
@@ -790,10 +794,10 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(vault.refreshCalls, 1);
@@ -835,14 +839,14 @@ void main() {
 
     await _preview(tester);
     expect(find.text('计划里没有可新增的记录，提交不会写入任何内容。'), findsOneWidget);
-    final importButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '开始导入'),
+    final importButton = tester.widget<SettingsPrimaryButton>(
+      find.widgetWithText(SettingsPrimaryButton, '开始导入'),
     );
     expect(importButton.onPressed, isNull);
 
     // 即便直接走一次预览后的提交路径，零新增也不刷新。
     expect(refreshCount, 0);
-    expect(find.widgetWithText(OutlinedButton, '重试失败项'), findsNothing);
+    expect(find.widgetWithText(SettingsSecondaryButton, '重试失败项'), findsNothing);
   });
 
   testWidgets('连点开始导入只提交一次，导入中拦返回', (tester) async {
@@ -866,17 +870,18 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pump();
 
     // 第二次点击落在禁用按钮上。
-    await tester.tap(find.widgetWithText(FilledButton, '导入中…'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '导入中…'));
     await tester.pump();
     expect(service.commitCalls, hasLength(1));
 
     // 导入中返回被拦住，页面还在。
     await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(ObsidianImportScreen), findsOneWidget);
     expect(find.text('导入进行中，完成前不能离开'), findsOneWidget);
 
@@ -903,7 +908,7 @@ void main() {
     );
 
     await _pickAndConfirmSource(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '预览导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '预览导入'));
     await tester.pump();
     expect(vault.releases, isEmpty, reason: '读者还在读快照，不能删暂存');
 
@@ -937,11 +942,11 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
     expect(find.text('导入完成'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(TextButton, '重新授权'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重新授权'));
     await tester.pumpAndSettle();
 
     expect(vault.releases, contains('session-1'));
@@ -972,7 +977,7 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
 
     // 重试前刷新被撤销的授权。
@@ -982,7 +987,7 @@ void main() {
               'session released',
             );
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(find.text('目录会话已失效，请重新选择文件夹'), findsOneWidget);
@@ -1033,7 +1038,7 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
     expect(find.text('部分成功'), findsOneWidget);
 
@@ -1043,12 +1048,12 @@ void main() {
               '授权已被回收',
             );
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(find.text('文件夹授权已失效，请重新选择文件夹'), findsOneWidget);
     expect(
-      find.widgetWithText(TextButton, '重新授权'),
+      find.widgetWithText(SettingsSecondaryButton, '重新授权'),
       findsOneWidget,
     );
     expect(find.text('部分成功'), findsOneWidget);
@@ -1066,14 +1071,14 @@ void main() {
     vault.pickQueue.add(
       _safSnapshot('root-reauthorized', sessionId: 'session-2'),
     );
-    await tester.tap(find.widgetWithText(TextButton, '重新授权'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重新授权'));
     await tester.pumpAndSettle();
 
     expect(find.text('确认导入来源'), findsOneWidget);
     expect(find.text('我的 Vault'), findsWidgets);
     expect(registry.sources.keys, <String>[_source.sourceId]);
 
-    await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '确认来源'));
     await tester.pumpAndSettle();
 
     expect(registry.registerCalls, 2);
@@ -1104,7 +1109,7 @@ void main() {
       reader: ({required sourceId, required rootPath}) async => _snapshot([]),
     );
 
-    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
     await tester.pumpAndSettle();
 
     // 换会话推进了世代，但列表不能被自己的换会话判成过期。
@@ -1116,7 +1121,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('我的 Vault'), findsWidgets);
 
-    await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '确认来源'));
     await tester.pumpAndSettle();
 
     expect(registry.registerCalls, 1);
@@ -1137,7 +1142,7 @@ void main() {
       reader: ({required sourceId, required rootPath}) async => _snapshot([]),
     );
 
-    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
     await tester.pumpAndSettle();
 
     final existingRadio = find.byWidgetPredicate(
@@ -1148,8 +1153,8 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.text('还没有已有来源，可先新建一个'), findsOneWidget);
-    final confirm = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, '确认来源'),
+    final confirm = tester.widget<SettingsPrimaryButton>(
+      find.widgetWithText(SettingsPrimaryButton, '确认来源'),
     );
     expect(confirm.onPressed, isNull);
   });
@@ -1179,7 +1184,7 @@ void main() {
     await _preview(tester);
     expect(find.text('预览'), findsWidgets);
 
-    await tester.tap(find.widgetWithText(TextButton, '重新授权'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重新授权'));
     await tester.pumpAndSettle();
 
     expect(vault.pickCalls, 2);
@@ -1204,7 +1209,7 @@ void main() {
       reader: ({required sourceId, required rootPath}) async => _snapshot([]),
     );
 
-    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
     await tester.pump();
 
     // 目录选择还在等系统，页面先销毁。
@@ -1235,7 +1240,7 @@ void main() {
       reader: ({required sourceId, required rootPath}) async => _snapshot([]),
     );
 
-    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
     await tester.pump();
     expect(vault.pickCalls, 1);
 
@@ -1279,11 +1284,11 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
     expect(find.text('导入失败'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     // 稳定项重新提交，变化的 b.md 不进入子集。
@@ -1304,7 +1309,7 @@ void main() {
     expect(find.text('导入完成'), findsNothing);
 
     // 重新预览后待预览集合清空，计划按新快照重算。
-    await tester.tap(find.widgetWithText(TextButton, '重新预览'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重新预览'));
     await tester.pumpAndSettle();
     expect(find.text('部分完成，仍有记录待重新预览'), findsNothing);
     expect(find.textContaining('b.md'), findsNothing);
@@ -1329,7 +1334,7 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
 
     expect(service.commitCalls, hasLength(1));
@@ -1373,12 +1378,12 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
     expect(find.text('部分成功'), findsOneWidget);
     expect(find.textContaining('笔记已写入，但刷新笔记列表失败'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(service.commitCalls, hasLength(2));
@@ -1431,11 +1436,11 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
 
     // 第一次重试：b 源文变化，a 未变但再次失败 → 只保留 b。
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -1447,7 +1452,7 @@ void main() {
     expect(find.text('b.md'), findsOneWidget);
 
     // 第二次重试：a 也变化，没有可提交 key → 必须同时保留 a、b。
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
 
     expect(service.commitCalls, hasLength(2), reason: '源文变化时不得新增提交');
@@ -1496,15 +1501,15 @@ void main() {
     );
 
     await _preview(tester);
-    await tester.tap(find.widgetWithText(FilledButton, '开始导入'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '开始导入'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(OutlinedButton, '重试失败项'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试失败项'));
     await tester.pumpAndSettle();
     expect(find.text('b.md'), findsOneWidget);
 
     // 重新预览在 prepare 阶段失败：上一轮的待预览记录必须原样回来。
     service.planFor = (_) => throw StateError('prepare exploded');
-    await tester.tap(find.widgetWithText(TextButton, '重新预览'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重新预览'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('prepare exploded'), findsOneWidget);
@@ -1533,7 +1538,7 @@ void main() {
       reader: ({required sourceId, required rootPath}) async => _snapshot([]),
     );
 
-    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
     await tester.pumpAndSettle();
 
     // 不能静默吞掉，也不能伪装成「没有已有来源」。
@@ -1543,12 +1548,12 @@ void main() {
 
     // 读取失败后可直接重试列表，不必重选目录。
     registry.listError = null;
-    await tester.tap(find.widgetWithText(TextButton, '重试读取来源'));
+    await tester.tap(find.widgetWithText(SettingsSecondaryButton, '重试读取来源'));
     await tester.pumpAndSettle();
 
     expect(find.text('我的 Vault'), findsWidgets);
     expect(find.textContaining('registry-list-unavailable'), findsNothing);
-    await tester.tap(find.widgetWithText(FilledButton, '确认来源'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '确认来源'));
     await tester.pumpAndSettle();
     expect(registry.registerCalls, 1);
     expect(registry.sources.length, 1);
@@ -1568,7 +1573,7 @@ void main() {
       reader: ({required sourceId, required rootPath}) async => _snapshot([]),
     );
 
-    await tester.tap(find.widgetWithText(FilledButton, '选择文件夹'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '选择文件夹'));
     await tester.pump();
 
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1641,12 +1646,16 @@ void main() {
 
     expect(find.text('2 条警告'), findsOneWidget);
     expect(find.textContaining('条记录无法导入'), findsNothing);
-    final warningButton = find.widgetWithText(TextButton, '查看警告');
+    final warningButton = find.widgetWithText(SettingsSecondaryButton, '查看警告');
     expect(warningButton, findsOneWidget);
-    final startButton = find.widgetWithText(FilledButton, '开始导入');
-    expect(tester.widget<FilledButton>(startButton).onPressed, isNotNull);
+    final startButton = find.widgetWithText(SettingsPrimaryButton, '开始导入');
+    expect(
+      tester.widget<SettingsPrimaryButton>(startButton).onPressed,
+      isNotNull,
+    );
 
     await tester.ensureVisible(warningButton);
+    await tester.pump();
     await tester.tap(warningButton);
     await tester.pumpAndSettle();
     expect(find.text('导入警告'), findsOneWidget);
@@ -1749,7 +1758,7 @@ void main() {
     expect(find.textContaining('条记录无法导入'), findsOneWidget);
     expect(find.text('1 条警告'), findsOneWidget);
 
-    final startButton = find.widgetWithText(FilledButton, '开始导入');
+    final startButton = find.widgetWithText(SettingsPrimaryButton, '开始导入');
     await tester.ensureVisible(startButton);
     await tester.tap(startButton);
     await tester.pumpAndSettle();
@@ -1760,7 +1769,7 @@ void main() {
     expect(find.textContaining('来源映射未保存'), findsOneWidget);
 
     // 打开结果卡的警告详情：能看到属性警告，看不到缺图错误与来源映射失败。
-    final warningButtons = find.widgetWithText(TextButton, '查看警告');
+    final warningButtons = find.widgetWithText(SettingsSecondaryButton, '查看警告');
     expect(warningButtons, findsOneWidget);
     await tester.ensureVisible(warningButtons.last);
     await tester.tap(warningButtons.last);
@@ -1833,8 +1842,9 @@ void main() {
     await _preview(tester);
 
     expect(find.text('$count 条警告'), findsOneWidget);
-    final warningButton = find.widgetWithText(TextButton, '查看警告');
+    final warningButton = find.widgetWithText(SettingsSecondaryButton, '查看警告');
     await tester.ensureVisible(warningButton);
+    await tester.pump();
     await tester.tap(warningButton);
     await tester.pumpAndSettle();
 

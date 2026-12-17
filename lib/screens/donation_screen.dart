@@ -2,15 +2,17 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/utils/image_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 赞助捐赠页。
 ///
-/// 布局参考 docs/图片素材/赞助/捐赠截图.jpg：深色页面、左上返回、左对齐标题、
-/// 两颗胶囊形渠道切换按钮、白底圆角二维码卡片。两张资源图在入库前已裁掉
-/// 原收款海报的所有文字、品牌色块与装饰，只保留二维码本身（含头像）。
+/// 版式沿用设置页的纸本目录：页标题、分组、留白，不再使用整页深色背景和
+/// 胶囊卡片。两张资源图在入库前已裁掉原收款海报的所有文字、品牌色块与
+/// 装饰，只保留二维码本身（含头像）；二维码仍放在独立的方形浅底容器里，
+/// 保证白底黑码与完整静区，不叠加色彩滤镜或裁切。
 class DonationScreen extends StatefulWidget {
   const DonationScreen({super.key});
 
@@ -26,12 +28,9 @@ class DonationScreen extends StatefulWidget {
 
 class _DonationScreenState extends State<DonationScreen> {
   static const Color _wechatGreen = Color(0xFF07C160);
-  static const Color _pageBackground = Color(0xFF000000);
-  static const Color _titleColor = Color(0xFFF2F2F2);
   static const Color _inactiveTextColor = Color(0xFFA0A0A0);
   static const Color _inactiveTabColor = Color(0xFF262626);
   static const Color _qrCardColor = Color(0xFFF7F7F7);
-  static const Color _footerColor = Color(0xFF9A9A9A);
   static Widget _placeholder(
     BuildContext context,
     Object error,
@@ -49,112 +48,49 @@ class _DonationScreenState extends State<DonationScreen> {
     final activeAsset = _wechatSelected
         ? DonationScreen.wechatQrAsset
         : DonationScreen.alipayQrAsset;
-    return Scaffold(
-      backgroundColor: _pageBackground,
-      appBar: AppBar(
-        backgroundColor: _pageBackground,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        automaticallyImplyLeading: false,
-        leading: IconButton(
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/settings');
-            }
-          },
-          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          padding: const EdgeInsets.only(left: 16),
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          icon: const Icon(
-            Icons.chevron_left_rounded,
-            color: Color(0xFFE8E8E8),
-            size: 38,
-          ),
+    return SettingsScaffold(
+      title: '捐赠',
+      children: [
+        SettingsSection(
+          title: '扫码捐赠',
+          divided: false,
+          children: [
+            _buildChannelTabs(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(0, 28, 0, 8),
+              child: _buildQrColumn(activeAsset),
+            ),
+          ],
         ),
-      ),
-      body: SafeArea(
-        top: false,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isWide = constraints.maxWidth >= 720;
-            final horizontal = isWide ? 48.0 : 24.0;
-            final contentWidth = constraints.maxWidth - horizontal * 2;
-            // 宽屏把二维码与感谢语并排，避免在桌面端被拉得过大。
-            return SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 32),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '捐赠',
-                        style: Theme.of(context)
-                            .textTheme
-                            .headlineMedium
-                            ?.copyWith(
-                              color: _titleColor,
-                              fontSize: 34,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 1,
-                            ),
-                      ),
-                      const SizedBox(height: 20),
-                      _buildChannelTabs(contentWidth),
-                      const SizedBox(height: 40),
-                      if (isWide)
-                        Row(
-                          children: [
-                            SizedBox(
-                              width: 330,
-                              child: _buildQrColumn(activeAsset, isWide: true),
-                            ),
-                            const SizedBox(width: 44),
-                            Expanded(child: _buildThanks()),
-                          ],
-                        )
-                      else ...[
-                        Center(
-                          child: _buildQrColumn(activeAsset, isWide: false),
-                        ),
-                        const SizedBox(height: 52),
-                        _buildThanks(),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
+        const SettingsInfo(DonationScreen.thanksText),
+      ],
     );
   }
 
-  Widget _buildChannelTabs(double availableWidth) {
-    final tabWidth = ((availableWidth - 12) / 2).clamp(0.0, 210.0);
-    return Row(
-      children: [
-        _ChannelTab(
-          key: const ValueKey('donation-tab-wechat'),
-          label: '微信',
-          width: tabWidth,
-          selected: _wechatSelected,
-          onTap: () => _selectChannel(true),
-        ),
-        const SizedBox(width: 12),
-        _ChannelTab(
-          key: const ValueKey('donation-tab-alipay'),
-          label: '支付宝',
-          width: tabWidth,
-          selected: !_wechatSelected,
-          onTap: () => _selectChannel(false),
-        ),
-      ],
+  Widget _buildChannelTabs() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final tabWidth = ((constraints.maxWidth - 12) / 2).clamp(0.0, 210.0);
+        return Row(
+          children: [
+            _ChannelTab(
+              key: const ValueKey('donation-tab-wechat'),
+              label: '微信',
+              width: tabWidth,
+              selected: _wechatSelected,
+              onTap: () => _selectChannel(true),
+            ),
+            const SizedBox(width: 12),
+            _ChannelTab(
+              key: const ValueKey('donation-tab-alipay'),
+              label: '支付宝',
+              width: tabWidth,
+              selected: !_wechatSelected,
+              onTap: () => _selectChannel(false),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -165,8 +101,9 @@ class _DonationScreenState extends State<DonationScreen> {
     setState(() => _wechatSelected = wechat);
   }
 
-  Widget _buildQrColumn(String asset, {required bool isWide}) {
-    final size = isWide ? 272.0 : 252.0;
+  Widget _buildQrColumn(String asset) {
+    final colors = Theme.of(context).colorScheme;
+    const size = 252.0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -195,13 +132,13 @@ class _DonationScreenState extends State<DonationScreen> {
         const SizedBox(height: 14),
         Text(
           _wechatSelected ? '打开微信扫一扫' : '打开支付宝扫一扫',
-          style: const TextStyle(
-            color: _inactiveTextColor,
+          style: TextStyle(
+            color: colors.onSurface.withValues(alpha: 0.55),
             fontSize: 13,
             height: 1.4,
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 18),
         _buildSaveButton(asset),
       ],
     );
@@ -209,60 +146,11 @@ class _DonationScreenState extends State<DonationScreen> {
 
   Widget _buildSaveButton(String asset) {
     final busy = _saving;
-    return Material(
-      color: _wechatGreen,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: busy ? null : () => _saveQr(asset),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 160, minHeight: 44),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (busy) ...[
-                  const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Text(
-                  busy ? '正在保存…' : '保存二维码',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildThanks() {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 4),
-      child: Text(
-        DonationScreen.thanksText,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          color: _DonationScreenState._footerColor,
-          fontSize: 15,
-          height: 1.8,
-          letterSpacing: 0.3,
-        ),
-      ),
+    return SettingsPrimaryButton(
+      label: busy ? '正在保存…' : '保存二维码',
+      glyph: SettingsGlyph.download,
+      busy: busy,
+      onPressed: busy ? null : () => _saveQr(asset),
     );
   }
 
@@ -317,13 +205,15 @@ class _ChannelTab extends StatelessWidget {
         color: selected
             ? _DonationScreenState._wechatGreen
             : _DonationScreenState._inactiveTabColor,
-        shape: const StadiumBorder(),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: SizedBox(
             width: width,
-            height: 48,
+            height: 44,
             child: Center(
               child: Text(
                 label,
@@ -331,7 +221,7 @@ class _ChannelTab extends StatelessWidget {
                   color: selected
                       ? Colors.white
                       : _DonationScreenState._inactiveTextColor,
-                  fontSize: 16,
+                  fontSize: 15,
                   fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                 ),
               ),

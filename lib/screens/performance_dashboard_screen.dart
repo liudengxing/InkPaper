@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/services/observability_service.dart';
 import 'package:inkpaper/services/performance_monitor_service.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 class PerformanceDashboardScreen extends StatefulWidget {
   const PerformanceDashboardScreen({super.key});
@@ -35,64 +37,41 @@ class _PerformanceDashboardScreenState
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizationsSimple.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n?.performanceMonitoring ?? '性能监控'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loadData,
-            tooltip: l10n?.refreshData ?? '刷新',
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _buildPerformanceSection(),
-          const SizedBox(height: 24),
-          _buildLogsSection(),
-          const SizedBox(height: 24),
-          _buildTracingSection(),
-        ],
-      ),
+    return SettingsScaffold(
+      title: l10n?.performanceMonitoring ?? '性能监控',
+      actions: [
+        IconButton(
+          icon: const SettingsIcon(SettingsGlyph.refresh),
+          onPressed: _loadData,
+          tooltip: l10n?.refreshData ?? '刷新',
+        ),
+      ],
+      children: [
+        _buildPerformanceSection(),
+        const SizedBox(height: 16),
+        _buildLogsSection(),
+        const SizedBox(height: 16),
+        _buildTracingSection(),
+      ],
     );
   }
 
-  Widget _buildPerformanceSection() => Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.speed, color: Colors.blue),
-                  const SizedBox(width: 8),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.performanceMetrics ??
-                        '性能指标',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                ],
-              ),
-              const Divider(height: 24),
-
-              // FPS
-              _buildMetricRow(
-                AppLocalizationsSimple.of(context)?.currentFps ?? '当前FPS',
-                (_performanceReport['current_fps'] as num?)
-                        ?.toStringAsFixed(1) ??
-                    '--',
-                _getFpsColor(_performanceReport['current_fps'] as num?),
-              ),
-
-              // 各类操作平均耗时
-              ..._buildMetricsList(),
-            ],
-          ),
+  Widget _buildPerformanceSection() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsSection(
+      title: l10n?.performanceMetrics ?? '性能指标',
+      children: [
+        SettingsRow(
+          glyph: SettingsGlyph.gauge,
+          title: l10n?.currentFps ?? '当前FPS',
+          value:
+              (_performanceReport['current_fps'] as num?)?.toStringAsFixed(1) ??
+                  '--',
         ),
-      );
+        ..._buildMetricsList(),
+      ],
+    );
+  }
 
   List<Widget> _buildMetricsList() {
     final metrics = <Widget>[];
@@ -112,10 +91,10 @@ class _PerformanceDashboardScreenState
 
       final label = _formatMetricName(key);
       metrics.add(
-        _buildMetricRow(
-          label,
-          '${avgMs.toStringAsFixed(0)}ms',
-          _getDurationColor(avgMs.toInt()),
+        SettingsRow(
+          glyph: SettingsGlyph.bolt,
+          title: label,
+          value: '${avgMs.toStringAsFixed(0)}ms',
         ),
       );
     });
@@ -123,126 +102,64 @@ class _PerformanceDashboardScreenState
     return metrics;
   }
 
-  Widget _buildMetricRow(String label, String value, Color color) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: color),
-              ),
-              child: Text(
-                value,
-                style: TextStyle(
-                  color: color,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-
   Widget _buildLogsSection() {
+    final l10n = AppLocalizationsSimple.of(context);
     final errorLogs = _logs.where((log) => log['level'] == 'ERROR').toList();
     final warningLogs =
         _logs.where((log) => log['level'] == 'WARNING').toList();
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.article, color: Colors.orange),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizationsSimple.of(context)?.logStats ?? '日志统计',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ],
-            ),
-            const Divider(height: 24),
-
-            _buildLogStatRow(
-              AppLocalizationsSimple.of(context)?.errorCount ?? '错误',
-              errorLogs.length,
-              Colors.red,
-            ),
-            _buildLogStatRow(
-              AppLocalizationsSimple.of(context)?.warningCount ?? '警告',
-              warningLogs.length,
-              Colors.orange,
-            ),
-            _buildLogStatRow(
-              AppLocalizationsSimple.of(context)?.totalCount ?? '总计',
-              _logs.length,
-              Colors.blue,
-            ),
-
-            const SizedBox(height: 16),
-
-            // 最近的错误
-            if (errorLogs.isNotEmpty) ...[
-              Text(
-                AppLocalizationsSimple.of(context)?.recentErrors ?? '最近错误:',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              ...errorLogs.take(3).map(_buildLogItem),
-            ],
-          ],
+    return SettingsSection(
+      title: l10n?.logStats ?? '日志统计',
+      children: [
+        SettingsRow(
+          glyph: SettingsGlyph.warning,
+          title: l10n?.errorCount ?? '错误',
+          value: '${errorLogs.length}',
         ),
-      ),
+        SettingsRow(
+          glyph: SettingsGlyph.info,
+          title: l10n?.warningCount ?? '警告',
+          value: '${warningLogs.length}',
+        ),
+        SettingsRow(
+          glyph: SettingsGlyph.draft,
+          title: l10n?.totalCount ?? '总计',
+          value: '${_logs.length}',
+        ),
+
+        // 最近的错误
+        if (errorLogs.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 4),
+            child: Text(
+              l10n?.recentErrors ?? '最近错误:',
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          ...errorLogs.take(3).map(_buildLogItem),
+        ],
+      ],
     );
   }
 
-  Widget _buildLogStatRow(String label, int count, Color color) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label),
-            Text(
-              '$count',
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
-              ),
-            ),
-          ],
-        ),
-      );
-
-  Widget _buildLogItem(Map<String, dynamic> log) => Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.red.shade50,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.red.shade200),
-        ),
+  Widget _buildLogItem(Map<String, dynamic> log) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               log['message'] as String,
-              style: const TextStyle(fontWeight: FontWeight.bold),
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+              ),
             ),
             const SizedBox(height: 4),
             Text(
               log['timestamp'] as String,
               style: TextStyle(
                 fontSize: 12,
-                color: Colors.grey.shade600,
+                color: SettingsPalette.subtitle(context),
               ),
             ),
           ],
@@ -251,91 +168,29 @@ class _PerformanceDashboardScreenState
 
   Widget _buildTracingSection() {
     final spans = TracingService().getCompletedSpans();
+    final l10n = AppLocalizationsSimple.of(context);
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.timeline, color: Colors.green),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizationsSimple.of(context)?.tracing ?? '链路追踪',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ],
-            ),
-            const Divider(height: 24),
-            Text(
-              AppLocalizationsSimple.of(context)
-                      ?.recentOperationCount(spans.length) ??
-                  '最近操作: ${spans.length}个',
-            ),
-            const SizedBox(height: 16),
-            ...spans.take(10).map(_buildSpanItem),
-          ],
+    return SettingsSection(
+      title: l10n?.tracing ?? '链路追踪',
+      children: [
+        SettingsRow(
+          glyph: SettingsGlyph.activity,
+          title: '最近操作',
+          value: '${spans.length} 个',
         ),
-      ),
+        ...spans.take(10).map(_buildSpanItem),
+      ],
     );
   }
 
   Widget _buildSpanItem(Span span) {
     final duration = span.duration?.inMilliseconds ?? 0;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.grey.shade100,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(
-              span.operationName,
-              style: const TextStyle(fontWeight: FontWeight.w500),
-            ),
-          ),
-          Text(
-            '${duration}ms',
-            style: TextStyle(
-              color: _getDurationColor(duration),
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
+    return SettingsRow(
+      glyph: SettingsGlyph.clock,
+      title: span.operationName,
+      value: '${duration}ms',
     );
-  }
-
-  Color _getFpsColor(fps) {
-    if (fps == null) {
-      return Colors.grey;
-    }
-    final fpsValue = fps as double;
-
-    if (fpsValue >= 55) {
-      return Colors.green;
-    }
-    if (fpsValue >= 30) {
-      return Colors.orange;
-    }
-    return Colors.red;
-  }
-
-  Color _getDurationColor(int ms) {
-    if (ms < 100) {
-      return Colors.green;
-    }
-    if (ms < 500) {
-      return Colors.orange;
-    }
-    return Colors.red;
   }
 
   String _formatMetricName(String key) {

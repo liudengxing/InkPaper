@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/draft_service.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/note_editor.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// 草稿箱：列出编辑器自动暂存的草稿，可继续编辑或删除。
@@ -86,145 +87,152 @@ class _DraftBoxScreenState extends State<DraftBoxScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final secondaryTextColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-
-    return Scaffold(
-      backgroundColor: backgroundColor,
-      appBar: AppBar(
-        title: const Text('草稿箱'),
-        elevation: 0,
-        backgroundColor: cardColor,
-        foregroundColor: textColor,
-        centerTitle: true,
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+    return SettingsScaffold(
+      title: '草稿箱',
+      children: _isLoading
+          ? const [
+              Padding(
+                padding: EdgeInsets.only(top: 160),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ]
           : _drafts.isEmpty
-              ? _buildEmptyState(secondaryTextColor)
-              : ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: _drafts.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final draft = _drafts[index];
-                    return _buildDraftCard(
-                      draft: draft,
-                      cardColor: cardColor,
-                      textColor: textColor,
-                      secondaryTextColor: secondaryTextColor,
-                    );
-                  },
-                ),
+              ? [_buildEmptyState(context)]
+              : [
+                  SettingsSection(
+                    children: [
+                      for (final draft in _drafts)
+                        _buildDraftRow(context, draft),
+                    ],
+                  ),
+                ],
     );
   }
 
-  Widget _buildEmptyState(Color secondaryTextColor) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.drafts_outlined, size: 56, color: secondaryTextColor),
-            const SizedBox(height: 12),
-            Text(
-              '暂无草稿',
-              style: TextStyle(fontSize: 16, color: secondaryTextColor),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '编辑笔记时会自动暂存，误关编辑器也能在这里找回',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: secondaryTextColor),
-            ),
-          ],
-        ),
-      );
+  Widget _buildEmptyState(BuildContext context) {
+    final secondaryTextColor = SettingsPalette.subtitle(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 140),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SettingsIcon(
+            SettingsGlyph.draft,
+            size: 48,
+            color: secondaryTextColor,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '暂无草稿',
+            style: TextStyle(fontSize: 16, color: secondaryTextColor),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '编辑笔记时会自动暂存，误关编辑器也能在这里找回',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: secondaryTextColor),
+          ),
+        ],
+      ),
+    );
+  }
 
-  Widget _buildDraftCard({
-    required NoteDraft draft,
-    required Color cardColor,
-    required Color textColor,
-    required Color secondaryTextColor,
-  }) =>
-      Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => _openDraft(draft),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      draft.isNewNote
-                          ? Icons.add_circle_outline
-                          : Icons.edit_note,
-                      size: 16,
-                      color: AppTheme.primaryColor,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      draft.isNewNote ? '新笔记草稿' : '编辑草稿',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.primaryColor,
+  /// 单条草稿：纸本目录行，外框由 SettingsSection 的发丝线承担，不再用卡片。
+  Widget _buildDraftRow(BuildContext context, NoteDraft draft) {
+    final theme = Theme.of(context);
+    final textColor = theme.colorScheme.onSurface;
+    final secondaryTextColor = SettingsPalette.subtitle(context);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+      onTap: () => _openDraft(draft),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          SettingsMetrics.rowHorizontalPadding,
+          12,
+          SettingsMetrics.rowHorizontalPadding,
+          2,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: SettingsIcon(
+                draft.isNewNote ? SettingsGlyph.plus : SettingsGlyph.editNote,
+                color: SettingsPalette.accent(context),
+              ),
+            ),
+            const SizedBox(width: SettingsMetrics.iconGap),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          draft.isNewNote ? '新笔记草稿' : '编辑草稿',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w500,
+                            height: 1.3,
+                            color: textColor,
+                          ),
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      _formatTime(draft.updatedAt),
-                      style: TextStyle(fontSize: 12, color: secondaryTextColor),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _previewText(draft.content),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, height: 1.5, color: textColor),
-                ),
-                const SizedBox(height: 4),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () => _deleteDraft(draft),
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 32),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: Icon(
-                      Icons.delete_outline,
-                      size: 16,
+                      const SizedBox(width: 10),
+                      Text(
+                        _formatTime(draft.updatedAt),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: SettingsPalette.value(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _previewText(draft.content),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.5,
                       color: secondaryTextColor,
                     ),
-                    label: Text(
-                      '删除',
-                      style: TextStyle(
-                        fontSize: 12,
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => _deleteDraft(draft),
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: SettingsIcon(
+                        SettingsGlyph.trash,
+                        size: 15,
                         color: secondaryTextColor,
+                      ),
+                      label: Text(
+                        '删除',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: secondaryTextColor,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ),
-      );
+      ),
+    );
+  }
 
   String _previewText(String content) {
     final withoutImages = content.replaceAll(

@@ -21,7 +21,8 @@ import 'package:inkpaper/services/obsidian_import_contract.dart';
 import 'package:inkpaper/services/obsidian_staging_reader.dart';
 import 'package:inkpaper/services/obsidian_vault_directory_service.dart'
     hide ObsidianVaultSnapshot;
-import 'package:inkpaper/themes/app_theme.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// 提交成功后的一次性回调；默认刷新已浏览窗口。
@@ -782,13 +783,6 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final background =
-        isDark ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
-    final cardColor = isDark ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDark ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-
     return PopScope(
       // 导入中拦住返回：中途离开会让用户误以为已经写完。
       canPop: !_busy,
@@ -799,230 +793,163 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
           );
         }
       },
-      child: Scaffold(
-        backgroundColor: background,
-        appBar: AppBar(
-          title: Text(_l10n.obsidianImportTitle),
-          backgroundColor: background,
-          centerTitle: true,
-          elevation: 0,
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (!_servicesReady) _buildUnavailableBanner(cardColor),
-            _buildIntroCard(cardColor, textColor),
-            const SizedBox(height: 12),
-            _buildSessionCard(cardColor, textColor),
-            if (_session != null) ...[
-              const SizedBox(height: 12),
-              _buildSourceCard(cardColor, textColor),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              _buildErrorCard(cardColor),
-            ],
-            if (_retryNotice != null) ...[
-              const SizedBox(height: 12),
-              _buildNoticeCard(cardColor, _retryNotice!),
-            ],
-            if (_plan != null) ...[
-              const SizedBox(height: 12),
-              _buildPreviewCard(cardColor, textColor),
-            ],
-            if (_summary != null) ...[
-              const SizedBox(height: 12),
-              _buildResultCard(cardColor, textColor),
-            ],
-            if (_postProcessWarning != null) ...[
-              const SizedBox(height: 12),
-              _buildNoticeCard(cardColor, _postProcessWarning!, warning: true),
-            ],
-            const SizedBox(height: 32),
-          ],
-        ),
+      child: SettingsScaffold(
+        title: _l10n.obsidianImportTitle,
+        children: [
+          if (!_servicesReady) _buildUnavailableBanner(),
+          SettingsInfo(_l10n.obsidianImportIntro),
+          _buildSessionCard(),
+          if (_session != null) _buildSourceCard(),
+          if (_error != null) _buildErrorCard(),
+          if (_retryNotice != null) _buildNoticeCard(_retryNotice!),
+          if (_plan != null) _buildPreviewCard(),
+          if (_summary != null) _buildResultCard(),
+          if (_postProcessWarning != null)
+            _buildNoticeCard(_postProcessWarning!, warning: true),
+        ],
       ),
     );
   }
 
-  Widget _buildUnavailableBanner(Color card) => Card(
-        color: card,
-        child: ListTile(
-          leading: const Icon(Icons.info_outline),
-          title: Text(_l10n.obsidianServiceUnavailable),
-          subtitle: Text(_l10n.obsidianServiceUnavailableHint),
-        ),
+  Widget _buildUnavailableBanner() => SettingsInfo(
+        '${_l10n.obsidianServiceUnavailable}\n'
+        '${_l10n.obsidianServiceUnavailableHint}',
+        danger: true,
       );
 
-  Widget _buildIntroCard(Color card, Color text) => Card(
-        color: card,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _l10n.obsidianImportTitle,
-                style: TextStyle(
-                  color: text,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _l10n.obsidianImportIntro,
-                style: TextStyle(
-                  color: text.withValues(alpha: 0.7),
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  Widget _buildSessionCard(Color card, Color text) {
+  Widget _buildSessionCard() {
     final session = _session;
-    return Card(
-      color: card,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.folder_open_rounded,
-                  color: text.withValues(alpha: 0.7),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    session == null
-                        ? _l10n.obsidianNoVault
-                        : _l10n.obsidianVaultSelected,
-                    style: TextStyle(
-                      color: text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                if (session == null)
-                  FilledButton(
-                    onPressed: _canPick ? _pickVault : null,
-                    child: Text(_l10n.obsidianChooseVault),
-                  )
-                else
-                  TextButton(
-                    onPressed: _canPick ? _pickVault : null,
-                    child: Text(_l10n.obsidianChangeVault),
-                  ),
-              ],
-            ),
-            if (session != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                _l10n.obsidianVaultCounts(
+    return SettingsSection(
+      divided: false,
+      children: [
+        SettingsRow(
+          glyph: SettingsGlyph.folder,
+          title: session == null
+              ? _l10n.obsidianNoVault
+              : _l10n.obsidianVaultSelected,
+          subtitle: session == null
+              ? null
+              : _l10n.obsidianVaultCounts(
                   session.scannedNotes,
                   session.scannedImages,
                   session.skippedFiles,
                 ),
-                style: TextStyle(
-                  color: text.withValues(alpha: 0.7),
-                  fontSize: 13,
-                ),
-              ),
-              if (!session.persisted) ...[
-                const SizedBox(height: 6),
-                Text(
-                  _l10n.obsidianTemporaryGrant,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ],
-          ],
+          showChevron: false,
         ),
-      ),
+        if (session != null && !session.persisted)
+          SettingsInfo(_l10n.obsidianTemporaryGrant, danger: true),
+        Padding(
+          padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+          child: session == null
+              ? SettingsPrimaryButton(
+                  label: _l10n.obsidianChooseVault,
+                  glyph: SettingsGlyph.folder,
+                  onPressed: _canPick ? _pickVault : null,
+                )
+              : SettingsSecondaryButton(
+                  label: _l10n.obsidianChangeVault,
+                  glyph: SettingsGlyph.refresh,
+                  onPressed: _canPick ? _pickVault : null,
+                ),
+        ),
+      ],
     );
   }
 
-  Widget _buildSourceCard(Color card, Color text) {
+  Widget _buildSourceCard() {
+    final colors = Theme.of(context).colorScheme;
     if (_choosingSource) {
-      return Card(
-        color: card,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                _l10n.obsidianChooseSource,
-                style: TextStyle(
-                  color: text,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                _l10n.obsidianChooseSourceHint,
-                style: TextStyle(
-                  color: text.withValues(alpha: 0.7),
-                  fontSize: 12,
-                ),
-              ),
-              const SizedBox(height: 8),
-              // 新建/选择来源是互斥的二选一，用 RadioGroup 统一组状态。
-              RadioGroup<bool>(
-                groupValue: _useExistingSource,
-                onChanged: (value) {
-                  if (_busy || value == null) {
-                    return;
-                  }
-                  setState(() => _useExistingSource = value);
-                },
-                child: Column(
-                  children: [
-                    RadioListTile<bool>(
-                      value: false,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        _l10n.obsidianNewSource,
-                        style: TextStyle(color: text),
-                      ),
-                    ),
-                    RadioListTile<bool>(
-                      value: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        _l10n.obsidianExistingSource,
-                        style: TextStyle(color: text),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (!_useExistingSource)
-                TextField(
-                  controller: _displayNameController,
-                  enabled: !_busy,
-                  decoration: InputDecoration(
-                    labelText: _l10n.obsidianSourceName,
-                    hintText: _l10n.obsidianSourceNameHint,
+      return SettingsSection(
+        divided: false,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2, left: 4, right: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _l10n.obsidianChooseSource,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                    height: 1.3,
+                    color: colors.onSurface,
                   ),
                 ),
-              if (_useExistingSource && _knownSources.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  initialValue:
-                      _existingSourceId ?? _knownSources.first.sourceId,
-                  decoration:
-                      InputDecoration(labelText: _l10n.obsidianSourceName),
+                const SizedBox(height: 4),
+                Text(
+                  _l10n.obsidianChooseSourceHint,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: SettingsPalette.subtitle(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 4),
+          // 新建/选择来源是互斥的二选一，用 RadioGroup 统一组状态。
+          RadioGroup<bool>(
+            groupValue: _useExistingSource,
+            onChanged: (value) {
+              if (_busy || value == null) {
+                return;
+              }
+              setState(() => _useExistingSource = value);
+            },
+            child: Column(
+              children: [
+                RadioListTile<bool>(
+                  value: false,
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    _l10n.obsidianNewSource,
+                    style: TextStyle(fontSize: 15.5, color: colors.onSurface),
+                  ),
+                ),
+                RadioListTile<bool>(
+                  value: true,
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(
+                    _l10n.obsidianExistingSource,
+                    style: TextStyle(fontSize: 15.5, color: colors.onSurface),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (!_useExistingSource)
+            SettingsField(
+              label: _l10n.obsidianSourceName,
+              controller: _displayNameController,
+              hint: _l10n.obsidianSourceNameHint,
+              enabled: !_busy,
+            ),
+          if (_useExistingSource && _knownSources.isNotEmpty)
+            SettingsRow(
+              glyph: SettingsGlyph.book,
+              title: _l10n.obsidianSourceName,
+              showChevron: false,
+              trailing: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: _existingSourceId ?? _knownSources.first.sourceId,
+                  isDense: true,
+                  borderRadius: BorderRadius.circular(10),
+                  icon: SettingsIcon(
+                    SettingsGlyph.arrowDown,
+                    size: 15,
+                    color: SettingsPalette.chevron(context),
+                  ),
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: SettingsPalette.value(context),
+                    fontFamily:
+                        Theme.of(context).textTheme.bodyMedium?.fontFamily,
+                  ),
                   items: [
                     for (final source in _knownSources)
                       DropdownMenuItem<String>(
@@ -1038,142 +965,74 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
                       ? null
                       : (value) => setState(() => _existingSourceId = value),
                 ),
-              if (_sourcesUnavailable) ...[
-                // 读取失败不是「没有已有来源」：明确报错，并允许原地重试列表。
-                Text(
-                  _l10n.obsidianSourceListUnavailable,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontSize: 12,
-                  ),
-                ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: _busy ? null : _loadSources,
-                    child: Text(_l10n.obsidianRetryLoadSources),
-                  ),
-                ),
-              ],
-              if (_useExistingSource &&
-                  _knownSources.isEmpty &&
-                  !_sourcesUnavailable)
-                Text(
-                  _l10n.obsidianNoExistingSources,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontSize: 12,
-                  ),
-                ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  onPressed:
-                      _busy || _knownSources.isEmpty && _useExistingSource
-                          ? null
-                          : _confirmSource,
-                  child: Text(_l10n.obsidianConfirmSource),
-                ),
               ),
-            ],
+            ),
+          if (_sourcesUnavailable) ...[
+            // 读取失败不是「没有已有来源」：明确报错，并允许原地重试列表。
+            SettingsInfo(_l10n.obsidianSourceListUnavailable, danger: true),
+            const SizedBox(height: 8),
+            SettingsSecondaryButton(
+              label: _l10n.obsidianRetryLoadSources,
+              glyph: SettingsGlyph.refresh,
+              onPressed: _busy ? null : _loadSources,
+            ),
+          ],
+          if (_useExistingSource &&
+              _knownSources.isEmpty &&
+              !_sourcesUnavailable)
+            SettingsInfo(_l10n.obsidianNoExistingSources, danger: true),
+          const SizedBox(height: 12),
+          SettingsPrimaryButton(
+            label: _l10n.obsidianConfirmSource,
+            glyph: SettingsGlyph.check,
+            onPressed: _busy || _knownSources.isEmpty && _useExistingSource
+                ? null
+                : _confirmSource,
           ),
-        ),
+        ],
       );
     }
 
     final source = _source;
-    return Card(
-      color: card,
-      child: Column(
-        children: [
-          ListTile(
-            leading: const Icon(Icons.bookmark_added_outlined),
-            title: Text(
-              source == null || source.displayName.isEmpty
-                  ? (source?.sourceId ?? '')
-                  : source.displayName,
-              style: TextStyle(color: text),
-            ),
-            subtitle: Text(
-              _l10n.obsidianCurrentSource,
-              style:
-                  TextStyle(color: text.withValues(alpha: 0.7), fontSize: 12),
-            ),
-            trailing: _plan == null && !_busy
-                ? TextButton(
+    return SettingsSection(
+      divided: false,
+      children: [
+        SettingsRow(
+          glyph: SettingsGlyph.book,
+          title: source == null || source.displayName.isEmpty
+              ? (source?.sourceId ?? '')
+              : source.displayName,
+          subtitle: _l10n.obsidianCurrentSource,
+          showChevron: false,
+          trailing: _plan == null && !_busy
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 92),
+                  child: SettingsSecondaryButton(
+                    label: _l10n.obsidianChangeSource,
+                    glyph: SettingsGlyph.refresh,
                     onPressed: () => setState(() => _choosingSource = true),
-                    child: Text(_l10n.obsidianChangeSource),
-                  )
-                : null,
-          ),
-          if (_plan == null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: _canPreview ? _preview : null,
-                  child: Text(
-                    _busy
-                        ? _l10n.obsidianPreparing
-                        : _l10n.obsidianPreviewStart,
                   ),
-                ),
-              ),
+                )
+              : null,
+        ),
+        if (_plan == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+            child: SettingsPrimaryButton(
+              label:
+                  _busy ? _l10n.obsidianPreparing : _l10n.obsidianPreviewStart,
+              glyph: SettingsGlyph.eye,
+              onPressed: _canPreview ? _preview : null,
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 
-  Widget _buildErrorCard(Color card) => Card(
-        color: card,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.error_outline,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+  Widget _buildErrorCard() => SettingsInfo(_error!, danger: true);
 
-  Widget _buildNoticeCard(Color card, String message, {bool warning = false}) =>
-      Card(
-        color: card,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Icon(
-                Icons.info_outline,
-                color: warning ? Theme.of(context).colorScheme.error : null,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  message,
-                  style: warning
-                      ? TextStyle(color: Theme.of(context).colorScheme.error)
-                      : null,
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+  Widget _buildNoticeCard(String message, {bool warning = false}) =>
+      SettingsInfo(message, danger: warning);
 
   /// 真正会写进库的条数：待导入草稿去掉被 error 诊断挡住的那些。
   ///
@@ -1192,7 +1051,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         .length;
   }
 
-  Widget _buildPreviewCard(Color card, Color text) {
+  Widget _buildPreviewCard() {
     final plan = _plan!;
     final duplicateKeys = plan.duplicateSourceKeys;
     final failures = [
@@ -1206,100 +1065,99 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       duplicateKinds[duplicate.kind] =
           (duplicateKinds[duplicate.kind] ?? 0) + 1;
     }
-    return Card(
-      color: card,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _l10n.obsidianPreviewTitle,
+    return SettingsSection(
+      title: _l10n.obsidianPreviewTitle,
+      children: [
+        _statRow(_l10n.obsidianStatNotes, plan.noteCount),
+        _statRow(_l10n.obsidianStatPending, importableCount),
+        _statRow(_l10n.obsidianStatDuplicates, plan.duplicates.length),
+        for (final entry in duplicateKinds.entries)
+          _statRow(_duplicateKindLabel(entry.key), entry.value),
+        _statRow(_l10n.obsidianStatImages, plan.imageCount),
+        _statRow(_l10n.obsidianStatUnresolvedLinks, plan.unresolvedLinkCount),
+        _statRow(
+          _l10n.obsidianStatUnsupported,
+          plan.unsupportedCount,
+        ),
+        _statRowValue(_l10n.obsidianStatTime, _timeRangeLabel(plan)),
+        if (plan.pendingNoteCount == 0 && plan.duplicates.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+            child: Text(
+              _l10n.obsidianNothingPending,
               style: TextStyle(
-                color: text,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+                fontSize: 12.5,
+                height: 1.45,
+                color: SettingsPalette.subtitle(context),
               ),
             ),
-            const SizedBox(height: 8),
-            _statRow(text, _l10n.obsidianStatNotes, plan.noteCount),
-            _statRow(text, _l10n.obsidianStatPending, importableCount),
-            _statRow(
-              text,
-              _l10n.obsidianStatDuplicates,
-              plan.duplicates.length,
+          ),
+        if (failures.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(
+              top: 10,
+              left: 4,
+              right: 4,
+              bottom: 4,
             ),
-            for (final entry in duplicateKinds.entries)
-              _statRow(text, _duplicateKindLabel(entry.key), entry.value),
-            _statRow(text, _l10n.obsidianStatImages, plan.imageCount),
-            _statRow(
-              text,
-              _l10n.obsidianStatUnresolvedLinks,
-              plan.unresolvedLinkCount,
-            ),
-            _statRow(
-              text,
-              _l10n.obsidianStatUnsupported,
-              plan.unsupportedCount,
-            ),
-            _statRowValue(text, _l10n.obsidianStatTime, _timeRangeLabel(plan)),
-            if (plan.pendingNoteCount == 0 && plan.duplicates.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                _l10n.obsidianNothingPending,
-                style: TextStyle(color: text.withValues(alpha: 0.7)),
-              ),
-            ],
-            if (failures.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                _l10n.obsidianPreviewFailures(failures.length),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              for (final diagnostic in failures.take(5))
-                _failureRow(plan, diagnostic, text),
-              if (failures.length > 5)
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  _l10n.obsidianMoreItems(failures.length - 5),
+                  _l10n.obsidianPreviewFailures(failures.length),
                   style: TextStyle(
-                    color: text.withValues(alpha: 0.6),
-                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
-              const SizedBox(height: 4),
-              Text(
-                _l10n.obsidianFailuresNotCommitted,
-                style: TextStyle(
-                  color: text.withValues(alpha: 0.6),
-                  fontSize: 12,
-                ),
-              ),
-            ],
-            if (_summary == null) _warningsSection(text, warnings),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                OutlinedButton(
-                  onPressed:
-                      _busy ? null : () => _showSampleDialog(plan.drafts),
-                  child: Text(_l10n.obsidianViewSample),
-                ),
-                const Spacer(),
-                FilledButton(
-                  onPressed: _canCommit ? _commit : null,
-                  child: Text(
-                    _busy ? _l10n.obsidianImporting : _l10n.obsidianStartImport,
+                for (final diagnostic in failures.take(5))
+                  _failureRow(plan, diagnostic),
+                if (failures.length > 5)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _l10n.obsidianMoreItems(failures.length - 5),
+                      style: TextStyle(
+                        color: SettingsPalette.subtitle(context),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                Text(
+                  _l10n.obsidianFailuresNotCommitted,
+                  style: TextStyle(
+                    color: SettingsPalette.subtitle(context),
+                    fontSize: 12,
                   ),
                 ),
               ],
             ),
-          ],
+          ),
+        if (_summary == null && warnings.isNotEmpty) _warningsSection(warnings),
+        Padding(
+          padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingsSecondaryButton(
+                label: _l10n.obsidianViewSample,
+                glyph: SettingsGlyph.eye,
+                onPressed: _busy ? null : () => _showSampleDialog(plan.drafts),
+              ),
+              const SizedBox(height: 10),
+              SettingsPrimaryButton(
+                label:
+                    _busy ? _l10n.obsidianImporting : _l10n.obsidianStartImport,
+                glyph: SettingsGlyph.download,
+                busy: _busy,
+                onPressed: _canCommit ? _commit : null,
+              ),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -1334,7 +1192,6 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
   Widget _failureRow(
     ObsidianImportPlan plan,
     ObsidianImportDiagnostic diagnostic,
-    Color text,
   ) {
     final key = diagnostic.sourceKey;
     final draft = key == null ? null : plan.draftFor(key);
@@ -1348,13 +1205,16 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         children: [
           Text(
             diagnostic.relativePath?.value ?? key ?? '',
-            style: TextStyle(color: text, fontSize: 13),
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurface,
+              fontSize: 13,
+            ),
           ),
           Text(
             '${_diagnosticLabel(diagnostic)}：${diagnostic.message}'
             '${placeholder ? _l10n.obsidianPlaceholderNote : ''}',
             style: TextStyle(
-              color: text.withValues(alpha: 0.65),
+              color: SettingsPalette.subtitle(context),
               fontSize: 12,
             ),
           ),
@@ -1363,32 +1223,14 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     );
   }
 
-  Widget _statRow(Color text, String label, int value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: TextStyle(color: text.withValues(alpha: 0.75))),
-            Text(
-              '$value',
-              style: TextStyle(color: text, fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
+  Widget _statRow(String label, int value) => SettingsRow(
+        title: label,
+        value: '$value',
       );
 
-  Widget _statRowValue(Color text, String label, String value) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label, style: TextStyle(color: text.withValues(alpha: 0.75))),
-            Text(
-              value,
-              style: TextStyle(color: text, fontWeight: FontWeight.w600),
-            ),
-          ],
-        ),
+  Widget _statRowValue(String label, String value) => SettingsRow(
+        title: label,
+        value: value,
       );
 
   /// 预览里的时间取值：笔记实际采用的创建时间范围，没有时间就说明用导入时间。
@@ -1416,7 +1258,7 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     return '${value.year}-$month-$day';
   }
 
-  Widget _buildResultCard(Color card, Color text) {
+  Widget _buildResultCard() {
     final summary = _summary!;
     final bindingFailures = summary.diagnostics
         .where((item) => item.code == ObsidianDiagnosticCode.bindingWriteFailed)
@@ -1429,109 +1271,114 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
         key: _displayPathFor(key, _plan!),
       ..._needsPreview,
     };
-    return Card(
-      color: card,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              pendingPreview.isEmpty
-                  ? _outcomeTitle(summary.outcome)
-                  : _l10n.obsidianOutcomePendingPreview,
-              style: TextStyle(
-                color: text,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
+    return SettingsSection(
+      title: pendingPreview.isEmpty
+          ? _outcomeTitle(summary.outcome)
+          : _l10n.obsidianOutcomePendingPreview,
+      children: [
+        _statRow(_l10n.obsidianResultImported, summary.importedNotes),
+        _statRow(
+          _l10n.obsidianResultSkipped,
+          summary.skippedDuplicates,
+        ),
+        _statRow(_l10n.obsidianResultFailed, summary.failedNotes),
+        _statRow(
+          _l10n.obsidianResultMissingImages,
+          summary.missingImages,
+        ),
+        _statRow(
+          _l10n.obsidianStatUnresolvedLinks,
+          summary.unresolvedLinks,
+        ),
+        _statRow(
+          _l10n.obsidianStatUnsupported,
+          summary.unsupportedItems,
+        ),
+        if (bindingFailures > 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+            child: Text(
+              _l10n.obsidianBindingWriteFailed(bindingFailures),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
-            const SizedBox(height: 8),
-            _statRow(text, _l10n.obsidianResultImported, summary.importedNotes),
-            _statRow(
-              text,
-              _l10n.obsidianResultSkipped,
-              summary.skippedDuplicates,
-            ),
-            _statRow(text, _l10n.obsidianResultFailed, summary.failedNotes),
-            _statRow(
-              text,
-              _l10n.obsidianResultMissingImages,
-              summary.missingImages,
-            ),
-            _statRow(
-              text,
-              _l10n.obsidianStatUnresolvedLinks,
-              summary.unresolvedLinks,
-            ),
-            _statRow(
-              text,
-              _l10n.obsidianStatUnsupported,
-              summary.unsupportedItems,
-            ),
-            if (bindingFailures > 0) ...[
-              const SizedBox(height: 8),
-              Text(
-                _l10n.obsidianBindingWriteFailed(bindingFailures),
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
-            if (summary.failedSourceKeys.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                _l10n.obsidianFailedKeys(summary.failedSourceKeys.length),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.error,
-                  fontSize: 13,
-                ),
-              ),
-              for (final key in summary.failedSourceKeys.take(5))
-                Text(
-                  _sourceKeyPath(key),
-                  style: TextStyle(
-                    color: text.withValues(alpha: 0.6),
-                    fontSize: 12,
-                  ),
-                ),
-            ],
-            if (pendingPreview.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                _l10n.obsidianRetryRequiresPreview(pendingPreview.length),
-                style: TextStyle(
-                  color: text.withValues(alpha: 0.8),
-                  fontSize: 12,
-                ),
-              ),
-              for (final path in pendingPreview.values.take(5))
-                Text(
-                  path,
-                  style: TextStyle(
-                    color: text.withValues(alpha: 0.6),
-                    fontSize: 12,
-                  ),
-                ),
-            ],
-            _warningsSection(text, warnings),
-            const SizedBox(height: 12),
-            Row(
+          ),
+        if (summary.failedSourceKeys.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (_canRetry)
-                  OutlinedButton.icon(
-                    onPressed: _retryFailed,
-                    icon: const Icon(Icons.refresh),
-                    label: Text(_l10n.obsidianRetryButton),
+                Text(
+                  _l10n.obsidianFailedKeys(summary.failedSourceKeys.length),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 13,
                   ),
-                const Spacer(),
-                TextButton(
-                  onPressed: _busy ? null : _preview,
-                  child: Text(_l10n.obsidianPreviewAgain),
                 ),
+                for (final key in summary.failedSourceKeys.take(5))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      _sourceKeyPath(key),
+                      style: TextStyle(
+                        color: SettingsPalette.subtitle(context),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
               ],
             ),
-          ],
+          ),
+        if (pendingPreview.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _l10n.obsidianRetryRequiresPreview(pendingPreview.length),
+                  style: TextStyle(
+                    color: SettingsPalette.value(context),
+                    fontSize: 12,
+                  ),
+                ),
+                for (final path in pendingPreview.values.take(5))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      path,
+                      style: TextStyle(
+                        color: SettingsPalette.subtitle(context),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (warnings.isNotEmpty) _warningsSection(warnings),
+        Padding(
+          padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_canRetry) ...[
+                SettingsSecondaryButton(
+                  label: _l10n.obsidianRetryButton,
+                  glyph: SettingsGlyph.refresh,
+                  onPressed: _retryFailed,
+                ),
+                const SizedBox(height: 10),
+              ],
+              SettingsSecondaryButton(
+                label: _l10n.obsidianPreviewAgain,
+                glyph: SettingsGlyph.eye,
+                onPressed: _busy ? null : _preview,
+              ),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -1661,34 +1508,30 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
 
   /// 预览与结果共用的警告数量 + 详情入口。
   ///
-  /// 无警告时返回空占位；有警告时显示本地化数量，并用一个 [TextButton]「查看
-  /// 警告」打开可滚动的详情（长列表也能完整查看）。
-  Widget _warningsSection(
-    Color text,
-    List<ObsidianImportDiagnostic> warnings,
-  ) {
+  /// 无警告时返回空占位；有警告时显示本地化数量，并用一个
+  /// [SettingsSecondaryButton]「查看警告」打开可滚动的详情（长列表也能完整查看）。
+  Widget _warningsSection(List<ObsidianImportDiagnostic> warnings) {
     if (warnings.isEmpty) {
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 10, left: 4, right: 4),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             _l10n.obsidianWarningsCount(warnings.length),
             style: TextStyle(
-              color: text.withValues(alpha: 0.85),
+              color: SettingsPalette.value(context),
               fontSize: 13,
               fontWeight: FontWeight.w600,
             ),
           ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: _busy ? null : () => _showWarningsDialog(warnings),
-              child: Text(_l10n.obsidianWarningsView),
-            ),
+          const SizedBox(height: 8),
+          SettingsSecondaryButton(
+            label: _l10n.obsidianWarningsView,
+            glyph: SettingsGlyph.warning,
+            onPressed: _busy ? null : () => _showWarningsDialog(warnings),
           ),
         ],
       ),

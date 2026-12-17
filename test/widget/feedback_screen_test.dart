@@ -11,6 +11,7 @@ import 'package:inkpaper/services/feedback/feedback_config.dart';
 import 'package:inkpaper/services/feedback/feedback_identity.dart';
 import 'package:inkpaper/services/feedback/feedback_submitter.dart';
 import 'package:inkpaper/utils/support_email.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 反馈页面的界面级测试。
 ///
@@ -316,7 +317,8 @@ void main() {
 
     // 按钮文案变成倒计时，且不可点。
     expect(find.textContaining('请等待'), findsOneWidget);
-    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    final button = tester
+        .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton));
     expect(button.onPressed, isNull, reason: '限流期间按钮必须禁用');
 
     // 内容仍然保留。
@@ -341,12 +343,13 @@ void main() {
     await tester.pump(); // 进入提交中状态
 
     // 此时按钮应禁用。
-    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    final button = tester
+        .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton));
     expect(button.onPressed, isNull, reason: '提交中按钮必须禁用');
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     // 再点一次（虽然禁用，也验证不会触发）。
-    await tester.tap(find.byType(FilledButton), warnIfMissed: false);
+    await tester.tap(find.byType(SettingsPrimaryButton), warnIfMissed: false);
     await tester.pump();
 
     await tester.pumpAndSettle();
@@ -363,7 +366,8 @@ void main() {
     await tester.enterText(find.byType(TextField).first, 'a' * 2001);
     await tester.pump();
 
-    final button = tester.widget<FilledButton>(find.byType(FilledButton));
+    final button = tester
+        .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton));
     expect(button.onPressed, isNull, reason: '超长时按钮应禁用');
     expect(find.text('2001/2000'), findsOneWidget);
   });

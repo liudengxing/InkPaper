@@ -5,6 +5,8 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/time_utils.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// 「最近删除」：软删笔记的回收站，支持恢复与彻底删除。
@@ -148,23 +150,27 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final l10n = AppLocalizationsSimple.of(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(l10n?.recentlyDeleted ?? '最近删除'),
-        centerTitle: true,
-        actions: [
-          if (_notes.isNotEmpty)
-            IconButton(
-              tooltip: l10n?.emptyTrashAction ?? '清空',
-              icon: const Icon(Icons.delete_sweep_outlined),
-              onPressed: _purgeAll,
+    return SettingsScaffold(
+      title: l10n?.recentlyDeleted ?? '最近删除',
+      actions: [
+        if (_notes.isNotEmpty)
+          IconButton(
+            tooltip: l10n?.emptyTrashAction ?? '清空',
+            icon: SettingsIcon(
+              SettingsGlyph.trash,
+              size: 21,
+              color: SettingsPalette.accent(context),
             ),
-        ],
-      ),
-      body: _buildBody(theme),
+            onPressed: _purgeAll,
+          ),
+      ],
+      scrollable: false,
+      padding: EdgeInsets.zero,
+      children: [
+        Expanded(child: _buildBody(Theme.of(context))),
+      ],
     );
   }
 
@@ -179,25 +185,32 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.delete_outline,
-              size: 56,
-              color: theme.colorScheme.outline,
+            SettingsIcon(
+              SettingsGlyph.trash,
+              size: 48,
+              color: SettingsPalette.chevron(context),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             Text(
               l10n?.recentlyDeletedEmpty ?? '最近删除是空的',
-              style: theme.textTheme.titleMedium,
+              style: TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w500,
+                color: SettingsPalette.subtitle(context),
+              ),
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 4),
             Text(
               l10n?.recentlyDeletedRetention(
                     RecentlyDeletedScreen.retention.inDays,
                   ) ??
                   '删除的笔记会在这里保留 '
                       '${RecentlyDeletedScreen.retention.inDays} 天',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: SettingsPalette.chevron(context),
               ),
             ),
           ],
@@ -208,9 +221,23 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(
+          SettingsMetrics.pageHorizontalPadding,
+          8,
+          SettingsMetrics.pageHorizontalPadding,
+          32,
+        ),
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: _notes.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
+        separatorBuilder: (_, __) => Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: SettingsMetrics.rowHorizontalPadding,
+          ),
+          child: Container(
+            height: 1,
+            color: SettingsPalette.divider(context),
+          ),
+        ),
         itemBuilder: (context, index) {
           final note = _notes[index];
           return _buildNoteItem(note, theme);
@@ -235,41 +262,70 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
       subtitle = '$label$wrapped';
     }
 
-    return ListTile(
-      isThreeLine: true,
-      title: Text(
-        preview.isEmpty ? (l10n?.untitledNote ?? '无标题笔记') : preview,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+    final errorColor = theme.brightness == Brightness.dark
+        ? const Color(0xFFE08A78)
+        : const Color(0xFFB4533F);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: SettingsMetrics.rowHorizontalPadding,
+        vertical: 11,
       ),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          const SizedBox(height: 2),
-          Text(subtitle, style: theme.textTheme.bodySmall),
-          const SizedBox(height: 2),
-          Text(
-            l10n?.noteCharCount(note.content.length) ??
-                '共 ${note.content.length} 字',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.outline,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  preview.isEmpty ? (l10n?.untitledNote ?? '无标题笔记') : preview,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                    height: 1.3,
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: SettingsPalette.subtitle(context),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  l10n?.noteCharCount(note.content.length) ??
+                      '共 ${note.content.length} 字',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: SettingsPalette.chevron(context),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+          const SizedBox(width: 4),
           IconButton(
             tooltip: l10n?.restoreAction ?? '恢复',
-            icon: const Icon(Icons.restore),
+            visualDensity: VisualDensity.compact,
+            icon: SettingsIcon(
+              SettingsGlyph.history,
+              color: SettingsPalette.icon(context),
+            ),
             onPressed: () => _restore(note),
           ),
           IconButton(
             tooltip: l10n?.purgeForever ?? '彻底删除',
-            icon: Icon(
-              Icons.delete_forever_outlined,
-              color: theme.colorScheme.error,
+            visualDensity: VisualDensity.compact,
+            icon: SettingsIcon(
+              SettingsGlyph.trash,
+              color: errorColor,
             ),
             onPressed: () => _purge(note),
           ),

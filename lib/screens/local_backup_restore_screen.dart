@@ -18,6 +18,8 @@ import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -188,65 +190,55 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
-    final unselectedColor = isDarkMode ? Colors.grey[400] : Colors.grey;
+    final l10n = AppLocalizationsSimple.of(context);
+    final accent = SettingsPalette.accent(context);
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          '本地备份/恢复',
-          style: TextStyle(color: textColor),
-        ),
-        elevation: 0,
-        backgroundColor: cardColor,
-        iconTheme: IconThemeData(color: isDarkMode ? Colors.white : null),
-        bottom: TabBar(
+    return SettingsScaffold(
+      title: '本地备份/恢复',
+      // 三页共用一条 TabBar，内容区自己按标签页滚动。
+      scrollable: false,
+      padding: EdgeInsets.zero,
+      children: [
+        TabBar(
           controller: _tabController,
-          labelColor: iconColor,
-          unselectedLabelColor: unselectedColor,
-          indicatorColor: iconColor,
+          labelColor: accent,
+          unselectedLabelColor: SettingsPalette.subtitle(context),
+          indicatorColor: accent,
+          dividerColor: SettingsPalette.divider(context),
           tabs: [
-            Tab(text: AppLocalizationsSimple.of(context)?.exportTab ?? '导出备份'),
-            Tab(text: AppLocalizationsSimple.of(context)?.importTab ?? '导入恢复'),
+            Tab(text: l10n?.exportTab ?? '导出备份'),
+            Tab(text: l10n?.importTab ?? '导入恢复'),
             const Tab(text: '数据维护'),
           ],
         ),
-      ),
-      backgroundColor: backgroundColor,
-      body: TabBarView(
-        controller: _tabController,
-        children: [
-          // 导出备份标签页
-          _buildExportTab(),
+        Expanded(
+          child: TabBarView(
+            controller: _tabController,
+            children: [
+              // 导出备份标签页
+              _buildExportTab(),
 
-          // 导入恢复标签页
-          _buildImportTab(),
+              // 导入恢复标签页
+              _buildImportTab(),
 
-          // 数据维护标签页
-          _buildMaintenanceTab(),
-        ],
-      ),
+              // 数据维护标签页
+              _buildMaintenanceTab(),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
   // 构建数据维护标签页
   Widget _buildMaintenanceTab() => ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
           // 合并重复、清理孤儿都是纯本地维护，不需要服务器地址。
           // 旧版这里还有「图片离线缓存」卡片，靠 Memos 地址 + 令牌拉附件；
           // 账号退役后该能力随 MI-03B 的导入附件持久化一起重做。
           _buildDuplicateCard(),
-          const SizedBox(height: 16),
           _buildOrphanCard(),
-          const SizedBox(height: 16),
         ],
       );
 
@@ -413,725 +405,489 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
     }
   }
 
-  // 未引用附件清理卡片
+  // 未引用附件清理
   Widget _buildOrphanCard() {
     final report = _orphanReport;
-    return Card(
-      elevation: 1,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '清理未引用附件',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '本机 images 目录里存在没有被任何笔记引用的图片（编辑或恢复留下的残留）。'
-              '这里把它们找出来并删除，释放存储空间。',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey[600],
-                height: 1.5,
-              ),
-            ),
-            if (report != null) ...[
-              const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: report.isEmpty
-                      ? Colors.green.withValues(alpha: 0.1)
-                      : Colors.orange.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  report.isEmpty
-                      ? '没有发现未引用的附件'
-                      : '发现 ${report.fileNames.length} 个未引用文件，'
-                          '共 ${report.totalMB.toStringAsFixed(1)} MB',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: report.isEmpty
-                        ? Colors.green.shade700
-                        : Colors.orange.shade800,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _isScanningOrphans ? null : _scanOrphans,
-                    icon: const Icon(Icons.search, size: 18),
-                    label: Text(_isScanningOrphans ? '扫描中…' : '扫描'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed:
-                        (_isScanningOrphans || report == null || report.isEmpty)
-                            ? null
-                            : _confirmDeleteOrphans,
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    label: const Text('清理'),
-                  ),
-                ),
-              ],
-            ),
-          ],
+    return SettingsSection(
+      title: '清理未引用附件',
+      divided: false,
+      children: [
+        const SettingsInfo(
+          '本机 images 目录里存在没有被任何笔记引用的图片（编辑或恢复留下的残留）。'
+          '这里把它们找出来并删除，释放存储空间。',
         ),
-      ),
-    );
-  }
-
-  // 重复笔记清理卡片
-  Widget _buildDuplicateCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        if (report != null)
+          SettingsInfo(
+            report.isEmpty
+                ? '没有发现未引用的附件'
+                : '发现 ${report.fileNames.length} 个未引用文件，'
+                    '共 ${report.totalMB.toStringAsFixed(1)} MB',
+            danger: !report.isEmpty,
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 14, left: 4, right: 4),
+          child: Row(
             children: [
-              const Text(
-                '清理重复笔记',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '同时开启多个同步通道时，同一条笔记可能被存成两份。'
-                '判定规则：正文完全一致、创建时间相差 5 分钟以内视为同一条，'
-                '保留最早的那条，标签 / 置顶 / 引用取并集。',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey[600],
-                  height: 1.5,
+              Expanded(
+                child: SettingsSecondaryButton(
+                  label: _isScanningOrphans ? '扫描中…' : '扫描',
+                  glyph: SettingsGlyph.refresh,
+                  busy: _isScanningOrphans,
+                  onPressed: _isScanningOrphans ? null : _scanOrphans,
                 ),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                value: _matchContentOnly,
-                onChanged: _isScanningDuplicates
-                    ? null
-                    : (value) {
-                        // 规则变了，必须重新检测，不能拿旧结果去合并
-                        setState(() {
-                          _matchContentOnly = value;
-                          _hasScannedDuplicates = false;
-                          _duplicateRemovable = 0;
-                          _duplicateGroupCount = 0;
-                        });
-                      },
-                title: const Text(
-                  '忽略创建时间差',
-                  style: TextStyle(fontSize: 14),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SettingsSecondaryButton(
+                  label: '清理',
+                  glyph: SettingsGlyph.trash,
+                  danger: true,
+                  onPressed:
+                      (_isScanningOrphans || report == null || report.isEmpty)
+                          ? null
+                          : _confirmDeleteOrphans,
                 ),
-                subtitle: Text(
-                  '只按正文逐字相同判定。用于清理「同一篇被导入两次」的残留 —— '
-                  '这类副本的创建时间可能相隔好几天，默认规则会放过它们。',
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                ),
-              ),
-              if (_hasScannedDuplicates) ...[
-                const SizedBox(height: 16),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: _duplicateRemovable > 0
-                        ? Colors.orange.withValues(alpha: 0.1)
-                        : Colors.green.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    _duplicateRemovable > 0
-                        ? '检测到 $_duplicateGroupCount 组重复，可合并 $_duplicateRemovable 条'
-                        : '没有发现可自动合并的重复笔记',
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: _duplicateRemovable > 0
-                          ? Colors.orange[800]
-                          : Colors.green[700],
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: _isScanningDuplicates ? null : _scanDuplicates,
-                      icon: const Icon(Icons.search, size: 18),
-                      label: Text(_isScanningDuplicates ? '检测中…' : '检测重复'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed:
-                          (_isScanningDuplicates || _duplicateRemovable == 0)
-                              ? null
-                              : _confirmAndMergeDuplicates,
-                      icon: const Icon(
-                        Icons.cleaning_services_outlined,
-                        size: 18,
-                      ),
-                      label: const Text('合并'),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  // 重复笔记清理
+  Widget _buildDuplicateCard() => SettingsSection(
+        title: '清理重复笔记',
+        divided: false,
+        children: [
+          const SettingsInfo(
+            '同时开启多个同步通道时，同一条笔记可能被存成两份。'
+            '判定规则：正文完全一致、创建时间相差 5 分钟以内视为同一条，'
+            '保留最早的那条，标签 / 置顶 / 引用取并集。',
+          ),
+          SettingsSwitchRow(
+            glyph: SettingsGlyph.filter,
+            title: '忽略创建时间差',
+            subtitle: '只按正文逐字相同判定。用于清理「同一篇被导入两次」的残留 —— '
+                '这类副本的创建时间可能相隔好几天，默认规则会放过它们。',
+            value: _matchContentOnly,
+            onChanged: _isScanningDuplicates
+                ? null
+                : (value) {
+                    // 规则变了，必须重新检测，不能拿旧结果去合并
+                    setState(() {
+                      _matchContentOnly = value;
+                      _hasScannedDuplicates = false;
+                      _duplicateRemovable = 0;
+                      _duplicateGroupCount = 0;
+                    });
+                  },
+          ),
+          if (_hasScannedDuplicates)
+            SettingsInfo(
+              _duplicateRemovable > 0
+                  ? '检测到 $_duplicateGroupCount 组重复，可合并 $_duplicateRemovable 条'
+                  : '没有发现可自动合并的重复笔记',
+              danger: _duplicateRemovable > 0,
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 14, left: 4, right: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SettingsSecondaryButton(
+                    label: _isScanningDuplicates ? '检测中…' : '检测重复',
+                    glyph: SettingsGlyph.refresh,
+                    busy: _isScanningDuplicates,
+                    onPressed: _isScanningDuplicates ? null : _scanDuplicates,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: SettingsSecondaryButton(
+                    label: '合并',
+                    glyph: SettingsGlyph.check,
+                    danger: true,
+                    onPressed:
+                        (_isScanningDuplicates || _duplicateRemovable == 0)
+                            ? null
+                            : _confirmAndMergeDuplicates,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       );
 
   // 构建导出标签页
   Widget _buildExportTab() => ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          // 备份信息卡片
+          // 备份信息
           _buildInfoCard(),
 
-          const SizedBox(height: 16),
-
-          // 导出选项卡片
+          // 导出选项
           _buildExportOptionsCard(),
 
-          const SizedBox(height: 16),
-
-          // 加密选项卡片
+          // 加密选项
           _buildEncryptionCard(),
 
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
 
           // 导出按钮
-          _buildExportButton(),
-
-          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: _buildExportButton(),
+          ),
         ],
       );
 
   // 构建导入标签页
   Widget _buildImportTab() => ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          // 导入说明卡片
+          // 导入说明
           _buildImportInfoCard(),
 
-          const SizedBox(height: 16),
-
-          // 导入选项卡片
+          // 导入选项
           _buildImportOptionsCard(),
 
-          const SizedBox(height: 16),
-
-          // 导入历史卡片
+          // 导入历史
           _buildImportHistoryCard(),
 
           const SizedBox(height: 24),
 
           // 导入按钮
-          _buildImportButton(),
-
-          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: _buildImportButton(),
+          ),
         ],
       );
 
-  // 备份信息卡片
-  Widget _buildInfoCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+  // 备份信息
+  Widget _buildInfoCard() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsSection(
+      title: l10n?.backupInfoTitle ?? '备份信息',
+      children: [
+        SettingsRow(
+          glyph: SettingsGlyph.clock,
+          title: l10n?.lastBackupTime ?? '上次备份',
+          value: _lastBackupTime ?? (l10n?.neverBackedUp ?? '从未备份'),
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+        SettingsRow(
+          glyph: SettingsGlyph.draft,
+          title: l10n?.notesCount ?? '笔记数量',
+          value: '$_notesCount ${l10n?.notesItem ?? '条笔记'}',
+        ),
+        SettingsRow(
+          glyph: SettingsGlyph.gauge,
+          title: l10n?.backupSizeLabel ?? '备份大小',
+          value: '${_backupSize.toStringAsFixed(1)} MB',
+        ),
+      ],
+    );
+  }
+
+  // 导出选项
+  Widget _buildExportOptionsCard() {
+    final l10n = AppLocalizationsSimple.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final accent = SettingsPalette.accent(context);
+    return SettingsSection(
+      title: l10n?.exportOptionsTitle ?? '导出选项',
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 10),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                AppLocalizationsSimple.of(context)?.backupInfoTitle ?? '备份信息',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _infoRow(
-                Icons.access_time,
-                AppLocalizationsSimple.of(context)?.lastBackupTime ?? '上次备份',
-                _lastBackupTime ??
-                    (AppLocalizationsSimple.of(context)?.neverBackedUp ??
-                        '从未备份'),
-              ),
-              const SizedBox(height: 12),
-              _infoRow(
-                Icons.note,
-                AppLocalizationsSimple.of(context)?.notesCount ?? '笔记数量',
-                '$_notesCount ${AppLocalizationsSimple.of(context)?.notesItem ?? '条笔记'}',
-              ),
-              const SizedBox(height: 12),
-              _infoRow(
-                Icons.sd_storage,
-                AppLocalizationsSimple.of(context)?.backupSizeLabel ?? '备份大小',
-                '${_backupSize.toStringAsFixed(1)} MB',
-              ),
-            ],
-          ),
-        ),
-      );
-
-  // 导出选项卡片
-  Widget _buildExportOptionsCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                AppLocalizationsSimple.of(context)?.exportOptionsTitle ??
-                    '导出选项',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-
               // 导出格式选择
-              Text(
-                AppLocalizationsSimple.of(context)?.exportFormatLabel ?? '导出格式',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: _exportFormats.map((format) {
-                  final isSelected = _selectedExportFormat == format;
-                  return ChoiceChip(
-                    label: Text(format),
-                    selected: isSelected,
-                    onSelected: (selected) {
-                      if (selected) {
-                        setState(() {
-                          _selectedExportFormat = format;
-                        });
-                      }
-                    },
-                    selectedColor: AppTheme.primaryColor.withValues(alpha: 0.2),
-                    labelStyle: TextStyle(
-                      // 未选中态不能用写死的黑色：暗夜模式下的暗底 chip 会看不清
-                      color: isSelected
-                          ? AppTheme.primaryColor
-                          : Theme.of(context).colorScheme.onSurface,
-                      fontWeight:
-                          isSelected ? FontWeight.bold : FontWeight.normal,
+              Row(
+                children: [
+                  SettingsIcon(
+                    SettingsGlyph.typeface,
+                    color: SettingsPalette.icon(context),
+                  ),
+                  const SizedBox(width: SettingsMetrics.iconGap),
+                  Expanded(
+                    child: Text(
+                      l10n?.exportFormatLabel ?? '导出格式',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w500,
+                        height: 1.3,
+                        color: colors.onSurface,
+                      ),
                     ),
-                  );
-                }).toList(),
+                  ),
+                ],
               ),
-
-              const SizedBox(height: 16),
-
-              // 包含图片选项
-              _buildSwitchOption(
-                title: AppLocalizationsSimple.of(context)?.includeImagesLabel ??
-                    '包含图片',
-                subtitle: AppLocalizationsSimple.of(context)
-                        ?.includeImagesDescription ??
-                    '将笔记中的图片一同导出',
-                value: _includeImages,
-                onChanged: (value) {
-                  setState(() {
-                    _includeImages = value;
-                  });
-                },
-              ),
-
-              const SizedBox(height: 12),
-
-              // 包含视频选项
-              _buildSwitchOption(
-                title: AppLocalizationsSimple.of(context)?.includeVideosLabel ??
-                    '包含视频',
-                subtitle: AppLocalizationsSimple.of(context)
-                        ?.includeVideosDescription ??
-                    '视频也一并打包；备份包会明显变大，单段超过 200MB 会跳过',
-                value: _includeVideos,
-                onChanged: (value) {
-                  setState(() {
-                    _includeVideos = value;
-                  });
-                },
-              ),
-
-              const SizedBox(height: 12),
-
-              // 包含标签选项
-              _buildSwitchOption(
-                title: AppLocalizationsSimple.of(context)?.includeTagsLabel ??
-                    '包含标签',
-                subtitle: AppLocalizationsSimple.of(context)
-                        ?.includeTagsDescription ??
-                    '保留笔记的标签信息',
-                value: _includeTags,
-                onChanged: (value) {
-                  setState(() {
-                    _includeTags = value;
-                  });
-                },
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: SettingsMetrics.iconSize + SettingsMetrics.iconGap,
+                ),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _exportFormats.map((format) {
+                    final isSelected = _selectedExportFormat == format;
+                    return ChoiceChip(
+                      label: Text(format),
+                      selected: isSelected,
+                      onSelected: (selected) {
+                        if (selected) {
+                          setState(() {
+                            _selectedExportFormat = format;
+                          });
+                        }
+                      },
+                      showCheckmark: false,
+                      backgroundColor: Colors.transparent,
+                      selectedColor: accent.withValues(alpha: 0.14),
+                      surfaceTintColor: Colors.transparent,
+                      side: BorderSide(
+                        color: isSelected
+                            ? accent.withValues(alpha: 0.5)
+                            : colors.onSurface.withValues(alpha: 0.14),
+                      ),
+                      labelStyle: TextStyle(
+                        // 未选中态不能用写死的黑色：暗夜模式下的暗底 chip 会看不清
+                        fontSize: 13.5,
+                        color: isSelected
+                            ? accent
+                            : colors.onSurface.withValues(alpha: 0.72),
+                        fontWeight:
+                            isSelected ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    );
+                  }).toList(),
+                ),
               ),
             ],
           ),
         ),
-      );
-
-  // 加密选项卡片
-  Widget _buildEncryptionCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
+        // 包含图片选项
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.image,
+          title: l10n?.includeImagesLabel ?? '包含图片',
+          subtitle: l10n?.includeImagesDescription ?? '将笔记中的图片一同导出',
+          value: _includeImages,
+          onChanged: (value) {
+            setState(() {
+              _includeImages = value;
+            });
+          },
         ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                AppLocalizationsSimple.of(context)?.encryptionOptionsTitle ??
-                    '加密选项',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
+        // 包含视频选项
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.video,
+          title: l10n?.includeVideosLabel ?? '包含视频',
+          subtitle: l10n?.includeVideosDescription ??
+              '视频也一并打包；备份包会明显变大，单段超过 200MB 会跳过',
+          value: _includeVideos,
+          onChanged: (value) {
+            setState(() {
+              _includeVideos = value;
+            });
+          },
+        ),
+        // 包含标签选项
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.tag,
+          title: l10n?.includeTagsLabel ?? '包含标签',
+          subtitle: l10n?.includeTagsDescription ?? '保留笔记的标签信息',
+          value: _includeTags,
+          onChanged: (value) {
+            setState(() {
+              _includeTags = value;
+            });
+          },
+        ),
+      ],
+    );
+  }
 
-              // 加密备份选项
-              _buildSwitchOption(
-                title: AppLocalizationsSimple.of(context)?.encryptBackupLabel ??
-                    '加密备份',
-                subtitle: AppLocalizationsSimple.of(context)
-                        ?.encryptBackupDescription ??
-                    '使用密码保护您的备份文件',
-                value: _encryptBackup,
-                onChanged: (value) {
-                  setState(() {
-                    _encryptBackup = value;
-                  });
-                },
-              ),
-
-              if (_encryptBackup) ...[
-                const SizedBox(height: 16),
-
+  // 加密选项
+  Widget _buildEncryptionCard() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsSection(
+      title: l10n?.encryptionOptionsTitle ?? '加密选项',
+      children: [
+        // 加密备份选项
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.lock,
+          title: l10n?.encryptBackupLabel ?? '加密备份',
+          subtitle: l10n?.encryptBackupDescription ?? '使用密码保护您的备份文件',
+          value: _encryptBackup,
+          onChanged: (value) {
+            setState(() {
+              _encryptBackup = value;
+            });
+          },
+        ),
+        if (_encryptBackup)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 // 密码输入框
-                TextField(
+                SettingsField(
+                  label: l10n?.setPassword ?? '设置密码',
                   controller: _passwordController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText:
-                        AppLocalizationsSimple.of(context)?.setPassword ??
-                            '设置密码',
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.lock),
-                  ),
+                  obscure: true,
+                  prefixGlyph: SettingsGlyph.lock,
                 ),
-
-                const SizedBox(height: 12),
-
                 // 确认密码输入框
-                TextField(
+                SettingsField(
+                  label: l10n?.confirmPassword ?? '确认密码',
                   controller: _confirmPasswordController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText:
-                        AppLocalizationsSimple.of(context)?.confirmPassword ??
-                            '确认密码',
-                    border: const OutlineInputBorder(),
-                    prefixIcon: const Icon(Icons.lock_outline),
-                  ),
+                  obscure: true,
+                  prefixGlyph: SettingsGlyph.lock,
                 ),
-
-                const SizedBox(height: 8),
-
+                const SizedBox(height: 2),
                 // 密码提示
-                Text(
-                  AppLocalizationsSimple.of(context)?.rememberPasswordWarning ??
-                      '请记住您的密码，如果忘记将无法恢复备份数据',
-                  style: const TextStyle(
-                    color: Colors.red,
-                    fontSize: 12,
-                  ),
+                SettingsInfo(
+                  l10n?.rememberPasswordWarning ?? '请记住您的密码，如果忘记将无法恢复备份数据',
+                  danger: true,
                 ),
-
                 // 加密 + 视频是最容易吃满内存的组合，提前说清楚
                 if (_includeVideos) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.encryptVideosWarning ??
+                  const SizedBox(height: 4),
+                  SettingsInfo(
+                    l10n?.encryptVideosWarning ??
                         '加密会把整个备份包再转一次 Base64，视频较大时容易失败；'
                             '大视频建议改用 WebDAV 备份',
-                    style: TextStyle(
-                      color: Colors.orange.shade800,
-                      fontSize: 12,
-                    ),
+                    danger: true,
                   ),
                 ],
               ],
-            ],
+            ),
           ),
-        ),
-      );
+      ],
+    );
+  }
 
   // 导出按钮
-  Widget _buildExportButton() => ElevatedButton(
-        onPressed: _isExporting ? null : _exportData,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppTheme.primaryColor,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
+  Widget _buildExportButton() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsPrimaryButton(
+      label: _isExporting
+          ? (l10n?.exporting ?? '导出中...')
+          : (l10n?.startExportButton ?? '导出备份'),
+      glyph: SettingsGlyph.arrowUp,
+      busy: _isExporting,
+      onPressed: _isExporting ? null : _exportData,
+    );
+  }
+
+  // 导入说明
+  Widget _buildImportInfoCard() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSection(
+          title: l10n?.importDescription ?? '导入说明',
+          children: [
+            SettingsInfo(
+              l10n?.supportedFormatsDescription ?? '支持导入以下格式的备份文件：',
+            ),
+            _buildSupportedFormatItem(
+              'JSON',
+              l10n?.jsonBackupDescription ?? '标准备份格式，原始 ID 一并保留',
+            ),
+            _buildSupportedFormatItem(
+              'ZIP',
+              l10n?.zipBackupDescription ?? '四种格式的导出都是 ZIP 包，正文和图片在一起',
+            ),
+            _buildSupportedFormatItem(
+              'Markdown',
+              l10n?.markdownBatchImport ?? '支持批量导入Markdown文件',
+            ),
+            _buildSupportedFormatItem(
+              'TXT',
+              l10n?.txtImportDescription ?? '纯文本文件将作为单独笔记导入',
+            ),
+          ],
+        ),
+        SettingsInfo(
+          l10n?.importWarning ?? '导入操作可能会影响现有数据，建议先备份当前数据',
+          danger: true,
+        ),
+      ],
+    );
+  }
+
+  // 导入选项
+  Widget _buildImportOptionsCard() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsSection(
+      title: l10n?.importOptions ?? '导入选项',
+      children: [
+        // 覆盖现有笔记选项
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.refresh,
+          title: l10n?.overwriteExistingNotes ?? '覆盖现有笔记',
+          subtitle: l10n?.overwriteDescription ?? '如果导入的笔记与现有笔记ID相同，则覆盖现有笔记',
+          value: _overwriteExisting,
+          onChanged: (value) {
+            setState(() {
+              _overwriteExisting = value;
+              if (value) {
+                _importAsNew = false;
+              }
+            });
+          },
+        ),
+        // 作为新笔记导入选项
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.plus,
+          title: l10n?.importAsNewNotes ?? '作为新笔记导入',
+          subtitle: l10n?.importAsNewDescription ?? '所有导入的笔记将作为新笔记添加，不会影响现有笔记',
+          value: _importAsNew,
+          onChanged: (value) {
+            setState(() {
+              _importAsNew = value;
+              if (value) {
+                _overwriteExisting = false;
+              }
+            });
+          },
+        ),
+      ],
+    );
+  }
+
+  // 导入历史
+  Widget _buildImportHistoryCard() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsSection(
+      title: l10n?.importHistory ?? '导入历史',
+      children: [
+        if (_importHistory.isEmpty)
+          SettingsRow(
+            glyph: SettingsGlyph.history,
+            title: l10n?.noImportHistory ?? '暂无导入历史记录',
+            showChevron: false,
+          )
+        else ...[
+          // A-11：最多展示 20 条历史，直接排 Column（不再用嵌套 shrinkWrap 列表）
+          ..._importHistory.take(20).map(_buildHistoryTile),
+          SettingsRow(
+            glyph: SettingsGlyph.refresh,
+            title: l10n?.refreshImportHistory ?? '刷新导入历史',
+            onTap: _loadImportHistory,
+            showChevron: false,
           ),
-        ),
-        child: _isExporting
-            ? Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.exporting ?? '导出中...',
-                  ),
-                ],
-              )
-            : Text(
-                AppLocalizationsSimple.of(context)?.startExportButton ?? '导出备份',
-              ),
-      );
-
-  // 导入信息卡片
-  Widget _buildImportInfoCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                AppLocalizationsSimple.of(context)?.importDescription ?? '导入说明',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(
-                AppLocalizationsSimple.of(context)
-                        ?.supportedFormatsDescription ??
-                    '支持导入以下格式的备份文件：',
-                style: const TextStyle(
-                  fontSize: 16,
-                ),
-              ),
-              const SizedBox(height: 8),
-              _buildSupportedFormatItem(
-                'JSON',
-                AppLocalizationsSimple.of(context)?.jsonBackupDescription ??
-                    '标准备份格式，原始 ID 一并保留',
-              ),
-              _buildSupportedFormatItem(
-                'ZIP',
-                AppLocalizationsSimple.of(context)?.zipBackupDescription ??
-                    '四种格式的导出都是 ZIP 包，正文和图片在一起',
-              ),
-              _buildSupportedFormatItem(
-                'Markdown',
-                AppLocalizationsSimple.of(context)?.markdownBatchImport ??
-                    '支持批量导入Markdown文件',
-              ),
-              _buildSupportedFormatItem(
-                'TXT',
-                AppLocalizationsSimple.of(context)?.txtImportDescription ??
-                    '纯文本文件将作为单独笔记导入',
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.amber.shade200),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.warning_amber_rounded,
-                      color: Colors.amber,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        AppLocalizationsSimple.of(context)?.importWarning ??
-                            '导入操作可能会影响现有数据，建议先备份当前数据',
-                        style: const TextStyle(
-                          color: Colors.black87,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-
-  // 导入选项卡片
-  Widget _buildImportOptionsCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                AppLocalizationsSimple.of(context)?.importOptions ?? '导入选项',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // 覆盖现有笔记选项
-              _buildSwitchOption(
-                title: AppLocalizationsSimple.of(context)
-                        ?.overwriteExistingNotes ??
-                    '覆盖现有笔记',
-                subtitle:
-                    AppLocalizationsSimple.of(context)?.overwriteDescription ??
-                        '如果导入的笔记与现有笔记ID相同，则覆盖现有笔记',
-                value: _overwriteExisting,
-                onChanged: (value) {
-                  setState(() {
-                    _overwriteExisting = value;
-                    if (value) {
-                      _importAsNew = false;
-                    }
-                  });
-                },
-              ),
-
-              const SizedBox(height: 12),
-
-              // 作为新笔记导入选项
-              _buildSwitchOption(
-                title: AppLocalizationsSimple.of(context)?.importAsNewNotes ??
-                    '作为新笔记导入',
-                subtitle: AppLocalizationsSimple.of(context)
-                        ?.importAsNewDescription ??
-                    '所有导入的笔记将作为新笔记添加，不会影响现有笔记',
-                value: _importAsNew,
-                onChanged: (value) {
-                  setState(() {
-                    _importAsNew = value;
-                    if (value) {
-                      _overwriteExisting = false;
-                    }
-                  });
-                },
-              ),
-            ],
-          ),
-        ),
-      );
-
-  // 导入历史卡片
-  Widget _buildImportHistoryCard() => Card(
-        elevation: 1,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    AppLocalizationsSimple.of(context)?.importHistory ?? '导入历史',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  if (_importHistory.isNotEmpty)
-                    IconButton(
-                      icon: const Icon(Icons.refresh),
-                      onPressed: _loadImportHistory,
-                      tooltip: AppLocalizationsSimple.of(context)
-                              ?.refreshImportHistory ??
-                          '刷新导入历史',
-                      iconSize: 20,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              if (_importHistory.isEmpty)
-                Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      AppLocalizationsSimple.of(context)?.noImportHistory ??
-                          '暂无导入历史记录',
-                    ),
-                  ),
-                )
-              else
-                // A-11：最多展示 20 条历史，直接排 Column（不再用嵌套 shrinkWrap 列表）
-                Column(
-                  children:
-                      _importHistory.take(20).map(_buildHistoryTile).toList(),
-                ),
-            ],
-          ),
-        ),
-      );
+        ],
+      ],
+    );
+  }
 
   // 单条导入历史（A-11：从 ListView.builder 的 itemBuilder 抽出，供 Column 复用）
   Widget _buildHistoryTile(Map<String, dynamic> history) {
@@ -1140,169 +896,50 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
     final format = history['format'] as String? ??
         (AppLocalizationsSimple.of(context)?.unknown ?? '未知');
 
-    IconData formatIcon;
-    switch (format.toLowerCase()) {
-      case 'json':
-        formatIcon = Icons.data_object;
-        break;
-      case 'markdown':
-        formatIcon = Icons.article;
-        break;
-      case 'txt':
-        formatIcon = Icons.text_snippet;
-        break;
-      case 'html':
-        formatIcon = Icons.code;
-        break;
-      default:
-        formatIcon = Icons.insert_drive_file;
-    }
-
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      leading: CircleAvatar(
-        backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.1),
-        child: Icon(formatIcon, color: AppTheme.primaryColor),
-      ),
-      title: Text(history['source'] as String),
-      subtitle: Text(
-        '$formattedDate · 导入 ${history['count']} 条笔记 · $format',
-      ),
+    return SettingsRow(
+      glyph: _formatGlyph(format),
+      title: history['source'] as String,
+      subtitle: '$formattedDate · 导入 ${history['count']} 条笔记 · $format',
     );
   }
 
   // 导入按钮
-  Widget _buildImportButton() => ElevatedButton(
-        onPressed: _isImporting ? null : _showImportOptions,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppTheme.primaryColor,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-          ),
-        ),
-        child: _isImporting
-            ? Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.importing ?? '导入中...',
-                  ),
-                ],
-              )
-            : Text(
-                AppLocalizationsSimple.of(context)?.selectImportMethod ??
-                    '选择导入方式',
-              ),
-      );
+  Widget _buildImportButton() {
+    final l10n = AppLocalizationsSimple.of(context);
+    return SettingsPrimaryButton(
+      label: _isImporting
+          ? (l10n?.importing ?? '导入中...')
+          : (l10n?.selectImportMethod ?? '选择导入方式'),
+      glyph: SettingsGlyph.arrowDown,
+      busy: _isImporting,
+      onPressed: _isImporting ? null : _showImportOptions,
+    );
+  }
 
   // 支持的格式项
   Widget _buildSupportedFormatItem(String format, String description) =>
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: AppTheme.primaryColor.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                format,
-                style: const TextStyle(
-                  color: AppTheme.primaryColor,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                description,
-                style: const TextStyle(
-                  fontSize: 14,
-                ),
-              ),
-            ),
-          ],
-        ),
+      SettingsRow(
+        glyph: _formatGlyph(format),
+        title: format,
+        subtitle: description,
       );
 
-  // 信息行
-  Widget _infoRow(IconData icon, String title, String value) => Row(
-        children: [
-          Icon(icon, size: 20, color: Colors.grey),
-          const SizedBox(width: 8),
-          Text(
-            '$title:',
-            style: const TextStyle(
-              color: Colors.grey,
-            ),
-          ),
-          const SizedBox(width: 8),
-          // 字号放大或时间文本偏长时，固定宽度会把整行撑破（RenderFlex overflow）
-          Expanded(
-            child: Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      );
-
-  // 开关选项
-  Widget _buildSwitchOption({
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) =>
-      Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey.shade600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Switch(
-            value: value,
-            onChanged: onChanged,
-            activeThumbColor: AppTheme.primaryColor,
-          ),
-        ],
-      );
+  SettingsGlyph _formatGlyph(String format) {
+    switch (format.toLowerCase()) {
+      case 'json':
+        return SettingsGlyph.code;
+      case 'zip':
+        return SettingsGlyph.folder;
+      case 'markdown':
+        return SettingsGlyph.draft;
+      case 'txt':
+        return SettingsGlyph.editNote;
+      case 'html':
+        return SettingsGlyph.book;
+      default:
+        return SettingsGlyph.book;
+    }
+  }
 
   Future<BackupObsidianRegistry> _loadObsidianBackupRegistry() async {
     final sources = await _obsidianRegistry.list();
@@ -1526,55 +1163,44 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   void _showImportOptions() {
     showModalBottomSheet(
       context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text(
-              '选择导入方式',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+      builder: (context) {
+        final l10n = AppLocalizationsSimple.of(context);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '选择导入方式',
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SettingsRow(
+                  glyph: SettingsGlyph.draft,
+                  title: l10n?.importFromLocalFile ?? '从本地文件导入',
+                  subtitle: l10n?.selectBackupFile ?? '选择设备上的备份文件',
+                  onTap: () {
+                    Navigator.pop(context);
+                    _importFromLocalFile();
+                  },
+                ),
+              ],
             ),
-            const SizedBox(height: 24),
-            _buildImportOption(
-              icon: Icons.file_copy,
-              title: AppLocalizationsSimple.of(context)?.importFromLocalFile ??
-                  '从本地文件导入',
-              subtitle: AppLocalizationsSimple.of(context)?.selectBackupFile ??
-                  '选择设备上的备份文件',
-              onTap: () {
-                Navigator.pop(context);
-                _importFromLocalFile();
-              },
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
-
-  // 构建导入选项
-  Widget _buildImportOption({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) =>
-      ListTile(
-        leading: CircleAvatar(
-          backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.1),
-          child: Icon(icon, color: AppTheme.primaryColor),
-        ),
-        title: Text(title),
-        subtitle: Text(subtitle),
-        onTap: onTap,
-      );
 
   // 从本地文件导入
   Future<void> _importFromLocalFile() async {

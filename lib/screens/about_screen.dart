@@ -7,9 +7,9 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/services/update_check_diagnostics.dart';
 import 'package:inkpaper/services/update_check_service.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/support_email.dart';
-import 'package:inkpaper/widgets/menu_list.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -26,360 +26,177 @@ class AboutScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDarkMode = theme.brightness == Brightness.dark;
-    final secondaryTextColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    return Scaffold(
-      backgroundColor: theme.colorScheme.surface,
-      appBar: AppBar(
-        backgroundColor: theme.colorScheme.surface,
-        automaticallyImplyLeading: false,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => context.pop(),
-        ),
-        title: Text(
-          AppLocalizationsSimple.of(context)?.aboutUs ?? '关于 InkPaper',
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500),
-        ),
-        centerTitle: true,
-      ),
-      body: SingleChildScrollView(
-        child: Column(
+    final l10n = AppLocalizationsSimple.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final bodyStyle = TextStyle(
+      fontSize: 14,
+      height: 1.75,
+      color: colors.onSurface.withValues(alpha: 0.72),
+    );
+
+    return SettingsScaffold(
+      title: l10n?.aboutUs ?? '关于 InkPaper',
+      // 整页作为单个列表项构建：版本号与检查更新在页面底部，需要屏外也能被找到（读屏与测试都依赖它）。
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 应用介绍
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.info_outline,
-                        color: secondaryTextColor,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        AppLocalizationsSimple.of(context)?.aboutInkPaper ??
-                            '关于InkPaper',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: secondaryTextColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.appIntroduction ??
-                        'InkPaper 是一款本地优先的 Android 笔记应用。笔记、标签和附件都保存在你自己的手机上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.6,
-                      color: Color(0xFF666666),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.technicalDetails ??
-                        '当前只发布 Android 版本。应用提供富文本式编辑、Markdown 渲染、图片、标签、搜索、提醒、随机回顾、WebDAV 备份、导入导出和可选 AI 功能。',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.6,
-                      color: Color(0xFF666666),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.securityCommitment ??
-                        '笔记、标签和附件都保存在这台手机上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.6,
-                      color: Color(0xFF666666),
-                    ),
-                  ),
-                ],
-              ),
+            // 应用介绍：说明文字直接排在分组里，不再套卡片或彩底。
+            SettingsSection(
+              title: l10n?.aboutInkPaper ?? '关于InkPaper',
+              divided: false,
+              children: [
+                _paragraph(
+                  l10n?.appIntroduction ??
+                      'InkPaper 是一款本地优先的 Android 笔记应用。笔记、标签和附件都保存在你自己的手机上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
+                  bodyStyle,
+                ),
+                _paragraph(
+                  l10n?.technicalDetails ??
+                      '当前只发布 Android 版本。应用提供富文本式编辑、Markdown 渲染、图片、标签、搜索、提醒、随机回顾、WebDAV 备份、导入导出和可选 AI 功能。',
+                  bodyStyle,
+                ),
+                _paragraph(
+                  l10n?.securityCommitment ??
+                      '笔记、标签和附件都保存在这台手机上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
+                  bodyStyle,
+                ),
+              ],
             ),
 
-            // 核心功能
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.star_outline,
-                        color: secondaryTextColor,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        AppLocalizationsSimple.of(context)?.coreFeaturesTitle ??
-                            '核心功能',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: secondaryTextColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.appTechDescription ??
-                        '这些是当前版本已经开放的主要能力。全部数据都在本机数据库里，备份与恢复通过本地 ZIP 或 WebDAV 完成。',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.6,
-                      color: Color(0xFF666666),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: [
-                      _buildFeatureTag(
-                        context,
-                        '本地优先存储',
-                        Icons.verified_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        'WebDAV 备份',
-                        Icons.cloud_queue_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.markdownSupport ??
-                            'Markdown支持',
-                        Icons.code,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)
-                                ?.intelligentTagSystem ??
-                            '层级标签',
-                        Icons.local_offer_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.fullTextSearch ??
-                            '全文搜索',
-                        Icons.search_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)
-                                ?.randomReviewFeature ??
-                            '随机回顾',
-                        Icons.shuffle_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.dataStatistics ??
-                            '数据统计',
-                        Icons.analytics_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.realtimeSync ??
-                            '本地优先',
-                        Icons.sync_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.localEncryption ??
-                            '本地加密',
-                        Icons.security_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.multiTheme ??
-                            '多主题切换',
-                        Icons.palette_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        '移动端和桌面端',
-                        Icons.devices_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.offlineUse ??
-                            '离线使用',
-                        Icons.offline_bolt_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.dataExport ??
-                            '数据导出',
-                        Icons.download_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.imageManagement ??
-                            '图片管理',
-                        Icons.image_outlined,
-                      ),
-                      _buildFeatureTag(
-                        context,
-                        AppLocalizationsSimple.of(context)?.privateDeployment ??
-                            '私有化部署',
-                        Icons.cloud_outlined,
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            // 核心功能：一段说明 + 一组纯文字目录行，行内只留图标与名称。
+            SettingsSection(
+              title: l10n?.coreFeaturesTitle ?? '核心功能',
+              divided: false,
+              children: [
+                _paragraph(
+                  l10n?.appTechDescription ??
+                      '这些是当前版本已经开放的主要能力。全部数据都在本机数据库里，备份与恢复通过本地 ZIP 或 WebDAV 完成。',
+                  bodyStyle,
+                ),
+              ],
+            ),
+            SettingsSection(
+              children: [
+                _featureRow(SettingsGlyph.checkCircle, '本地优先存储'),
+                _featureRow(SettingsGlyph.cloud, 'WebDAV 备份'),
+                _featureRow(
+                  SettingsGlyph.code,
+                  l10n?.markdownSupport ?? 'Markdown支持',
+                ),
+                _featureRow(
+                  SettingsGlyph.tag,
+                  l10n?.intelligentTagSystem ?? '层级标签',
+                ),
+                _featureRow(
+                  SettingsGlyph.filter,
+                  l10n?.fullTextSearch ?? '全文搜索',
+                ),
+                _featureRow(
+                  SettingsGlyph.shuffle,
+                  l10n?.randomReviewFeature ?? '随机回顾',
+                ),
+                _featureRow(
+                  SettingsGlyph.gauge,
+                  l10n?.dataStatistics ?? '数据统计',
+                ),
+                _featureRow(
+                  SettingsGlyph.refresh,
+                  l10n?.realtimeSync ?? '本地优先',
+                ),
+                _featureRow(
+                  SettingsGlyph.shield,
+                  l10n?.localEncryption ?? '本地加密',
+                ),
+                _featureRow(
+                  SettingsGlyph.theme,
+                  l10n?.multiTheme ?? '多主题切换',
+                ),
+                _featureRow(SettingsGlyph.devices, '移动端和桌面端'),
+                _featureRow(
+                  SettingsGlyph.bolt,
+                  l10n?.offlineUse ?? '离线使用',
+                ),
+                _featureRow(
+                  SettingsGlyph.download,
+                  l10n?.dataExport ?? '数据导出',
+                ),
+                _featureRow(
+                  SettingsGlyph.image,
+                  l10n?.imageManagement ?? '图片管理',
+                ),
+                _featureRow(
+                  SettingsGlyph.server,
+                  l10n?.privateDeployment ?? '私有化部署',
+                ),
+              ],
             ),
 
-            // 联系方式
-            Container(
-              margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.phone_outlined,
-                        color: secondaryTextColor,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        AppLocalizationsSimple.of(context)?.contactUs ?? '联系我们',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: secondaryTextColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    AppLocalizationsSimple.of(context)?.contactMessage ??
-                        '我们非常重视用户的反馈和建议。如果您有任何问题、意见或合作意向，请随时与我们联系。',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      height: 1.6,
-                      color: Color(0xFF666666),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  _buildContactItem(
-                    icon: Icons.email_outlined,
-                    label: AppLocalizationsSimple.of(context)?.emailAddress ??
-                        '电子邮件',
-                    value: AppConfig.supportEmail,
-                    onTap: () => openSupportEmail(context),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildContactItem(
-                    icon: Icons.code_outlined,
-                    label: AppLocalizationsSimple.of(context)?.openSourceRepo ??
-                        '开源仓库',
-                    value: AppConfig.githubRepo,
-                    onTap: () => _launchURL(AppConfig.githubRepo),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildContactItem(
-                    icon: Icons.feedback_outlined,
-                    label:
-                        AppLocalizationsSimple.of(context)?.feedback ?? '意见反馈',
-                    value: '问题和建议直达',
-                    onTap: () => context.push('/feedback'),
-                  ),
-                  const SizedBox(height: 8),
-                  _buildContactItem(
-                    icon: Icons.favorite_border_rounded,
-                    label: '赞助捐赠',
-                    value: '支持 InkPaper 持续开发',
-                    onTap: () => context.push('/settings/donate'),
-                  ),
-                  const SizedBox(height: 8),
-                  // 隐私政策入口（V1.1 新增）：用户体验改善计划的告知页会链接到
-                  // 这里。放在「关于」里而不是新建页面，是为了不改变现有导航结构。
-                  _buildContactItem(
-                    icon: Icons.privacy_tip_outlined,
-                    label: '隐私政策',
-                    value: '了解我们收集什么、如何使用',
-                    onTap: () => context.push('/settings/privacy'),
-                  ),
-                ],
-              ),
+            // 联系方式：说明文字 + 目录行（邮件 / 仓库 / 反馈 / 捐赠 / 隐私）。
+            SettingsSection(
+              title: l10n?.contactUs ?? '联系我们',
+              divided: false,
+              children: [
+                _paragraph(
+                  l10n?.contactMessage ??
+                      '我们非常重视用户的反馈和建议。如果您有任何问题、意见或合作意向，请随时与我们联系。',
+                  bodyStyle,
+                ),
+              ],
+            ),
+            SettingsSection(
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.email,
+                  title: l10n?.emailAddress ?? '电子邮件',
+                  subtitle: AppConfig.supportEmail,
+                  onTap: () => openSupportEmail(context),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.code,
+                  title: l10n?.openSourceRepo ?? '开源仓库',
+                  subtitle: AppConfig.githubRepo,
+                  onTap: () => _launchURL(AppConfig.githubRepo),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.editNote,
+                  title: l10n?.feedback ?? '意见反馈',
+                  subtitle: '问题和建议直达',
+                  onTap: () => context.push('/feedback'),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.heart,
+                  title: '赞助捐赠',
+                  subtitle: '支持 InkPaper 持续开发',
+                  onTap: () => context.push('/settings/donate'),
+                ),
+                // 隐私政策入口（V1.1 新增）：用户体验改善计划的告知页会链接到
+                // 这里。放在「关于」里而不是新建页面，是为了不改变现有导航结构。
+                SettingsRow(
+                  glyph: SettingsGlyph.shield,
+                  title: '隐私政策',
+                  subtitle: '了解我们收集什么、如何使用',
+                  onTap: () => context.push('/settings/privacy'),
+                ),
+              ],
             ),
 
             // 底部：版本号 + 检查更新（数据源是 GitHub Release）
             const _UpdateCheckFooter(),
           ],
         ),
-      ),
+      ],
     );
   }
 
-  Widget _buildFeatureTag(BuildContext context, String label, IconData icon) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final fill = isDarkMode
-        ? Colors.white.withValues(alpha: 0.06)
-        : Colors.black.withValues(alpha: 0.04);
-    final textColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 14,
-            color: textColor,
-          ),
-          const SizedBox(width: 8),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: textColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _paragraph(String text, TextStyle style) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+        child: Text(text, style: style),
+      );
 
-  Widget _buildContactItem({
-    required IconData icon,
-    required String label,
-    required String value,
-    required VoidCallback onTap,
-  }) =>
-      MenuRow(
-        icon: icon,
+  Widget _featureRow(SettingsGlyph glyph, String label) => SettingsRow(
+        glyph: glyph,
         title: label,
-        subtitle: value,
-        trailingIcon: Icons.open_in_new_rounded,
-        onTap: onTap,
       );
 }
 
@@ -507,67 +324,42 @@ class _UpdateCheckFooterState extends State<_UpdateCheckFooter> {
 
   @override
   Widget build(BuildContext context) {
-    final accentColor = Theme.of(context).brightness == Brightness.dark
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
     final skippedHint = _diagnostics.skippedHint;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          InkWell(
-            onTap: _tapVersion,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Text(
-                '版本 ${AppConfig.getFullVersionInfo()}',
-                style: const TextStyle(fontSize: 13, color: Color(0xFF999999)),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingsSection(
+          title: AppLocalizationsSimple.of(context)?.version ?? '版本',
+          children: [
+            SettingsRow(
+              glyph: SettingsGlyph.info,
+              title: '版本 ${AppConfig.getFullVersionInfo()}',
+              onTap: _tapVersion,
+              showChevron: false,
+            ),
+            SettingsRow(
+              glyph: SettingsGlyph.refresh,
+              title: _checking ? '检查中…' : '检查更新',
+              onTap: _checking ? null : _checkForUpdates,
+              trailing: _checking ? const SettingsRowSpinner() : null,
+            ),
+          ],
+        ),
+        SettingsInfo(
+          _diagnostics.describe(currentVersion: AppInfoService.version),
+        ),
+        if (skippedHint != null)
+          SettingsSection(
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.bell,
+                title: '恢复提醒',
+                subtitle: skippedHint,
+                onTap: _clearSkipped,
               ),
-            ),
+            ],
           ),
-          TextButton.icon(
-            onPressed: _checking ? null : _checkForUpdates,
-            style: TextButton.styleFrom(foregroundColor: accentColor),
-            icon: _checking
-                ? SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: accentColor,
-                    ),
-                  )
-                : const Icon(Icons.system_update_alt, size: 16),
-            label: Text(
-              _checking ? '检查中…' : '检查更新',
-              style: TextStyle(fontSize: 13, color: accentColor),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(
-              _diagnostics.describe(currentVersion: AppInfoService.version),
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 11, color: Color(0xFF9E9E9E)),
-            ),
-          ),
-          if (skippedHint != null)
-            TextButton(
-              onPressed: _clearSkipped,
-              style: TextButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: Text(
-                '$skippedHint · 恢复提醒',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF9E9E9E)),
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }

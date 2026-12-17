@@ -9,6 +9,7 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/obsidian_vault_directory_service.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:provider/provider.dart';
@@ -133,15 +134,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Future<void> tap(String label, {Type type = FilledButton}) async {
+    Future<void> tap(String label, {Type type = SettingsPrimaryButton}) async {
       final button = find
           .ancestor(
             of: find.text(label),
             matching: find.byWidgetPredicate(
               (widget) =>
                   widget.runtimeType == type &&
-                  widget is ButtonStyleButton &&
-                  widget.onPressed != null,
+                  ((widget is SettingsPrimaryButton &&
+                          widget.onPressed != null) ||
+                      (widget is SettingsSecondaryButton &&
+                          widget.onPressed != null)),
             ),
           )
           .hitTestable();
@@ -155,7 +158,7 @@ void main() {
     await tap('选择文件夹');
     await tap('确认来源');
     await tap('预览导入');
-    await tap('查看警告', type: TextButton);
+    await tap('查看警告', type: SettingsSecondaryButton);
     expect(find.textContaining('属性无法解析'), findsOneWidget);
     expect(find.textContaining('测试笔记.md'), findsWidgets);
     Navigator.of(tester.element(find.textContaining('属性无法解析'))).pop();
@@ -165,24 +168,26 @@ void main() {
     expect(find.text('笔记已写入，1 条来源映射未保存。'), findsOneWidget);
     await _waitFor(tester, find.textContaining('笔记已写入，但刷新笔记列表失败'));
     expect(provider.refreshCalls, 1);
-    await tap('查看警告', type: TextButton);
+    await tap('查看警告', type: SettingsSecondaryButton);
     expect(find.textContaining('属性无法解析'), findsOneWidget);
     Navigator.of(tester.element(find.textContaining('属性无法解析'))).pop();
     await tester.pumpAndSettle();
     final notes = (await tester.runAsync(() => db.query('notes')))!;
     expect(notes.single['content'], contains('# 测试笔记'));
 
-    await tap('重新预览', type: TextButton);
+    await tap('重新预览', type: SettingsSecondaryButton);
     final duplicate = find.text('计划里没有可新增的记录，提交不会写入任何内容。');
     await _waitFor(tester, duplicate);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, '开始导入'))
+          .widget<SettingsPrimaryButton>(
+            find.widgetWithText(SettingsPrimaryButton, '开始导入'),
+          )
           .onPressed,
       isNull,
     );
     expect(provider.refreshCalls, 1);
-    await tap('查看警告', type: TextButton);
+    await tap('查看警告', type: SettingsSecondaryButton);
     expect(find.textContaining('属性无法解析'), findsOneWidget);
     Navigator.of(tester.element(find.textContaining('属性无法解析'))).pop();
     await tester.pumpAndSettle();

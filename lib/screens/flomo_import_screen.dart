@@ -12,6 +12,8 @@ import 'package:inkpaper/services/flomo_import_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
@@ -220,13 +222,6 @@ class _FlomoImportScreenState extends State<FlomoImportScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-
     return PopScope(
       // 导入（含重试提交）期间不允许返回：commit 还在读来源快照，提前销毁页面
       // 会让服务读到已被释放的文件。空闲时照常返回与清理。
@@ -237,733 +232,511 @@ class _FlomoImportScreenState extends State<FlomoImportScreen> {
         }
         SnackBarUtils.showInfo(context, _l10n.flomoImportLeaveBlocked);
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title:
-              Text(_l10n.flomoNoteImport, style: TextStyle(color: textColor)),
-          elevation: 0,
-          backgroundColor: cardColor,
-          iconTheme: IconThemeData(color: isDarkMode ? Colors.white : null),
-        ),
-        backgroundColor: backgroundColor,
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: <Widget>[
-            _buildInfoCard(isDarkMode, cardColor, textColor),
-            const SizedBox(height: 16),
-            _buildSourceCard(isDarkMode, cardColor, textColor),
-            if (_isCacheCopy) ...[
-              const SizedBox(height: 16),
-              _buildCacheCopyCard(isDarkMode, cardColor),
-            ],
-            if (_isStagingSource) ...[
-              const SizedBox(height: 16),
-              _buildStagingCard(isDarkMode, cardColor, textColor),
-            ],
-            if (_sourcePath != null) ...[
-              const SizedBox(height: 16),
-              _buildOptionsCard(isDarkMode, cardColor, textColor),
-            ],
-            if (_sourcePath != null && _isPreparing) ...[
-              const SizedBox(height: 16),
-              _buildPreparingCard(isDarkMode, cardColor, textColor),
-            ],
-            if (_prepareError != null) ...[
-              const SizedBox(height: 16),
-              _buildPreviewErrorCard(isDarkMode, cardColor),
-            ],
-            if (_plan != null && !_isPreparing) ...[
-              const SizedBox(height: 16),
-              _buildPreviewCard(isDarkMode, cardColor, textColor),
-            ],
-            if (_summary != null) ...[
-              const SizedBox(height: 16),
-              _buildResultCard(isDarkMode, cardColor, textColor),
-            ],
-            if (_sourcePath != null && _summary == null) ...[
-              const SizedBox(height: 16),
-              _buildImportButton(isDarkMode),
-            ],
-            const SizedBox(height: 24),
+      child: SettingsScaffold(
+        title: _l10n.flomoNoteImport,
+        children: <Widget>[
+          _buildInfo(),
+          _buildSource(),
+          if (_isCacheCopy) _buildCacheCopy(),
+          if (_isStagingSource) _buildStaging(),
+          if (_sourcePath != null) _buildOptions(),
+          if (_sourcePath != null && _isPreparing) _buildPreparing(),
+          if (_prepareError != null) _buildPreviewError(),
+          if (_plan != null && !_isPreparing) _buildPreview(),
+          if (_summary != null) _buildResult(),
+          if (_sourcePath != null && _summary == null) ...[
+            const SizedBox(height: SettingsMetrics.sectionGap),
+            _buildImportButton(),
           ],
-        ),
+          const SizedBox(height: 24),
+        ],
       ),
     );
   }
 
-  Widget _buildInfoCard(bool isDarkMode, Color cardColor, Color textColor) =>
-      Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.info_outline,
-                    color: isDarkMode
-                        ? AppTheme.primaryLightColor
-                        : AppTheme.primaryColor,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _l10n.importInstructions,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: textColor,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '${_l10n.flomoImportStep1}\n'
-                '${_l10n.flomoImportStep2}\n'
-                '${_l10n.flomoImportStep3}\n'
-                '${_l10n.flomoImportStep4}\n'
-                '${_l10n.flomoImportStep5}',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                  height: 1.6,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.amber.shade50,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.amber.shade200),
-                ),
-                child: Row(
-                  children: <Widget>[
-                    const Icon(
-                      Icons.warning_amber_rounded,
-                      color: Colors.amber,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _l10n.flomoExportWarning,
-                        style: TextStyle(
-                          color: Colors.amber.shade900,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+  Widget _buildInfo() => SettingsSection(
+        title: _l10n.importInstructions,
+        divided: false,
+        children: <Widget>[
+          SettingsInfo(
+            '${_l10n.flomoImportStep1}\n'
+            '${_l10n.flomoImportStep2}\n'
+            '${_l10n.flomoImportStep3}\n'
+            '${_l10n.flomoImportStep4}\n'
+            '${_l10n.flomoImportStep5}',
           ),
-        ),
+          SettingsInfo(_l10n.flomoExportWarning, danger: true),
+        ],
       );
 
-  Widget _buildSourceCard(bool isDarkMode, Color cardColor, Color textColor) =>
-      Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                _l10n.selectFile,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: textColor,
+  Widget _buildSource() {
+    final l10n = _l10n;
+
+    return SettingsSection(
+      title: l10n.selectFile,
+      children: <Widget>[
+        if (_sourcePath == null) ...[
+          SettingsRow(
+            glyph: SettingsGlyph.folder,
+            title: l10n.selectFlomoExportFolder,
+            onTap: _isImporting ? null : _selectExportFolder,
+          ),
+          _buildHtmlFileButton(),
+        ] else ...[
+          _buildSourceInfo(),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: 2),
+            child: Wrap(
+              spacing: 4,
+              children: <Widget>[
+                TextButton(
+                  onPressed: _isImporting ? null : _selectHtmlFile,
+                  style: _linkButtonStyle(context),
+                  child: Text(l10n.flomoChangeFile),
                 ),
-              ),
-              const SizedBox(height: 16),
-              if (_sourcePath == null) ...<Widget>[
-                Center(
-                  child: ElevatedButton.icon(
-                    onPressed: _isImporting ? null : _selectExportFolder,
-                    icon: const Icon(Icons.folder_open),
-                    label: Text(_l10n.selectFlomoExportFolder),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: isDarkMode
-                          ? AppTheme.primaryLightColor
-                          : AppTheme.primaryColor,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 12,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Center(
-                  child: TextButton(
-                    onPressed: _isImporting ? null : _selectHtmlFile,
-                    child: Text(_l10n.selectHtmlFile),
-                  ),
-                ),
-              ] else ...<Widget>[
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: (isDarkMode
-                            ? AppTheme.primaryLightColor
-                            : AppTheme.primaryColor)
-                        .withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Icon(
-                        Icons.insert_drive_file,
-                        color: isDarkMode
-                            ? AppTheme.primaryLightColor
-                            : AppTheme.primaryColor,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              _sourceFileName ?? '',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: textColor,
-                              ),
-                            ),
-                            if (_sessionId != null)
-                              Text(
-                                _l10n.flomoSourceStagedCopy,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDarkMode
-                                      ? AppTheme.primaryLightColor
-                                      : AppTheme.primaryColor,
-                                ),
-                              ),
-                            if (_plan != null)
-                              Text(
-                                _format(
-                                  _l10n.flomoSourceDraftCount,
-                                  <String, String>{
-                                    'count': '${_plan!.drafts.length}',
-                                  },
-                                ),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDarkMode
-                                      ? Colors.grey[400]
-                                      : Colors.grey[600],
-                                ),
-                              ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _sessionRootPath != null
-                                  ? _format(
-                                      _l10n.flomoStagedPathDiagnostic,
-                                      <String, String>{
-                                        'path': _sessionRootPath!,
-                                      },
-                                    )
-                                  : _format(
-                                      _isCacheCopy
-                                          ? _l10n
-                                              .flomoAttachmentSourceUnreliable
-                                          : _l10n.flomoAttachmentSource,
-                                      <String, String>{
-                                        'path': _attachmentDirectory ?? '',
-                                      },
-                                    ),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: _isCacheCopy && _sessionRootPath == null
-                                    ? Colors.orange.shade800
-                                    : isDarkMode
-                                        ? Colors.grey[400]
-                                        : Colors.grey[600],
-                              ),
-                            ),
-                            if (_sourceRelativePath != null)
-                              Text(
-                                _sourceRelativePath!,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: isDarkMode
-                                      ? Colors.grey[500]
-                                      : Colors.grey[500],
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: _isImporting ? null : _clearSource,
-                        icon: const Icon(Icons.close),
-                        color: Colors.red,
-                        tooltip: _l10n.close,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: <Widget>[
-                    TextButton(
-                      onPressed: _isImporting ? null : _selectHtmlFile,
-                      child: Text(_l10n.flomoChangeFile),
-                    ),
-                    TextButton(
-                      onPressed: _isImporting ? null : _selectExportFolder,
-                      child: Text(_l10n.flomoChangeFolder),
-                    ),
-                  ],
+                TextButton(
+                  onPressed: _isImporting ? null : _selectExportFolder,
+                  style: _linkButtonStyle(context),
+                  child: Text(l10n.flomoChangeFolder),
                 ),
               ],
-            ],
+            ),
           ),
-        ),
+        ],
+      ],
+    );
+  }
+
+  ButtonStyle _linkButtonStyle(BuildContext context) => TextButton.styleFrom(
+        foregroundColor: SettingsPalette.accent(context),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
       );
 
-  Widget _buildCacheCopyCard(bool isDarkMode, Color cardColor) => Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: Colors.orange.shade300),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    color: Colors.orange.shade700,
-                    size: 24,
+  /// 选择 HTML 文件：保留为普通 TextButton（测试与既有手感都依赖这个按钮）。
+  Widget _buildHtmlFileButton() {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Row(
+        children: <Widget>[
+          SettingsIcon(
+            SettingsGlyph.draft,
+            color: SettingsPalette.icon(context),
+          ),
+          const SizedBox(width: SettingsMetrics.iconGap),
+          TextButton(
+            onPressed: _isImporting ? null : _selectHtmlFile,
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.onSurface,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              minimumSize: const Size(0, SettingsMetrics.singleRowHeight),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: const TextStyle(
+                fontSize: 15.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            child: Text(_l10n.selectHtmlFile),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSourceInfo() {
+    final l10n = _l10n;
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final warningColor =
+        isDark ? const Color(0xFFE0B36A) : const Color(0xFFB07A2A);
+    final diagnostic = _sessionRootPath != null
+        ? _format(
+            l10n.flomoStagedPathDiagnostic,
+            <String, String>{'path': _sessionRootPath!},
+          )
+        : _format(
+            _isCacheCopy
+                ? l10n.flomoAttachmentSourceUnreliable
+                : l10n.flomoAttachmentSource,
+            <String, String>{'path': _attachmentDirectory ?? ''},
+          );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: SettingsMetrics.rowHorizontalPadding,
+        vertical: 11,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: SettingsIcon(
+              SettingsGlyph.draft,
+              color: SettingsPalette.icon(context),
+            ),
+          ),
+          const SizedBox(width: SettingsMetrics.iconGap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  _sourceFileName ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                    height: 1.3,
+                    color: theme.colorScheme.onSurface,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
+                ),
+                if (_sessionId != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
                     child: Text(
-                      _l10n.flomoCachedCopyTitle,
+                      l10n.flomoSourceStagedCopy,
                       style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.orange.shade800,
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: SettingsPalette.accent(context),
                       ),
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _l10n.flomoCachedCopyMessage,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Colors.orange.shade900,
-                  height: 1.5,
+                if (_plan != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Text(
+                      _format(
+                        l10n.flomoSourceDraftCount,
+                        <String, String>{'count': '${_plan!.drafts.length}'},
+                      ),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: SettingsPalette.subtitle(context),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 5),
+                Text(
+                  diagnostic,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: _isCacheCopy && _sessionRootPath == null
+                        ? warningColor
+                        : SettingsPalette.subtitle(context),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: _isImporting ? null : _selectExportFolder,
-                  icon: const Icon(Icons.folder_open, size: 18),
-                  label: Text(_l10n.flomoChooseSourceFolder),
-                ),
-              ),
-            ],
+                if (_sourceRelativePath != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      _sourceRelativePath!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.4,
+                        color: SettingsPalette.value(context),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-        ),
+          const SizedBox(width: 4),
+          IconButton(
+            onPressed: _isImporting ? null : _clearSource,
+            icon: Icon(
+              Icons.close,
+              size: 20,
+              color: SettingsPalette.icon(context),
+            ),
+            tooltip: l10n.close,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCacheCopy() => SettingsSection(
+        children: <Widget>[
+          SettingsRow(
+            glyph: SettingsGlyph.warning,
+            title: _l10n.flomoCachedCopyTitle,
+            subtitle: _l10n.flomoCachedCopyMessage,
+            showChevron: false,
+          ),
+          SettingsRow(
+            glyph: SettingsGlyph.folder,
+            title: _l10n.flomoChooseSourceFolder,
+            onTap: _isImporting ? null : _selectExportFolder,
+          ),
+        ],
       );
 
   /// 目录复制期间的最后状态：暂存完成之前不提供预览，也不允许再次选目录。
-  Widget _buildStagingCard(
-    bool isDarkMode,
-    Color cardColor,
-    Color textColor,
-  ) =>
-      Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: <Widget>[
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: isDarkMode
-                      ? AppTheme.primaryLightColor
-                      : AppTheme.primaryColor,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      _l10n.flomoStagingSource,
-                      style: TextStyle(fontSize: 14, color: textColor),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _l10n.flomoStagingHint,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+  Widget _buildStaging() => SettingsSection(
+        children: <Widget>[
+          SettingsRow(
+            glyph: SettingsGlyph.refresh,
+            title: _l10n.flomoStagingSource,
+            subtitle: _l10n.flomoStagingHint,
+            showChevron: false,
+            trailing: const SettingsRowSpinner(),
           ),
-        ),
+        ],
       );
 
-  Widget _buildOptionsCard(bool isDarkMode, Color cardColor, Color textColor) =>
-      Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
+  Widget _buildOptions() {
+    final l10n = _l10n;
+
+    return SettingsSection(
+      title: l10n.importOptions,
+      children: <Widget>[
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.tag,
+          title: l10n.preserveTags,
+          subtitle: l10n.preserveTagsDesc,
+          value: _preserveTags,
+          onChanged: _isImporting
+              ? null
+              : (value) => _updateOptions(preserveTags: value),
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.clock,
+          title: l10n.preserveTime,
+          subtitle: l10n.preserveTimeDesc,
+          value: _preserveTime,
+          onChanged: _isImporting
+              ? null
+              : (value) => _updateOptions(preserveTime: value),
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.image,
+          title: l10n.importImages,
+          subtitle: l10n.importImagesDesc,
+          value: _importImages,
+          onChanged: _isImporting
+              ? null
+              : (value) => _updateOptions(importImages: value),
+        ),
+        SettingsRow(
+          glyph: SettingsGlyph.filter,
+          title: l10n.smartDeduplication,
+          subtitle: l10n.whenDuplicatesFound,
+          showChevron: false,
+        ),
+        RadioGroup<DuplicateHandleMode>(
+          groupValue: _duplicateMode,
+          onChanged: (selected) {
+            if (selected != null) {
+              _updateDuplicateMode(selected);
+            }
+          },
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                _l10n.importOptions,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: textColor,
-                ),
-              ),
-              const SizedBox(height: 16),
-              _buildSwitchOption(
-                title: _l10n.preserveTags,
-                subtitle: _l10n.preserveTagsDesc,
-                value: _preserveTags,
-                onChanged: (value) => _updateOptions(preserveTags: value),
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 12),
-              _buildSwitchOption(
-                title: _l10n.preserveTime,
-                subtitle: _l10n.preserveTimeDesc,
-                value: _preserveTime,
-                onChanged: (value) => _updateOptions(preserveTime: value),
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 12),
-              _buildSwitchOption(
-                title: _l10n.importImages,
-                subtitle: _l10n.importImagesDesc,
-                value: _importImages,
-                onChanged: (value) => _updateOptions(importImages: value),
-                isDarkMode: isDarkMode,
-              ),
-              const SizedBox(height: 16),
-              const Divider(),
-              const SizedBox(height: 8),
-              Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.filter_alt_outlined,
-                    color: isDarkMode
-                        ? AppTheme.primaryLightColor
-                        : AppTheme.primaryColor,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _l10n.smartDeduplication,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: textColor,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _l10n.whenDuplicatesFound,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: textColor,
-                ),
-              ),
-              const SizedBox(height: 4),
               _buildRadioOption(
-                title: _l10n.autoSkip,
-                subtitle: _l10n.autoSkipDesc,
+                glyph: SettingsGlyph.split,
+                title: l10n.autoSkip,
+                subtitle: l10n.autoSkipDesc,
                 value: DuplicateHandleMode.autoSkip,
-                onChanged: _updateDuplicateMode,
-                isDarkMode: isDarkMode,
               ),
+              _buildOptionDivider(),
               _buildRadioOption(
-                title: _l10n.askMe,
-                subtitle: _l10n.askMeDesc,
+                glyph: SettingsGlyph.help,
+                title: l10n.askMe,
+                subtitle: l10n.askMeDesc,
                 value: DuplicateHandleMode.askMe,
-                onChanged: _updateDuplicateMode,
-                isDarkMode: isDarkMode,
               ),
+              _buildOptionDivider(),
               _buildRadioOption(
-                title: _l10n.importAll,
-                subtitle: _l10n.importAllDesc,
+                glyph: SettingsGlyph.plus,
+                title: l10n.importAll,
+                subtitle: l10n.importAllDesc,
                 value: DuplicateHandleMode.importAll,
-                onChanged: _updateDuplicateMode,
-                isDarkMode: isDarkMode,
               ),
             ],
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildOptionDivider() => Padding(
+        padding: const EdgeInsets.only(left: SettingsMetrics.dividerIndent),
+        child: Container(height: 1, color: SettingsPalette.divider(context)),
       );
 
-  Widget _buildPreparingCard(
-    bool isDarkMode,
-    Color cardColor,
-    Color textColor,
-  ) =>
-      Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: <Widget>[
-              const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _l10n.flomoPreparing,
-                  style: TextStyle(fontSize: 14, color: textColor),
-                ),
-              ),
-            ],
+  Widget _buildRadioOption({
+    required SettingsGlyph glyph,
+    required String title,
+    required String subtitle,
+    required DuplicateHandleMode value,
+  }) {
+    return SettingsRow(
+      glyph: glyph,
+      title: title,
+      subtitle: subtitle,
+      showChevron: false,
+      onTap: _isImporting ? null : () => _updateDuplicateMode(value),
+      trailing: Radio<DuplicateHandleMode>(
+        value: value,
+        activeColor: SettingsPalette.accent(context),
+      ),
+    );
+  }
+
+  Widget _buildPreparing() => SettingsSection(
+        children: <Widget>[
+          SettingsRow(
+            glyph: SettingsGlyph.activity,
+            title: _l10n.flomoPreparing,
+            showChevron: false,
+            trailing: const SettingsRowSpinner(),
           ),
-        ),
+        ],
       );
 
-  Widget _buildPreviewErrorCard(bool isDarkMode, Color cardColor) => Card(
-        elevation: 1,
-        color: cardColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: Colors.red.shade200),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.error_outline,
-                    color: Colors.red.shade600,
-                    size: 24,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _l10n.previewFileFailed,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.red.shade700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                _prepareError ?? '',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: isDarkMode ? Colors.grey[300] : Colors.grey[700],
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _runPreview,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: Text(_l10n.flomoRetryPreview),
-                ),
-              ),
-            ],
+  Widget _buildPreviewError() => SettingsSection(
+        children: <Widget>[
+          SettingsRow(
+            glyph: SettingsGlyph.warning,
+            title: _l10n.previewFileFailed,
+            subtitle: _prepareError ?? '',
+            showChevron: false,
           ),
-        ),
+          SettingsRow(
+            glyph: SettingsGlyph.refresh,
+            title: _l10n.flomoRetryPreview,
+            onTap: _runPreview,
+          ),
+        ],
       );
 
-  Widget _buildPreviewCard(bool isDarkMode, Color cardColor, Color textColor) {
+  Widget _buildPreview() {
     final plan = _plan!;
     final l10n = _l10n;
     final previewDrafts = plan.drafts.take(5).toList();
 
-    return Card(
-      elevation: 1,
-      color: cardColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(
-              l10n.notePreview,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-                color: textColor,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              _format(l10n.flomoPreviewSummary, <String, String>{
-                'count': '${plan.drafts.length}',
-              }),
-              style: TextStyle(fontSize: 14, color: textColor),
-            ),
-            if (plan.duplicates.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 4),
-              Text(
-                _format(l10n.flomoDuplicateSummary, <String, String>{
+    return SettingsSection(
+      title: l10n.notePreview,
+      children: <Widget>[
+        SettingsRow(
+          glyph: SettingsGlyph.book,
+          title: _format(l10n.flomoPreviewSummary, <String, String>{
+            'count': '${plan.drafts.length}',
+          }),
+          subtitle: plan.duplicates.isNotEmpty
+              ? _format(l10n.flomoDuplicateSummary, <String, String>{
                   'count': '${plan.duplicates.length}',
-                }),
-                style: TextStyle(fontSize: 13, color: Colors.orange.shade800),
-              ),
-            ],
-            if (plan.drafts.isEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                l10n.noValidNotesInFile,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                ),
-              ),
-            ],
-            if (plan.warnings.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                _format(l10n.flomoParseWarnings, <String, String>{
-                  'count': '${plan.warnings.length}',
-                }),
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.orange.shade800,
-                ),
-              ),
-              _buildIssueList(
-                plan.warnings,
-                isDarkMode ? Colors.grey[400]! : Colors.grey[700]!,
-              ),
-            ],
-            if (previewDrafts.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              for (final (index, draft) in previewDrafts.indexed) ...<Widget>[
-                if (index > 0) const Divider(),
-                _buildDraftPreview(draft, textColor, isDarkMode),
-              ],
-            ],
-          ],
+                })
+              : null,
+          showChevron: false,
         ),
-      ),
+        if (plan.drafts.isEmpty) SettingsInfo(l10n.noValidNotesInFile),
+        if (plan.warnings.isNotEmpty) ...[
+          SettingsRow(
+            glyph: SettingsGlyph.warning,
+            title: _format(l10n.flomoParseWarnings, <String, String>{
+              'count': '${plan.warnings.length}',
+            }),
+            showChevron: false,
+          ),
+          _buildIssueList(plan.warnings),
+        ],
+        ...previewDrafts.map(_buildDraftPreview),
+      ],
     );
   }
 
-  Widget _buildDraftPreview(
-    FlomoImportDraft draft,
-    Color textColor,
-    bool isDarkMode,
-  ) {
+  Widget _buildDraftPreview(FlomoImportDraft draft) {
     final content = draft.content.trim();
     final preview = content.isEmpty
         ? _l10n.flomoImageOnlyDraft
         : content.length > 100
             ? '${content.substring(0, 100)}...'
             : content;
+    final meta = <String>[
+      if (draft.createdAt != null)
+        DateFormat('yyyy-MM-dd HH:mm').format(draft.createdAt!),
+      if (draft.imagePaths.isNotEmpty)
+        _format(_l10n.flomoDraftImages, <String, String>{
+          'count': '${draft.imagePaths.length}',
+        }),
+    ].join(' · ');
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
+      padding: const EdgeInsets.symmetric(
+        horizontal: SettingsMetrics.rowHorizontalPadding,
+        vertical: 11,
+      ),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Text(preview, style: TextStyle(fontSize: 14, color: textColor)),
-          if (draft.tags.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: draft.tags
-                  .map(
-                    (tag) => Chip(
-                      label: Text(
-                        '#$tag',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      backgroundColor: AppTheme.primaryColor.withValues(
-                        alpha: 0.1,
-                      ),
-                      padding: EdgeInsets.zero,
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: SettingsIcon(
+              SettingsGlyph.editNote,
+              color: SettingsPalette.icon(context),
+            ),
+          ),
+          const SizedBox(width: SettingsMetrics.iconGap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  preview,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w500,
+                    height: 1.45,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                if (draft.tags.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    children: <Widget>[
+                      for (final tag in draft.tags)
+                        Text(
+                          '#$tag',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.5,
+                            fontWeight: FontWeight.w500,
+                            color: SettingsPalette.accent(context),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    meta,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.4,
+                      color: SettingsPalette.subtitle(context),
                     ),
-                  )
-                  .toList(),
+                  ),
+                ],
+              ],
             ),
-          ],
-          if (draft.createdAt != null || draft.imagePaths.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(
-              <String>[
-                if (draft.createdAt != null)
-                  DateFormat('yyyy-MM-dd HH:mm').format(draft.createdAt!),
-                if (draft.imagePaths.isNotEmpty)
-                  _format(_l10n.flomoDraftImages, <String, String>{
-                    'count': '${draft.imagePaths.length}',
-                  }),
-              ].join(' · '),
-              style: TextStyle(
-                fontSize: 12,
-                color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-              ),
-            ),
-          ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildResultCard(bool isDarkMode, Color cardColor, Color textColor) {
+  Widget _buildResult() {
     final summary = _summary!;
     final l10n = _l10n;
     final failed = summary.outcome == FlomoImportOutcome.failed ||
@@ -974,340 +747,157 @@ class _FlomoImportScreenState extends State<FlomoImportScreen> {
         (summary.outcome == FlomoImportOutcome.partial ||
             summary.failedNotes > 0);
 
-    final IconData icon;
-    final Color accent;
     final String title;
     if (failed) {
-      icon = Icons.error_outline;
-      accent = Colors.red.shade600;
       title = l10n.flomoResultFailed;
     } else if (allDuplicates) {
-      icon = Icons.filter_alt_outlined;
-      accent = Colors.blueGrey.shade500;
       title = l10n.flomoResultAllDuplicates;
     } else if (partial) {
-      icon = Icons.warning_amber_rounded;
-      accent = Colors.orange.shade700;
       title = l10n.flomoResultPartial;
     } else {
-      icon = Icons.check_circle_outline;
-      accent = Colors.green.shade600;
       title = l10n.flomoResultCompleted;
     }
 
     final retryTarget = _retryTarget;
 
-    return Card(
-      elevation: 1,
-      color: cardColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: accent.withValues(alpha: 0.4)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Icon(icon, color: accent, size: 26),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: textColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (allDuplicates)
-              Text(
-                _format(l10n.flomoResultAllDuplicatesBody, <String, String>{
-                  'count': '${summary.skippedDuplicates}',
-                }),
-                style: TextStyle(
-                  fontSize: 14,
-                  color: isDarkMode ? Colors.grey[300] : Colors.grey[700],
-                  height: 1.5,
-                ),
-              )
-            else ...<Widget>[
-              if (summary.importedNotes > 0)
-                _buildStatRow(
-                  Icons.description_outlined,
-                  _format(l10n.flomoImportedNotes, <String, String>{
-                    'count': '${summary.importedNotes}',
-                  }),
-                  Colors.blue,
-                ),
-              if (summary.skippedDuplicates > 0) ...<Widget>[
-                if (summary.importedNotes > 0) const SizedBox(height: 6),
-                _buildStatRow(
-                  Icons.filter_alt_outlined,
-                  _format(l10n.flomoSkippedNotes, <String, String>{
-                    'count': '${summary.skippedDuplicates}',
-                  }),
-                  Colors.grey,
-                ),
-              ],
-              if (summary.failedNotes > 0) ...<Widget>[
-                if (summary.importedNotes > 0 || summary.skippedDuplicates > 0)
-                  const SizedBox(height: 6),
-                _buildStatRow(
-                  Icons.error_outline,
-                  _format(l10n.flomoFailedNotes, <String, String>{
-                    'count': '${summary.failedNotes}',
-                  }),
-                  Colors.red,
-                ),
-              ],
-              if (summary.savedImages > 0) ...<Widget>[
-                const SizedBox(height: 6),
-                _buildStatRow(
-                  Icons.image_outlined,
-                  _format(l10n.flomoSavedImages, <String, String>{
-                    'count': '${summary.savedImages}',
-                  }),
-                  Colors.green,
-                ),
-              ],
-              if (summary.missingImages > 0) ...<Widget>[
-                const SizedBox(height: 6),
-                _buildStatRow(
-                  Icons.image_not_supported_outlined,
-                  _format(l10n.flomoMissingImages, <String, String>{
-                    'count': '${summary.missingImages}',
-                  }),
-                  Colors.orange,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  l10n.flomoMissingImagesHint,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ],
-            if (summary.warnings.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 12),
-              const Divider(),
-              Text(
-                l10n.flomoFailureDetails,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: textColor,
-                ),
-              ),
-              _buildIssueList(
-                summary.warnings,
-                isDarkMode ? Colors.grey[400]! : Colors.grey[700]!,
-              ),
-            ],
-            if (retryTarget != null) ...<Widget>[
-              const SizedBox(height: 12),
-              Text(
-                _format(l10n.flomoRetryScope, <String, String>{
-                  'count': '${retryTarget.sourceKeys.length}',
-                }),
-                style: TextStyle(
-                  fontSize: 12,
-                  color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: _isImporting ? null : _retryImport,
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: Text(l10n.flomoRetryImport),
-                ),
-              ),
-            ] else if (_retryBlockMessage != null || _retryBlocked) ...<Widget>[
-              const SizedBox(height: 12),
-              Text(
-                _retryBlockMessage ?? l10n.flomoRetryUnknownScope,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.orange.shade800,
-                  height: 1.4,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildIssueList(List<FlomoImportIssue> issues, Color color) {
-    final visible = issues.take(10).toList();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return SettingsSection(
+      title: title,
       children: <Widget>[
-        for (final issue in visible)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              '• ${issue.message}',
-              style: TextStyle(fontSize: 12, color: color, height: 1.4),
-            ),
-          ),
-        if (issues.length > visible.length)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              _format(_l10n.flomoMoreIssues, <String, String>{
-                'count': '${issues.length - visible.length}',
+        if (allDuplicates)
+          SettingsInfo(
+            _format(l10n.flomoResultAllDuplicatesBody, <String, String>{
+              'count': '${summary.skippedDuplicates}',
+            }),
+          )
+        else ...[
+          if (summary.importedNotes > 0)
+            SettingsRow(
+              glyph: SettingsGlyph.draft,
+              title: _format(l10n.flomoImportedNotes, <String, String>{
+                'count': '${summary.importedNotes}',
               }),
-              style: TextStyle(fontSize: 12, color: color),
+              showChevron: false,
             ),
+          if (summary.skippedDuplicates > 0)
+            SettingsRow(
+              glyph: SettingsGlyph.filter,
+              title: _format(l10n.flomoSkippedNotes, <String, String>{
+                'count': '${summary.skippedDuplicates}',
+              }),
+              showChevron: false,
+            ),
+          if (summary.failedNotes > 0)
+            SettingsRow(
+              glyph: SettingsGlyph.warning,
+              title: _format(l10n.flomoFailedNotes, <String, String>{
+                'count': '${summary.failedNotes}',
+              }),
+              showChevron: false,
+            ),
+          if (summary.savedImages > 0)
+            SettingsRow(
+              glyph: SettingsGlyph.image,
+              title: _format(l10n.flomoSavedImages, <String, String>{
+                'count': '${summary.savedImages}',
+              }),
+              showChevron: false,
+            ),
+          if (summary.missingImages > 0) ...[
+            SettingsRow(
+              glyph: SettingsGlyph.image,
+              title: _format(l10n.flomoMissingImages, <String, String>{
+                'count': '${summary.missingImages}',
+              }),
+              showChevron: false,
+            ),
+            SettingsInfo(l10n.flomoMissingImagesHint),
+          ],
+        ],
+        if (summary.warnings.isNotEmpty) ...[
+          SettingsRow(
+            glyph: SettingsGlyph.warning,
+            title: l10n.flomoFailureDetails,
+            showChevron: false,
+          ),
+          _buildIssueList(summary.warnings),
+        ],
+        if (retryTarget != null) ...[
+          SettingsInfo(
+            _format(l10n.flomoRetryScope, <String, String>{
+              'count': '${retryTarget.sourceKeys.length}',
+            }),
+          ),
+          SettingsRow(
+            glyph: SettingsGlyph.refresh,
+            title: l10n.flomoRetryImport,
+            enabled: !_isImporting,
+            onTap: _isImporting ? null : _retryImport,
+          ),
+        ] else if (_retryBlockMessage != null || _retryBlocked)
+          SettingsInfo(
+            _retryBlockMessage ?? l10n.flomoRetryUnknownScope,
+            danger: true,
           ),
       ],
     );
   }
 
-  Widget _buildImportButton(bool isDarkMode) => ElevatedButton(
-        onPressed: (_isImporting || _isPreparing || _plan == null)
-            ? null
-            : _startImport,
-        style: ElevatedButton.styleFrom(
-          backgroundColor:
-              isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor,
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+  Widget _buildIssueList(List<FlomoImportIssue> issues) {
+    final visible = issues.take(10).toList();
+    final lines = <String>[
+      for (final issue in visible) '• ${issue.message}',
+      if (issues.length > visible.length)
+        _format(_l10n.flomoMoreIssues, <String, String>{
+          'count': '${issues.length - visible.length}',
+        }),
+    ];
+    return SettingsInfo(lines.join('\n'));
+  }
+
+  Widget _buildImportButton() {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = SettingsPalette.accent(context);
+    final onAccent = isDark ? const Color(0xFF0E1512) : Colors.white;
+    final enabled = !(_isImporting || _isPreparing || _plan == null);
+
+    return ElevatedButton(
+      onPressed: enabled ? _startImport : null,
+      style: ElevatedButton.styleFrom(
+        backgroundColor: accent,
+        foregroundColor: onAccent,
+        disabledBackgroundColor: accent.withValues(alpha: 0.32),
+        disabledForegroundColor: onAccent.withValues(alpha: 0.9),
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        minimumSize: const Size.fromHeight(48),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: const TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.3,
         ),
-        child: _isImporting
-            ? Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      color: Colors.white,
-                      strokeWidth: 2,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(_l10n.importing),
-                ],
-              )
-            : Text(_l10n.startImport),
-      );
-
-  Widget _buildSwitchOption({
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-    required bool isDarkMode,
-  }) =>
-      Row(
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      ),
+      child: _isImporting
+          ? Row(
+              mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    color: onAccent,
+                    strokeWidth: 2,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                  ),
-                ),
+                const SizedBox(width: 10),
+                Text(_l10n.importing),
               ],
-            ),
-          ),
-          Switch(
-            value: value,
-            onChanged: _isImporting ? null : onChanged,
-            activeThumbColor: AppTheme.primaryColor,
-          ),
-        ],
-      );
-
-  Widget _buildRadioOption({
-    required String title,
-    required String subtitle,
-    required DuplicateHandleMode value,
-    required ValueChanged<DuplicateHandleMode> onChanged,
-    required bool isDarkMode,
-  }) =>
-      RadioGroup<DuplicateHandleMode>(
-        groupValue: _duplicateMode,
-        onChanged: (selected) {
-          if (selected != null) {
-            onChanged(selected);
-          }
-        },
-        child: InkWell(
-          onTap: _isImporting ? null : () => onChanged(value),
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              children: <Widget>[
-                Radio<DuplicateHandleMode>(
-                  value: value,
-                  activeColor: AppTheme.primaryColor,
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color:
-                              isDarkMode ? Colors.grey[400] : Colors.grey[600],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-
-  Widget _buildStatRow(IconData icon, String text, Color color) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Icon(icon, size: 20, color: color),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 14))),
-        ],
-      );
+            )
+          : Text(_l10n.startImport),
+    );
+  }
 
   void _updateOptions({
     bool? preserveTags,

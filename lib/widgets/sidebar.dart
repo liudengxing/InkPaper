@@ -14,8 +14,8 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/tag_stats_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
-import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/widgets/heatmap.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -24,17 +24,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 「全部标签」是单独实现的可展开项，早先自己写了一套 16 / 16 / 8 的参数，
 /// 结果图标比其它项右移 8dp、圆角只有一半、行间距还大 3dp。两处都从这里取，
 /// 不允许再各写一套 —— 加新菜单项时也一样，否则肉眼一看就是错位。
-const EdgeInsets _sidebarRowMargin = EdgeInsets.symmetric(
-  horizontal: 10,
-  vertical: 1,
-);
+const EdgeInsets _sidebarRowMargin = EdgeInsets.symmetric(horizontal: 8);
 const EdgeInsets _sidebarRowPadding = EdgeInsets.symmetric(
-  horizontal: 14,
-  vertical: 9,
+  horizontal: 8,
 );
 const double _sidebarRowRadius = 10;
-const double _sidebarIconSize = 22;
 const double _sidebarIconGap = 16;
+const double _sidebarRowHeight = 50;
 
 // 添加一个动画过渡效果组件
 class AnimatedMenuWidget extends StatefulWidget {
@@ -261,7 +257,7 @@ class _SidebarState extends State<Sidebar> {
   // 构建菜单项
   Widget _buildMenuItem({
     required BuildContext context,
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String title,
     required String path,
     required bool isSelected,
@@ -305,15 +301,17 @@ class _SidebarState extends State<Sidebar> {
         splashColor: accentColor.withValues(alpha: 0.1),
         highlightColor: Colors.transparent,
         child: Container(
+          height: _sidebarRowHeight,
           padding: _sidebarRowPadding,
           child: Row(
             children: [
-              Icon(icon, color: itemColor, size: _sidebarIconSize),
+              SettingsIcon(glyph, color: itemColor),
               const SizedBox(width: _sidebarIconGap),
               Text(
                 title,
-                style: AppTextStyles.titleMedium(
-                  context,
+                style: TextStyle(
+                  fontSize: 15.5,
+                  height: 1.3,
                   color: itemColor,
                   fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                 ),
@@ -351,7 +349,7 @@ class _SidebarState extends State<Sidebar> {
           if (snap.connectionState == ConnectionState.waiting) {
             return _buildTagTreeStatus(
               context,
-              icon: Icons.hourglass_empty_rounded,
+              glyph: SettingsGlyph.clock,
               label: _localizedText(
                 context,
                 zh: '整理标签中',
@@ -363,7 +361,7 @@ class _SidebarState extends State<Sidebar> {
           if (snap.hasError) {
             return _buildTagTreeStatus(
               context,
-              icon: Icons.error_outline_rounded,
+              glyph: SettingsGlyph.warning,
               label: _localizedText(
                 context,
                 zh: '标签加载失败',
@@ -384,7 +382,7 @@ class _SidebarState extends State<Sidebar> {
           if (roots.isEmpty) {
             return _buildTagTreeStatus(
               context,
-              icon: Icons.local_offer_outlined,
+              glyph: SettingsGlyph.tag,
               label: AppLocalizationsSimple.of(context)?.noTagsYet ?? '还没有任何标签',
             );
           }
@@ -483,17 +481,21 @@ class _SidebarState extends State<Sidebar> {
               onTap: () => _openMediaFilter(context, NoteMediaFilter.all),
               splashColor: accentColor.withValues(alpha: 0.1),
               highlightColor: Colors.transparent,
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+              child: Container(
+                height: _sidebarRowHeight,
+                padding: _sidebarRowPadding,
                 child: Row(
                   children: [
-                    Icon(menuItem.icon as IconData, color: itemColor, size: 22),
-                    const SizedBox(width: 16),
+                    SettingsIcon(
+                      _menuGlyph(menuItem),
+                      color: itemColor,
+                    ),
+                    const SizedBox(width: _sidebarIconGap),
                     Text(
                       _getMenuItemTitle(context, menuItem),
-                      style: AppTextStyles.titleMedium(
-                        context,
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        height: 1.3,
                         color: itemColor,
                         fontWeight:
                             showSelected ? FontWeight.w600 : FontWeight.w500,
@@ -523,17 +525,18 @@ class _SidebarState extends State<Sidebar> {
                         padding: const EdgeInsets.only(right: 4),
                         child: Text(
                           activeFilterLabel,
-                          style: AppTextStyles.titleSmall(
-                            context,
+                          style: TextStyle(
+                            fontSize: 12.5,
                             color: accentColor,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ),
-                    Icon(
+                    SettingsIcon(
                       _mediaFilterExpanded
-                          ? Icons.keyboard_arrow_down_rounded
-                          : Icons.chevron_right_rounded,
-                      size: 18,
+                          ? SettingsGlyph.chevronDown
+                          : SettingsGlyph.chevronRight,
+                      size: 16,
                       color: mutedColor,
                     ),
                   ],
@@ -621,12 +624,12 @@ class _SidebarState extends State<Sidebar> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(
               children: [
-                Icon(item.icon as IconData, size: 17, color: color),
-                const SizedBox(width: 12),
+                SettingsIcon(_menuGlyph(item), size: 18, color: color),
+                const SizedBox(width: 14),
                 Text(
                   item.getLocalizedLabel(context),
-                  style: AppTextStyles.titleSmall(
-                    context,
+                  style: TextStyle(
+                    fontSize: 13.5,
                     color: color,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
                   ),
@@ -666,21 +669,22 @@ class _SidebarState extends State<Sidebar> {
       child: InkWell(
         borderRadius: BorderRadius.circular(_sidebarRowRadius),
         onTap: () => setState(() => _tagsExpanded = !_tagsExpanded),
-        child: Padding(
+        child: Container(
+          height: _sidebarRowHeight,
           padding: _sidebarRowPadding,
           child: Row(
             children: [
-              Icon(
-                menuItem.icon as IconData,
+              SettingsIcon(
+                _menuGlyph(menuItem),
                 color: itemColor,
-                size: _sidebarIconSize,
               ),
               const SizedBox(width: _sidebarIconGap),
               Expanded(
                 child: Text(
                   _getMenuItemTitle(context, menuItem),
-                  style: AppTextStyles.titleMedium(
-                    context,
+                  style: TextStyle(
+                    fontSize: 15.5,
+                    height: 1.3,
                     color: itemColor,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   ),
@@ -699,11 +703,11 @@ class _SidebarState extends State<Sidebar> {
                     : _localizedText(context, zh: '展开标签', en: 'Expand tags'),
                 child: Padding(
                   padding: const EdgeInsets.all(4),
-                  child: Icon(
+                  child: SettingsIcon(
                     _tagsExpanded
-                        ? Icons.keyboard_arrow_down_rounded
-                        : Icons.chevron_right_rounded,
-                    size: 18,
+                        ? SettingsGlyph.chevronDown
+                        : SettingsGlyph.chevronRight,
+                    size: 16,
                     color: isSelected
                         ? activeColor
                         : (isDarkMode ? Colors.grey[500] : Colors.grey[500]),
@@ -817,22 +821,39 @@ class _SidebarState extends State<Sidebar> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(6),
                           onTap: () => _toggleTagPath(path),
-                          child: Icon(
+                          child: SettingsIcon(
                             expanded
-                                ? Icons.keyboard_arrow_down_rounded
-                                : Icons.chevron_right_rounded,
-                            size: 17,
+                                ? SettingsGlyph.chevronDown
+                                : SettingsGlyph.chevronRight,
+                            size: 16,
                             color: isSelected ? activeColor : mutedColor,
                           ),
                         ),
                       ),
                     )
-                  : Icon(
-                      depth == 0 ? Icons.tag_rounded : Icons.circle,
-                      size: depth == 0 ? 13 : 4,
-                      color: isSelected
-                          ? activeColor
-                          : (isDarkMode ? Colors.grey[600] : Colors.grey[400]),
+                  : Center(
+                      child: depth == 0
+                          ? SettingsIcon(
+                              SettingsGlyph.tag,
+                              size: 13,
+                              color: isSelected
+                                  ? activeColor
+                                  : (isDarkMode
+                                      ? Colors.grey[600]
+                                      : Colors.grey[400]),
+                            )
+                          : Container(
+                              width: 4,
+                              height: 4,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? activeColor
+                                    : (isDarkMode
+                                        ? Colors.grey[600]
+                                        : Colors.grey[400]),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
                     ),
             ),
             const SizedBox(width: 4),
@@ -923,7 +944,11 @@ class _SidebarState extends State<Sidebar> {
                     ),
                   ),
                 ),
-                Icon(Icons.arrow_forward_rounded, size: 14, color: color),
+                SettingsIcon(
+                  SettingsGlyph.chevronRight,
+                  size: 14,
+                  color: color,
+                ),
               ],
             ),
           ),
@@ -934,7 +959,7 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _buildTagTreeStatus(
     BuildContext context, {
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String label,
   }) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
@@ -943,7 +968,7 @@ class _SidebarState extends State<Sidebar> {
       padding: const EdgeInsets.fromLTRB(16, 14, 12, 12),
       child: Row(
         children: [
-          Icon(icon, size: 15, color: color),
+          SettingsIcon(glyph, size: 15, color: color),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -1360,7 +1385,7 @@ class _SidebarState extends State<Sidebar> {
       items.add(
         _buildMenuItem(
           context: context,
-          icon: menuItem.icon as IconData,
+          glyph: _menuGlyph(menuItem),
           title: _getMenuItemTitle(context, menuItem),
           path: menuItem.path,
           isSelected: _isMenuItemSelected(
@@ -1452,9 +1477,7 @@ class _SidebarState extends State<Sidebar> {
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              leading: Icon(
-                isPinned ? Icons.push_pin_outlined : Icons.push_pin,
-              ),
+              leading: const SettingsIcon(SettingsGlyph.pin),
               title: Text(
                 isPinned
                     ? _localizedText(
@@ -1471,7 +1494,7 @@ class _SidebarState extends State<Sidebar> {
               onTap: () => Navigator.of(sheetContext).pop('pin'),
             ),
             ListTile(
-              leading: const Icon(Icons.copy_rounded),
+              leading: const SettingsIcon(SettingsGlyph.copy),
               title: Text(
                 _localizedText(sheetContext, zh: '复制标签', en: 'Copy tag'),
               ),
@@ -1544,8 +1567,8 @@ class _SidebarState extends State<Sidebar> {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.push_pin,
+          SettingsIcon(
+            SettingsGlyph.pin,
             size: 13,
             color: isSelected
                 ? activeColor
@@ -1579,6 +1602,32 @@ class _SidebarState extends State<Sidebar> {
         ],
       ),
     );
+  }
+
+  /// 侧边栏菜单项对应的自绘图标（与设置页同一套 1.5 线宽图标）。
+  SettingsGlyph _menuGlyph(SidebarMenuItem item) {
+    switch (item.id) {
+      case 'all_notes':
+        return SettingsGlyph.grid;
+      case 'image_gallery':
+        return SettingsGlyph.image;
+      case 'video_gallery':
+        return SettingsGlyph.video;
+      case 'random_review':
+        return SettingsGlyph.shuffle;
+      case 'random_walk':
+        return SettingsGlyph.nodes;
+      case 'all_tags':
+        return SettingsGlyph.tag;
+      case 'periodic_review':
+        return SettingsGlyph.book;
+      case 'ai_insight':
+        return SettingsGlyph.sparkle;
+      case 'settings':
+        return SettingsGlyph.tune;
+      default:
+        return SettingsGlyph.folder;
+    }
   }
 
   // 获取菜单项的本地化标题
@@ -1632,7 +1681,7 @@ class _SidebarState extends State<Sidebar> {
       // - 手机：屏幕宽度的 80%
       // - 最大不超过 360dp（Material Design 3 规范）
       width: min(MediaQuery.of(context).size.width * 0.8, 360),
-      backgroundColor: isDarkMode ? AppTheme.darkSurfaceColor : Colors.white,
+      backgroundColor: Theme.of(context).colorScheme.surface,
       elevation: 0,
       shape: const RoundedRectangleBorder(),
       child: ClipRRect(
@@ -1660,36 +1709,27 @@ class _SidebarState extends State<Sidebar> {
                             children: [
                               Row(
                                 children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(3),
-                                    decoration: BoxDecoration(
-                                      color: (isDarkMode
-                                              ? AppTheme.primaryLightColor
-                                              : AppTheme.primaryColor)
-                                          .withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Icon(
-                                      Icons.insights_rounded,
-                                      size: 11,
-                                      color: isDarkMode
-                                          ? AppTheme.primaryLightColor
-                                          : AppTheme.primaryColor,
-                                    ),
+                                  SettingsIcon(
+                                    SettingsGlyph.activity,
+                                    size: 15,
+                                    color: isDarkMode
+                                        ? AppTheme.primaryLightColor
+                                        : AppTheme.primaryColor,
                                   ),
-                                  const SizedBox(width: 5),
+                                  const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
                                       AppLocalizationsSimple.of(context)
                                               ?.activityLog ??
                                           '活动记录',
-                                      style: AppTextStyles.custom(
-                                        context,
-                                        13,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
-                                        color: isDarkMode
-                                            ? AppTheme.darkTextPrimaryColor
-                                            : AppTheme.textPrimaryColor,
+                                        letterSpacing: 0.75,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface
+                                            .withValues(alpha: 0.55),
                                       ),
                                     ),
                                   ),
@@ -1723,21 +1763,23 @@ class _SidebarState extends State<Sidebar> {
                       index: 2,
                       child: Padding(
                         // 与菜单块内容左对齐（margin 10 + 内边距 14）
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 8,
+                        padding: const EdgeInsets.fromLTRB(
+                          20,
+                          22,
+                          20,
+                          6,
                         ),
                         child: Text(
                           AppLocalizationsSimple.of(context)?.functionMenu ??
                               '功能菜单',
-                          style: AppTextStyles.bodyMedium(
-                            context,
+                          style: TextStyle(
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w600,
-                            color: isDarkMode
-                                ? AppTheme.darkTextPrimaryColor
-                                    .withValues(alpha: 0.8) // 使用更亮的颜色提高对比度
-                                : AppTheme.textSecondaryColor,
-                            letterSpacing: 0.5,
+                            letterSpacing: 0.75,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.55),
                           ),
                         ),
                       ),

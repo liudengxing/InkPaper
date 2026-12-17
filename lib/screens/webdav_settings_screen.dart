@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
+import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/themes/app_theme.dart';
-import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 class WebDavSettingsScreen extends StatefulWidget {
@@ -126,518 +128,309 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor = Theme.of(context).colorScheme.surface;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
     final l10n = AppLocalizationsSimple.of(context);
+    final provider = Provider.of<AppProvider>(context);
 
-    final isDesktop = ResponsiveUtils.isDesktop(context);
-
-    return Scaffold(
-      backgroundColor: backgroundColor,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leading: isDesktop
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.pop(),
-              ),
-        title: Text(
-          l10n?.webdavSync ?? 'WebDAV Sync',
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
-            color: textColor,
-          ),
-        ),
-        centerTitle: true,
-        elevation: 0,
-        backgroundColor: backgroundColor,
+    return Form(
+      key: _formKey,
+      child: SettingsScaffold(
+        title: l10n?.webdavSync ?? 'WebDAV Sync',
         actions: [
-          // 帮助按钮
           IconButton(
-            icon: Icon(
-              Icons.help_outline,
-              color: isDarkMode
-                  ? AppTheme.primaryLightColor
-                  : AppTheme.primaryColor,
-            ),
             onPressed: _showFAQDialog,
-          ),
-          // 保存按钮
-          TextButton(
-            onPressed: _saveConfig,
-            child: Text(
-              l10n?.save ?? '保存',
-              style: TextStyle(
-                color: isDarkMode
-                    ? AppTheme.primaryLightColor
-                    : AppTheme.primaryColor,
-                fontWeight: FontWeight.w600,
-              ),
+            tooltip: l10n?.help ?? '使用说明',
+            icon: SettingsIcon(
+              SettingsGlyph.help,
+              size: 21,
+              color: SettingsPalette.accent(context),
             ),
           ),
         ],
-      ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            // 启用开关
-            _buildEnableSwitch(isDarkMode),
-
-            // 只有启用WebDAV后才显示配置项
-            if (_enabled) ...[
-              const SizedBox(height: 24),
-
-              // 服务器预设
-              _buildPresetSelector(isDarkMode, textColor),
-              const SizedBox(height: 16),
-
-              // 🎯 大厂标准：只有选择"自定义"时才显示URL输入框
-              if (_selectedPreset == '自定义') ...[
-                // 服务器地址
-                _buildTextField(
-                  controller: _serverUrlController,
-                  label: l10n?.serverAddress ?? 'Server Address',
-                  hint: 'https://dav.jianguoyun.com/dav/',
-                  icon: Icons.cloud,
+        bottomBar: SettingsPrimaryButton(
+          label: l10n?.save ?? '保存并同步',
+          glyph: SettingsGlyph.check,
+          onPressed: _saveConfig,
+        ),
+        children: [
+          SettingsSection(
+            children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.cloud,
+                title: l10n?.enableWebdavSync ?? '启用 WebDAV 同步',
+                subtitle: '开启后可用云端备份，数据加密传输',
+                value: _enabled,
+                onChanged: (value) => setState(() => _enabled = value),
+              ),
+            ],
+          ),
+          if (_enabled) ...[
+            SettingsSection(
+              title: '连接',
+              divided: false,
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.server,
+                  title: '服务商',
+                  subtitle: WebDavPresets.presets[_selectedPreset] ?? '',
+                  trailing: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _selectedPreset,
+                      isDense: true,
+                      borderRadius: BorderRadius.circular(10),
+                      icon: SettingsIcon(
+                        SettingsGlyph.arrowDown,
+                        size: 15,
+                        color: SettingsPalette.chevron(context),
+                      ),
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: SettingsPalette.value(context),
+                        fontFamily:
+                            Theme.of(context).textTheme.bodyMedium?.fontFamily,
+                      ),
+                      items: WebDavPresets.presets.keys.map((preset) {
+                        return DropdownMenuItem<String>(
+                          value: preset,
+                          child: Text(
+                            preset == '自定义' ? (l10n?.custom ?? '自定义') : preset,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }).toList(),
+                      onChanged: (value) {
+                        if (value == null) {
+                          return;
+                        }
+                        setState(() {
+                          _selectedPreset = value;
+                          final url = WebDavPresets.presets[value] ?? '';
+                          if (url.isNotEmpty) {
+                            _serverUrlController.text = url;
+                          }
+                        });
+                      },
+                    ),
+                  ),
+                ),
+                if (_selectedPreset == '自定义')
+                  SettingsField(
+                    label: l10n?.serverAddress ?? '服务器地址',
+                    controller: _serverUrlController,
+                    hint: 'https://dav.jianguoyun.com/dav/',
+                    prefixGlyph: SettingsGlyph.link,
+                    keyboardType: TextInputType.url,
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return l10n?.pleaseEnterServerAddress ?? '请填写服务器地址';
+                      }
+                      return _validateServerUrl(value);
+                    },
+                  )
+                else
+                  const SizedBox.shrink(),
+                SettingsField(
+                  label: l10n?.username ?? '用户名',
+                  controller: _usernameController,
+                  hint: 'your@email.com',
+                  prefixGlyph: SettingsGlyph.user,
                   validator: (value) {
                     if (value == null || value.isEmpty) {
-                      return l10n?.pleaseEnterServerAddress ??
-                          'Please enter server address';
-                    }
-                    final error = _validateServerUrl(value);
-                    if (error != null) {
-                      return error;
+                      return l10n?.pleaseEnterUsername ?? '请填写用户名';
                     }
                     return null;
                   },
                 ),
-                const SizedBox(height: 16),
-              ] else ...[
-                // 🎯 显示当前选择的服务商信息（只读）
-                Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: isDarkMode
-                        ? AppTheme.primaryLightColor.withValues(alpha: 0.1)
-                        : AppTheme.primaryColor.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: isDarkMode
-                          ? AppTheme.primaryLightColor.withValues(alpha: 0.3)
-                          : AppTheme.primaryColor.withValues(alpha: 0.2),
+                SettingsField(
+                  label: l10n?.passwordAppSpecific ?? '密码（应用专用密码）',
+                  controller: _passwordController,
+                  obscure: _obscurePassword,
+                  prefixGlyph: SettingsGlyph.lock,
+                  helper: l10n?.clickHelpIcon ?? '不是登录密码，需在服务商处生成；点击右上角 ? 查看步骤',
+                  suffix: IconButton(
+                    onPressed: () => setState(
+                      () => _obscurePassword = !_obscurePassword,
+                    ),
+                    icon: SettingsIcon(
+                      _obscurePassword
+                          ? SettingsGlyph.eye
+                          : SettingsGlyph.eyeOff,
+                      size: 18,
+                      color: SettingsPalette.icon(context),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.check_circle,
-                        color: isDarkMode
-                            ? AppTheme.primaryLightColor
-                            : AppTheme.primaryColor,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '已选择：$_selectedPreset',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: textColor,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              WebDavPresets.presets[_selectedPreset] ?? '',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: textColor.withValues(alpha: 0.6),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return l10n?.pleaseEnterPassword ?? '请填写应用专用密码';
+                    }
+                    return null;
+                  },
                 ),
-                const SizedBox(height: 16),
+                SettingsField(
+                  label: l10n?.syncFolder ?? '远程路径',
+                  controller: _syncPathController,
+                  hint: AppConfig.defaultWebDavPath,
+                  prefixGlyph: SettingsGlyph.folder,
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return l10n?.pleaseEnterSyncFolderPath ?? '请填写远程路径';
+                    }
+                    return null;
+                  },
+                ),
               ],
-
-              // 用户名
-              _buildTextField(
-                controller: _usernameController,
-                label: l10n?.username ?? 'Username',
-                hint: 'your@email.com',
-                icon: Icons.person,
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return l10n?.pleaseEnterUsername ?? 'Please enter username';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // 密码
-              _buildPasswordField(isDarkMode),
-              const SizedBox(height: 16),
-
-              // 同步路径
-              _buildTextField(
-                controller: _syncPathController,
-                label: l10n?.syncFolder ?? 'Sync Folder',
-                hint: AppConfig.defaultWebDavPath,
-                icon: Icons.folder,
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return l10n?.pleaseEnterSyncFolderPath ??
-                        'Please enter sync folder path';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 24),
-
-              // 立即测试按钮
-              _buildTestButton(isDarkMode),
-              const SizedBox(height: 12),
-
-              // 立即备份按钮
-              _buildBackupButton(isDarkMode),
-              const SizedBox(height: 12),
-
-              // 从 WebDAV 恢复按钮
-              _buildRestoreButton(isDarkMode),
-              const SizedBox(height: 12),
-
-              // 上次备份/恢复结果：常驻展示，不靠 SnackBar 一闪而过
-              _buildLastResultCard(isDarkMode),
-              const SizedBox(height: 24),
-
-              // 高级设置
-              _buildAdvancedSettings(isDarkMode, textColor),
-
-              const SizedBox(height: 24),
-
-              // 说明文本
-              _buildHelpText(textColor),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEnableSwitch(bool isDarkMode) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.sync,
-            color:
-                isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              l10n?.enableWebdavSync ?? 'Enable WebDAV Sync',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: isDarkMode
-                    ? AppTheme.darkTextPrimaryColor
-                    : AppTheme.textPrimaryColor,
-              ),
             ),
-          ),
-          Switch(
-            value: _enabled,
-            onChanged: (value) => setState(() => _enabled = value),
-            activeThumbColor: AppTheme.primaryColor,
-          ),
+            SettingsSection(
+              title: '操作',
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.link,
+                  title: l10n?.testNow ?? '测试连接',
+                  subtitle: '验证地址、账号与路径是否可用',
+                  onTap: _isTesting ? null : _testConnection,
+                  trailing: _isTesting
+                      ? const SettingsRowSpinner()
+                      : SettingsIcon(
+                          SettingsGlyph.chevronRight,
+                          size: 16,
+                          color: SettingsPalette.chevron(context),
+                        ),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.arrowUp,
+                  title: l10n?.backupNow ?? '立即备份',
+                  subtitle: '单向上传，不删除云端已有文件',
+                  onTap: (_isBackingUp || _isRestoring || !_enabled)
+                      ? null
+                      : _backupNow,
+                  enabled: _enabled,
+                  trailing: _isBackingUp
+                      ? const SettingsRowSpinner()
+                      : SettingsIcon(
+                          SettingsGlyph.chevronRight,
+                          size: 16,
+                          color: SettingsPalette.chevron(context),
+                        ),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.arrowDown,
+                  title: l10n?.restoreFromWebdav ?? '从 WebDAV 恢复',
+                  subtitle: '下载云端备份并与本地合并，本地独有的笔记保留',
+                  onTap: (_isBackingUp || _isRestoring || !_enabled)
+                      ? null
+                      : _restoreNow,
+                  enabled: _enabled,
+                  trailing: _isRestoring
+                      ? const SettingsRowSpinner()
+                      : SettingsIcon(
+                          SettingsGlyph.chevronRight,
+                          size: 16,
+                          color: SettingsPalette.chevron(context),
+                        ),
+                ),
+              ],
+            ),
+            if (provider.lastWebDavResult != null)
+              _buildLastResultCard(provider.lastWebDavResult!),
+            SettingsSection(
+              title: l10n?.timedBackupSettings ?? '定时备份',
+              children: [
+                SettingsSwitchRow(
+                  glyph: SettingsGlyph.draft,
+                  title: l10n?.backupImageAttachments ?? '备份图片附件',
+                  subtitle: l10n?.backupImageAttachmentsDesc ??
+                      '开启后会把笔记里的本地图片和视频一起备份到 WebDAV',
+                  value: _backupImages,
+                  onChanged: (value) => setState(() => _backupImages = value),
+                ),
+                SettingsSwitchRow(
+                  glyph: SettingsGlyph.clock,
+                  title: l10n?.enableTimedBackup ?? '启用自动备份',
+                  subtitle: l10n?.autoBackupToWebdav ?? '按所选时机自动备份到 WebDAV',
+                  value: _autoBackup,
+                  onChanged: (value) {
+                    setState(() => _autoBackup = value);
+                    unawaited(_persistBackupPolicy());
+                  },
+                ),
+                if (_autoBackup)
+                  SettingsRow(
+                    glyph: SettingsGlyph.history,
+                    title: l10n?.backupTiming ?? '备份时机',
+                    subtitle: _getLocalizedTiming(_autoBackupTiming, l10n),
+                    trailing: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _autoBackupTiming,
+                        isDense: true,
+                        borderRadius: BorderRadius.circular(10),
+                        icon: SettingsIcon(
+                          SettingsGlyph.arrowDown,
+                          size: 15,
+                          color: SettingsPalette.chevron(context),
+                        ),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontFamily: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.fontFamily,
+                          color: SettingsPalette.value(context),
+                        ),
+                        items: [
+                          DropdownMenuItem(
+                            value: '每次启动',
+                            child: Text(l10n?.everyStartup ?? '每次启动'),
+                          ),
+                          DropdownMenuItem(
+                            value: '15分钟',
+                            child: Text(l10n?.every15Minutes ?? '15 分钟'),
+                          ),
+                          DropdownMenuItem(
+                            value: '30分钟',
+                            child: Text(l10n?.every30Minutes ?? '30 分钟'),
+                          ),
+                          DropdownMenuItem(
+                            value: '1小时',
+                            child: Text(l10n?.every1Hour ?? '1 小时'),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) {
+                            return;
+                          }
+                          setState(() => _autoBackupTiming = value);
+                          unawaited(_persistBackupPolicy());
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            SettingsInfo(
+              l10n?.webdavHelpText ??
+                  '推荐使用坚果云等专业 WebDAV 服务\n'
+                      '密码栏必须填「应用专用密码」，不是登录密码\n'
+                      '点击右上角 ? 查看各服务商的配置步骤\n'
+                      '恢复采用合并策略：只补云端有、本地没有的笔记',
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildPresetSelector(bool isDarkMode, Color textColor) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: isDarkMode ? Colors.grey[800]! : Colors.grey[300]!,
-        ),
-      ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _selectedPreset,
-          isExpanded: true,
-          icon: const Icon(Icons.arrow_drop_down),
-          style: TextStyle(fontSize: 16, color: textColor),
-          items: WebDavPresets.presets.keys.map((String preset) {
-            // 如果是"自定义"，则使用国际化文本
-            final displayText =
-                preset == '自定义' ? (l10n?.custom ?? '自定义') : preset;
-            return DropdownMenuItem<String>(
-              value: preset,
-              child: Text(
-                displayText,
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
-              ),
-            );
-          }).toList(),
-          onChanged: (String? value) {
-            if (value != null) {
-              setState(() {
-                _selectedPreset = value;
-                // 🎯 大厂标准：切换预设时自动填充对应的URL
-                final url = WebDavPresets.presets[value] ?? '';
-                if (url.isNotEmpty) {
-                  _serverUrlController.text = url;
-                }
-              });
-            }
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTextField({
-    required TextEditingController controller,
-    required String label,
-    required String hint,
-    required IconData icon,
-    String? Function(String?)? validator,
-  }) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-
-    return TextFormField(
-      controller: controller,
-      validator: validator,
-      style: TextStyle(
-        color: isDarkMode
-            ? AppTheme.darkTextPrimaryColor
-            : AppTheme.textPrimaryColor,
-      ),
-      decoration: InputDecoration(
-        labelText: label,
-        hintText: hint,
-        prefixIcon: Icon(icon),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        filled: true,
-        fillColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-      ),
-    );
-  }
-
-  Widget _buildPasswordField(bool isDarkMode) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return TextFormField(
-      controller: _passwordController,
-      obscureText: _obscurePassword,
-      validator: (value) {
-        if (value == null || value.isEmpty) {
-          return l10n?.pleaseEnterPassword ?? 'Please enter password';
-        }
-        return null;
-      },
-      style: TextStyle(
-        color: isDarkMode
-            ? AppTheme.darkTextPrimaryColor
-            : AppTheme.textPrimaryColor,
-      ),
-      decoration: InputDecoration(
-        labelText: l10n?.passwordAppSpecific ?? '密码（应用专用密码）',
-        hintText: _obscurePassword
-            ? null
-            : (l10n?.notLoginPassword ?? '不是登录密码，需在服务商处生成'),
-        prefixIcon: const Icon(Icons.lock),
-        suffixIcon: IconButton(
-          icon:
-              Icon(_obscurePassword ? Icons.visibility : Icons.visibility_off),
-          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-        filled: true,
-        fillColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-        helperText: l10n?.clickHelpIcon ?? '点击右上角 ? 查看如何获取',
-        helperMaxLines: 2,
-      ),
-    );
-  }
-
-  Widget _buildTestButton(bool isDarkMode) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return SizedBox(
-      width: double.infinity,
-      height: 48,
-      child: ElevatedButton.icon(
-        onPressed: _isTesting ? null : _testConnection,
-        icon: _isTesting
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : const Icon(Icons.link),
-        label: Text(
-          _isTesting
-              ? (l10n?.testing ?? 'Testing...')
-              : (l10n?.testNow ?? 'Test Now'),
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor:
-              isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBackupButton(bool isDarkMode) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return SizedBox(
-      width: double.infinity,
-      height: 48,
-      child: ElevatedButton.icon(
-        onPressed:
-            (_isBackingUp || _isRestoring || !_enabled) ? null : _backupNow,
-        icon: _isBackingUp
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            : const Icon(
-                Icons.backup,
-                color: Colors.white,
-              ),
-        label: Text(
-          _isBackingUp
-              ? (l10n?.backingUp ?? 'Backing up...')
-              : (l10n?.backupNow ?? 'Backup Now'),
-          style: const TextStyle(
-            color: Colors.white,
-          ),
-        ),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: _enabled
-              ? (isDarkMode
-                  ? AppTheme.primaryLightColor
-                  : AppTheme.primaryColor)
-              : Colors.grey,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRestoreButton(bool isDarkMode) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return SizedBox(
-      width: double.infinity,
-      height: 48,
-      child: OutlinedButton.icon(
-        onPressed:
-            (_isBackingUp || _isRestoring || !_enabled) ? null : _restoreNow,
-        icon: _isRestoring
-            ? SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: isDarkMode ? Colors.orange[300] : Colors.orange,
-                ),
-              )
-            : Icon(
-                Icons.cloud_download,
-                color: _enabled
-                    ? (isDarkMode ? Colors.orange[300] : Colors.orange)
-                    : Colors.grey,
-              ),
-        label: Text(
-          _isRestoring
-              ? (l10n?.restoring ?? 'Restoring...')
-              : (l10n?.restoreFromWebdav ?? 'Restore from WebDAV'),
-          style: TextStyle(
-            color: _enabled
-                ? (isDarkMode ? Colors.orange[300] : Colors.orange)
-                : Colors.grey,
-          ),
-        ),
-        style: OutlinedButton.styleFrom(
-          side: BorderSide(
-            color: _enabled
-                ? (isDarkMode ? Colors.orange[300]! : Colors.orange)
-                : Colors.grey,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 上次备份/恢复结果卡片。
-  ///
-  /// 之前结果只通过 SnackBar 弹一下（默认 1.5 秒），用户既看不清，也看不到
-  /// 「图片到底传了多少」。这里常驻显示笔记数、图片新增/跳过数和错误数，
-  /// 页面关闭重开也还在。
-  Widget _buildLastResultCard(bool isDarkMode) {
-    final provider = Provider.of<AppProvider>(context);
-    final result = provider.lastWebDavResult;
-    if (result == null) {
-      return const SizedBox.shrink();
-    }
-
-    final statusColor = !result.success
-        ? Colors.red.shade600
-        : (result.errors > 0 ? Colors.orange.shade700 : AppTheme.successColor);
-    final statusText =
-        !result.success ? '失败' : (result.errors > 0 ? '部分完成' : '成功');
+  Widget _buildLastResultCard(WebDavTransferResult result) {
+    final failed = !result.success;
+    final theme = Theme.of(context);
+    final statusColor = failed
+        ? (theme.brightness == Brightness.dark
+            ? const Color(0xFFE08A78)
+            : const Color(0xFFB4533F))
+        : (result.errors > 0
+            ? const Color(0xFFB07A2A)
+            : (theme.brightness == Brightness.dark
+                ? const Color(0xFF4FB394)
+                : AppTheme.primaryColor));
+    final statusText = failed ? '失败' : (result.errors > 0 ? '部分完成' : '成功');
     final title = result.isBackup ? '上次备份' : '上次恢复';
 
     final imagePart = result.isBackup
@@ -647,9 +440,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         : result.resources;
     final detail = StringBuffer()
       ..write('${result.isBackup ? '笔记' : '恢复'} ${result.notes}')
-      ..write(
-        ' · ${result.isBackup ? '图片新增' : '附件'} $imagePart',
-      );
+      ..write(' · ${result.isBackup ? '图片新增' : '附件'} $imagePart');
     if (result.videos > 0) {
       detail.write(' · 视频${result.isBackup ? '新增' : ''} ${result.videos}');
     }
@@ -666,101 +457,118 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       detail.write(' · 错误 ${result.errors}');
     }
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDarkMode
-            ? Colors.white.withValues(alpha: 0.04)
-            : Colors.black.withValues(alpha: 0.03),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: statusColor.withValues(alpha: 0.4)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                result.success
-                    ? Icons.check_circle_outline
-                    : Icons.error_outline,
-                size: 18,
-                color: statusColor,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '$title · ${_formatResultTime(result.finishedAt)}',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: isDarkMode ? Colors.white : Colors.black87,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                statusText,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: statusColor,
-                ),
-              ),
-            ],
+    return Padding(
+      padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(13, 11, 12, 12),
+          decoration: BoxDecoration(
+            color: statusColor.withValues(alpha: 0.05),
+            borderRadius: BorderRadius.circular(2),
           ),
-          const SizedBox(height: 6),
-          Text(
-            detail.toString(),
-            style: TextStyle(
-              fontSize: 13,
-              height: 1.4,
-              color: isDarkMode ? Colors.white70 : Colors.black54,
-            ),
-          ),
-          if (!result.success && result.message.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            SelectableText(
-              result.message,
-              maxLines: 4,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: statusColor,
-              ),
-            ),
-          ],
-          if (result.resourcesUnavailable > 0) ...[
-            const SizedBox(height: 6),
-            Text(
-              '这 ${result.resourcesUnavailable} 张附件本机从来没有缓存过，也没有可取回'
-              '的来源，本次只备份了笔记正文里的引用。需要这些文件时，请从原来的'
-              '服务器另行导出。',
-              style: TextStyle(
-                fontSize: 11.5,
-                height: 1.35,
-                color: isDarkMode ? Colors.white54 : Colors.black45,
-              ),
-            ),
-          ],
-          if (result.errorSamples.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            ...result.errorSamples.take(3).map(
-                  (sample) => Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(
-                      '· $sample',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.35,
-                        color: isDarkMode ? Colors.white54 : Colors.black45,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 2,
+                  color: statusColor.withValues(alpha: 0.5),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          SettingsIcon(
+                            failed
+                                ? SettingsGlyph.warning
+                                : SettingsGlyph.check,
+                            size: 15,
+                            color: statusColor,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '$title · ${_formatResultTime(result.finishedAt)}',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            statusText,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: statusColor,
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
+                      const SizedBox(height: 5),
+                      Text(
+                        detail.toString(),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.5,
+                          color: SettingsPalette.subtitle(context),
+                        ),
+                      ),
+                      if (!result.success && result.message.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        SelectableText(
+                          result.message,
+                          maxLines: 4,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.5,
+                            color: statusColor,
+                          ),
+                        ),
+                      ],
+                      if (result.resourcesUnavailable > 0) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          '这 ${result.resourcesUnavailable} 张附件本机从来没有缓存过，'
+                          '也没有可取回的来源，本次只备份了笔记正文里的引用。'
+                          '需要这些文件时，请从原来的服务器另行导出。',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.5,
+                            color: SettingsPalette.value(context),
+                          ),
+                        ),
+                      ],
+                      if (result.errorSamples.isNotEmpty) ...[
+                        const SizedBox(height: 5),
+                        ...result.errorSamples.take(3).map(
+                              (sample) => Padding(
+                                padding: const EdgeInsets.only(bottom: 2),
+                                child: Text(
+                                  '· $sample',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.5,
+                                    color: SettingsPalette.value(context),
+                                  ),
+                                ),
+                              ),
+                            ),
+                      ],
+                    ],
                   ),
                 ),
-          ],
-        ],
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -769,119 +577,6 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     String two(int value) => value.toString().padLeft(2, '0');
     return '${two(time.month)}-${two(time.day)} '
         '${two(time.hour)}:${two(time.minute)}';
-  }
-
-  Widget _buildAdvancedSettings(bool isDarkMode, Color textColor) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return ExpansionTile(
-      title: Text(
-        l10n?.timedBackupSettings ?? '定时备份设置',
-        style: TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: textColor,
-        ),
-      ),
-      children: [
-        SwitchListTile(
-          title: Text(l10n?.backupImageAttachments ?? '备份图片附件'),
-          subtitle: Text(
-            l10n?.backupImageAttachmentsDesc ?? '开启后会把笔记里的本地图片和视频一起备份到 WebDAV',
-          ),
-          value: _backupImages,
-          onChanged: (value) => setState(() => _backupImages = value),
-        ),
-        SwitchListTile(
-          title: Text(l10n?.enableTimedBackup ?? '启用自动备份'),
-          subtitle: Text(
-            l10n?.autoBackupToWebdav ?? '按所选时机自动备份到 WebDAV',
-          ),
-          value: _autoBackup,
-          onChanged: (value) {
-            setState(() => _autoBackup = value);
-            unawaited(_persistBackupPolicy());
-          },
-        ),
-        if (_autoBackup)
-          ListTile(
-            title: Text(l10n?.backupTiming ?? 'Backup Timing'),
-            subtitle: Text(_getLocalizedTiming(_autoBackupTiming, l10n)),
-            trailing: DropdownButton<String>(
-              value: _autoBackupTiming,
-              items: [
-                DropdownMenuItem(
-                  value: '每次启动',
-                  child: Text(l10n?.everyStartup ?? 'Every Startup'),
-                ),
-                DropdownMenuItem(
-                  value: '15分钟',
-                  child: Text(l10n?.every15Minutes ?? '15 Minutes'),
-                ),
-                DropdownMenuItem(
-                  value: '30分钟',
-                  child: Text(l10n?.every30Minutes ?? '30 Minutes'),
-                ),
-                DropdownMenuItem(
-                  value: '1小时',
-                  child: Text(l10n?.every1Hour ?? '1 Hour'),
-                ),
-              ],
-              onChanged: (value) {
-                if (value != null) {
-                  setState(() => _autoBackupTiming = value);
-                  unawaited(_persistBackupPolicy());
-                }
-              },
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildHelpText(Color textColor) {
-    final l10n = AppLocalizationsSimple.of(context);
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.blue.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.info_outline, color: Colors.blue, size: 20),
-              const SizedBox(width: 8),
-              Text(
-                l10n?.help ?? '使用说明',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: textColor,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            l10n?.webdavHelpText ??
-                '• 推荐使用坚果云等专业 WebDAV 服务\n'
-                    '• ⚠️ 密码栏必须填写"应用专用密码"，不是登录密码！\n'
-                    '• 点击右上角"?"查看详细配置步骤\n'
-                    '• 立即测试：验证服务器连接是否正常\n'
-                    '• 立即备份：单向上传，备份笔记；开启图片附件后会同时备份可读取的图片\n'
-                    '• 从 WebDAV 恢复：下载云备份并与本地合并，本地独有的笔记保留\n'
-                    '• 定时备份：可选择每次启动或定时自动备份',
-            style: TextStyle(
-              fontSize: 13,
-              color: textColor.withValues(alpha: 0.8),
-              height: 1.5,
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   String? _validateServerUrl(String value) {

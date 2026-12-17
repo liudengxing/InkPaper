@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/screens/donation_screen.dart';
 import 'package:inkpaper/screens/settings_screen.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 const _thanks = '感谢您对开源社区的支持与贡献，我们承诺，您的每一笔捐赠都会被兑换为软件所开发的 token，让InkPaper笔记变得更好';
 
@@ -98,7 +99,7 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
 
-    final entry = find.widgetWithText(ListTile, '赞助捐赠');
+    final entry = find.widgetWithText(SettingsRow, '赞助捐赠');
     await tester.scrollUntilVisible(
       entry,
       300,

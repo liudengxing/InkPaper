@@ -11,9 +11,9 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/services/interface_font_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
-import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
-import 'package:inkpaper/widgets/menu_list.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 class PreferencesScreen extends StatelessWidget {
@@ -25,7 +25,6 @@ class PreferencesScreen extends StatelessWidget {
     final config = provider.appConfig;
     final l10n = AppLocalizationsSimple.of(context);
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final hiddenCount = provider.hiddenHomeTags.length;
     final isEnglish = l10n?.locale.languageCode == 'en';
 
@@ -83,226 +82,193 @@ class PreferencesScreen extends StatelessWidget {
       0: isEnglish ? 'All notes' : '全部',
     };
 
-    return Scaffold(
-      backgroundColor: colors.surface,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leading: ResponsiveUtils.isDesktop(context)
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.pop(),
-                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-              ),
-        title: Text(l10n?.preferences ?? '偏好设置'),
-        centerTitle: true,
-        scrolledUnderElevation: 0,
-        backgroundColor: colors.surface,
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              children: [
-                MenuSection(
-                  title: l10n?.appearance ?? '外观',
-                  children: [
-                    _choice(
-                      context,
-                      icon: Icons.palette_outlined,
-                      title: l10n?.themeSelection ?? '主题选择',
-                      options: themes,
-                      selected: config.themeSelection,
-                      currentLabel: themes[config.themeSelection] ??
-                          themes[AppConfig.THEME_SYSTEM],
-                      onSelected: provider.setThemeSelection,
-                    ),
-                    _choice(
-                      context,
-                      icon: Icons.format_size_rounded,
-                      title: l10n?.fontSize ?? '字体大小',
-                      options: sizes,
-                      selected: config.fontScale,
-                      currentLabel: sizes[config.fontScale] ??
-                          sizes[AppConfig.FONT_SCALE_NORMAL],
-                      preview: (scale) => Text(
-                        l10n?.noteBodyFontSample.trim() ?? '把今天的想法写下来。',
-                        style: TextStyle(fontSize: 16 * scale),
-                      ),
-                      onSelected: (scale) => provider.updateConfig(
-                        provider.appConfig.copyWith(fontScale: scale),
-                      ),
-                    ),
-                    _choice(
-                      context,
-                      icon: Icons.font_download_outlined,
-                      title: l10n?.fontFamily ?? '界面字体',
-                      options: interfaceFonts,
-                      selected: config.fontFamily,
-                      currentLabel: interfaceFonts[config.fontFamily] ??
-                          ImportedInterfaceFont.parse(config.fontFamily)
-                              ?.name ??
-                          interfaceFonts[AppConfig.FONT_FAMILY_DEFAULT],
-                      preview: (font) => _fontPreview(
-                        context,
-                        l10n,
-                        AppTheme.getFontStyle(font)?.fontFamily,
-                        system: font == AppConfig.FONT_FAMILY_DEFAULT,
-                      ),
-                      loadOptions: _loadImportedFonts,
-                      importOption: _pickFont,
-                      prepare: InterfaceFontService.instance.prepare,
-                      onSelected: (font) => provider.updateConfig(
-                        provider.appConfig.copyWith(fontFamily: font),
-                      ),
-                    ),
-                    _choice(
-                      context,
-                      icon: Icons.notes_outlined,
-                      title: l10n?.noteBodyFont ?? '笔记正文字体',
-                      options: {
-                        for (final entry in bodyFonts.entries)
-                          entry.key.name: entry.value,
-                      },
-                      selected: config.noteBodyFontSelection,
-                      currentLabel: config.importedNoteBodyFont?.name,
-                      preview: (font) => _fontPreview(
-                        context,
-                        l10n,
-                        ImportedInterfaceFont.parse(font)?.family ??
-                            NoteBodyFont.fromJson(font).family,
-                      ),
-                      loadOptions: _loadImportedFonts,
-                      importOption: _pickFont,
-                      prepare: InterfaceFontService.instance.prepare,
-                      onSelected: (font) => provider.updateConfig(
-                        provider.appConfig.copyWith(
-                          noteBodyFont: NoteBodyFont.fromJson(font),
-                          importedNoteBodyFont:
-                              ImportedInterfaceFont.parse(font),
-                        ),
-                      ),
-                    ),
-                    _choice(
-                      context,
-                      icon: Icons.language_outlined,
-                      title: l10n?.language ?? '语言选择',
-                      options: languages,
-                      selected: config.locale,
-                      currentLabel: _getLanguageName(config.locale, l10n),
-                      onSelected: provider.setLocale,
-                    ),
-                    MenuRow(
-                      icon: Icons.view_sidebar_outlined,
-                      title: l10n?.sidebarCustomization ?? '侧边栏',
-                      subtitle: l10n?.adjustMenuDisplay ?? '调整菜单显示与排序',
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const SidebarCustomizationScreen(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                MenuSection(
-                  title: l10n?.home ?? '首页',
-                  children: [
-                    MenuRow(
-                      icon: Icons.filter_alt_outlined,
-                      title: isEnglish ? 'Hidden tags' : '首页标签屏蔽',
-                      subtitle: isEnglish
-                          ? 'Hide notes with these tags from Home'
-                          : '带这些标签的笔记不在首页显示',
-                      value: isEnglish
-                          ? (hiddenCount == 0 ? 'None' : '$hiddenCount')
-                          : (hiddenCount == 0 ? '未设置' : '$hiddenCount 个'),
-                      onTap: () => context.push('/preferences/home-tag-filter'),
-                    ),
-                  ],
-                ),
-                MenuSection(
-                  title: isEnglish ? 'Home screen widget' : '桌面小组件',
-                  children: [
-                    _choice(
-                      context,
-                      icon: Icons.schedule_rounded,
-                      title: l10n?.reviewWidgetRefreshTitle ?? '随机回顾刷新',
-                      description: l10n?.reviewWidgetRefreshSubtitle ??
-                          '控制随机回顾小组件多久换一条内容',
-                      options: {
-                        for (final minutes in [15, 30, 60, 180, 360, 720])
-                          minutes: refreshLabel(minutes),
-                      },
-                      selected: config.widgetReviewRefreshIntervalMinutes,
-                      currentLabel: refreshLabel(
-                        config.widgetReviewRefreshIntervalMinutes,
-                      ),
-                      onSelected: (minutes) async {
-                        await provider.updateConfig(
-                          provider.appConfig.copyWith(
-                            widgetReviewRefreshIntervalMinutes: minutes,
-                          ),
-                        );
-                        provider.refreshWidgetSnapshotNow();
-                      },
-                    ),
-                    _choice(
-                      context,
-                      icon: Icons.history_rounded,
-                      title: l10n?.reviewWidgetRangeTitle ?? '随机回顾范围',
-                      description: l10n?.reviewWidgetRangeSubtitle ??
-                          '控制小组件优先从多久以前的笔记里抽取',
-                      options: ranges,
-                      selected: config.widgetReviewRangeDays,
-                      currentLabel: ranges[config.widgetReviewRangeDays] ??
-                          (isEnglish
-                              ? '${config.widgetReviewRangeDays} days'
-                              : '${config.widgetReviewRangeDays} 天'),
-                      onSelected: (days) async {
-                        await provider.updateConfig(
-                          provider.appConfig
-                              .copyWith(widgetReviewRangeDays: days),
-                        );
-                        provider.refreshWidgetSnapshotNow();
-                      },
-                    ),
-                  ],
-                ),
-                MenuSection(
-                  title: l10n?.other ?? '其他',
-                  children: [
-                    MenuSwitch(
-                      icon: Icons.edit_note_rounded,
-                      title: l10n?.autoShowEditor ?? '启动自动弹出编辑框',
-                      subtitle:
-                          l10n?.autoShowEditorDesc ?? '打开应用时自动弹出笔记编辑框，快速记录灵感',
-                      value: config.autoShowEditorOnLaunch,
-                      onChanged: (enabled) async {
-                        await provider.updateConfig(
-                          provider.appConfig
-                              .copyWith(autoShowEditorOnLaunch: enabled),
-                        );
-                        if (context.mounted) {
-                          SnackBarUtils.showSuccess(
-                            context,
-                            enabled
-                                ? l10n?.autoShowEditorEnabled ?? '已开启启动自动弹出编辑框'
-                                : l10n?.autoShowEditorDisabled ??
-                                    '已关闭启动自动弹出编辑框',
-                          );
-                        }
-                      },
-                    ),
-                  ],
-                ),
-              ],
+    return SettingsScaffold(
+      title: l10n?.preferences ?? '偏好设置',
+      children: [
+        SettingsSection(
+          title: l10n?.appearance ?? '外观',
+          children: [
+            _choice(
+              context,
+              glyph: SettingsGlyph.theme,
+              title: l10n?.themeSelection ?? '主题选择',
+              options: themes,
+              selected: config.themeSelection,
+              currentLabel: themes[config.themeSelection] ??
+                  themes[AppConfig.THEME_SYSTEM],
+              onSelected: provider.setThemeSelection,
             ),
-          ),
+            _choice(
+              context,
+              glyph: SettingsGlyph.textSize,
+              title: l10n?.fontSize ?? '字体大小',
+              options: sizes,
+              selected: config.fontScale,
+              currentLabel:
+                  sizes[config.fontScale] ?? sizes[AppConfig.FONT_SCALE_NORMAL],
+              preview: (scale) => Text(
+                l10n?.noteBodyFontSample.trim() ?? '把今天的想法写下来。',
+                style: TextStyle(fontSize: 16 * scale),
+              ),
+              onSelected: (scale) => provider.updateConfig(
+                provider.appConfig.copyWith(fontScale: scale),
+              ),
+            ),
+            _choice(
+              context,
+              glyph: SettingsGlyph.typeface,
+              title: l10n?.fontFamily ?? '界面字体',
+              options: interfaceFonts,
+              selected: config.fontFamily,
+              currentLabel: interfaceFonts[config.fontFamily] ??
+                  ImportedInterfaceFont.parse(config.fontFamily)?.name ??
+                  interfaceFonts[AppConfig.FONT_FAMILY_DEFAULT],
+              preview: (font) => _fontPreview(
+                context,
+                l10n,
+                AppTheme.getFontStyle(font)?.fontFamily,
+                system: font == AppConfig.FONT_FAMILY_DEFAULT,
+              ),
+              loadOptions: _loadImportedFonts,
+              importOption: _pickFont,
+              onSelected: (font) => provider.updateConfig(
+                provider.appConfig.copyWith(fontFamily: font),
+              ),
+            ),
+            _choice(
+              context,
+              glyph: SettingsGlyph.paragraph,
+              title: l10n?.noteBodyFont ?? '笔记正文字体',
+              options: {
+                for (final entry in bodyFonts.entries)
+                  entry.key.name: entry.value,
+              },
+              selected: config.noteBodyFontSelection,
+              currentLabel: config.importedNoteBodyFont?.name,
+              preview: (font) => _fontPreview(
+                context,
+                l10n,
+                ImportedInterfaceFont.parse(font)?.family ??
+                    NoteBodyFont.fromJson(font).family,
+              ),
+              loadOptions: _loadImportedFonts,
+              importOption: _pickFont,
+              onSelected: (font) => provider.updateConfig(
+                provider.appConfig.copyWith(
+                  noteBodyFont: NoteBodyFont.fromJson(font),
+                  importedNoteBodyFont: ImportedInterfaceFont.parse(font),
+                ),
+              ),
+            ),
+            _choice(
+              context,
+              glyph: SettingsGlyph.language,
+              title: l10n?.language ?? '语言选择',
+              options: languages,
+              selected: config.locale,
+              currentLabel: _getLanguageName(config.locale, l10n),
+              onSelected: provider.setLocale,
+            ),
+            SettingsRow(
+              glyph: SettingsGlyph.sidebar,
+              title: l10n?.sidebarCustomization ?? '侧边栏',
+              subtitle: l10n?.adjustMenuDisplay ?? '调整菜单显示与排序',
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SidebarCustomizationScreen(),
+                ),
+              ),
+            ),
+          ],
         ),
-      ),
+        SettingsSection(
+          title: l10n?.home ?? '首页',
+          children: [
+            SettingsRow(
+              glyph: SettingsGlyph.filter,
+              title: isEnglish ? 'Hidden tags' : '首页标签屏蔽',
+              subtitle: isEnglish
+                  ? 'Hide notes with these tags from Home'
+                  : '带这些标签的笔记不在首页显示',
+              value: isEnglish
+                  ? (hiddenCount == 0 ? 'None' : '$hiddenCount')
+                  : (hiddenCount == 0 ? '未设置' : '$hiddenCount 个'),
+              onTap: () => context.push('/preferences/home-tag-filter'),
+            ),
+          ],
+        ),
+        SettingsSection(
+          title: isEnglish ? 'Home screen widget' : '桌面小组件',
+          children: [
+            _choice(
+              context,
+              glyph: SettingsGlyph.clock,
+              title: l10n?.reviewWidgetRefreshTitle ?? '随机回顾刷新',
+              description:
+                  l10n?.reviewWidgetRefreshSubtitle ?? '控制随机回顾小组件多久换一条内容',
+              options: {
+                for (final minutes in [15, 30, 60, 180, 360, 720])
+                  minutes: refreshLabel(minutes),
+              },
+              selected: config.widgetReviewRefreshIntervalMinutes,
+              currentLabel: refreshLabel(
+                config.widgetReviewRefreshIntervalMinutes,
+              ),
+              onSelected: (minutes) async {
+                await provider.updateConfig(
+                  provider.appConfig.copyWith(
+                    widgetReviewRefreshIntervalMinutes: minutes,
+                  ),
+                );
+                provider.refreshWidgetSnapshotNow();
+              },
+            ),
+            _choice(
+              context,
+              glyph: SettingsGlyph.history,
+              title: l10n?.reviewWidgetRangeTitle ?? '随机回顾范围',
+              description:
+                  l10n?.reviewWidgetRangeSubtitle ?? '控制小组件优先从多久以前的笔记里抽取',
+              options: ranges,
+              selected: config.widgetReviewRangeDays,
+              currentLabel: ranges[config.widgetReviewRangeDays] ??
+                  (isEnglish
+                      ? '${config.widgetReviewRangeDays} days'
+                      : '${config.widgetReviewRangeDays} 天'),
+              onSelected: (days) async {
+                await provider.updateConfig(
+                  provider.appConfig.copyWith(widgetReviewRangeDays: days),
+                );
+                provider.refreshWidgetSnapshotNow();
+              },
+            ),
+          ],
+        ),
+        SettingsSection(
+          title: l10n?.other ?? '其他',
+          children: [
+            SettingsSwitchRow(
+              glyph: SettingsGlyph.editNote,
+              title: l10n?.autoShowEditor ?? '启动自动弹出编辑框',
+              subtitle: l10n?.autoShowEditorDesc ?? '打开应用时自动弹出笔记编辑框，快速记录灵感',
+              value: config.autoShowEditorOnLaunch,
+              onChanged: (enabled) async {
+                await provider.updateConfig(
+                  provider.appConfig.copyWith(autoShowEditorOnLaunch: enabled),
+                );
+                if (context.mounted) {
+                  SnackBarUtils.showSuccess(
+                    context,
+                    enabled
+                        ? l10n?.autoShowEditorEnabled ?? '已开启启动自动弹出编辑框'
+                        : l10n?.autoShowEditorDisabled ?? '已关闭启动自动弹出编辑框',
+                  );
+                }
+              },
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -355,7 +321,7 @@ class PreferencesScreen extends StatelessWidget {
 
   Widget _choice<T>(
     BuildContext context, {
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String title,
     required Map<T, String> options,
     required T selected,
@@ -367,8 +333,8 @@ class PreferencesScreen extends StatelessWidget {
     Future<MapEntry<T, String>?> Function()? importOption,
     Future<void> Function(T)? prepare,
   }) {
-    return MenuRow(
-      icon: icon,
+    return SettingsRow(
+      glyph: glyph,
       title: title,
       subtitle: currentLabel ?? options[selected],
       onTap: () async {
@@ -435,7 +401,11 @@ class PreferencesScreen extends StatelessWidget {
                         selectedColor: accent,
                         selectedTileColor: accent.withValues(alpha: 0.12),
                         trailing: draft == entry.key
-                            ? const Icon(Icons.check_rounded)
+                            ? SettingsIcon(
+                                SettingsGlyph.check,
+                                size: 18,
+                                color: accent,
+                              )
                             : null,
                         onTap: busy
                             ? null
@@ -462,7 +432,11 @@ class PreferencesScreen extends StatelessWidget {
                       ),
                     if (importOption != null)
                       TextButton.icon(
-                        icon: const Icon(Icons.file_open_outlined),
+                        icon: SettingsIcon(
+                          SettingsGlyph.download,
+                          size: 17,
+                          color: theme.colorScheme.primary,
+                        ),
                         label: Text(
                           l10n?.importInterfaceFont ?? '导入字体（TTF / OTF）',
                         ),

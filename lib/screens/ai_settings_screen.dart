@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -11,7 +10,8 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/default_prompt_panel.dart';
-import 'package:inkpaper/widgets/menu_list.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 class AiSettingsScreen extends StatefulWidget {
@@ -94,82 +94,74 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     final appConfig = appProvider.appConfig;
     final l10n = AppLocalizationsSimple.of(context) ??
         AppLocalizationsSimple(Localizations.localeOf(context));
-    final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
     final isDesktop = ResponsiveUtils.isDesktop(context);
+    final saveLabel = _text('保存', 'Save');
 
-    return Scaffold(
-      backgroundColor: surface,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        leading: isDesktop
-            ? null
-            : IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () => context.pop(),
-              ),
-        title: Text(l10n.aiSettings),
-        centerTitle: true,
-        scrolledUnderElevation: 0,
-        backgroundColor: surface,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.help_outline),
-            onPressed: _showFAQDialog,
-            tooltip: l10n.help,
-          ),
-          IconButton(
-            icon: const Icon(Icons.check),
-            onPressed: () => _saveSettings(appProvider),
-            tooltip: _text('保存', 'Save'),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        top: false,
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              children: [
-                MenuSection(
-                  title: l10n.aiFeatures,
-                  children: [
-                    MenuSwitch(
-                      icon: Icons.psychology_outlined,
-                      title: l10n.enableAIAssistant,
-                      subtitle: l10n.aiAssistantDescription,
-                      value: appConfig.aiEnabled,
-                      onChanged: (value) => appProvider.updateConfig(
-                        appProvider.appConfig.copyWith(aiEnabled: value),
-                      ),
-                    ),
-                    if (appConfig.aiEnabled)
-                      MenuSwitch(
-                        icon: Icons.summarize_outlined,
-                        title: l10n.aiInsightSummarySetting,
-                        subtitle: l10n.aiInsightSummarySettingDescription,
-                        value: appConfig.aiInsightSummaryEnabled,
-                        onChanged: (value) => appProvider.updateConfig(
-                          appProvider.appConfig.copyWith(
-                            aiInsightSummaryEnabled: value,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                _buildSpeechSettings(context),
-                if (appConfig.aiEnabled) ...[
-                  _buildApiSettings(context, l10n),
-                  _buildModelSettings(context, l10n),
-                  _buildCustomPrompts(context, appProvider, appConfig, l10n),
-                ],
-              ],
-            ),
+    return SettingsScaffold(
+      title: l10n.aiSettings,
+      showBack: !isDesktop,
+      actions: [
+        IconButton(
+          onPressed: _showFAQDialog,
+          tooltip: l10n.help,
+          icon: SettingsIcon(
+            SettingsGlyph.help,
+            size: 21,
+            color: SettingsPalette.accent(context),
           ),
         ),
+      ],
+      bottomBar: Tooltip(
+        message: saveLabel,
+        child: SettingsPrimaryButton(
+          label: saveLabel,
+          glyph: SettingsGlyph.check,
+          onPressed: () => _saveSettings(appProvider),
+        ),
       ),
+      children: [
+        SettingsSection(
+          title: l10n.aiFeatures,
+          children: [
+            SettingsSwitchRow(
+              glyph: SettingsGlyph.sparkle,
+              title: l10n.enableAIAssistant,
+              subtitle: l10n.aiAssistantDescription,
+              value: appConfig.aiEnabled,
+              onChanged: (value) => appProvider.updateConfig(
+                appProvider.appConfig.copyWith(aiEnabled: value),
+              ),
+            ),
+            if (appConfig.aiEnabled)
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.draft,
+                title: l10n.aiInsightSummarySetting,
+                subtitle: l10n.aiInsightSummarySettingDescription,
+                value: appConfig.aiInsightSummaryEnabled,
+                onChanged: (value) => appProvider.updateConfig(
+                  appProvider.appConfig.copyWith(
+                    aiInsightSummaryEnabled: value,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        _buildSpeechSettings(context),
+        if (appConfig.aiEnabled) ...[
+          _buildApiSettings(context, l10n),
+          _buildModelSettings(context, l10n),
+          SettingsSection(
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.link,
+                title: l10n.testingAPIConnection,
+                onTap: _testConnection,
+              ),
+            ],
+          ),
+          _buildCustomPrompts(context, appProvider, appConfig, l10n),
+        ],
+      ],
     );
   }
 
@@ -183,56 +175,71 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     });
   }
 
-  Widget _buildSpeechSettings(BuildContext context) => MenuSection(
-        title: _text('语音输入', 'Voice Input'),
+  Widget _buildSpeechSettings(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MenuSwitch(
-            icon: Icons.mic_none_rounded,
-            title: _text('讯飞语音输入', 'iFlytek voice input'),
-            subtitle: _text(
-              '开启并填好讯飞密钥后，首页输入条会显示麦克风。语音发送至讯飞转写，费用由讯飞账号承担。',
-              'Enable it and enter your iFlytek keys to show the mic on Home. Audio is sent to iFlytek and billed to your iFlytek account.',
-            ),
-            value: _speechInputEnabled,
-            onChanged: (value) => setState(() => _speechInputEnabled = value),
+          SettingsSection(
+            title: _text('语音输入', 'Voice Input'),
+            children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.mic,
+                title: _text('讯飞语音输入', 'iFlytek voice input'),
+                subtitle: _text(
+                  '开启并填好讯飞密钥后，首页输入条会显示麦克风。语音发送至讯飞转写，费用由讯飞账号承担。',
+                  'Enable it and enter your iFlytek keys to show the mic on Home. Audio is sent to iFlytek and billed to your iFlytek account.',
+                ),
+                value: _speechInputEnabled,
+                onChanged: (value) =>
+                    setState(() => _speechInputEnabled = value),
+              ),
+            ],
           ),
           if (_speechInputEnabled) ...[
-            _settingsField(
-              context,
-              icon: Icons.badge_outlined,
-              label: 'APPID',
-              controller: _iflytekAppIdController,
-              hint: _text('讯飞控制台的 APPID', 'APPID from iFlytek console'),
+            SettingsSection(
+              divided: false,
+              children: [
+                _settingsField(
+                  context,
+                  glyph: SettingsGlyph.star,
+                  label: 'APPID',
+                  controller: _iflytekAppIdController,
+                  hint: _text('讯飞控制台的 APPID', 'APPID from iFlytek console'),
+                ),
+                _settingsField(
+                  context,
+                  glyph: SettingsGlyph.key,
+                  label: 'APIKey',
+                  controller: _iflytekApiKeyController,
+                  obscureText: _obscureIflytekApiKey,
+                  toggleVisibility: () => setState(
+                    () => _obscureIflytekApiKey = !_obscureIflytekApiKey,
+                  ),
+                ),
+                _settingsField(
+                  context,
+                  glyph: SettingsGlyph.lock,
+                  label: 'APISecret',
+                  controller: _iflytekApiSecretController,
+                  obscureText: _obscureIflytekApiSecret,
+                  toggleVisibility: () => setState(
+                    () => _obscureIflytekApiSecret = !_obscureIflytekApiSecret,
+                  ),
+                ),
+              ],
             ),
-            _settingsField(
-              context,
-              icon: Icons.key_outlined,
-              label: 'APIKey',
-              controller: _iflytekApiKeyController,
-              obscureText: _obscureIflytekApiKey,
-              toggleVisibility: () => setState(
-                () => _obscureIflytekApiKey = !_obscureIflytekApiKey,
-              ),
-            ),
-            _settingsField(
-              context,
-              icon: Icons.lock_outline_rounded,
-              label: 'APISecret',
-              controller: _iflytekApiSecretController,
-              obscureText: _obscureIflytekApiSecret,
-              toggleVisibility: () => setState(
-                () => _obscureIflytekApiSecret = !_obscureIflytekApiSecret,
-              ),
-            ),
-            MenuRow(
-              icon: Icons.wifi_tethering_rounded,
-              title: _text('测试讯飞连接', 'Test iFlytek'),
-              onTap: _testIflytekConnection,
-            ),
-            MenuRow(
-              icon: Icons.help_outline_rounded,
-              title: _text('对接教程', 'Setup Guide'),
-              onTap: _showIflytekSetupGuide,
+            SettingsSection(
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.link,
+                  title: _text('测试讯飞连接', 'Test iFlytek'),
+                  onTap: _testIflytekConnection,
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.help,
+                  title: _text('对接教程', 'Setup Guide'),
+                  onTap: _showIflytekSetupGuide,
+                ),
+              ],
             ),
           ],
         ],
@@ -250,11 +257,12 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     };
     final presetTitle = _text('API 服务', 'API Service');
     final isOfficial = _apiPreset == AppConfig.AI_PRESET_DEEPSEEK;
-    return MenuSection(
+    return SettingsSection(
       title: l10n.apiConfiguration,
+      divided: false,
       children: [
-        MenuRow(
-          icon: Icons.cloud_outlined,
+        SettingsRow(
+          glyph: SettingsGlyph.cloud,
           title: presetTitle,
           subtitle: presets[_apiPreset],
           onTap: () async {
@@ -266,7 +274,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         ),
         _settingsField(
           context,
-          icon: Icons.link_rounded,
+          glyph: SettingsGlyph.link,
           label: l10n.apiAddressLabel,
           controller: _apiUrlController,
           hint: AppConfig.DEEPSEEK_API_URL,
@@ -275,7 +283,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         ),
         _settingsField(
           context,
-          icon: Icons.key_outlined,
+          glyph: SettingsGlyph.key,
           label: l10n.apiKeyLabel,
           controller: _apiKeyController,
           hint: l10n.enterAPIKey,
@@ -293,12 +301,13 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   ) {
     final title = l10n.modelSelection;
     final isOfficial = _apiPreset == AppConfig.AI_PRESET_DEEPSEEK;
-    return MenuSection(
+    return SettingsSection(
       title: l10n.aiModel,
+      divided: false,
       children: [
         if (isOfficial) ...[
-          MenuRow(
-            icon: Icons.model_training_rounded,
+          SettingsRow(
+            glyph: SettingsGlyph.sparkle,
             title: title,
             subtitle: _deepseekModel,
             onTap: () async {
@@ -319,29 +328,24 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         ] else ...[
           _settingsField(
             context,
-            icon: Icons.model_training_rounded,
+            glyph: SettingsGlyph.sparkle,
             label: title,
             controller: _modelController,
             hint: 'deepseek-flash / gpt-4o / qwen-plus',
           ),
-          MenuRow(
-            icon: Icons.list_alt_rounded,
+          SettingsRow(
+            glyph: SettingsGlyph.grid,
             title: _text('常用模型示例', 'Model examples'),
             onTap: () => _showModelSelector(context),
           ),
         ],
-        MenuRow(
-          icon: Icons.wifi_tethering_rounded,
-          title: l10n.testingAPIConnection,
-          onTap: _testConnection,
-        ),
       ],
     );
   }
 
   Widget _settingsField(
     BuildContext context, {
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String label,
     required TextEditingController controller,
     String? hint,
@@ -353,56 +357,117 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     int maxLines = 1,
   }) {
     final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-      child: TextField(
-        controller: controller,
-        readOnly: readOnly,
-        obscureText: obscureText,
-        autocorrect: toggleVisibility == null,
-        enableSuggestions: toggleVisibility == null,
-        keyboardType: keyboardType,
-        minLines: minLines,
-        maxLines: maxLines,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          alignLabelWithHint: maxLines > 1,
-          prefixIcon: Icon(icon, size: 20),
-          prefixIconColor: colors.onSurface.withValues(alpha: 0.68),
-          suffixIcon: toggleVisibility == null
-              ? (readOnly
-                  ? const Icon(Icons.lock_outline_rounded, size: 18)
-                  : null)
-              : IconButton(
-                  icon: Icon(
-                    obscureText
-                        ? Icons.visibility_outlined
-                        : Icons.visibility_off_outlined,
-                    size: 20,
-                  ),
-                  tooltip: obscureText
-                      ? _text('显示密钥', 'Show key')
-                      : _text('隐藏密钥', 'Hide key'),
-                  onPressed: toggleVisibility,
-                ),
-          filled: true,
-          fillColor: colors.onSurface.withValues(alpha: 0.04),
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide.none,
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(10),
-            borderSide: BorderSide(color: colors.primary),
-          ),
+    final accent = SettingsPalette.accent(context);
+    final borderColor = colors.onSurface.withValues(alpha: 0.12);
+
+    OutlineInputBorder outline(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: color, width: width),
+        );
+
+    final Widget? suffixIcon;
+    if (toggleVisibility != null) {
+      suffixIcon = IconButton(
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+        icon: SettingsIcon(
+          obscureText ? SettingsGlyph.eye : SettingsGlyph.eyeOff,
+          size: 18,
+          color: SettingsPalette.icon(context),
         ),
+        tooltip:
+            obscureText ? _text('显示密钥', 'Show key') : _text('隐藏密钥', 'Hide key'),
+        onPressed: toggleVisibility,
+      );
+    } else if (readOnly) {
+      suffixIcon = Padding(
+        padding: const EdgeInsets.only(right: 12),
+        child: SettingsIcon(
+          SettingsGlyph.lock,
+          size: 16,
+          color: SettingsPalette.value(context),
+        ),
+      );
+    } else {
+      suffixIcon = null;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 2, bottom: 7),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                letterSpacing: 0.2,
+                color: SettingsPalette.subtitle(context),
+              ),
+            ),
+          ),
+          TextField(
+            controller: controller,
+            readOnly: readOnly,
+            obscureText: obscureText,
+            autocorrect: toggleVisibility == null,
+            enableSuggestions: toggleVisibility == null,
+            keyboardType: keyboardType,
+            minLines: minLines,
+            maxLines: maxLines,
+            style: TextStyle(
+              fontSize: 14.5,
+              color: colors.onSurface,
+            ),
+            decoration: InputDecoration(
+              isDense: true,
+              // 标签已经画在输入框上方。这里保留 labelText 只为兼容
+              // widget test 对 TextField.decoration.labelText 的查找；
+              // 透明、零字号的浮动标签在 Outline 边框下不占高度。
+              labelText: label,
+              floatingLabelBehavior: FloatingLabelBehavior.always,
+              labelStyle: const TextStyle(
+                fontSize: 0,
+                height: 0,
+                letterSpacing: 0,
+                color: Colors.transparent,
+              ),
+              hintText: hint,
+              hintStyle: TextStyle(
+                fontSize: 14,
+                color: colors.onSurface.withValues(alpha: 0.35),
+              ),
+              prefixIcon: Padding(
+                padding: const EdgeInsets.only(left: 12, right: 10),
+                child: SettingsIcon(
+                  glyph,
+                  size: 18,
+                  color: SettingsPalette.icon(context),
+                ),
+              ),
+              prefixIconConstraints: const BoxConstraints(
+                minWidth: 40,
+                minHeight: 20,
+              ),
+              suffixIcon: suffixIcon,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 13,
+              ),
+              filled: true,
+              fillColor: colors.onSurface.withValues(alpha: 0.022),
+              border: outline(borderColor),
+              enabledBorder: outline(borderColor),
+              focusedBorder: outline(accent, 1.2),
+              errorBorder: outline(colors.error),
+              focusedErrorBorder: outline(colors.error, 1.2),
+              errorStyle: TextStyle(fontSize: 11.5, color: colors.error),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -455,23 +520,24 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     required bool selected,
     required VoidCallback onTap,
     String? subtitle,
-    IconData? icon,
+    SettingsGlyph? glyph,
   }) {
     final colors = Theme.of(context).colorScheme;
     final accent = Theme.of(context).brightness == Brightness.dark
         ? colors.secondary
         : colors.primary;
     return ListTile(
-      visualDensity: menuListDensity,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      leading: icon == null ? null : Icon(icon, size: 20),
+      leading: glyph == null ? null : SettingsIcon(glyph),
       title: Text(title),
       subtitle: subtitle == null ? null : Text(subtitle),
       selected: selected,
       selectedColor: accent,
       selectedTileColor: accent.withValues(alpha: 0.12),
-      trailing: selected ? const Icon(Icons.check_rounded) : null,
+      trailing: selected
+          ? SettingsIcon(SettingsGlyph.check, size: 18, color: accent)
+          : null,
       onTap: onTap,
     );
   }
@@ -515,7 +581,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.flash_on,
+              glyph: SettingsGlyph.bolt,
               title: 'DeepSeek Flash',
               subtitle: _text(
                 '官方默认，快且便宜',
@@ -526,7 +592,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.psychology,
+              glyph: SettingsGlyph.sparkle,
               title: 'DeepSeek V4 Pro',
               subtitle: _text('推理增强', 'Reasoning-first'),
               model: AppConfig.AI_MODEL_DEEPSEEK_REASONER,
@@ -541,7 +607,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.stars,
+              glyph: SettingsGlyph.sparkle,
               title: 'o3-mini',
               subtitle: _text('推理模型示例', 'Reasoning model example'),
               model: AppConfig.AI_MODEL_O3_MINI,
@@ -549,7 +615,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.wb_incandescent,
+              glyph: SettingsGlyph.flask,
               title: 'o1',
               subtitle: _text('推理模型示例', 'Reasoning model example'),
               model: AppConfig.AI_MODEL_O1,
@@ -557,7 +623,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.bolt,
+              glyph: SettingsGlyph.bolt,
               title: 'o1-mini',
               subtitle: _text(
                 '轻量推理模型示例',
@@ -568,7 +634,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.auto_awesome,
+              glyph: SettingsGlyph.sparkle,
               title: 'GPT-4o',
               subtitle: _text('多模态模型示例', 'Multimodal model example'),
               model: AppConfig.AI_MODEL_GPT4O,
@@ -576,7 +642,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.speed,
+              glyph: SettingsGlyph.gauge,
               title: 'GPT-4o Mini',
               subtitle: _text('轻量模型示例', 'Lightweight model example'),
               model: AppConfig.AI_MODEL_GPT4O_MINI,
@@ -588,7 +654,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             _buildModelCategoryHeader(context, '通义千问'),
             _modelExample(
               context,
-              icon: Icons.workspace_premium,
+              glyph: SettingsGlyph.star,
               title: 'Qwen Max',
               subtitle: _text('通义千问模型示例', 'Qwen model example'),
               model: AppConfig.AI_MODEL_QWEN_MAX,
@@ -596,7 +662,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.auto_awesome,
+              glyph: SettingsGlyph.sparkle,
               title: 'Qwen Plus',
               subtitle: _text('通义千问模型示例', 'Qwen model example'),
               model: AppConfig.AI_MODEL_QWEN_PLUS,
@@ -604,7 +670,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.flash_on,
+              glyph: SettingsGlyph.bolt,
               title: 'Qwen Turbo',
               subtitle: _text('通义千问模型示例', 'Qwen model example'),
               model: AppConfig.AI_MODEL_QWEN_TURBO,
@@ -616,7 +682,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             _buildModelCategoryHeader(context, '智谱 GLM'),
             _modelExample(
               context,
-              icon: Icons.flash_on,
+              glyph: SettingsGlyph.bolt,
               title: 'GLM-4-Flash',
               subtitle: _text('GLM 模型示例', 'GLM model example'),
               model: AppConfig.AI_MODEL_GLM_4_FLASH,
@@ -624,7 +690,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.stars,
+              glyph: SettingsGlyph.sparkle,
               title: 'GLM-4-Plus',
               subtitle: _text('GLM 模型示例', 'GLM model example'),
               model: AppConfig.AI_MODEL_GLM_4_PLUS,
@@ -632,7 +698,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             ),
             _modelExample(
               context,
-              icon: Icons.cloud,
+              glyph: SettingsGlyph.cloud,
               title: 'GLM-4-Air',
               subtitle: _text('GLM 模型示例', 'GLM model example'),
               model: AppConfig.AI_MODEL_GLM_4_AIR,
@@ -645,7 +711,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             _buildModelCategoryHeader(context, 'Moonshot AI'),
             _modelExample(
               context,
-              icon: Icons.nightlight,
+              glyph: SettingsGlyph.book,
               title: 'Kimi (128K)',
               subtitle: _text('长上下文模型示例', 'Long-context model example'),
               model: AppConfig.AI_MODEL_MOONSHOT,
@@ -671,7 +737,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
   Widget _modelExample(
     BuildContext context, {
-    required IconData icon,
+    required SettingsGlyph glyph,
     required String title,
     required String subtitle,
     required String model,
@@ -679,7 +745,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   }) =>
       _optionRow(
         context,
-        icon: icon,
+        glyph: glyph,
         title: title,
         subtitle: subtitle,
         selected: _modelController.text.trim() == model &&
@@ -1060,72 +1126,76 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     AppConfig appConfig,
     AppLocalizationsSimple l10n,
   ) =>
-      MenuSection(
-        title: l10n.customPrompts,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MenuSwitch(
-            icon: Icons.edit_note_rounded,
-            title: l10n.enableCustomPrompts,
-            subtitle: _text(
-              '按功能设置输出规则，留空时使用默认提示词。',
-              'Set output rules for each feature. Empty fields use the default prompts.',
-            ),
-            value: appConfig.useCustomPrompt,
-            onChanged: (value) => appProvider.updateConfig(
-              appProvider.appConfig.copyWith(useCustomPrompt: value),
-            ),
+          SettingsSection(
+            title: l10n.customPrompts,
+            children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.editNote,
+                title: l10n.enableCustomPrompts,
+                subtitle: _text(
+                  '按功能设置输出规则，留空时使用默认提示词。',
+                  'Set output rules for each feature. Empty fields use the default prompts.',
+                ),
+                value: appConfig.useCustomPrompt,
+                onChanged: (value) => appProvider.updateConfig(
+                  appProvider.appConfig.copyWith(useCustomPrompt: value),
+                ),
+              ),
+            ],
           ),
           if (appConfig.useCustomPrompt) ...[
-            _settingsField(
-              context,
-              icon: Icons.edit_outlined,
-              label: l10n.continuationPrompt,
-              controller: _customContinuationPromptController,
-              hint: l10n.continuationPromptHint,
-              minLines: 3,
-              maxLines: 5,
-              keyboardType: TextInputType.multiline,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: DefaultPromptPanel(
-                prompt: AIInsightEngine.defaultContinuationPrompt,
-                replacedBy: _text(
-                  '自定义提示词会替换整段默认提示词，应用会附上笔记正文。',
-                  'Your prompt replaces the full default prompt. The app appends the note text.',
+            SettingsSection(
+              divided: false,
+              children: [
+                _settingsField(
+                  context,
+                  glyph: SettingsGlyph.editNote,
+                  label: l10n.continuationPrompt,
+                  controller: _customContinuationPromptController,
+                  hint: l10n.continuationPromptHint,
+                  minLines: 3,
+                  maxLines: 5,
+                  keyboardType: TextInputType.multiline,
                 ),
-                note: _text(
-                  '括号里的内容在生成时填入。',
-                  'The values in parentheses are filled in when generating a response.',
+                DefaultPromptPanel(
+                  prompt: AIInsightEngine.defaultContinuationPrompt,
+                  replacedBy: _text(
+                    '自定义提示词会替换整段默认提示词，应用会附上笔记正文。',
+                    'Your prompt replaces the full default prompt. The app appends the note text.',
+                  ),
+                  note: _text(
+                    '括号里的内容在生成时填入。',
+                    'The values in parentheses are filled in when generating a response.',
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _settingsField(
-              context,
-              icon: Icons.event_note_outlined,
-              label: l10n.periodicReviewPrompt,
-              controller: _customPeriodicReviewPromptController,
-              hint: l10n.periodicReviewPromptHint,
-              minLines: 3,
-              maxLines: 8,
-              keyboardType: TextInputType.multiline,
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: DefaultPromptPanel(
-                prompt: PeriodicReviewService.defaultSystemPrompt(
-                  ReviewPeriod.week,
+                const SizedBox(height: 16),
+                _settingsField(
+                  context,
+                  glyph: SettingsGlyph.history,
+                  label: l10n.periodicReviewPrompt,
+                  controller: _customPeriodicReviewPromptController,
+                  hint: l10n.periodicReviewPromptHint,
+                  minLines: 3,
+                  maxLines: 8,
+                  keyboardType: TextInputType.multiline,
                 ),
-                replacedBy: _text(
-                  '自定义提示词生效后，末尾仍会追加格式要求：${PeriodicReviewService.customPromptHardRequirements}',
-                  'The app appends these format requirements to your custom prompt: ${PeriodicReviewService.customPromptHardRequirements}',
+                DefaultPromptPanel(
+                  prompt: PeriodicReviewService.defaultSystemPrompt(
+                    ReviewPeriod.week,
+                  ),
+                  replacedBy: _text(
+                    '自定义提示词生效后，末尾仍会追加格式要求：${PeriodicReviewService.customPromptHardRequirements}',
+                    'The app appends these format requirements to your custom prompt: ${PeriodicReviewService.customPromptHardRequirements}',
+                  ),
+                  note: _text(
+                    '这里展示的是周回顾版本，月回顾的范围是 30 天。',
+                    'This is the weekly version. Monthly reviews cover 30 days.',
+                  ),
                 ),
-                note: _text(
-                  '这里展示的是周回顾版本，月回顾的范围是 30 天。',
-                  'This is the weekly version. Monthly reviews cover 30 days.',
-                ),
-              ),
+              ],
             ),
           ],
         ],

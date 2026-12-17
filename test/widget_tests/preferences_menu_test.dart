@@ -9,6 +9,7 @@ import 'package:inkpaper/screens/import_export_main_screen.dart';
 import 'package:inkpaper/screens/preferences_screen.dart';
 import 'package:inkpaper/screens/settings_screen.dart';
 import 'package:inkpaper/widgets/menu_list.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 class _PreferencesProvider extends AppProvider {
@@ -89,10 +90,8 @@ void main() {
     expect(find.byType(Card), findsNothing);
     expect(find.byType(Divider), findsNothing);
     expect(
-      tester
-          .widget<ListTile>(find.widgetWithText(ListTile, '笔记正文字体'))
-          .visualDensity,
-      menuListDensity,
+      find.widgetWithText(SettingsRow, '笔记正文字体'),
+      findsOneWidget,
     );
     Future<void> tapText(String text) async {
       await tester.tap(find.text(text).last);
@@ -160,21 +159,21 @@ void main() {
     await tester.pumpWidget(MaterialApp.router(routerConfig: router));
     await tester.pumpAndSettle();
 
-    Future<void> tapRow(IconData icon) async {
+    Future<void> tapRow(Finder inside) async {
       final row = find.ancestor(
-        of: find.byIcon(icon),
-        matching: find.byType(ListTile),
+        of: inside,
+        matching: find.byType(SettingsRow),
       );
       await tester.ensureVisible(row);
-      expect(tester.widget<ListTile>(row).visualDensity, menuListDensity);
       await tester.tap(row);
       await tester.pumpAndSettle();
     }
 
-    await tapRow(Icons.backup_outlined);
+    // 设置页与备份导入页的行统一走 SettingsRow + 自绘线框图标。
+    await tapRow(find.text('备份与导入'));
     expect(find.byType(ImportExportMainScreen), findsOneWidget);
     expect(find.byType(Card), findsNothing);
-    await tapRow(Icons.download_for_offline_rounded);
+    await tapRow(find.text('从 Memos 导入'));
     expect(find.text('Memos destination'), findsOneWidget);
   });
 }

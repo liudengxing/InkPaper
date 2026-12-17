@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/screens/local_backup_restore_screen.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -85,7 +86,7 @@ void main() {
     final l10n = AppLocalizationsSimple(const Locale('zh'));
     return find.ancestor(
       of: find.text(l10n.importOptions),
-      matching: find.byType(Card),
+      matching: find.byType(SettingsSection),
     );
   }
 

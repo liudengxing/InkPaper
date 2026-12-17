@@ -87,6 +87,13 @@ void main() {
       final duringCooldown = await service.verifyPin('123456');
       expect(duringCooldown.success, isFalse);
       expect(duringCooldown.isLockedOut, isTrue);
+
+      await service.pendingStorageWrites;
+      final revived = AppLockService(store: store, iterations: 500);
+      final afterRestart = await revived.verifyPin('123456');
+      expect(afterRestart.success, isFalse);
+      expect(afterRestart.isLockedOut, isTrue);
+      expect(afterRestart.failedAttempts, 5);
     });
 
     test('冷却到期后可以正常解锁，并把计数清零', () async {
@@ -94,6 +101,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await service.verifyPin('000000');
       }
+      await service.pendingStorageWrites;
       final record = store.record!;
       store.record = record.copyWith(
         lockedUntilMs: DateTime.now().millisecondsSinceEpoch - 1000,
@@ -102,6 +110,7 @@ void main() {
       final revived = AppLockService(store: store, iterations: 500);
       final ok = await revived.verifyPin('123456');
       expect(ok.success, isTrue);
+      await revived.pendingStorageWrites;
       expect(store.record?.failedAttempts, 0);
       expect(store.record?.lockedUntilMs, 0);
     });
@@ -111,6 +120,7 @@ void main() {
       for (var i = 0; i < 5; i++) {
         await service.verifyPin('000000');
       }
+      await service.pendingStorageWrites;
       final record = store.record!;
       store.record = record.copyWith(
         lockedUntilMs: DateTime.now().millisecondsSinceEpoch - 1000,
@@ -120,6 +130,8 @@ void main() {
       expect(result.success, isFalse);
       expect(result.failedAttempts, 6);
       expect(result.lockout.inSeconds, greaterThanOrEqualTo(59));
+      await revived.pendingStorageWrites;
+      expect(store.record?.failedAttempts, 6);
     });
   });
 
@@ -178,6 +190,7 @@ void main() {
       await newService.load();
       final result = await newService.verifyPin('123456');
       expect(result.success, isTrue);
+      await newService.pendingStorageWrites;
       expect(store.record!.iterations, 500);
 
       // 升级后仍能用同一个密码校验

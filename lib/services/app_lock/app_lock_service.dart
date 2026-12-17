@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/app_lock/app_lock_crypto.dart';
 import 'package:inkpaper/services/app_lock/app_lock_record.dart';
 import 'package:inkpaper/services/app_lock/app_lock_store.dart';
@@ -103,6 +104,10 @@ class AppLockService {
   bool _recordNeedsSync = false;
   bool _syncQueued = false;
   bool _configurationWriteInFlight = false;
+
+  /// 等待调用时已入队的存储操作结束。写入是否成功由各操作自行处理。
+  @visibleForTesting
+  Future<void> get pendingStorageWrites => _storageTail;
 
   /// 当前记录（未加载时为 null）。
   AppLockRecord? get record => _record;
@@ -264,7 +269,7 @@ class AppLockService {
     return verifySecret(AppLockCrypto.patternToString(indices));
   }
 
-  /// 校验任意凭据。负责冷却判定、失败计数和落盘。
+  /// 校验任意凭据。冷却和计数立即更新到内存，记录排队写入存储。
   Future<LockVerification> verifySecret(String secret) async {
     await load();
     if (_configurationWriteInFlight) {

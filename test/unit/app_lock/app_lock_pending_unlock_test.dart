@@ -288,6 +288,34 @@ void main() {
       expect(controller.locked, isTrue);
     });
 
+    for (final delayBeforeResult in [
+      const Duration(milliseconds: 100),
+      const Duration(seconds: 10),
+    ]) {
+      test('F 指纹回调先到，恢复前一直锁定（结果耗时 $delayBeforeResult）', () async {
+        final controller = await lockedController();
+        await controller.setBiometricEnabled(true);
+        biometrics.authGate = Completer<void>();
+        final pending = controller.authenticateWithBiometrics(reason: '解锁');
+
+        await controller.onAppPaused();
+        now = now.add(delayBeforeResult);
+        biometrics.authGate!.complete();
+        expect(
+          await pending,
+          delayBeforeResult > AppLockController.transientFocusLoss
+              ? BiometricOutcome.cancelled
+              : BiometricOutcome.success,
+        );
+        expect(controller.locked, isTrue);
+
+        // 短暂停时回调给出的成功也只是挂起，最终以 resume 时的总时长为准。
+        now = now.add(const Duration(seconds: 10));
+        await controller.onAppResumed();
+        expect(controller.locked, isTrue);
+      });
+    }
+
     test('解锁后立刻切后台仍然上锁（原有行为）', () async {
       final controller = await lockedController();
       service.pinGate.complete();

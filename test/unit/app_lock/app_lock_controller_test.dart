@@ -130,7 +130,7 @@ void main() {
     );
   });
 
-  test('指纹弹窗期间的 pause / resume 不会把刚解锁的 App 锁上', () async {
+  test('指纹弹窗短暂停后在 resume 时解锁', () async {
     await service.setBiometricEnabled(
       true,
       enrolledBiometrics: const ['fingerprint'],
@@ -138,7 +138,7 @@ void main() {
     final controller = buildController();
     await controller.initialize();
 
-    // 系统指纹框会盖住 Activity，触发一次 pause；弹窗期间不应该锁。
+    // 指纹框触发 pause，成功回调先于 resume 到达。
     biometrics.whilePrompting = () async {
       now = now.add(const Duration(milliseconds: 200));
       await controller.onAppPaused();
@@ -146,9 +146,9 @@ void main() {
 
     final outcome = await controller.authenticateWithBiometrics(reason: 'test');
     expect(outcome, BiometricOutcome.success);
-    expect(controller.locked, isFalse);
+    expect(controller.locked, isTrue);
 
-    // 认证弹窗收起后的 resume 同样落在宽限期内，不能补锁。
+    // resume 落在短暂失焦阈值内，应用刚才挂起的验证。
     now = now.add(const Duration(milliseconds: 200));
     await controller.onAppResumed();
     expect(controller.locked, isFalse);

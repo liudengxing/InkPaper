@@ -39,6 +39,7 @@ class AppLockController extends ChangeNotifier {
   /// 指纹框开着期间收到的 pause 时刻。指纹框自己会让 Activity 失去前台，
   /// 这一下不能直接算「用户离开」，但也不能丢——真的切出去要能补锁。
   DateTime? _pausedDuringPrompt;
+  int? _biometricUnlockOnResume;
 
   /// 解锁请求的版本号：每次「进入锁定」都加一，让所有在途的异步解锁作废。
   ///
@@ -107,7 +108,7 @@ class AppLockController extends ChangeNotifier {
     if (!enabled) {
       return;
     }
-    if (_biometricPromptOpen) {
+    if (_biometricPromptOpen || _pausedDuringPrompt != null) {
       _pausedDuringPrompt ??= _now();
       return;
     }
@@ -123,24 +124,21 @@ class AppLockController extends ChangeNotifier {
   /// 是一次真实离开。
   Future<void> onAppResumed() async {
     final pausedAt = _pausedDuringPrompt;
+    final pendingEpoch = _biometricUnlockOnResume;
     _pausedDuringPrompt = null;
+    _biometricUnlockOnResume = null;
     if (!enabled || pausedAt == null) {
       return;
     }
-    if (_biometricPromptOpen) {
-      // 指纹框还没收起就回来了：短于阈值的抖动算弹窗自己造成的失焦，超过阈值
-      // 说明用户真的切出去过——那这张弹出的指纹请求也不能再用。
-      if (_now().difference(pausedAt) > transientFocusLoss) {
-        _invalidatePendingUnlocks();
-        await lock();
-      }
+    if (_now().difference(pausedAt) > transientFocusLoss) {
+      await lock();
       return;
     }
-    if (_now().difference(pausedAt) <= transientFocusLoss) {
-      // 只是一瞬失焦（指纹框自己弹出/收起）：不算离开。
-      return;
+    if (pendingEpoch != null &&
+        biometricReady &&
+        _unlockStillWanted(pendingEpoch)) {
+      await _markUnlocked();
     }
-    await lock();
   }
 
   Future<void> lock() async {
@@ -178,6 +176,9 @@ class AppLockController extends ChangeNotifier {
       if (!_unlockStillWanted(epoch)) {
         return const LockVerification.cancelled();
       }
+      if (_pausedDuringPrompt != null) {
+        return const LockVerification.cancelled();
+      }
       await _markUnlocked();
     }
     return result;
@@ -189,6 +190,9 @@ class AppLockController extends ChangeNotifier {
   }) async {
     if (!biometricReady) {
       return BiometricOutcome.unavailable;
+    }
+    if (_biometricPromptOpen || _pausedDuringPrompt != null) {
+      return BiometricOutcome.cancelled;
     }
     final epoch = _unlockEpoch;
     _biometricPromptOpen = true;
@@ -209,6 +213,15 @@ class AppLockController extends ChangeNotifier {
         }
         if (!_unlockStillWanted(epoch)) {
           return BiometricOutcome.cancelled;
+        }
+        final pausedAt = _pausedDuringPrompt;
+        if (pausedAt != null) {
+          if (_now().difference(pausedAt) > transientFocusLoss) {
+            return BiometricOutcome.cancelled;
+          }
+          // 系统回调可能先于 resume。先保留验证结果，界面继续锁定。
+          _biometricUnlockOnResume = epoch;
+          return outcome;
         }
         await _markUnlocked();
       }
@@ -289,9 +302,6 @@ class AppLockController extends ChangeNotifier {
 
   Future<void> _markUnlocked() async {
     _locked = false;
-    // 这次解锁本身就是对「刚才那次 pause」的回答：指纹框收起、锁屏消失，
-    // 紧接着到达的 resume 不应再把刚解锁的界面锁回去。
-    _pausedDuringPrompt = null;
     notifyListeners();
     await _applySecureFlag();
   }

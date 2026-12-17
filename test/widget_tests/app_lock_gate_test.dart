@@ -368,6 +368,27 @@ void main() {
     );
   });
 
+  testWidgets('图案盘按住还未移动时取消自动指纹', (tester) async {
+    final biometrics = _FakeBiometrics();
+    final controller = await _buildController(
+      method: LockMethod.pattern,
+      secret: '0-1-2-5',
+      biometrics: biometrics,
+    );
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    final pad = find.byType(PatternPad);
+    final start = tester.getTopLeft(pad) +
+        PatternPad.centerOf(0, tester.getSize(pad).width);
+    final gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(biometrics.calls, 0);
+    expect(controller.locked, isTrue);
+    await gesture.up();
+  });
+
   testWidgets('用户已经开始输密码，自动指纹不再打断', (tester) async {
     final biometrics = _FakeBiometrics();
     final controller = await _buildController(biometrics: biometrics);

@@ -532,6 +532,7 @@ class _AppLockScreenState extends State<AppLockScreen>
         error: _patternError,
         size: padSize,
         resetToken: _patternResetToken,
+        onInputStarted: () => _autoPromptTimer?.cancel(),
         onCompleted: _submitPattern,
       ),
       const SizedBox(height: 10),

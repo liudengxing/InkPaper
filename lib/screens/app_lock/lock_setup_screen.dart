@@ -34,6 +34,7 @@ enum _Phase { verifyCurrent, enter, confirm }
 class _LockSetupScreenState extends State<LockSetupScreen> {
   late LockMethod _method = widget.controller.method;
   _Phase _phase = _Phase.enter;
+  int? _verifiedSession;
   String _pin = '';
   String _firstSecret = '';
   String? _error;
@@ -138,8 +139,15 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
   }
 
   Future<void> _verifyCurrent(String secret) async {
+    final session = widget.controller.settingsSession;
+    if (session == null) {
+      return;
+    }
     setState(() => _busy = true);
-    final result = await widget.controller.service.verifySecret(secret);
+    final result = await widget.controller.verifySettingsCredential(
+      secret,
+      session: session,
+    );
     if (!mounted) {
       return;
     }
@@ -149,6 +157,7 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
         _pin = '';
         _patternResetToken++;
         _phase = _Phase.enter;
+        _verifiedSession = session;
         _error = null;
       });
       return;
@@ -157,7 +166,7 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
       _busy = false;
       _pin = '';
       _patternResetToken++;
-      _error = _currentFailureText(result);
+      _error = result.cancelled ? null : _currentFailureText(result);
     });
     _startCooldown(result.lockout);
   }
@@ -171,13 +180,31 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
   }
 
   Future<void> _save(String secret) async {
+    final session = widget.requireCurrent
+        ? _verifiedSession
+        : widget.controller.settingsSession;
+    if (session == null ||
+        !widget.controller.isSettingsSessionCurrent(session)) {
+      _resetAfterStaleSession();
+      return;
+    }
     setState(() {
       _busy = true;
       _pin = '';
       _error = null;
     });
     try {
-      await widget.controller.setCredential(method: _method, secret: secret);
+      final saved = await widget.controller.setCredential(
+        method: _method,
+        secret: secret,
+        session: session,
+      );
+      if (!saved) {
+        if (mounted) {
+          _resetAfterStaleSession();
+        }
+        return;
+      }
     } on Object {
       if (mounted) {
         setState(() {
@@ -204,9 +231,23 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
     );
   }
 
+  void _resetAfterStaleSession() {
+    setState(() {
+      _busy = false;
+      _verifiedSession = null;
+      _phase = widget.requireCurrent ? _Phase.verifyCurrent : _Phase.enter;
+      _method = widget.controller.method;
+      _firstSecret = '';
+      _pin = '';
+      _patternResetToken++;
+      _error = null;
+    });
+  }
+
   /// 保存成功后询问是否开启指纹；只有真的验过一次指纹才保留开关。
   Future<bool> _offerFingerprint() async {
-    if (!widget.controller.biometricAvailable) {
+    final session = widget.controller.settingsSession;
+    if (session == null || !widget.controller.biometricAvailable) {
       return false;
     }
     final enable = await showDialog<bool>(
@@ -226,22 +267,14 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
         ],
       ),
     );
-    if (enable != true) {
+    if (enable != true || !mounted) {
       return false;
     }
-    final enabled = await widget.controller.setBiometricEnabled(true);
-    if (!enabled) {
-      return false;
-    }
-    final outcome = await widget.controller.authenticateWithBiometrics(
+    final outcome = await widget.controller.enableBiometrics(
       reason: _l10n.appLockBiometricReason,
+      session: session,
     );
-    if (outcome == BiometricOutcome.success) {
-      return true;
-    }
-    // 没验过就关掉，避免开着一个从没用过的指纹开关。
-    await widget.controller.setBiometricEnabled(false);
-    return false;
+    return outcome == BiometricOutcome.success;
   }
 
   void _startCooldown(Duration lockout) {

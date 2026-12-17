@@ -16,6 +16,7 @@ import 'package:inkpaper/state/app_lock_controller.dart';
 Future<bool> showCredentialPrompt(
   BuildContext context, {
   required AppLockController controller,
+  required int session,
   String? title,
 }) async {
   final result = await showModalBottomSheet<bool>(
@@ -25,16 +26,22 @@ Future<bool> showCredentialPrompt(
     backgroundColor: Theme.of(context).colorScheme.surface,
     builder: (sheetContext) => _CredentialPromptSheet(
       controller: controller,
+      session: session,
       title: title,
     ),
   );
-  return result ?? false;
+  return result == true && controller.isSettingsSessionCurrent(session);
 }
 
 class _CredentialPromptSheet extends StatefulWidget {
-  const _CredentialPromptSheet({required this.controller, this.title});
+  const _CredentialPromptSheet({
+    required this.controller,
+    required this.session,
+    this.title,
+  });
 
   final AppLockController controller;
+  final int session;
   final String? title;
 
   @override
@@ -99,7 +106,10 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
     setState(() => _busy = true);
     LockVerification result;
     try {
-      result = await widget.controller.service.verifySecret(secret);
+      result = await widget.controller.verifySettingsCredential(
+        secret,
+        session: widget.session,
+      );
     } on Object {
       if (!mounted) {
         return;
@@ -115,8 +125,11 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
     if (!mounted) {
       return;
     }
-    if (result.success) {
-      Navigator.of(context).pop(true);
+    if (ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    if (result.success || result.cancelled) {
+      Navigator.of(context).pop(result.success);
       return;
     }
     setState(() {

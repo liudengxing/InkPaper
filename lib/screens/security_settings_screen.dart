@@ -105,13 +105,18 @@ class _SecuritySettingsScreenState extends State<SecuritySettingsScreen> {
       }
       return;
     }
+    final session = controller.settingsSession;
+    if (session == null) {
+      return;
+    }
     final verified = await showCredentialPrompt(
       context,
       controller: controller,
+      session: session,
       title: l10n.appLockTurnOff,
     );
-    if (verified) {
-      await controller.disable();
+    if (verified && context.mounted) {
+      await controller.disable(session: session);
     }
   }
 
@@ -139,29 +144,31 @@ class _SecuritySettingsScreenState extends State<SecuritySettingsScreen> {
       await controller.setBiometricEnabled(false);
       return;
     }
+    final session = controller.settingsSession;
+    if (session == null) {
+      return;
+    }
     final verified = await showCredentialPrompt(
       context,
       controller: controller,
+      session: session,
       title: l10n.appLockEnableBiometricTitle,
     );
     if (!verified || !context.mounted) {
       return;
     }
-    final enabled = await controller.setBiometricEnabled(true);
-    if (!enabled) {
-      if (context.mounted) {
-        _showUnavailable(context);
-      }
-      return;
-    }
-    final outcome = await controller.authenticateWithBiometrics(
+    final outcome = await controller.enableBiometrics(
       reason: l10n.appLockBiometricReason,
+      session: session,
     );
-    if (outcome == BiometricOutcome.success) {
+    if (outcome == BiometricOutcome.success ||
+        !controller.isSettingsSessionCurrent(session)) {
       return;
     }
-    // 没验过就回收开关，避免出现「开了但从没成功用过」的状态。
-    await controller.setBiometricEnabled(false);
+    if (outcome == BiometricOutcome.unavailable && context.mounted) {
+      _showUnavailable(context);
+      return;
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(l10n.appLockBiometricFailed)),

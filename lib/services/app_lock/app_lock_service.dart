@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:inkpaper/services/app_lock/app_lock_crypto.dart';
@@ -98,6 +99,10 @@ class AppLockService {
   bool _loaded = false;
   Future<AppLockRecord?>? _loading;
   AppLockLoadFailure? _loadFailure;
+  Future<void> _storageTail = Future<void>.value();
+  bool _recordNeedsSync = false;
+  bool _syncQueued = false;
+  bool _configurationWriteInFlight = false;
 
   /// 当前记录（未加载时为 null）。
   AppLockRecord? get record => _record;
@@ -165,10 +170,11 @@ class AppLockService {
   }
 
   /// 设置（或更换）密码/图案。成功后立即生效，失败计数清零。
-  Future<void> setCredential({
+  Future<bool> setCredential({
     required LockMethod method,
     required String secret,
     List<String> enrolledBiometrics = const <String>[],
+    bool Function()? canCommit,
   }) async {
     if (!isValidSecret(method, secret)) {
       throw ArgumentError('凭据格式不合法');
@@ -190,37 +196,56 @@ class AppLockService {
       enrolledBiometrics: enrolledBiometrics,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
-    await _persist(next);
+    return _enqueueConfigurationWrite(() async {
+      if (canCommit?.call() == false) {
+        return false;
+      }
+      await _persist(next);
+      return true;
+    });
   }
 
   /// 关闭启动锁并抹掉凭据。
-  Future<void> disable() async {
-    await _store.clear();
-    _record = null;
-    _loaded = true;
-  }
+  Future<bool> disable({bool Function()? canCommit}) =>
+      _enqueueConfigurationWrite(() async {
+        if (canCommit?.call() == false) {
+          return false;
+        }
+        await _store.clear();
+        _record = null;
+        _loaded = true;
+        _loadFailure = null;
+        _recordNeedsSync = false;
+        return true;
+      });
 
   /// 开关指纹解锁。开启时必须已经有主凭据。
-  Future<void> setBiometricEnabled(
+  Future<bool> setBiometricEnabled(
     bool enabled, {
     List<String> enrolledBiometrics = const <String>[],
-  }) async {
-    final current = _record;
-    if (current == null || !current.enabled || !current.hasCredential) {
-      throw StateError('还没有设置密码或图案');
-    }
-    if (enabled && enrolledBiometrics.isEmpty) {
-      // 空基线会被 [biometricEnrollmentMatches] 当成「任何一按都匹配」，
-      // 等于把指纹解锁变成免验证入口。读不到登记就宁可不开。
-      throw StateError('没有读到设备上已登记的生物识别信息');
-    }
-    final next = current.copyWith(
-      biometric: enabled,
-      enrolledBiometrics: enabled ? enrolledBiometrics : const <String>[],
-      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
-    );
-    await _persist(next);
-  }
+    bool Function()? canCommit,
+  }) =>
+      _enqueueConfigurationWrite(() async {
+        if (canCommit?.call() == false) {
+          return false;
+        }
+        final current = _record;
+        if (current == null || !current.enabled || !current.hasCredential) {
+          throw StateError('还没有设置密码或图案');
+        }
+        if (enabled && enrolledBiometrics.isEmpty) {
+          // 空基线会被 [biometricEnrollmentMatches] 当成「任何一按都匹配」，
+          // 等于把指纹解锁变成免验证入口。读不到登记就宁可不开。
+          throw StateError('没有读到设备上已登记的生物识别信息');
+        }
+        final next = current.copyWith(
+          biometric: enabled,
+          enrolledBiometrics: enabled ? enrolledBiometrics : const <String>[],
+          updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+        );
+        await _persist(next);
+        return true;
+      });
 
   /// 校验数字密码。
   Future<LockVerification> verifyPin(String pin) => verifySecret(pin);
@@ -242,6 +267,9 @@ class AppLockService {
   /// 校验任意凭据。负责冷却判定、失败计数和落盘。
   Future<LockVerification> verifySecret(String secret) async {
     await load();
+    if (_configurationWriteInFlight) {
+      return const LockVerification.cancelled();
+    }
     if (loadFailed) {
       // 读取失败不等于没设锁：不能返回 notConfigured（success=true）。
       return const LockVerification(
@@ -272,6 +300,10 @@ class AppLockService {
       iterations: current.iterations,
     );
 
+    if (_configurationWriteInFlight || !identical(_record, current)) {
+      return const LockVerification.cancelled();
+    }
+
     if (AppLockCrypto.constantTimeEquals(actual, expected)) {
       // 已存在的记录可能还是旧的高迭代次数（比如 120000，解锁要等 1 秒）。
       // 这次校验成功、手里正好有明文，就顺手用新的默认次数量新派生一份并落盘，
@@ -285,6 +317,9 @@ class AppLockService {
           salt: newSalt,
           iterations: _iterations,
         );
+        if (_configurationWriteInFlight || !identical(_record, current)) {
+          return const LockVerification.cancelled();
+        }
         upgraded = current.copyWith(
           salt: AppLockCrypto.encodeBase64(newSalt),
           hash: AppLockCrypto.encodeBase64(newHash),
@@ -300,13 +335,10 @@ class AppLockService {
           lockedUntilMs: 0,
           updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
-        // 清零失败次数只是顺手的维护：先更新内存记录，写盘交给后台（失败也
-        // 只记日志），不让用户为一次 secure storage 写入多等一拍。
         _record = reset;
-        _loaded = true;
-        _loadFailure = null;
-        _safeWrite(reset);
+        _recordNeedsSync = true;
       }
+      _scheduleRecordSync();
       return const LockVerification(
         success: true,
         failedAttempts: 0,
@@ -324,7 +356,8 @@ class AppLockService {
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
     _record = next;
-    _safeWrite(next);
+    _recordNeedsSync = true;
+    _scheduleRecordSync();
     return LockVerification(
       success: false,
       failedAttempts: failedAttempts,
@@ -384,14 +417,48 @@ class AppLockService {
     }
     // 只有持久化成功才替换内存记录：写失败时内存与磁盘保持一致（还是旧记录）。
     _record = next;
+    _recordNeedsSync = false;
     _loaded = true;
     _loadFailure = null;
   }
 
-  /// 失败计数属于「尽力而为」的写入：写不进去也不能让校验流程崩掉。
-  void _safeWrite(AppLockRecord next) {
-    _store.write(next).catchError((Object error) {
-      Log.custom('AppLock').error('保存启动锁记录失败', error: error);
-    });
+  Future<bool> _enqueueConfigurationWrite(Future<bool> Function() operation) =>
+      _enqueueStorage(() async {
+        _configurationWriteInFlight = true;
+        try {
+          return await operation();
+        } finally {
+          _configurationWriteInFlight = false;
+        }
+      });
+
+  Future<T> _enqueueStorage<T>(Future<T> Function() operation) {
+    final result = _storageTail.then((_) => operation());
+    _storageTail =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
+
+  /// 验证无需等待落盘。写失败时保留待同步标记，下次验证按最新记录重试。
+  void _scheduleRecordSync() {
+    if (!_recordNeedsSync || _syncQueued) {
+      return;
+    }
+    _syncQueued = true;
+    unawaited(_enqueueStorage(() async {
+      _syncQueued = false;
+      final record = _record;
+      if (!_recordNeedsSync || record == null) {
+        return;
+      }
+      try {
+        await _store.write(record);
+        if (identical(_record, record)) {
+          _recordNeedsSync = false;
+        }
+      } on Object catch (error) {
+        Log.custom('AppLock').error('保存启动锁记录失败', error: error);
+      }
+    }));
   }
 }

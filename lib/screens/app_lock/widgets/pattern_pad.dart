@@ -11,6 +11,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 class PatternPad extends StatefulWidget {
   const PatternPad({
     required this.onCompleted,
+    this.onInputStarted,
     this.enabled = true,
     this.error = false,
     this.size = 280,
@@ -19,6 +20,7 @@ class PatternPad extends StatefulWidget {
   });
 
   final ValueChanged<List<int>> onCompleted;
+  final VoidCallback? onInputStarted;
   final bool enabled;
   final bool error;
   final double size;
@@ -103,6 +105,9 @@ class _PatternPadState extends State<PatternPad> {
     final l10n = AppLocalizationsSimple.of(context);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onPanDown: widget.enabled && widget.onInputStarted != null
+          ? (_) => widget.onInputStarted!()
+          : null,
       onPanStart: (details) => _addAt(details.localPosition),
       onPanUpdate: (details) => _addAt(details.localPosition),
       onPanEnd: (_) => _handleEnd(),

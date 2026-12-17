@@ -21,6 +21,16 @@ class _ControlledService extends AppLockService {
 
   Completer<void> pinGate = Completer<void>();
   Completer<void> patternGate = Completer<void>();
+  Completer<void>? settingsGate;
+
+  @override
+  Future<LockVerification> verifySecret(String secret) async {
+    final gate = settingsGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    return super.verifySecret(secret);
+  }
 
   @override
   Future<LockVerification> verifyPin(String pin) async {
@@ -95,6 +105,98 @@ void main() {
     expect(controller.locked, isTrue);
     return controller;
   }
+
+  Future<AppLockController> unlockedController() async {
+    final controller = await lockedController();
+    service.pinGate.complete();
+    await controller.submitPin('123456');
+    expect(controller.locked, isFalse);
+    return controller;
+  }
+
+  test('关闭启动锁的正确凭据在后台验证完成时作废', () async {
+    final controller = await unlockedController();
+    final session = controller.settingsSession!;
+    service.settingsGate = Completer<void>();
+    final pending = controller.verifySettingsCredential(
+      '123456',
+      session: session,
+    );
+
+    await controller.onAppPaused();
+    service.settingsGate!.complete();
+    final result = await pending;
+    expect(result.cancelled, isTrue);
+    expect(controller.locked, isTrue);
+    expect(store.record?.hasCredential, isTrue);
+  });
+
+  test('关闭前即使重新解锁，也不能继续使用旧会话的确认结果', () async {
+    final controller = await unlockedController();
+    final session = controller.settingsSession!;
+    final result = await controller.verifySettingsCredential(
+      '123456',
+      session: session,
+    );
+    expect(result.success, isTrue);
+
+    await controller.onAppPaused();
+    await controller.onAppResumed();
+    await controller.submitPin('123456');
+    await controller.disable(session: session);
+    expect(controller.enabled, isTrue);
+    final restarted = AppLockService(store: store, iterations: 500);
+    await restarted.load();
+    expect(restarted.isEnabled, isTrue);
+  });
+
+  for (final resumeAfter in [
+    const Duration(milliseconds: 300),
+    const Duration(milliseconds: 600),
+  ]) {
+    test('开启指纹：回调先到时按恢复时间 $resumeAfter 决定是否保存', () async {
+      final controller = await unlockedController();
+      biometrics.authGate = Completer<void>();
+      final pending = controller.enableBiometrics(
+        reason: '开启指纹',
+        session: controller.settingsSession!,
+      );
+
+      await controller.onAppPaused();
+      now = now.add(const Duration(milliseconds: 100));
+      biometrics.authGate!.complete();
+      await Future<void>.delayed(Duration.zero);
+
+      // 在恢复事件前终止进程，下一次启动仍应读到关闭的开关。
+      final restarted = AppLockService(store: store, iterations: 500);
+      await restarted.load();
+      expect(restarted.biometricEnabled, isFalse);
+
+      now = now.add(resumeAfter - const Duration(milliseconds: 100));
+      await controller.onAppResumed();
+
+      final shortPause = resumeAfter <= AppLockController.transientFocusLoss;
+      expect(
+        await pending,
+        shortPause ? BiometricOutcome.success : BiometricOutcome.cancelled,
+      );
+      expect(controller.locked, !shortPause);
+      expect(store.record?.biometric, shortPause);
+    });
+  }
+
+  test('系统取消开启指纹时不保存开关', () async {
+    final controller = await unlockedController();
+    biometrics.outcome = BiometricOutcome.cancelled;
+    final result = await controller.enableBiometrics(
+      reason: '开启指纹',
+      session: controller.settingsSession!,
+    );
+
+    expect(result, BiometricOutcome.cancelled);
+    expect(store.record?.biometric, isFalse);
+    expect(controller.locked, isFalse);
+  });
 
   group('P1-D 密码验证期间切后台', () {
     test('正确 PIN 验证过程中切后台：回到前台仍然锁定', () async {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/app_lock/app_lock_record.dart';
 import 'package:inkpaper/services/app_lock/app_lock_service.dart';
@@ -40,6 +42,7 @@ class AppLockController extends ChangeNotifier {
   /// 这一下不能直接算「用户离开」，但也不能丢——真的切出去要能补锁。
   DateTime? _pausedDuringPrompt;
   int? _biometricUnlockOnResume;
+  Completer<bool>? _biometricSetupOnResume;
 
   /// 解锁请求的版本号：每次「进入锁定」都加一，让所有在途的异步解锁作废。
   ///
@@ -51,6 +54,25 @@ class AppLockController extends ChangeNotifier {
 
   /// 这次解锁请求是否还属于当前这一轮（期间没有进过后台/重新上锁）。
   bool _unlockStillWanted(int epoch) => epoch == _unlockEpoch;
+
+  int? get settingsSession =>
+      _locked || _pausedDuringPrompt != null ? null : _unlockEpoch;
+
+  bool isSettingsSessionCurrent(int session) => settingsSession == session;
+
+  Future<LockVerification> verifySettingsCredential(
+    String secret, {
+    required int session,
+  }) async {
+    if (!isSettingsSessionCurrent(session)) {
+      return const LockVerification.cancelled();
+    }
+    final result = await _service.verifySecret(secret);
+    if (!isSettingsSessionCurrent(session) || !result.configured) {
+      return const LockVerification.cancelled();
+    }
+    return result;
+  }
 
   AppLockService get service => _service;
 
@@ -123,6 +145,7 @@ class AppLockController extends ChangeNotifier {
   /// 我们自己的指纹框——它会让 Activity 失去前台，那一瞬间要记下来由 resume 判断。
   Future<void> onAppPaused() async {
     if (!enabled) {
+      _invalidatePendingUnlocks();
       return;
     }
     if (_biometricPromptOpen || _pausedDuringPrompt != null) {
@@ -145,12 +168,14 @@ class AppLockController extends ChangeNotifier {
     _pausedDuringPrompt = null;
     _biometricUnlockOnResume = null;
     if (!enabled || pausedAt == null) {
+      _completeBiometricSetupResume(false);
       return;
     }
     if (_now().difference(pausedAt) > transientFocusLoss) {
       await lock();
       return;
     }
+    _completeBiometricSetupResume(true);
     if (pendingEpoch != null &&
         biometricReady &&
         _unlockStillWanted(pendingEpoch)) {
@@ -162,6 +187,7 @@ class AppLockController extends ChangeNotifier {
     // 只要进入锁定，之前发起、还没落地的解锁请求全部失效——哪怕此刻本来就已经
     // 是锁定态（验证还在跑的时候 App 被切到后台，正是这种情况）。
     _invalidatePendingUnlocks();
+    _completeBiometricSetupResume(false);
     if (_locked || !enabled) {
       return;
     }
@@ -248,22 +274,86 @@ class AppLockController extends ChangeNotifier {
     }
   }
 
+  void _completeBiometricSetupResume(bool accepted) {
+    final pending = _biometricSetupOnResume;
+    _biometricSetupOnResume = null;
+    pending?.complete(accepted);
+  }
+
+  /// 验证指纹并开启设置。系统回调先到时，等前台恢复后再确认能否保存。
+  Future<BiometricOutcome> enableBiometrics({
+    required String reason,
+    required int session,
+  }) async {
+    if (!isSettingsSessionCurrent(session) || _biometricPromptOpen) {
+      return BiometricOutcome.cancelled;
+    }
+    if (!biometricAvailable || !enabled) {
+      return BiometricOutcome.unavailable;
+    }
+
+    _biometricPromptOpen = true;
+    try {
+      final outcome = await _biometrics.authenticate(reason: reason);
+      if (outcome != BiometricOutcome.success) {
+        return outcome;
+      }
+      if (!_unlockStillWanted(session)) {
+        return BiometricOutcome.cancelled;
+      }
+      if (_pausedDuringPrompt != null) {
+        final resumed = _biometricSetupOnResume = Completer<bool>();
+        if (!await resumed.future) {
+          return BiometricOutcome.cancelled;
+        }
+      }
+    } finally {
+      _biometricPromptOpen = false;
+    }
+
+    if (!isSettingsSessionCurrent(session)) {
+      return BiometricOutcome.cancelled;
+    }
+    final enrolled = await _biometrics.enrolledBiometrics();
+    if (enrolled.isEmpty) {
+      return BiometricOutcome.unavailable;
+    }
+    final saved = await _service.setBiometricEnabled(
+      true,
+      enrolledBiometrics: enrolled,
+      canCommit: () => isSettingsSessionCurrent(session),
+    );
+    if (!saved) {
+      return BiometricOutcome.cancelled;
+    }
+    notifyListeners();
+    return BiometricOutcome.success;
+  }
+
   /// 设置 / 更换密码或图案。会清掉指纹开关，需要用户在设置页重新开启。
-  Future<void> setCredential({
+  Future<bool> setCredential({
     required LockMethod method,
     required String secret,
+    int? session,
   }) async {
     final enrolled = await _biometrics.enrolledBiometrics();
-    await _service.setCredential(
+    final saved = await _service.setCredential(
       method: method,
       secret: secret,
       enrolledBiometrics: enrolled,
+      canCommit:
+          session == null ? null : () => isSettingsSessionCurrent(session),
     );
+    if (!saved) {
+      return false;
+    }
+    _invalidatePendingUnlocks();
     _biometricAvailable = await _probeBiometricAvailability();
     notifyListeners();
+    return true;
   }
 
-  /// 开启 / 关闭指纹解锁。开启前调用方应已校验过主凭据。
+  /// 更新已有授权的指纹开关。交互式开启必须走 [enableBiometrics]。
   Future<bool> setBiometricEnabled(bool enabled) async {
     if (enabled) {
       final available = await _probeBiometricAvailability();
@@ -291,8 +381,16 @@ class AppLockController extends ChangeNotifier {
   }
 
   /// 关闭启动锁（调用方负责先校验旧凭据）。
-  Future<void> disable() async {
-    await _service.disable();
+  Future<void> disable({int? session}) async {
+    final cleared = await _service.disable(
+      canCommit:
+          session == null ? null : () => isSettingsSessionCurrent(session),
+    );
+    if (!cleared) {
+      return;
+    }
+    _invalidatePendingUnlocks();
+    _completeBiometricSetupResume(false);
     _locked = false;
     notifyListeners();
     await _applySecureFlag();

@@ -82,6 +82,7 @@ class SettingsScaffold extends StatelessWidget {
     required this.children,
     super.key,
     this.actions,
+    this.leading,
     this.bottomBar,
     this.maxWidth = SettingsMetrics.contentMaxWidth,
     this.padding = const EdgeInsets.fromLTRB(
@@ -97,6 +98,7 @@ class SettingsScaffold extends StatelessWidget {
   final String title;
   final List<Widget> children;
   final List<Widget>? actions;
+  final Widget? leading;
   final Widget? bottomBar;
   final double maxWidth;
   final EdgeInsets padding;
@@ -104,7 +106,7 @@ class SettingsScaffold extends StatelessWidget {
   /// false 时内容按可用高度铺满（用于表单页需要自己控制滚动的场景）。
   final bool scrollable;
 
-  /// 传 false 可以强制藏掉返回键；默认「能 pop 且不是桌面宽屏」时显示。
+  /// 没有自定义 leading 时，默认在路由可返回的情况下显示返回键。
   final bool? showBack;
 
   @override
@@ -123,17 +125,19 @@ class SettingsScaffold extends StatelessWidget {
       backgroundColor: surface,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        leading: wantsBack
-            ? IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-                icon: SettingsIcon(
-                  SettingsGlyph.chevronLeft,
-                  size: 21,
-                  color: theme.colorScheme.onSurface,
-                ),
-              )
-            : null,
+        leading: leading ??
+            (wantsBack
+                ? IconButton(
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    tooltip:
+                        MaterialLocalizations.of(context).backButtonTooltip,
+                    icon: SettingsIcon(
+                      SettingsGlyph.chevronLeft,
+                      size: 21,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  )
+                : null),
         title: Text(
           title,
           style: TextStyle(
@@ -442,14 +446,24 @@ class SettingsSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SettingsRow(
-      title: title,
-      glyph: glyph,
-      icon: icon,
-      subtitle: subtitle,
-      onTap: onChanged == null ? null : () => onChanged!(!value),
-      showChevron: false,
-      trailing: SettingsSwitch(value: value, onChanged: onChanged),
+    return MergeSemantics(
+      child: Semantics(
+        toggled: value,
+        enabled: onChanged != null,
+        child: SettingsRow(
+          title: title,
+          glyph: glyph,
+          icon: icon,
+          subtitle: subtitle,
+          onTap: onChanged == null ? null : () => onChanged!(!value),
+          showChevron: false,
+          trailing: ExcludeFocus(
+            child: ExcludeSemantics(
+              child: SettingsSwitch(value: value, onChanged: onChanged),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -600,64 +614,70 @@ class SettingsField extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 2, bottom: 7),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                letterSpacing: 0.2,
-                color: SettingsPalette.subtitle(context),
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 7),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  letterSpacing: 0.2,
+                  color: SettingsPalette.subtitle(context),
+                ),
               ),
             ),
           ),
-          TextFormField(
-            controller: controller,
-            obscureText: obscure,
-            keyboardType: keyboardType,
-            validator: validator,
-            enabled: enabled,
-            textInputAction: textInputAction,
-            onChanged: onChanged,
-            onFieldSubmitted: onFieldSubmitted,
-            style: TextStyle(
-              fontSize: 14.5,
-              color: colors.onSurface,
-            ),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: hint,
-              hintStyle: TextStyle(
-                fontSize: 14,
-                color: colors.onSurface.withValues(alpha: 0.35),
+          Semantics(
+            container: true,
+            label: label,
+            child: TextFormField(
+              controller: controller,
+              obscureText: obscure,
+              keyboardType: keyboardType,
+              validator: validator,
+              enabled: enabled,
+              textInputAction: textInputAction,
+              onChanged: onChanged,
+              onFieldSubmitted: onFieldSubmitted,
+              style: TextStyle(
+                fontSize: 14.5,
+                color: colors.onSurface,
               ),
-              prefixIcon: prefixGlyph == null
-                  ? null
-                  : Padding(
-                      padding: const EdgeInsets.only(left: 12, right: 10),
-                      child: SettingsIcon(
-                        prefixGlyph!,
-                        size: 18,
-                        color: SettingsPalette.icon(context),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: hint,
+                hintStyle: TextStyle(
+                  fontSize: 14,
+                  color: colors.onSurface.withValues(alpha: 0.35),
+                ),
+                prefixIcon: prefixGlyph == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 12, right: 10),
+                        child: SettingsIcon(
+                          prefixGlyph!,
+                          size: 18,
+                          color: SettingsPalette.icon(context),
+                        ),
                       ),
-                    ),
-              prefixIconConstraints: const BoxConstraints(
-                minWidth: 40,
-                minHeight: 20,
+                prefixIconConstraints: const BoxConstraints(
+                  minWidth: 40,
+                  minHeight: 20,
+                ),
+                suffixIcon: suffix,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 13,
+                ),
+                filled: true,
+                fillColor: colors.onSurface.withValues(alpha: 0.022),
+                border: border(borderColor),
+                enabledBorder: border(borderColor),
+                focusedBorder: border(accent, 1.2),
+                errorBorder: border(colors.error),
+                focusedErrorBorder: border(colors.error, 1.2),
+                errorStyle: TextStyle(fontSize: 11.5, color: colors.error),
               ),
-              suffixIcon: suffix,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 13,
-              ),
-              filled: true,
-              fillColor: colors.onSurface.withValues(alpha: 0.022),
-              border: border(borderColor),
-              enabledBorder: border(borderColor),
-              focusedBorder: border(accent, 1.2),
-              errorBorder: border(colors.error),
-              focusedErrorBorder: border(colors.error, 1.2),
-              errorStyle: TextStyle(fontSize: 11.5, color: colors.error),
             ),
           ),
           if (helper != null)

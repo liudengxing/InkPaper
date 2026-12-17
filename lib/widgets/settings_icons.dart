@@ -153,8 +153,8 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
 
   // 经纬球：语言。
   SettingsGlyph.language: 'M3.4 12h17.2'
-      'M12 3.4c2.3 2.4 3.5 5.4 3.5 8.6s-1.2 6.2-3.5 8.6'
-      'c-2.3-2.4-3.5-5.4-3.5-8.6S9.7 5.8 12 3.4z',
+      'M12 3.4c2.3 2.4 3.5 5.4 3.5 8.6c0 3.2-1.2 6.2-3.5 8.6'
+      'c-2.3-2.4-3.5-5.4-3.5-8.6C8.5 8.8 9.7 5.8 12 3.4z',
 
   // 框 + 左侧分栏：侧边栏。直角矩形，和备份托盘同一套语言。
   SettingsGlyph.sidebar: 'M3.6 4.8h16.8v14.4H3.6zM9.8 4.8v14.4',
@@ -197,7 +197,7 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
 
   // 人：用户名。
   SettingsGlyph.user: 'M12 12.2a3.9 3.9 0 100-7.8 3.9 3.9 0 000 7.8z'
-      'M4.9 20.2c0-3.6 3.2-6.1 7.1-6.1s7.1 2.5 7.1 6.1',
+      'M4.9 20.2c0-3.6 3.2-6.1 7.1-6.1c3.9 0 7.1 2.5 7.1 6.1',
 
   // 挂锁：密码。
   SettingsGlyph.lock:
@@ -618,7 +618,7 @@ class _SvgPathParser {
         break;
       }
       _execute(command);
-      // 兜底：不认识的命令（数据里出现 S / Q 之类）不消耗字符，那样循环会
+      // 兜底：不认识的命令（数据里出现 Q 之类）不消耗字符，那样循环会
       // 原地打转把 UI 卡死。没前进就收工。
       if (_i == before) {
         break;

@@ -170,6 +170,51 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('横屏键盘展开时仍能编辑正文并滚动到提交按钮', (tester) async {
+    await pumpScreen(
+      tester,
+      submitter: buildSubmitter(statusCode: 503, body: '{}'),
+    );
+    final body = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.maxLines == 8,
+    );
+    await tester.showKeyboard(body);
+
+    tester.view.physicalSize = const Size(640, 320);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      body,
+      48,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(body.hitTestable(at: const Alignment(0, -0.85)), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.enterText('横屏输入');
+    await tester.pump();
+    expect(tester.widget<TextField>(body).controller!.text, '横屏输入');
+
+    final submit = find.text('提交反馈');
+    await tester.scrollUntilVisible(
+      submit,
+      48,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      find.ancestor(of: submit, matching: find.byType(ListView)),
+      findsOneWidget,
+    );
+    expect(submit.hitTestable(), findsOneWidget);
+    expect(
+      tester
+          .widget<SettingsPrimaryButton>(find.byType(SettingsPrimaryButton))
+          .onPressed,
+      isNotNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('页面渲染：四种类型、正文框、联系方式、身份提示都在', (tester) async {
     final submitter = buildSubmitter(
       statusCode: 200,

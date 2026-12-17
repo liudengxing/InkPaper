@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
-import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
@@ -51,15 +49,7 @@ class _HelpScreenState extends State<HelpScreen> {
   @override
   Widget build(BuildContext context) {
     final categories = _getCategories(context);
-    final isDesktop = ResponsiveUtils.isDesktop(context);
-
-    String? currentPath;
-    try {
-      currentPath = GoRouterState.of(context).uri.path;
-    } on Object {
-      currentPath = '/settings/help';
-    }
-    final isSubPage = isDesktop && currentPath.contains('/settings/');
+    final isSubPage = widget.showBackButton;
 
     return Scaffold(
       key: _scaffoldKey,
@@ -70,8 +60,12 @@ class _HelpScreenState extends State<HelpScreen> {
           isSubPage ? null : MediaQuery.of(context).size.width * 0.2,
       body: SettingsScaffold(
         title: AppLocalizationsSimple.of(context)?.helpCenter ?? '帮助中心',
-        // 设置里的帮助页保留返回键；顶层 /help 路由过去用汉堡菜单，这里不再显示返回。
-        showBack: widget.showBackButton && !isDesktop ? null : false,
+        showBack: isSubPage ? null : false,
+        leading: isSubPage
+            ? null
+            : DrawerButton(
+                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+              ),
         scrollable: false,
         padding: EdgeInsets.zero,
         children: [

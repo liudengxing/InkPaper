@@ -6,6 +6,7 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/home_screen.dart';
 import 'package:inkpaper/screens/home_tag_filter_screen.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -123,7 +124,7 @@ void main() {
   testWidgets('继承屏蔽的子标签不会取消父级或影响其他子标签', (tester) async {
     final provider = _TagProvider();
     addTearDown(provider.dispose);
-    await provider.setHomeHiddenTags(['读书']);
+    await provider.setHomeHiddenTags(['读书', '读书/历史']);
     await tester.pumpWidget(
       ChangeNotifierProvider<AppProvider>.value(
         value: provider,
@@ -132,14 +133,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    Finder switchFor(String tag) => find.descendant(
+          of: find.ancestor(
+            of: find.text('#$tag'),
+            matching: find.byType(SettingsRow),
+          ),
+          matching: find.byType(Switch),
+        );
+
     expect(find.text('Hidden by #读书'), findsNWidgets(2));
+    expect(switchFor('读书/小说'), findsNothing);
+    expect(switchFor('读书/历史'), findsNothing);
+    expect(tester.widget<Switch>(switchFor('读书')).value, isTrue);
     await tester.tap(find.text('#读书/小说'));
     await tester.pumpAndSettle();
-    expect(provider.hiddenHomeTags, {'读书'});
+    expect(provider.hiddenHomeTags, {'读书', '读书/历史'});
 
     await tester.tap(find.text('#读书'));
     await tester.pumpAndSettle();
-    expect(provider.hiddenHomeTags, isEmpty);
+    expect(provider.hiddenHomeTags, {'读书/历史'});
     expect(find.text('Hidden by #读书'), findsNothing);
+    expect(tester.widget<Switch>(switchFor('读书/小说')).value, isFalse);
+    expect(tester.widget<Switch>(switchFor('读书/历史')).value, isTrue);
   });
 }

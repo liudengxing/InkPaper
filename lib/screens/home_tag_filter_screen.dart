@@ -240,12 +240,13 @@ class _HomeTagFilterScreenState extends State<HomeTagFilterScreen> {
               color: SettingsPalette.value(context),
             ),
           ),
-          const SizedBox(width: 4),
-          SettingsSwitch(
-            value: selected,
-            onChanged:
-                blockingParent == null ? (_) => _toggleTag(entry.tag) : null,
-          ),
+          if (blockingParent == null) ...[
+            const SizedBox(width: 4),
+            SettingsSwitch(
+              value: selected,
+              onChanged: (_) => _toggleTag(entry.tag),
+            ),
+          ],
         ],
       ),
     );

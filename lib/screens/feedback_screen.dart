@@ -351,6 +351,13 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final availableHeight = MediaQuery.sizeOf(context).height -
+        MediaQuery.paddingOf(context).top -
+        keyboardInset;
+    final scrollSubmit = keyboardInset > 0 && availableHeight < 260;
+    final submitButton = _buildSubmitButton(context);
+
     return SettingsScaffold(
       title: '意见反馈',
       showBack: false,
@@ -365,19 +372,20 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
           ),
         ),
       ],
-      // 底部固定提交条：键盘弹起时把它顶在键盘上方，否则小屏上会被键盘挡住。
-      bottomBar: Padding(
-        padding: EdgeInsets.only(
-          bottom: MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: _buildSubmitButton(context),
-      ),
+      // 键盘上方高度有限时，把剩余空间留给可滚动的表单。
+      bottomBar: scrollSubmit
+          ? null
+          : Padding(
+              padding: EdgeInsets.only(bottom: keyboardInset),
+              child: submitButton,
+            ),
       children: [
         _buildIdentity(context),
         _buildCategorySection(context),
         _buildContentSection(context),
         _buildContactSection(context),
         _buildPrivacyNote(),
+        if (scrollSubmit) submitButton,
       ],
     );
   }
@@ -476,12 +484,14 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '反馈内容',
-                    style: TextStyle(
-                      fontSize: 12,
-                      letterSpacing: 0.2,
-                      color: SettingsPalette.subtitle(context),
+                  child: ExcludeSemantics(
+                    child: Text(
+                      '反馈内容',
+                      style: TextStyle(
+                        fontSize: 12,
+                        letterSpacing: 0.2,
+                        color: SettingsPalette.subtitle(context),
+                      ),
                     ),
                   ),
                 ),
@@ -499,34 +509,38 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
           ),
           // SettingsField 只支持单行输入；反馈正文需要多行，这里按同一套纸本
           // 字段样式手写，边框 / 填充 / 字号与 SettingsField 保持一致。
-          TextField(
-            controller: _contentController,
-            enabled: !_submitting,
-            maxLines: 8,
-            minLines: 6,
-            // 不设 maxLength：让用户能继续输入并看到超限计数，而不是被硬截断。
-            // 超限时提交按钮不可用，并在下方给出提示。
-            textInputAction: TextInputAction.newline,
-            style: TextStyle(
-              fontSize: 14.5,
-              height: 1.6,
-              color: colors.onSurface,
-            ),
-            decoration: InputDecoration(
-              hintText: '请描述你遇到的问题或建议…',
-              hintStyle: TextStyle(
-                fontSize: 14,
-                color: colors.onSurface.withValues(alpha: 0.35),
+          Semantics(
+            container: true,
+            label: '反馈内容',
+            child: TextField(
+              controller: _contentController,
+              enabled: !_submitting,
+              maxLines: 8,
+              minLines: 6,
+              // 不设 maxLength：让用户能继续输入并看到超限计数，而不是被硬截断。
+              // 超限时提交按钮不可用，并在下方给出提示。
+              textInputAction: TextInputAction.newline,
+              style: TextStyle(
+                fontSize: 14.5,
+                height: 1.6,
+                color: colors.onSurface,
               ),
-              filled: true,
-              fillColor: colors.onSurface.withValues(alpha: 0.022),
-              border: border(borderColor),
-              enabledBorder: border(borderColor),
-              disabledBorder: border(borderColor),
-              focusedBorder: border(accent, 1.2),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 13,
+              decoration: InputDecoration(
+                hintText: '请描述你遇到的问题或建议…',
+                hintStyle: TextStyle(
+                  fontSize: 14,
+                  color: colors.onSurface.withValues(alpha: 0.35),
+                ),
+                filled: true,
+                fillColor: colors.onSurface.withValues(alpha: 0.022),
+                border: border(borderColor),
+                enabledBorder: border(borderColor),
+                disabledBorder: border(borderColor),
+                focusedBorder: border(accent, 1.2),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 13,
+                ),
               ),
             ),
           ),

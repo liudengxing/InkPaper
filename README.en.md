@@ -6,7 +6,7 @@ InkPaper is an Android note-taking app for personal knowledge capture. Notes liv
 
 ## Current Version
 
-`1.1.157`
+`1.1.158`
 
 The current source has passed Android device installation checks. See the release page for public downloads.
 

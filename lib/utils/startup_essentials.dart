@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/services/feed_snapshot_service.dart';
+import 'package:inkpaper/services/font_pack_service.dart';
 import 'package:inkpaper/services/interface_font_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
@@ -104,5 +105,22 @@ Future<AppConfig> _loadAppConfig() async {
       config = config.copyWith(noteBodyFont: NoteBodyFont.followInterface);
     }
   }
+  // 旧配置继续使用原字体编号，缺少本地文件时由系统字体临时显示。
+  await Future.wait(
+    {
+      config.fontFamily,
+      if (config.importedNoteBodyFont == null) config.noteBodyFontSelection,
+    }.map((id) async {
+      try {
+        final service = FontPackService.instance;
+        final pack = await service.find(id);
+        if (pack != null) {
+          await service.prepare(pack);
+        }
+      } on Object {
+        // 缓存不可用时仍可进入首页并重新下载。
+      }
+    }),
+  );
   return config;
 }

@@ -17,7 +17,7 @@ from fontTools import subset
 from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parent.parent
-FONTS = ROOT / "assets" / "fonts"
+FONTS = ROOT / "fonts" / "sourceHanSerif"
 ASSETS = ROOT / "github pages" / "assets"
 INDEX = ROOT / "github pages" / "index.html"
 

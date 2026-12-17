@@ -1,0 +1,26 @@
+name: Font distribution
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Font download source
+        type: choice
+        required: true
+        default: both
+        options: [both, gitee, github]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check local fonts and verify remote files
+        env:
+          FONT_SOURCE: ${{ inputs.source }}
+        run: python3 scripts/verify_fonts.py --source "$FONT_SOURCE"

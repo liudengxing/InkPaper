@@ -19,6 +19,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.158] - 2026-12-17
+
+### Added
+
+- **App lock** — Protect notes with a PIN or pattern and optionally unlock with a fingerprint.
+- **Feedback** — Send questions and suggestions from Settings.
+- **Donations** — Find ways to support development in Settings.
+
+- **User experience program**: Opt in to installation and daily activity statistics. You can leave at any time under Privacy Policy.
+
+### Changed
+
+- **First launch**: A single welcome screen replaces the tutorial.
+- **Fonts** — Download optional fonts on demand. After upgrading, follow the prompt to restore your preferred font.
+- **Settings** — Find options more easily with consistent groups, icons and switches.
+- **About** — See the release date alongside the version number.
+- **Privacy**: App error logs stay on your device.
+
+### Fixed
+
+Fixed known issues, improved stability and runtime efficiency.
+
+---
+
 ## [1.1.157] - 2026-12-11
 
 ### Added

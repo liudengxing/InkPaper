@@ -2,8 +2,13 @@ import 'dart:async';
 
 import 'package:inkpaper/services/analytics/analytics_clock.dart';
 import 'package:inkpaper/services/analytics/analytics_config.dart';
+import 'package:inkpaper/services/analytics/analytics_event.dart';
 import 'package:inkpaper/services/analytics/analytics_event_repository.dart';
 import 'package:inkpaper/utils/logger.dart';
+
+typedef AnalyticsActiveWriter = Future<AnalyticsEvent?> Function(
+  Future<AnalyticsEvent?> Function(String installId) record,
+);
 
 /// 前台连续停留检测：达到 10 秒才记一次当日活跃。
 ///
@@ -23,7 +28,7 @@ class AnalyticsLifecycleObserver {
     AnalyticsClock? clock,
     Duration threshold = AnalyticsConfig.activeThreshold,
     Future<void> Function()? onActiveRecorded,
-    Timer Function(Duration, void Function())? timerFactory,
+    Timer Function(Duration, Future<void> Function())? timerFactory,
     bool Function()? isAllowed,
   })  : _repository = repository,
         _installIdResolver = installIdResolver,
@@ -43,7 +48,7 @@ class AnalyticsLifecycleObserver {
   final AnalyticsClock _clock;
   final Duration _threshold;
   final Future<void> Function()? _onActiveRecorded;
-  final Timer Function(Duration, void Function()) _timerFactory;
+  final Timer Function(Duration, Future<void> Function()) _timerFactory;
 
   /// 同步授权检查（可选）。
   ///
@@ -57,6 +62,8 @@ class AnalyticsLifecycleObserver {
   final Logger _log = Log.analytics;
 
   Timer? _timer;
+  AnalyticsActiveWriter? _withInstallId;
+  int _foregroundGeneration = 0;
 
   /// 当前是否处在前台。
   bool _inForeground = false;
@@ -70,11 +77,12 @@ class AnalyticsLifecycleObserver {
   DateTime? get foregroundSince => _foregroundSince;
 
   /// 进入前台：开始 10 秒计时。
-  void onResumed() {
+  void onResumed({AnalyticsActiveWriter? withInstallId}) {
     if (_inForeground) {
       // 某些平台会连续发两次 resumed，不重置计时，否则永远凑不满 10 秒。
       return;
     }
+    _withInstallId = withInstallId;
     _inForeground = true;
     _foregroundSince = _clock.now();
     _startTimer(_remainingToThreshold());
@@ -82,17 +90,15 @@ class AnalyticsLifecycleObserver {
 
   /// 进入后台：取消计时，本次前台停留作废。
   void onPaused() {
+    _foregroundGeneration++;
+    _withInstallId = null;
     _cancelTimer();
     _inForeground = false;
     _foregroundSince = null;
   }
 
   /// 主动停止（App 退出 / 测试收尾）。
-  void dispose() {
-    _cancelTimer();
-    _inForeground = false;
-    _foregroundSince = null;
-  }
+  void dispose() => onPaused();
 
   /// 立即结算一次「是否已满足条件」。
   ///
@@ -124,9 +130,7 @@ class AnalyticsLifecycleObserver {
 
   void _startTimer(Duration delay) {
     _cancelTimer();
-    _timer = _timerFactory(delay, () {
-      unawaited(tick());
-    });
+    _timer = _timerFactory(delay, tick);
   }
 
   void _cancelTimer() {
@@ -145,24 +149,32 @@ class AnalyticsLifecycleObserver {
         _cancelTimer();
         return;
       }
-      final installId = await _installIdResolver();
-      if (installId == null) {
-        _log.debug('Skipping active: install identity not ready');
+      final generation = _foregroundGeneration;
+      Future<AnalyticsEvent?> record(String installId) async {
+        if (generation != _foregroundGeneration ||
+            await _repository.hasActiveForDate(installId, statDate) ||
+            generation != _foregroundGeneration) {
+          return null;
+        }
+        return _repository.enqueueActive(
+          installId: installId,
+          appVersion: _appVersionResolver(),
+          occurredAt: now,
+          statDate: statDate,
+        );
+      }
+
+      final writer = _withInstallId;
+      final AnalyticsEvent? event;
+      if (writer != null) {
+        event = await writer(record);
+      } else {
+        final installId = await _installIdResolver();
+        event = installId == null ? null : await record(installId);
+      }
+      if (generation != _foregroundGeneration) {
         return;
       }
-      final already = await _repository.hasActiveForDate(installId, statDate);
-      if (already) {
-        _log.debug('Active already recorded for $statDate');
-        // 当天已经记过：本日不再重复计时，避免每 10 秒查一次库。
-        _cancelTimer();
-        return;
-      }
-      final event = await _repository.enqueueActive(
-        installId: installId,
-        appVersion: _appVersionResolver(),
-        occurredAt: now,
-        statDate: statDate,
-      );
       if (event != null) {
         _log.info('Recorded daily active', data: {'stat_date': statDate});
         final callback = _onActiveRecorded;
@@ -170,8 +182,9 @@ class AnalyticsLifecycleObserver {
           await callback();
         }
       }
-      // 当天已产生（或已存在），停止本日计时。
-      _cancelTimer();
+      if (generation == _foregroundGeneration) {
+        _cancelTimer();
+      }
     } on Object catch (error) {
       _log.warning('Recording daily active failed', data: {'error': '$error'});
     }

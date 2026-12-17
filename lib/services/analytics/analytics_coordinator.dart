@@ -6,6 +6,7 @@ import 'package:inkpaper/services/analytics/analytics_api_client.dart';
 import 'package:inkpaper/services/analytics/analytics_clock.dart';
 import 'package:inkpaper/services/analytics/analytics_config.dart';
 import 'package:inkpaper/services/analytics/analytics_consent.dart';
+import 'package:inkpaper/services/analytics/analytics_event.dart';
 import 'package:inkpaper/services/analytics/analytics_event_repository.dart';
 import 'package:inkpaper/services/analytics/analytics_lifecycle_observer.dart';
 import 'package:inkpaper/services/analytics/analytics_upload_gate.dart';
@@ -95,7 +96,7 @@ class AnalyticsGrantReport {
 /// 统计系统只有在「编译期总开关打开」**且**「用户明确同意参与」时才允许工作。
 /// 未满足时，不得生成安装标识、不得产生事件、不得创建待上传队列、不得访问网络。
 ///
-/// 这条约束的实现方式是：**所有会产生副作用的入口都先过 [_guard]**。包括
+/// 这条约束的实现方式是：**所有会产生副作用的入口都先检查授权**。包括
 /// 前台计时、事件入队、上传、后台唤醒——任何一个入口漏检，未授权用户就会被
 /// 统计，所以判断只在这里写一次。
 ///
@@ -119,7 +120,7 @@ class AnalyticsCoordinator {
     AnalyticsUploadWorker? worker,
     bool? uploadEnabled,
     String? appVersion,
-    Timer Function(Duration, void Function())? timerFactory,
+    Timer Function(Duration, Future<void> Function())? timerFactory,
   })  : _identityManager = identityManager ?? InstallIdentityManager(),
         _repository = repository ?? AnalyticsEventRepository(),
         _consent = consentManager ?? AnalyticsConsentManager(),
@@ -136,14 +137,13 @@ class AnalyticsCoordinator {
           apiClient: api,
           gate: _gate,
           clock: _clock,
-          isAllowed: _isAuthorized,
-          currentRoundId: _currentConsentRound,
-          currentInstallId: _currentInstallId,
+          currentIdentity: _readAuthorizedIdentity,
+          withIdentity: _withIdentity,
         );
     _observer = observer ??
         AnalyticsLifecycleObserver(
           repository: _repository,
-          installIdResolver: _authorizedInstallId,
+          installIdResolver: currentInstallId,
           appVersionResolver: _resolveAppVersion,
           clock: _clock,
           onActiveRecorded: () => requestUpload(reason: 'active-recorded'),
@@ -194,13 +194,12 @@ class AnalyticsCoordinator {
   bool _isCurrent(int generation) =>
       !_disposed && !_withdrawn && generation == _consentGeneration;
 
-  /// 当前是否允许统计工作。由 [_guard] 维护，供热路径同步判断。
+  /// 当前是否允许统计工作。由 [_readAuthorizedConsent] 维护，供热路径同步判断。
   ///
   /// 初值 false：**在读到授权状态之前，一律视为不允许**。
   bool _allowed = false;
 
-  /// 最近一次授权检查读到的那一轮同意标识（见 [ConsentState.roundId]）。
-  String? _consentRound;
+  AnalyticsRoundIdentity? _foregroundIdentity;
 
   /// 供同步回调（前台计时到点）使用的只读视图。
   bool get _cachedAllowsWork => _allowed && !_disposed && !_withdrawn;
@@ -212,12 +211,8 @@ class AnalyticsCoordinator {
   bool get buildEnabled => _buildEnabled;
 
   /// 当前安装标识（尚未创建或已退出时为 null）。**不产生副作用**。
-  Future<String?> currentInstallId() async {
-    if (!await _isAuthorized()) {
-      return null;
-    }
-    return _identityManager.getInstallId();
-  }
+  Future<String?> currentInstallId() async =>
+      (await _readAuthorizedIdentity())?.installId;
 
   /// 队列里的事件数（诊断用）。
   Future<int> pendingEventCount() => _repository.count();
@@ -242,61 +237,62 @@ class AnalyticsCoordinator {
     }
   }
 
-  /// 统一授权闸门：刷新 [_allowed] 并返回「现在能不能工作」。
-  ///
-  /// 所有产生统计副作用的路径都必须先调用它。
-  Future<bool> _guard() => _isAuthorized();
-
   Future<bool> _isAuthorized() async {
-    final generation = _consentGeneration;
-    if (!_isCurrent(generation)) {
-      return false;
-    }
-    final allowed = await _consent.isEnabled(buildEnabled: _buildEnabled);
-    if (!_isCurrent(generation)) {
-      return false;
-    }
-    _allowed = allowed;
-    // `isEnabled` 每次都会读盘并把快照写进缓存，这里顺手取走「第几轮同意」，
-    // 不额外做一次 IO：上传器要在取批前后各比一次轮次归属。
-    final state = _consent.cachedState;
-    _consentRound = allowed && state != null ? state.roundId : null;
-    return allowed;
+    final state = await _readAuthorizedConsent();
+    return state?.roundId?.isNotEmpty ?? false;
   }
 
-  /// 当前这一轮同意的标识（每次重新同意都会变）。未授权时为 null。
-  ///
-  /// 不单独读盘：值总是跟着最近一次 [_isAuthorized] 的结果走，而上传循环在取批
-  /// 前后都会调用它。多读一次盘只会让热路径多出一次 IO。
-  Future<String?> _currentConsentRound() async => _consentRound;
-
-  /// 当前这一轮统计使用的安装身份。
-  ///
-  /// 上传器拿它过滤队列：即使上一轮的事件因为清理失败还留在表里，也进不了这一轮
-  /// 的批次。身份本身已经绑定了授权轮次，两者任一不匹配都发不出去。
-  Future<String?> _currentInstallId() async {
-    try {
-      return await _identityManager.getInstallId();
-    } on Object catch (error) {
-      _log.warning(
-        'Reading install identity for upload failed',
-        data: {'error': '$error'},
-      );
+  Future<ConsentState?> _readAuthorizedConsent() async {
+    final generation = _consentGeneration;
+    if (!_buildEnabled || !_isCurrent(generation)) {
       return null;
     }
+    final state = await _consent.read(refresh: true);
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    _allowed = state.allowsCollection;
+    return _allowed ? state : null;
   }
 
-  /// 生命周期观察者取 install_id 的唯一入口。
-  ///
-  /// 返回 null 时观察者会跳过本次 active —— 这同时覆盖了「身份还没建好」和
-  /// 「用户已经退出计划」两种情况，两者都**不应该**产生事件。
-  Future<String?> _authorizedInstallId() async {
-    if (!await _isAuthorized()) {
+  Future<AnalyticsRoundIdentity?> _readAuthorizedIdentity() async {
+    final generation = _consentGeneration;
+    final state = await _readAuthorizedConsent();
+    final round = state?.roundId;
+    if (round == null || round.isEmpty) {
       return null;
     }
-    final generation = _consentGeneration;
-    final id = await _identityManager.getInstallId();
-    return _isCurrent(generation) ? id : null;
+    final identity = await _identityManager.readRoundIdentity(round);
+    // 身份读盘期间授权可能已经变化。把一对轮次和 UUID 当作同一个快照。
+    final current = await _readAuthorizedConsent();
+    return _isCurrent(generation) && current?.roundId == round
+        ? identity
+        : null;
+  }
+
+  Future<T?> _withIdentity<T>(
+    AnalyticsRoundIdentity expected,
+    Future<T?> Function() operation,
+  ) =>
+      _consent.withLocalState(() async {
+        if (await _readAuthorizedIdentity() != expected) {
+          return null;
+        }
+        return operation();
+      });
+
+  void _startForegroundTimer(AnalyticsRoundIdentity identity) {
+    if (_foregroundIdentity != identity) {
+      _observer.onPaused();
+      _foregroundIdentity = identity;
+    }
+    _observer.onResumed(
+      withInstallId: (record) =>
+          _withIdentity<AnalyticsEvent>(identity, () async {
+        await _repository.loadReportedDates();
+        return record(identity.installId);
+      }),
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -322,32 +318,70 @@ class AnalyticsCoordinator {
       return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
     }
     final generation = ++_consentGeneration;
-    final report = await _serializeConsent(() async {
-      if (_disposed || generation != _consentGeneration) {
-        return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
-      }
-      _withdrawn = false;
-      final recovery = await _recoverPendingCleanup();
-      if (!recovery.complete) {
-        _log.warning(
-          'Granting consent blocked by unfinished cleanup',
-          data: {'failures': recovery.failures.join(',')},
-        );
-        return AnalyticsGrantReport(
-          status: AnalyticsGrantStatus.blockedByPendingCleanup,
-          cleanup: recovery,
-        );
-      }
-      return _grantConsent(generation);
-    });
+    final AnalyticsGrantReport report;
+    AnalyticsRoundIdentity? grantedIdentity;
+    try {
+      report = await _serializeConsent(() async {
+        if (_disposed || generation != _consentGeneration) {
+          return const AnalyticsGrantReport(
+            status: AnalyticsGrantStatus.failed,
+          );
+        }
+        _withdrawn = false;
+        final recovery = await _recoverPendingCleanup();
+        if (!recovery.complete) {
+          _log.warning(
+            'Granting consent blocked by unfinished cleanup',
+            data: {'failures': recovery.failures.join(',')},
+          );
+          return AnalyticsGrantReport(
+            status: AnalyticsGrantStatus.blockedByPendingCleanup,
+            cleanup: recovery,
+          );
+        }
+        return _consent.withLocalState(() async {
+          final previous = await _consent.read(refresh: true);
+          if (previous.pendingCleanup) {
+            return const AnalyticsGrantReport(
+              status: AnalyticsGrantStatus.blockedByPendingCleanup,
+            );
+          }
+          final identity = await _prepareIdentity(
+            previous,
+            generation,
+            explicitGrant: true,
+          );
+          if (identity == null) {
+            return const AnalyticsGrantReport(
+              status: AnalyticsGrantStatus.failed,
+            );
+          }
+          grantedIdentity = identity;
+          _startForegroundTimer(identity);
+          return const AnalyticsGrantReport(
+            status: AnalyticsGrantStatus.granted,
+          );
+        });
+      });
+    } on Object catch (error) {
+      _log.warning('Granting consent failed', data: {'error': '$error'});
+      return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
+    }
     if (!report.granted) {
-      // 保留「被上一轮清理挡住」这个结论，界面要据此提示可重试。
       return report;
     }
     if (!_isCurrent(generation)) {
       return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
     }
-    await requestUpload(reason: 'consent-granted');
+    await _worker.ensureScheduled();
+    try {
+      await _uploader.run(identity: grantedIdentity);
+    } on Object catch (error) {
+      _log.warning(
+        'Analytics upload failed (consent-granted)',
+        data: {'error': '$error'},
+      );
+    }
     if (!_isCurrent(generation)) {
       return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
     }
@@ -355,86 +389,68 @@ class AnalyticsCoordinator {
     return report;
   }
 
-  Future<AnalyticsGrantReport> _grantConsent(int generation) async {
-    if (_disposed) {
-      return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
+  /// 只有持续授权的旧格式，且身份时间与同意时间或原 install 事件吻合，才迁移 UUID。
+  Future<String?> _verifiedLegacyInstallId(ConsentState previous) async {
+    if (!previous.canMigrateLegacyConsent) {
+      return null;
     }
-    if (!_buildEnabled) {
-      _log.info('Consent ignored: analytics disabled in this build');
-      return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
+    final legacy = await _identityManager.readLegacyIdentity();
+    final consentedAt = previous.consentedAt!;
+    if (legacy == null || legacy.firstLaunchAt.isBefore(consentedAt)) {
+      return null;
     }
-    try {
-      final state = await _consent.accept();
-      if (state.pendingCleanup) {
-        // 极端情况：清理标记没撤掉（写盘失败）。宁可这次不开启，也不能带着旧数据
-        // 开始新一轮统计。
-        _log.warning('Consent accepted but cleanup marker still set');
-        return const AnalyticsGrantReport(
-          status: AnalyticsGrantStatus.blockedByPendingCleanup,
-        );
-      }
-      if (!_isCurrent(generation) || !await _guard()) {
-        return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
-      }
-      _allowed = true;
-      final consentedAt = state.consentedAt ?? _clock.now().toUtc();
+    if (legacy.firstLaunchAt == consentedAt ||
+        await _repository.hasInstallEventAt(legacy.installId, consentedAt)) {
+      return legacy.installId;
+    }
+    return null;
+  }
 
-      // 身份：绑定到这一轮同意。上一轮遗留的身份即使还在磁盘上也不会被复用。
-      final identity = await _identityManager.getOrCreateInstallIdWithState(
-        consentRound: state.roundId,
+  // 在本地状态锁内执行。授权先落盘，身份必须成功绑定后才允许入队。
+  Future<AnalyticsRoundIdentity?> _prepareIdentity(
+    ConsentState previous,
+    int generation, {
+    bool explicitGrant = false,
+  }) async {
+    final legacyId = await _verifiedLegacyInstallId(previous);
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    // 启动时保留现有授权（包括旧告知文案版本）。
+    final state = previous.allowsCollection &&
+            (previous.roundId?.isNotEmpty ?? false) &&
+            !explicitGrant
+        ? previous
+        : await _consent.accept();
+    final round = state.roundId;
+    if (round == null || round.isEmpty || !_isCurrent(generation)) {
+      return null;
+    }
+    final identity = await _identityManager.getOrCreateInstallIdWithState(
+      consentRound: round,
+      verifiedLegacyInstallId: legacyId,
+    );
+    if (!_isCurrent(generation)) {
+      return null;
+    }
+    if (identity.createdNow) {
+      // 已上报日期只属于原 UUID。旧队列行也会按 UUID 隔离。
+      await _repository.resetReportedDatesIfPresent();
+      await _repository.enqueueInstall(
+        installId: identity.installId,
+        appVersion: _resolveAppVersion(),
+        occurredAt: state.consentedAt ?? identity.firstLaunchAt,
       );
-      if (!_isCurrent(generation)) {
-        return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
-      }
-      await _repository.loadReportedDates();
-      if (!_isCurrent(generation)) {
-        return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
-      }
-
-      // install：只在「身份刚被创建」时入队。重新参与必然是新身份 → 必然新建
-      // → 必然产生一条 install，且时间戳取的是本次同意时间，不是旧的首次启动时间。
-      if (identity.createdNow) {
-        final event = await _repository.enqueueInstall(
-          installId: identity.installId,
-          appVersion: _resolveAppVersion(),
-          // 用同意时刻，而不是 identity.firstLaunchAt：身份文件和同意是同一
-          // 次操作里创建的，两者本该相等；显式传同意时间可以避免「先建身份后
-          // 落授权」的极端时序把 install 时间推到授权之前。
-          occurredAt: consentedAt,
-        );
-        if (event != null) {
-          _log.info('Recorded install event after consent');
-        }
-      }
-
-      if (!_isCurrent(generation)) {
-        return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
-      }
-      // 开始前台计时（当前就在前台，直接起表）。
-      _observer.onResumed();
-      await _worker.ensureScheduled();
-      return _isCurrent(generation)
-          ? const AnalyticsGrantReport(status: AnalyticsGrantStatus.granted)
-          : const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
-    } on Object catch (error) {
-      _log.warning('Granting consent failed', data: {'error': '$error'});
-      return const AnalyticsGrantReport(status: AnalyticsGrantStatus.failed);
     }
+    return _isCurrent(generation)
+        ? (roundId: round, installId: identity.installId)
+        : null;
   }
 
   /// 用户退出参与（设置页关闭开关）。
   ///
-  /// 按任务书 §3.7 的顺序执行：
-  /// 1. 停止活跃检测（先停，避免清理过程中又冒出事件）；
-  /// 2. 取消待执行的后台任务；
-  /// 3. 清空本地待上传队列（含「已上报日期」快照，否则重新开启后当天不会再报）；
-  /// 4. 删除安装 UUID；
-  /// 5. 最后落授权状态为 declined。
-  ///
-  /// **顺序很关键**：先把「不再产生新数据」的开关关掉，再清理已有数据。
-  /// 反过来会在清理与计时器之间留下竞态窗口。
-  /// 返回「拒绝状态是否已经落盘」。落盘失败时本次运行已经停发（授权层把内存降级
-  /// 为 unknown 并删掉旧文件），但界面必须让用户知道这次退出没有记住。
+  /// 先停前台计时和本轮上传，再持久化拒绝。后台任务取消后，只有匹配这次
+  /// 撤回快照的清理才能删除队列、日期快照和安装身份。
   Future<bool> withdrawConsent() async =>
       (await withdrawConsentDetailed()).fullyComplete;
 
@@ -474,22 +490,42 @@ class AnalyticsCoordinator {
       );
     }
     var persisted = false;
+    AnalyticsCleanupReport cleanup;
     try {
-      // 在等待系统取消任务之前先持久化拒绝，让独立后台引擎也能读到。
-      // decline() 会同时写下「待清理」标记：这一步之后即使进程被杀，下次启动也
-      // 知道还有活没干完。
-      await _consent.decline();
-      persisted = true;
+      final failures = <String>[];
+      final target = await _consent.withLocalState<ConsentState?>(() async {
+        try {
+          final state = await _consent.decline();
+          persisted = true;
+          return state;
+        } on Object catch (error) {
+          _log.error(
+            'Persisting consent decline failed',
+            data: {'error': '$error'},
+          );
+          // 写盘失败可能留下 unknown，它不能标识一次撤回。仍持有锁时完成
+          // 本地清理，避免 cancel 返回后用一个无归属的快照再做删除。
+          if ((await _consent.read(refresh: true)).allowsCollection) {
+            failures.add('consent-marker');
+          } else {
+            await _clearLocalData(failures);
+          }
+          return null;
+        }
+      });
+      if (target == null) {
+        await _cancelWorker(failures);
+        cleanup = AnalyticsCleanupReport(failures);
+      } else {
+        cleanup = await _cleanupLocalRoundData(target);
+      }
     } on Object catch (error) {
-      // 写盘失败的现场已经由 AnalyticsConsentManager 处理：旧文件被删掉，下次
-      // 启动读不到授权 = 重新询问。这里继续往下清理，只把「没记住」带回给界面。
-      _log.error(
-        'Persisting consent decline failed',
+      _log.warning(
+        'Serializing analytics cleanup failed',
         data: {'error': '$error'},
       );
+      cleanup = const AnalyticsCleanupReport(<String>['local-state']);
     }
-
-    final cleanup = await _cleanupLocalRoundData();
     _notify();
     if (cleanup.complete) {
       _log.info('Consent withdrawn; local analytics data cleared');
@@ -502,18 +538,7 @@ class AnalyticsCoordinator {
     return AnalyticsExitReport(consentPersisted: persisted, cleanup: cleanup);
   }
 
-  /// 把「上一轮授权的本地痕迹」清干净，每一步都独立容错。
-  ///
-  /// 顺序与容错设计：
-  /// 1. 取消后台任务——失败也不影响后面的删除（headless 入口会自己再查授权）；
-  /// 2. 清队列与已上报日期——分两步，任意一步失败都继续做下一步；
-  /// 3. 删安装身份，并在删完后**回读确认**（`clearInstallId` 失败时不抛异常）；
-  /// 4. 全部成功才撤掉持久化的「待清理」标记；否则标记保留，下次启动重做。
-  ///
-  /// 清理本身是幂等的：重复执行等于再删一次不存在的东西。
-  Future<AnalyticsCleanupReport> _cleanupLocalRoundData() async {
-    final failures = <String>[];
-
+  Future<void> _cancelWorker(List<String> failures) async {
     try {
       await _worker.cancel();
     } on Object catch (error) {
@@ -524,7 +549,26 @@ class AnalyticsCoordinator {
         data: {'error': '$error'},
       );
     }
+  }
 
+  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(
+    ConsentState target,
+  ) async {
+    final failures = <String>[];
+    // 系统 cancel 可能很慢。返回后在跨实例锁内重新验证清理对象。
+    await _cancelWorker(failures);
+    return _consent.withLocalState(() async {
+      final current = await _consent.read(refresh: true);
+      if (!target.sameSnapshot(current) || current.allowsCollection) {
+        return const AnalyticsCleanupReport();
+      }
+      await _clearLocalData(failures);
+      return AnalyticsCleanupReport(failures);
+    });
+  }
+
+  // 调用方持有本地状态锁。每一步独立容错，全部成功才撤掉待清理标记。
+  Future<void> _clearLocalData(List<String> failures) async {
     try {
       await _repository.clearQueueIfPresent();
     } on Object catch (error) {
@@ -572,8 +616,6 @@ class AnalyticsCoordinator {
         );
       }
     }
-
-    return AnalyticsCleanupReport(failures);
   }
 
   /// 启动 / 重新同意 / 后台唤醒时调用：把上次没做完的撤回清理补完。
@@ -597,7 +639,7 @@ class AnalyticsCoordinator {
     _log.info('Recovering interrupted analytics cleanup');
     // 先让本次运行的闸门关闭：即使系统刚把 Worker 拉起来，也只能看到「待清理」。
     _allowed = false;
-    return _cleanupLocalRoundData();
+    return _cleanupLocalRoundData(state);
   }
 
   /// 用户关掉首次告知页（未作出选择）。
@@ -605,7 +647,7 @@ class AnalyticsCoordinator {
   /// 不开始统计、不生成任何数据，只记下「问过了」，避免下次启动重复弹窗。
   Future<void> dismissConsentPrompt() async {
     try {
-      await _consent.recordImplicitDecline();
+      await _consent.withLocalState(_consent.recordImplicitDecline);
       _allowed = false;
       _notify();
     } on Object catch (error) {
@@ -639,61 +681,32 @@ class AnalyticsCoordinator {
       // 上次撤回没清完就退出了：先把旧数据隔离掉，再判断能不能开始工作。
       // 没有待清理标记时这一步零副作用（不建库、不建身份）。
       await _recoverPendingCleanup();
-      if (!await _guard()) {
-        // 未参与：直接返回。**这里刻意不建身份、不建库、不排任务**，
-        // 保证「不参与的用户」与「从没装过统计的版本」在磁盘上完全一致。
-        _log.debug('Analytics inactive: build disabled or consent not granted');
+      final previous = await _readAuthorizedConsent();
+      if (previous == null) {
         return;
       }
-      await _bootstrapAuthorized();
+      final generation = _consentGeneration;
+      final identity = await _serializeConsent(
+        () => _consent.withLocalState(() async {
+          final current = await _readAuthorizedConsent();
+          if (!_isCurrent(generation) ||
+              current == null ||
+              !previous.sameSnapshot(current)) {
+            return null;
+          }
+          final identity = await _prepareIdentity(current, generation);
+          if (identity != null) {
+            _startForegroundTimer(identity);
+          }
+          return identity;
+        }),
+      );
+      if (identity != null && _isCurrent(generation)) {
+        await _worker.ensureScheduled();
+        await _uploader.run(identity: identity);
+      }
     } on Object catch (error) {
       _log.warning('Analytics startup failed', data: {'error': '$error'});
-    }
-  }
-
-  /// 已授权时的启动流程。授权在运行中被打开时也走这里。
-  Future<void> _bootstrapAuthorized() async {
-    final generation = _consentGeneration;
-    await _serializeConsent(() async {
-      if (!_isCurrent(generation) || !await _guard()) {
-        return;
-      }
-      await _bootstrapAuthorizedState(generation);
-    });
-    if (_isCurrent(generation)) {
-      await requestUpload(reason: 'startup');
-    }
-  }
-
-  Future<void> _bootstrapAuthorizedState(int generation) async {
-    final identity = await _identityManager.getOrCreateInstallIdWithState();
-    if (!_isCurrent(generation)) {
-      return;
-    }
-    await _repository.loadReportedDates();
-    if (!_isCurrent(generation)) {
-      return;
-    }
-
-    // install：只在身份刚被创建时入队。库里的唯一索引再兜一层。
-    if (identity.createdNow) {
-      final event = await _repository.enqueueInstall(
-        installId: identity.installId,
-        appVersion: _resolveAppVersion(),
-        occurredAt: identity.firstLaunchAt,
-      );
-      if (event != null) {
-        _log.info('Recorded install event');
-      }
-    }
-
-    if (!_isCurrent(generation)) {
-      return;
-    }
-    _observer.onResumed();
-
-    if (_buildEnabled) {
-      await _worker.ensureScheduled();
     }
   }
 
@@ -708,13 +721,14 @@ class AnalyticsCoordinator {
 
   Future<void> _onResumedChecked(int generation) async {
     try {
-      if (!await _guard() ||
+      final identity = await _readAuthorizedIdentity();
+      if (identity == null ||
           generation != _lifecycleGeneration ||
           !_cachedAllowsWork) {
         return;
       }
-      _observer.onResumed();
-      await requestUpload(reason: 'resume');
+      _startForegroundTimer(identity);
+      await _uploader.run(identity: identity);
     } on Object catch (error) {
       _log.warning('Analytics resume hook failed', data: {'error': '$error'});
     }
@@ -751,11 +765,12 @@ class AnalyticsCoordinator {
       return const AnalyticsUploadReport();
     }
     try {
-      if (!await _guard()) {
+      final identity = await _readAuthorizedIdentity();
+      if (identity == null) {
         _log.debug('Analytics inactive; skipping upload ($reason)');
         return const AnalyticsUploadReport();
       }
-      return await _uploader.run();
+      return await _uploader.run(identity: identity);
     } on Object catch (error) {
       _log.warning(
         'Analytics upload failed ($reason)',
@@ -772,15 +787,20 @@ class AnalyticsCoordinator {
   /// 已经在取消前把 Worker 拉起来了；那种情况下这里要能拦住。
   Future<AnalyticsUploadReport> runBackgroundUpload() async {
     try {
-      // Worker 可能在「用户刚撤回、清理还没做完」的窗口里被系统拉起：先把清理
-      // 补完，再判断授权。清理失败时 _guard 会返回 false，这一轮直接不发。
-      await _recoverPendingCleanup();
-      if (!await _guard()) {
-        _log.info('Background upload skipped: consent not granted');
+      if (!_buildEnabled || _disposed) {
         return const AnalyticsUploadReport();
       }
-      await _repository.loadReportedDates();
-      return await requestUpload(reason: 'background');
+      final state = await _consent.read(refresh: true);
+      if (state.pendingCleanup) {
+        _allowed = false;
+        await _cleanupLocalRoundData(state);
+        return const AnalyticsUploadReport();
+      }
+      final identity = await _readAuthorizedIdentity();
+      if (identity == null || identity.roundId != state.roundId) {
+        return const AnalyticsUploadReport();
+      }
+      return await _uploader.run(identity: identity);
     } on Object catch (error) {
       _log.warning(
         'Background analytics upload failed',

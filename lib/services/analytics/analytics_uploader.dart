@@ -7,6 +7,7 @@ import 'package:inkpaper/services/analytics/analytics_config.dart';
 import 'package:inkpaper/services/analytics/analytics_event.dart';
 import 'package:inkpaper/services/analytics/analytics_event_repository.dart';
 import 'package:inkpaper/services/analytics/analytics_upload_gate.dart';
+import 'package:inkpaper/services/analytics/install_identity_manager.dart';
 import 'package:inkpaper/utils/logger.dart';
 
 /// 一次上传循环的统计结果（供测试与诊断使用，不影响业务）。
@@ -58,7 +59,11 @@ class AnalyticsUploader {
     Random? random,
     Future<bool> Function()? isAllowed,
     Future<String?> Function()? currentRoundId,
-    Future<String?> Function()? currentInstallId,
+    Future<AnalyticsRoundIdentity?> Function()? currentIdentity,
+    Future<T?> Function<T>(
+      AnalyticsRoundIdentity identity,
+      Future<T> Function() operation,
+    )? withIdentity,
   })  : _repository = repository,
         _apiClient = apiClient,
         _gate = gate,
@@ -66,7 +71,8 @@ class AnalyticsUploader {
         _random = random ?? Random(),
         _isAllowed = isAllowed,
         _currentRoundId = currentRoundId,
-        _currentInstallId = currentInstallId;
+        _currentIdentity = currentIdentity,
+        _withIdentity = withIdentity;
 
   final AnalyticsEventRepository _repository;
   final AnalyticsApiClient _apiClient;
@@ -83,11 +89,11 @@ class AnalyticsUploader {
   /// 同意」之后已经属于上一轮，不能再发出去，迟到的回包也不能改新一轮的已报日期。
   final Future<String?> Function()? _currentRoundId;
 
-  /// 当前这一轮统计使用的安装身份（未建身份时返回 null）。
-  ///
-  /// 取批时按它过滤：上一轮残留的事件即使还在表里（清理失败、进程被杀），也不会
-  /// 被新一轮当成自己的数据发出去。
-  final Future<String?> Function()? _currentInstallId;
+  final Future<AnalyticsRoundIdentity?> Function()? _currentIdentity;
+  final Future<T?> Function<T>(
+    AnalyticsRoundIdentity identity,
+    Future<T> Function() operation,
+  )? _withIdentity;
 
   int _generation = 0;
   final Logger _log = Log.analytics;
@@ -99,12 +105,12 @@ class AnalyticsUploader {
   bool get isRunning => _running != null;
 
   /// 触发一次上传。若已有循环在跑，返回同一个 Future（不会并发发送）。
-  Future<AnalyticsUploadReport> run() {
+  Future<AnalyticsUploadReport> run({AnalyticsRoundIdentity? identity}) {
     final running = _running;
     if (running != null) {
       return running;
     }
-    final future = _runOnce(_generation).whenComplete(() {
+    final future = _runOnce(_generation, identity).whenComplete(() {
       _running = null;
     });
     _running = future;
@@ -144,7 +150,27 @@ class AnalyticsUploader {
     return _sameRound(round);
   }
 
-  Future<AnalyticsUploadReport> _runOnce(int generation) async {
+  Future<T?> _forIdentity<T>(
+    AnalyticsRoundIdentity? identity,
+    Future<T> Function() operation,
+  ) {
+    final withIdentity = _withIdentity;
+    if (identity != null && withIdentity != null) {
+      return withIdentity(identity, operation);
+    }
+    return operation();
+  }
+
+  Future<AnalyticsUploadReport> _runOnce(
+    int generation,
+    AnalyticsRoundIdentity? identity,
+  ) async {
+    final currentIdentity = _currentIdentity;
+    Future<bool> canContinue() async =>
+        await _canContinue(generation) &&
+        (currentIdentity == null ||
+            (identity != null && await currentIdentity() == identity)) &&
+        generation == _generation;
     var batches = 0;
     var sent = 0;
     var acceptedTotal = 0;
@@ -152,20 +178,22 @@ class AnalyticsUploader {
     var droppedTotal = 0;
     String? lastError;
 
-    if (!await _canContinue(generation)) {
+    if (!await canContinue()) {
       return const AnalyticsUploadReport();
     }
 
     // 先做本地维护：清理过期事件、裁剪超限队列。
     try {
-      final purged = await _repository.purgeExpired();
-      final trimmed = await _repository.trimToLimit();
-      if (purged > 0 || trimmed > 0) {
-        _log.info(
-          'Analytics queue maintenance',
-          data: {'purged': purged, 'trimmed': trimmed},
-        );
-      }
+      await _forIdentity(identity, () async {
+        final purged = await _repository.purgeExpired();
+        final trimmed = await _repository.trimToLimit();
+        if (purged > 0 || trimmed > 0) {
+          _log.info(
+            'Analytics queue maintenance',
+            data: {'purged': purged, 'trimmed': trimmed},
+          );
+        }
+      });
     } on Object catch (error) {
       _log.warning(
         'Analytics queue maintenance failed',
@@ -173,20 +201,15 @@ class AnalyticsUploader {
       );
     }
 
-    while (await _canContinue(generation)) {
-      List<AnalyticsEvent> batch;
+    final installId = identity?.installId;
+    while (await canContinue()) {
+      List<AnalyticsEvent>? batch;
       // 取批之前记下「这批属于哪一轮授权」，发送前后各比一次。
       final round = await _currentRoundId?.call();
-      // 有身份解析器时必须拿到身份：没有身份就无从判断这批事件属于谁，宁可不发。
-      final installId = await _currentInstallId?.call();
-      if (_currentInstallId != null && installId == null) {
-        _log.debug('Analytics upload skipped: install identity unavailable');
-        break;
-      }
       try {
-        batch = await _repository.fetchBatch(
-          limit: batchSize,
-          installId: installId,
+        batch = await _forIdentity(
+          identity,
+          () => _repository.fetchBatch(limit: batchSize, installId: installId),
         );
       } on Object catch (error) {
         _log.warning(
@@ -196,13 +219,13 @@ class AnalyticsUploader {
         lastError = 'QUEUE_READ_FAILED';
         break;
       }
-      if (batch.isEmpty || !await _canContinue(generation)) {
+      if (batch == null || batch.isEmpty || !await canContinue()) {
         break;
       }
 
       // 限流闸门：只能放行剩余额度，超出部分留在队列里等下一轮。
       final granted = await _gate.reserve(batch.length);
-      if (!await _canContinue(generation)) {
+      if (!await canContinue()) {
         if (granted > 0) {
           await _gate.release(granted);
         }
@@ -223,30 +246,38 @@ class AnalyticsUploader {
       final toSend =
           granted >= batch.length ? batch : batch.sublist(0, granted);
 
-      if (!await _stillOurs(generation, round)) {
-        // 取批之后（或在等限流额度时）授权轮次变了：这批数据属于上一轮，直接放弃。
-        // 释放刚占住的额度，免得下一轮无谓地等窗口滑动。
-        if (granted > 0) {
-          await _gate.release(granted);
+      final dispatched = await _forIdentity(identity, () async {
+        if (!await _stillOurs(generation, round)) {
+          return null;
         }
-        _log.info(
-          'Analytics consent round changed; fetched batch abandoned',
-        );
+        // 发起 POST 与授权变更互斥。等待网络响应时释放本地状态锁。
+        return (response: _apiClient.send(toSend),);
+      });
+      if (dispatched == null) {
+        await _gate.release(granted);
+        _log.info('Analytics consent round changed; fetched batch abandoned');
         break;
       }
       batches++;
       sent += toSend.length;
 
-      final outcome = await _apiClient.send(toSend);
-      if (!await _stillOurs(generation, round)) {
+      final outcome = await dispatched.response;
+      if (!await canContinue() || !await _sameRound(round)) {
         // 回包迟到，期间用户已经重新同意：不删条目、不记已报日期、不排重试。
         _log.info('Analytics consent round changed while waiting for response');
         break;
       }
       switch (outcome.status) {
         case AnalyticsUploadStatus.ok:
-          final result =
-              await _applyOutcome(toSend, outcome, generation, round);
+          final result = await _forIdentity(identity, () async {
+            if (identity != null) {
+              await _repository.loadReportedDates();
+            }
+            return _applyOutcome(toSend, outcome, generation, round);
+          });
+          if (result == null) {
+            break;
+          }
           acceptedTotal += result.accepted;
           retriedTotal += result.retried;
           droppedTotal += result.dropped;
@@ -254,10 +285,13 @@ class AnalyticsUploader {
         case AnalyticsUploadStatus.serverUnavailable:
         case AnalyticsUploadStatus.requestRejected:
         case AnalyticsUploadStatus.invalidResponse:
-          lastError = outcome.errorCode ?? outcome.status.name;
-          final scheduled =
-              await _scheduleBatchRetry(toSend, lastError, generation);
-          retriedTotal += scheduled;
+          final errorCode = outcome.errorCode ?? outcome.status.name;
+          lastError = errorCode;
+          final scheduled = await _forIdentity(
+            identity,
+            () => _scheduleBatchRetry(toSend, errorCode, generation),
+          );
+          retriedTotal += scheduled ?? 0;
           _log.warning(
             'Analytics upload failed; batch kept for retry',
             data: {
@@ -271,17 +305,17 @@ class AnalyticsUploader {
           break;
       }
 
-      if (outcome.status != AnalyticsUploadStatus.ok) {
+      if (outcome.status != AnalyticsUploadStatus.ok || !await canContinue()) {
         break;
       }
 
       // 只有真的还有下一批时才等待，避免空等拖慢启动路径。
       if (granted >= batch.length) {
-        final more = await _repository.fetchBatch(
-          limit: 1,
-          installId: installId,
+        final more = await _forIdentity(
+          identity,
+          () => _repository.fetchBatch(limit: 1, installId: installId),
         );
-        if (more.isEmpty) {
+        if (more == null || more.isEmpty) {
           break;
         }
         await Future<void>.delayed(batchInterval);

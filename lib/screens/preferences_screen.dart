@@ -8,7 +8,9 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/imported_interface_font.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/font_download_screen.dart';
 import 'package:inkpaper/screens/sidebar_customization_screen.dart';
+import 'package:inkpaper/services/font_pack_service.dart';
 import 'package:inkpaper/services/interface_font_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -17,7 +19,27 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 class PreferencesScreen extends StatelessWidget {
-  const PreferencesScreen({super.key});
+  const PreferencesScreen({super.key, this.prepareFont});
+
+  final Future<void> Function(String)? prepareFont;
+
+  Future<void> _prepareFont(BuildContext context, String id) async {
+    final customPreparation = prepareFont;
+    if (customPreparation != null) {
+      return customPreparation(id);
+    }
+    final service = FontPackService.instance;
+    final pack = await service.find(id);
+    if (pack == null) {
+      return InterfaceFontService.instance.prepare(id);
+    }
+    if (await service.prepare(pack)) {
+      return;
+    }
+    if (!context.mounted || !await showFontDownloads(context, pack: pack)) {
+      throw const FormatException('Font download cancelled');
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -131,6 +153,7 @@ class PreferencesScreen extends StatelessWidget {
               ),
               loadOptions: _loadImportedFonts,
               importOption: _pickFont,
+              prepare: (font) => _prepareFont(context, font),
               onSelected: (font) => provider.updateConfig(
                 provider.appConfig.copyWith(fontFamily: font),
               ),
@@ -153,12 +176,19 @@ class PreferencesScreen extends StatelessWidget {
               ),
               loadOptions: _loadImportedFonts,
               importOption: _pickFont,
+              prepare: (font) => _prepareFont(context, font),
               onSelected: (font) => provider.updateConfig(
                 provider.appConfig.copyWith(
                   noteBodyFont: NoteBodyFont.fromJson(font),
                   importedNoteBodyFont: ImportedInterfaceFont.parse(font),
                 ),
               ),
+            ),
+            SettingsRow(
+              glyph: SettingsGlyph.download,
+              title: '下载字体',
+              subtitle: '管理离线字体与下载来源',
+              onTap: () => showFontDownloads(context),
             ),
             _choice(
               context,

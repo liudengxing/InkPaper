@@ -194,11 +194,12 @@ flutter run
 dart format lib/
 ```
 
-For platform builds, prefer the unified maintenance CLI:
+Use the [Android build script](../scripts/BUILD_ANDROID.md) locally and in CI. It calls the Dart CLI for each target.
 
 ```bash
-dart tool/inkpaper.dart build android-debug
-dart tool/inkpaper.dart build android-release
+python scripts/build_android.py debug
+python scripts/build_android.py device --verify
+python scripts/build_android.py release --plan
 ```
 
 See [release instructions](../README.md#发布) for CI, Android signing, and release workflow.
@@ -221,6 +222,14 @@ lib/
 ```
 
 ---
+
+## 本地联调节奏
+
+同一批小需求可以连续实现。每项完成后记录改动范围和验收点，暂缓运行自动化测试和构建。
+
+一批需求齐备后，在生成并安装真机包之前统一跑一次测试。优先覆盖本批改动及相关回归。跨模块改动或正式发布时运行全量测试，并按既有 CI 与发布要求验收。
+
+已有 APK 可以直接安装用于对应版本的验证。尚未打包的源码改动要等下一次构建才能在设备上看到。
 
 ## 📖 Style Guide
 

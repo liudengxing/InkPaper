@@ -321,7 +321,7 @@ Future<void> _initializeApp() async {
   );
 
   // 创建路由器（需要在通知服务和 MethodChannel 回调中使用）
-  final appRouter = AppRouter(appProvider);
+  final appRouter = await AppRouter.forStartup(appProvider);
 
   // 🔥 关键：设置全局Router和AppProvider供NotificationService使用
   NotificationService.setGlobalRouter(appRouter.router);
@@ -566,12 +566,15 @@ Future<void> _initializeApp() async {
 
   // 开屏检查更新：首帧之后自动拉一次 Release，有新版本直接在弹窗里下载安装。
   // 内部自己做了 6 小时节流与「稍后再说」记忆，失败一律静默。
-  unawaited(
-    StartupUpdateService.checkOnLaunch(
-      navigatorState: () =>
-          appRouter.router.routerDelegate.navigatorKey.currentState,
-    ),
-  );
+  // 老用户第一次看到体验计划邀请时，也避免更新弹窗覆盖欢迎页。
+  if (!appRouter.startsWithWelcome) {
+    unawaited(
+      StartupUpdateService.checkOnLaunch(
+        navigatorState: () =>
+            appRouter.router.routerDelegate.navigatorKey.currentState,
+      ),
+    );
+  }
 }
 
 void _handleInkPaperDeepLink(AppRouter appRouter, String rawUrl) {

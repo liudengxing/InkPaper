@@ -117,7 +117,11 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: dart tool/inkpaper.dart deps
+      - name: Ensure Android package inspection tools
+        run: |
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
       - name: Restore Android signing files
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_build }}
         shell: bash
@@ -152,7 +156,7 @@ jobs:
           # 第一次留下真实原因（后续 attempt 命中缓存，几秒就复现同一个红）。
           for attempt in 1 2 3; do
             echo "== build attempt $attempt =="
-            if dart tool/inkpaper.dart build android-debug 2>&1 | tee "$RUNNER_TEMP/build-$attempt.log"; then
+            if python3 scripts/build_android.py debug 2>&1 | tee "$RUNNER_TEMP/build-$attempt.log"; then
               exit 0
             fi
             echo "== attempt $attempt failed, retrying =="
@@ -163,19 +167,24 @@ jobs:
         if: failure()
         shell: bash
         run: bash scripts/ci_annotate.sh "$RUNNER_TEMP"/build-*.log
-      - name: Build release APK
+      - name: Build signed APK and AAB
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_build }}
-        run: dart tool/inkpaper.dart build android-release
-      - name: Build release AAB
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_build }}
-        run: dart tool/inkpaper.dart build android-aab
+        env:
+          ANALYTICS_UPLOAD_ENABLED: ${{ vars.ANALYTICS_UPLOAD_ENABLED || 'false' }}
+        run: python3 scripts/build_android.py release --analytics "$ANALYTICS_UPLOAD_ENABLED"
       - name: Upload Android artifact
         uses: actions/upload-artifact@v6
         with:
           name: android-package
           path: |
-            build/app/outputs/flutter-apk/*.apk
-            build/app/outputs/bundle/release/*.aab
+            ${{ env.INKPAPER_PACKAGES }}/*.apk
+            ${{ env.INKPAPER_PACKAGES }}/*.aab
+      - name: Archive build manifest
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-build-record
+          path: ${{ env.INKPAPER_PACKAGES }}/manifest.json
+          if-no-files-found: error
 
   # 把 main 上的提交同步到 Gitee 镜像，方便国内 clone / pull。
   # 没配 GITEE_TOKEN 的仓库会直接跳过，不会把 CI 弄红。

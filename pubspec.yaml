@@ -3,7 +3,7 @@ description: 小纸
 
 publish_to: 'none'
 
-version: 1.1.157+10260
+version: 1.1.158+10261
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -145,8 +145,6 @@ dev_dependencies:
   flutter_lints: ^3.0.0
   
   # 测试相关依赖
-  integration_test:
-    sdk: flutter
   mockito: ^5.4.4
   build_runner: ^2.4.7
   # 编辑器草稿测试要伪造相册选择与应用目录，否则跑不出「贴图 → 存草稿」整条链
@@ -191,6 +189,7 @@ flutter:
     - assets/images/donation/
     - assets/audio/
     - assets/cognitive_map/
+    - fonts/catalog.json
     - assets/fonts/SourceHanSerif-OFL.txt
     - assets/fonts/SourceHanSans-OFL.txt
     - assets/fonts/LXGWWenKaiLite-OFL.txt
@@ -198,24 +197,7 @@ flutter:
     # Use .env.example as template
 
   fonts:
-    # Adobe Source Han Serif 2.003R / Source Han Sans 2.005R (SubsetOTF/CN).
-    - family: InkPaperSourceHanSerif
+    - family: InkPaperBrand
       fonts:
-        - asset: assets/fonts/SourceHanSerifCN-Regular.otf
-          weight: 400
-        - asset: assets/fonts/SourceHanSerifCN-Bold.otf
-          weight: 700
-    - family: InkPaperSourceHanSans
-      fonts:
-        - asset: assets/fonts/SourceHanSansCN-Regular.otf
-          weight: 400
-        - asset: assets/fonts/SourceHanSansCN-Bold.otf
-          weight: 700
-    # LXGW WenKai Lite v1.530.
-    - family: InkPaperLxgwWenKai
-      fonts:
-        - asset: assets/fonts/LXGWWenKaiLite-Regular.ttf
-          weight: 400
-        # 上游最重的是 Medium，用于笔记的 Markdown 加粗。
-        - asset: assets/fonts/LXGWWenKaiLite-Medium.ttf
+        - asset: assets/fonts/InkPaperBrand-Bold.otf
           weight: 700

@@ -14,7 +14,8 @@ import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/providers/app_provider.dart';
-import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
+import 'package:inkpaper/screens/font_download_screen.dart';
+import 'package:inkpaper/services/font_pack_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
@@ -295,6 +296,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     // 🕰️ 那年今日：首帧之后异步查库，避免阻塞启动
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadOnThisDay();
+      unawaited(_remindMissingFonts());
     });
 
     // 🚀 大厂做法：先渲染 UI，再异步初始化（不阻塞 UI）
@@ -851,62 +853,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
 
     final appProvider = Provider.of<AppProvider>(context, listen: false);
-    final preferencesService = PreferencesService();
-
-    // 🎯 检查是否首次启动（路由已处理，这里做二次防御）
-    final isFirstLaunch =
-        !_screenshotMode && await preferencesService.isFirstLaunch();
-    if (isFirstLaunch) {
-      // 首次启动直接进引导页。旧版这里还会 `deleteAll()` 清空安全存储，
-      // 但那会连 WebDAV 密码、AI Key 一起抹掉；账号体系退役后已经没有
-      // 「卸载重装残留登录态」这个问题，不再做整块清理。
-
-      if (mounted) {
-        // 跳转到引导页（路由应该已经处理了，这里是兜底）
-        context.go('/onboarding');
-        return;
-      }
-    }
 
     // 初始化应用（纯本地：读库、建首页窗口、刷小组件快照）
     if (!appProvider.isInitialized) {
       await appProvider.initializeApp();
     }
 
-    // 老用户升级到本版本后补一次告知（V1.1）。
-    //
-    // 新用户走的是「引导页 → 告知页」路径（见 onboarding_screen），但已经装过
-    // 旧版本的用户不会再次进入引导页，如果只挂在引导页上，他们就永远看不到这个
-    // 选项——而任务书要求「首次启动时展示一次」。所以这里在初始化完成后补一次。
-    //
-    // 与引导页共用同一个判定：构建没开放统计、或用户已经选择过，都不弹。
-    // 放在 `initializeApp()` 之后，避免与读库抢启动时间。
-    await _maybeShowConsentPrompt();
-  }
-
-  /// 老用户升级后补一次用户体验改善计划告知。
-  ///
-  /// 只在「构建开放统计 + 用户还没选择过」时跳转，且**不 await 页面**——
-  /// 用户在这个页面停留多久都不影响首页初始化已经完成。
-  Future<void> _maybeShowConsentPrompt() async {
     if (!mounted || _screenshotMode) {
       return;
     }
     try {
-      final coordinator = AnalyticsCoordinator.instance;
-      if (!coordinator.buildEnabled) {
-        return;
+      final preferencesService = PreferencesService();
+      if (await preferencesService.isFirstLaunch()) {
+        await preferencesService.setNotFirstLaunch();
       }
-      final state = await coordinator.consentState();
-      if (state.hasDecided) {
-        return;
-      }
-      if (!mounted) {
-        return;
-      }
-      context.go('/experience-program');
     } on Object {
-      // 任何异常都不拦路：首页照常可用。
+      // 首次启动标记无法保存时，首页仍然可用。
     }
   }
 
@@ -1527,6 +1489,70 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   /// 标题文本：筛选态用筛选名，否则用品牌名。
+  Future<void> _remindMissingFonts() async {
+    final service = FontPackService.instance;
+    if (!mounted || service.launchPromptShown) {
+      return;
+    }
+    final config = context.read<AppProvider>().appConfig;
+    final ids = {
+      config.fontFamily,
+      if (config.importedNoteBodyFont == null) config.noteBodyFontSelection,
+    };
+    if (!ids.any(
+      (id) => NoteBodyFont.values.any(
+        (font) => font.family != null && (font.name == id || font.family == id),
+      ),
+    )) {
+      return;
+    }
+    final List<FontPack> catalog;
+    try {
+      catalog = await service.catalog();
+    } on Object {
+      return;
+    }
+    final missing = catalog
+        .where(
+          (pack) =>
+              (ids.contains(pack.id) || ids.contains(pack.family)) &&
+              !service.isReady(pack),
+        )
+        .toList();
+    if (!mounted ||
+        missing.isEmpty ||
+        service.launchPromptShown ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
+    service.launchPromptShown = true;
+    final download = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('下载原来选用的字体'),
+        content: Text(
+          '${missing.map((pack) => pack.label).join('、')}现在需要单独下载。应用暂时使用系统字体。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('去下载'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && (download ?? false)) {
+      await showFontDownloads(
+        context,
+        pack: missing.length == 1 ? missing.single : null,
+      );
+    }
+  }
+
   String _feedTitleText(NoteMediaFilter filter) {
     final l10n = AppLocalizationsSimple.of(context);
     return switch (filter) {
@@ -2409,10 +2435,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           color: textColor,
-                                          fontFamily: isBrand
-                                              ? NoteBodyFont
-                                                  .sourceHanSerif.family
-                                              : null,
+                                          fontFamily:
+                                              isBrand ? 'InkPaperBrand' : null,
                                           fontWeight: isBrand
                                               ? FontWeight.w700
                                               : FontWeight.w600,

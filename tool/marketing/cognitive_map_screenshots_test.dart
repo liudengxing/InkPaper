@@ -108,16 +108,16 @@ Future<void> _loadFonts() async {
   // 界面字（标题、计数）与正文衬线/手写体（主题名、笔记摘录）都要喂进去，
   // 否则中文会渲染成一排豆腐块。
   await load(_fontFamily, [
-    'assets/fonts/SourceHanSansCN-Regular.otf',
-    'assets/fonts/SourceHanSansCN-Bold.otf',
+    'fonts/sourceHanSans/SourceHanSansCN-Regular.otf',
+    'fonts/sourceHanSans/SourceHanSansCN-Bold.otf',
   ]);
   await load('InkPaperSourceHanSerif', [
-    'assets/fonts/SourceHanSerifCN-Regular.otf',
-    'assets/fonts/SourceHanSerifCN-Bold.otf',
+    'fonts/sourceHanSerif/SourceHanSerifCN-Regular.otf',
+    'fonts/sourceHanSerif/SourceHanSerifCN-Bold.otf',
   ]);
   await load('InkPaperLxgwWenKai', [
-    'assets/fonts/LXGWWenKaiLite-Regular.ttf',
-    'assets/fonts/LXGWWenKaiLite-Medium.ttf',
+    'fonts/lxgwWenKai/LXGWWenKaiLite-Regular.ttf',
+    'fonts/lxgwWenKai/LXGWWenKaiLite-Medium.ttf',
   ]);
   // 图标字体不在 rootBundle 里，只能从 Flutter SDK 的缓存目录取。
   final iconFont = _materialIconsFont();

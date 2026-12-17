@@ -60,7 +60,9 @@ android {
         // debug 保留 x86_64，否则 Android 模拟器装不上。
         ndk {
             abiFilters.clear()
-            if (isReleaseTask) {
+            if (isReleaseTask && project.findProperty('target-platform') == 'android-arm64') {
+                abiFilters.add('arm64-v8a')
+            } else if (isReleaseTask) {
                 abiFilters.addAll(['armeabi-v7a', 'arm64-v8a'])
             } else {
                 abiFilters.addAll(['armeabi-v7a', 'arm64-v8a', 'x86_64'])

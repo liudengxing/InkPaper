@@ -1,0 +1,182 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum FontSource {
+  gitee('Gitee', 'https://gitee.com/liudengxing233/ink-paper/raw/main/fonts/'),
+  github(
+    'GitHub',
+    'https://raw.githubusercontent.com/liudengxing/InkPaper/main/fonts/',
+  );
+
+  const FontSource(this.label, this.base);
+  final String label;
+  final String base;
+}
+
+class FontPack {
+  FontPack.fromJson(Map<String, dynamic> json)
+      : id = json['id'] as String,
+        family = json['family'] as String,
+        label = json['label'] as String,
+        faces = (json['faces'] as List).map((face) {
+          final item = face as Map<String, dynamic>;
+          return (
+            name: item['name'] as String,
+            bytes: item['bytes'] as int,
+            sha256: item['sha256'] as String,
+          );
+        }).toList(growable: false);
+
+  final String id;
+  final String family;
+  final String label;
+  final List<({String name, int bytes, String sha256})> faces;
+  int get size => faces.fold(0, (total, face) => total + face.bytes);
+}
+
+class FontPackService {
+  FontPackService({Future<Directory> Function()? supportDirectory})
+      : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+
+  final Future<Directory> Function() _supportDirectory;
+
+  static final instance = FontPackService();
+  static const _timeout = Duration(seconds: 25);
+  Future<List<FontPack>>? _catalog;
+  final _ready = <String>{};
+  final _loading = <String, Future<bool>>{};
+  bool launchPromptShown = false;
+
+  Future<List<FontPack>> catalog() => _catalog ??= _loadCatalog();
+
+  Future<List<FontPack>> _loadCatalog() async {
+    final raw = await rootBundle.loadString('fonts/catalog.json');
+    return (jsonDecode(raw) as List)
+        .map((pack) => FontPack.fromJson(pack as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
+  Future<FontSource> source() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString('fontPackSource') == FontSource.github.name
+        ? FontSource.github
+        : FontSource.gitee;
+  }
+
+  Future<void> setSource(FontSource source) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('fontPackSource', source.name);
+  }
+
+  Future<FontPack?> find(String id) async {
+    return (await catalog())
+        .where((pack) => pack.id == id || pack.family == id)
+        .firstOrNull;
+  }
+
+  bool isReady(FontPack pack) => _ready.contains(pack.family);
+
+  Future<bool> prepare(FontPack pack, {FontSource? downloadFrom}) async {
+    if (isReady(pack)) {
+      return true;
+    }
+    final pending = _loading[pack.family];
+    if (pending != null) {
+      final ready = await pending;
+      if (ready || downloadFrom == null) {
+        return ready;
+      }
+    }
+    final operation = _loading.putIfAbsent(
+      pack.family,
+      () => _prepare(pack, downloadFrom),
+    );
+    try {
+      return await operation;
+    } finally {
+      if (identical(_loading[pack.family], operation)) {
+        unawaited(_loading.remove(pack.family));
+      }
+    }
+  }
+
+  Future<bool> _prepare(FontPack pack, FontSource? downloadFrom) async {
+    final root = await _supportDirectory();
+    final directory = Directory(p.join(root.path, 'font_packs', pack.id));
+    final loader = FontLoader(pack.family);
+    for (final face in pack.faces) {
+      final file = File(p.join(directory.path, face.name));
+      Uint8List? data;
+      if (await file.exists() && await file.length() == face.bytes) {
+        final cached = await file.readAsBytes();
+        if (sha256.convert(cached).toString() == face.sha256) {
+          data = cached;
+        }
+      }
+      if (data == null) {
+        if (downloadFrom == null) {
+          return false;
+        }
+        final uri = Uri.parse(downloadFrom.base).resolve(
+          '${Uri.encodeComponent(pack.id)}/${Uri.encodeComponent(face.name)}',
+        );
+        data = await _download(uri, face.bytes);
+        if (sha256.convert(data).toString() != face.sha256) {
+          throw const FormatException('Font checksum mismatch');
+        }
+        await directory.create(recursive: true);
+        final staging = await directory.createTemp('download-');
+        try {
+          final temporary = File(p.join(staging.path, 'font'));
+          await temporary.writeAsBytes(data, flush: true);
+          await temporary.rename(file.path);
+        } finally {
+          await staging.delete(recursive: true);
+        }
+      }
+      loader.addFont(Future.value(ByteData.sublistView(data)));
+    }
+    await loader.load();
+    _ready.add(pack.family);
+    return true;
+  }
+
+  Future<Uint8List> _download(Uri uri, int expected) async {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    try {
+      return await _receive(client, uri, expected).timeout(
+        const Duration(minutes: 3),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<Uint8List> _receive(HttpClient client, Uri uri, int expected) async {
+    final request = await client.getUrl(uri).timeout(_timeout);
+    final response = await request.close().timeout(_timeout);
+    if (response.statusCode != HttpStatus.ok ||
+        (response.contentLength >= 0 && response.contentLength != expected)) {
+      throw const FormatException('Font download returned unexpected content');
+    }
+    final data = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(_timeout)) {
+      if (data.length + chunk.length > expected) {
+        throw const FormatException('Font download exceeded expected size');
+      }
+      data.add(chunk);
+    }
+    if (data.length != expected) {
+      throw const FormatException('Incomplete font download');
+    }
+    return data.takeBytes();
+  }
+}

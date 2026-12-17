@@ -228,7 +228,6 @@ void main() {
       ];
       final offenders = <String>[];
       for (final path in <String>[
-        'lib/screens/onboarding_screen.dart',
         'lib/screens/about_screen.dart',
         'lib/screens/import_export_main_screen.dart',
       ]) {

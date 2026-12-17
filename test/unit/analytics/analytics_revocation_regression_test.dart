@@ -71,7 +71,7 @@ class _Worker extends AnalyticsUploadWorker {
 class _ForegroundObserver implements AnalyticsLifecycleObserver {
   bool foreground = false;
   @override
-  void onResumed() => foreground = true;
+  void onResumed({AnalyticsActiveWriter? withInstallId}) => foreground = true;
   @override
   void onPaused() => foreground = false;
   @override
@@ -91,15 +91,15 @@ class _PausedConsent extends AnalyticsConsentManager {
   Future<void>? pause;
 
   @override
-  Future<bool> isEnabled({required bool buildEnabled}) async {
-    final allowed = await super.isEnabled(buildEnabled: buildEnabled);
+  Future<ConsentState> read({bool refresh = false}) async {
+    final state = await super.read(refresh: refresh);
     final wait = pause;
     pause = null;
     if (wait != null) {
       captured!.complete();
       await wait;
     }
-    return allowed;
+    return state;
   }
 }
 

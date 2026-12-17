@@ -1,0 +1,36 @@
+# InkPaper Android 标准构建
+
+统一入口为 [build_android.py](build_android.py)。在项目根目录执行，Windows 使用 python，Linux 可用 python3。脚本调用 [Dart CLI](../tool/inkpaper.dart)，不自动安装、打标签、推送或发布。
+
+## 版本展示与发版日期
+
+「设置 → 关于」显示为 `1.1.158+10261 · 20261217`（示例）。默认在脚本启动时按北京时间取一次日期，同批 APK、AAB 与 manifest.json 的 release_date 一致。提前打包或跨日重打时加 `--release-date 20261217` 指定正式日期。GitHub 标签构建从 CHANGELOG.md 对应版本标题读取日期，重跑保留原日期。日期不进入 Android 版本号、更新判断或发布标签。绕过标准脚本且没有传入日期时只显示原版本号。
+
+## 选择一次构建
+
+| 场景 | 命令 | 结果 |
+|---|---|---|
+| 只查看执行计划 | `python scripts/build_android.py release --verify --plan` | 只读版本与计划，不下载依赖或生成包 |
+| 模拟器调试 | `python scripts/build_android.py debug` | Debug APK |
+| 小米等 ARM64 真机合批验收 | `python scripts/build_android.py device --verify` | 正式签名的 ARM64 APK |
+| 正式候选包 | `python scripts/build_android.py release --verify` | ARM32 和 ARM64 双架构签名 APK、AAB |
+| 统计候选版 | `python scripts/build_android.py release --verify --analytics true` | 允许用户决定是否参与统计，使用项目配置的服务端 |
+
+按需选一行。小改动先积累，不逐个构建。准备正式发布时可以直接构建 release 并用其中的 APK 做真机验收，避免先后跑两次全量。device 沿用正式包名和签名，安装会涉及正式应用。没有单独的测试沙盒或模拟服务端。
+
+- 默认不跑测试。--verify 在构建前执行 store-check 和一次 verify --coverage，包含依赖、格式、分析及测试。任一步失败就停止。CI 与 Release 已有独立质量作业，构建作业只调用打包步骤。
+- 默认关闭统计，忽略本地继承的同名变量。只有 --analytics true 才允许邀请，用户同意后才会发出统计请求。GitHub 的两个签名构建入口使用仓库变量 ANALYTICS_UPLOAD_ENABLED，缺省关闭。构建配置无法改变已安装的版本。
+- 需要 Python 3.9+、Git、Flutter 与 Dart（当前 CI 为 Flutter 3.47.7）、JDK 17、Android SDK。确保 PATH 可找到 dart、flutter、jarsigner、keytool，SDK 含 aapt 和 apksigner。签名构建沿用 android/key.properties 及项目正式签名证书。不要写入脚本或提交签名材料。
+- 同一检出目录只运行一次标准构建，期间不要另开 flutter build 或 flutter clean。旧 CLI 可用于排障。脚本不改 pubspec，不自动升版本。签名前核对版本名和构建号。
+
+## 字库分发
+
+每次正式执行脚本时先离线核对本地三套字库、许可和文件哈希。此步骤不请求镜像。同步两个仓库后，在发布前执行一次 `python scripts/verify_fonts.py --source both`，或从 Actions 手动运行 Font distribution。若某个源不可用，分别用 gitee 或 github 排查。在线校验每个源约 68 MB，避免在日常构建中重复下载。只有两个来源的文件均通过且真机验证可用，才能将双源分发标为已验收。
+
+## 验收与归档
+
+仅使用本次成功结束时显示的 build/packages/版本/时间-模式-提交 目录。缺少 manifest.json 表示未完成。清单记录版本、提交、开始时是否有未提交改动、统计开关、验证模式、每个包的大小、架构和 SHA-256。dirty 为 true 时，仅靠提交号无法重现包内改动。
+
+脚本校验 APK 包名和版本、APK/AAB 签名、签名包架构、品牌字体、授权文本及大字库排除。AAB 的版本仍需在发布渠道复核。混淆符号按目标保存在本地归档的 symbols 下，排查崩溃时须与包匹配。flutter clean 会清理 build 目录，长期留存的产物和符号须先移到受控位置。CI 将清单作为独立附件，符号不上传到公开 Release。
+
+真机验收时核对手机已安装 base.apk 与候选 APK 的 SHA-256，记录版本和启动结果。把 APK 复制到下载目录不能作为已安装证据。商店分包安装不适用单 APK 哈希比较。

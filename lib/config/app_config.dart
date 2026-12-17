@@ -418,8 +418,12 @@ class AppConfig {
 
   // ==================== 工具方法 ====================
 
-  /// 获取完整的版本信息
-  static String getFullVersionInfo() => '$appVersion+$buildNumber';
+  /// 关于页展示日期固定在构建时，不参与版本比较或网络请求。
+  static String getFullVersionInfo() {
+    const date = String.fromEnvironment('INKPAPER_RELEASE_DATE');
+    final version = '$appVersion+$buildNumber';
+    return date.isEmpty ? version : '$version · $date';
+  }
 
   /// 获取应用标识
   static String getAppIdentifier() => '$appName v$appVersion';

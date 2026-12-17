@@ -646,9 +646,6 @@ Future<void> _settleActive(AnalyticsCoordinator coordinator) async {
   for (final timer in _ManualTimer.takeAll()) {
     await timer.fire();
   }
-  // 让 tick() 里的异步落库跑完。
-  await Future<void>.delayed(Duration.zero);
-  await Future<void>.delayed(Duration.zero);
 }
 
 /// 不会自动触发的计时器，由测试手动 [fire]。
@@ -671,7 +668,7 @@ class _ManualTimer implements Timer {
     return taken;
   }
 
-  final void Function() callback;
+  final Future<void> Function() callback;
   bool _cancelled = false;
   final int _tickCounter = 0;
 
@@ -686,9 +683,7 @@ class _ManualTimer implements Timer {
       return;
     }
     _cancelled = true;
-    callback();
-    // 回调里调用的是 `unawaited(tick())`，给它一个微任务周期落库。
-    await Future<void>.delayed(Duration.zero);
+    await callback();
   }
 
   @override

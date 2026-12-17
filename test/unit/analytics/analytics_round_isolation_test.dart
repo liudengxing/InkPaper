@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -6,9 +7,12 @@ import 'package:inkpaper/services/analytics/analytics_api_client.dart';
 import 'package:inkpaper/services/analytics/analytics_consent.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/analytics/analytics_event.dart';
+import 'package:inkpaper/services/analytics/analytics_event_repository.dart';
 import 'package:inkpaper/services/analytics/analytics_upload_gate.dart';
 import 'package:inkpaper/services/analytics/analytics_upload_worker.dart';
 import 'package:inkpaper/services/analytics/install_identity_manager.dart';
+
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'analytics_test_harness.dart';
 
@@ -91,20 +95,24 @@ void main() {
     InstallIdentityManager? identity,
     _Api? apiClient,
     _Worker? uploadWorker,
+    AnalyticsEventRepository? repository,
+    AnalyticsUploadGate? gate,
+    Timer Function(Duration, Future<void> Function())? timerFactory,
   }) =>
       coordinator = AnalyticsCoordinator(
         identityManager: identity ?? harness.identityManager(),
-        repository: harness.repository,
+        repository: repository ?? harness.repository,
         consentManager: AnalyticsConsentManager(
           supportDirectoryProvider: () async => harness.supportDirectory,
           clock: harness.clock,
         ),
         apiClient: apiClient ?? api,
-        gate: _Gate(),
+        gate: gate ?? _Gate(),
         clock: harness.clock,
         worker: uploadWorker ?? worker,
         uploadEnabled: true,
         appVersion: '1.1.157',
+        timerFactory: timerFactory,
       );
 
   /// 模拟「进程被杀后重新启动」：新的身份管理器 + 新的协调器，同一个私有目录。
@@ -141,6 +149,31 @@ void main() {
   File identityFile() => File(
         '${harness.supportDirectory.path}'
         '${Platform.pathSeparator}${InstallIdentityManager.fileName}',
+      );
+
+  Future<void> stripLegacyFields({bool stripConsent = true}) async {
+    if (stripConsent) {
+      final raw = jsonDecode(await consentFile().readAsString()) as Map;
+      (raw['consent'] as Map)
+        ..remove('round_id')
+        ..remove('pending_cleanup')
+        ..remove('cleanup_id');
+      await consentFile().writeAsString(jsonEncode(raw));
+    }
+    final raw = jsonDecode(await identityFile().readAsString()) as Map;
+    raw.remove('consent_round_id');
+    await identityFile().writeAsString(jsonEncode(raw));
+  }
+
+  Future<AnalyticsEvent?> enqueueActive(
+    AnalyticsEventRepository repository,
+    String installId,
+  ) =>
+      repository.enqueueActive(
+        installId: installId,
+        appVersion: '1.1.157',
+        occurredAt: harness.clock.now(),
+        statDate: harness.clock.todayStatDate(),
       );
 
   group('P1-E 撤回后的数据隔离', () {
@@ -371,23 +404,262 @@ void main() {
       expect(await consentFile().exists(), isFalse);
     });
 
-    test('旧版本没有轮次的身份在正常同意时沿用同一 UUID', () async {
-      const legacyId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-      await identityFile().writeAsString(
-        jsonEncode(<String, Object?>{
-          'version': 1,
-          'install_id': legacyId,
-          'first_launch_at': '2026-12-01T00:00:00.000Z',
-        }),
+    for (final startOnUpgrade in [true, false]) {
+      test('I 可验证的旧版持续授权保留 UUID 和同意时间（启动=$startOnUpgrade）', () async {
+        final original = build();
+        final oldId = await seedRound(original);
+        final oldConsent = await consent().read(refresh: true);
+        original.dispose();
+        await stripLegacyFields();
+        harness.clock.advance(const Duration(hours: 1));
+
+        final upgraded = restart();
+        if (startOnUpgrade) {
+          await upgraded.start();
+        } else {
+          expect(await upgraded.grantConsent(), isTrue);
+        }
+
+        final state = await consent().read(refresh: true);
+        expect(state.consentedAt, oldConsent.consentedAt);
+        expect(state.roundId, isNotEmpty);
+        expect(await upgraded.currentInstallId(), oldId);
+        final raw = jsonDecode(await identityFile().readAsString()) as Map;
+        expect(raw['consent_round_id'], state.roundId);
+        expect(harness.generatedUuids, [oldId]);
+      });
+    }
+
+    test('I 旧 install 事件可验证晚于同意时刻写入的身份', () async {
+      final original = build();
+      final oldId = await seedRound(original);
+      final state = await consent().read(refresh: true);
+      await stripLegacyFields();
+      final raw = jsonDecode(await identityFile().readAsString()) as Map;
+      raw['first_launch_at'] = state.consentedAt!
+          .add(const Duration(milliseconds: 50))
+          .toIso8601String();
+      await identityFile().writeAsString(jsonEncode(raw));
+      await harness.repository.enqueueInstall(
+        installId: oldId,
+        appVersion: '1.1.157',
+        occurredAt: state.consentedAt!,
       );
 
-      final c = restart();
-      await c.grantConsent();
+      final next = restart();
+      await next.start();
+      expect(await next.currentInstallId(), oldId);
+      expect(harness.generatedUuids, [oldId]);
+      original.dispose();
+    });
 
-      expect(await c.currentInstallId(), legacyId, reason: '升级用户不该被换号');
-      final raw = jsonDecode(await identityFile().readAsString());
-      final round = (await c.consentState()).roundId;
-      expect((raw as Map<String, Object?>)['consent_round_id'], round);
+    for (final declined in [true, false]) {
+      test('I 无归属旧身份重授时换号且不发送旧事件（曾拒绝=$declined）', () async {
+        final original = build();
+        final oldId = await seedRound(original);
+        await enqueueActive(harness.repository, oldId);
+        await harness.repository
+            .markActiveReported(harness.clock.todayStatDate());
+        if (declined) {
+          await consent().decline();
+        } else {
+          await consentFile().delete();
+        }
+        await stripLegacyFields(stripConsent: declined);
+        harness.clock.advance(const Duration(hours: 1));
+
+        final next = restart();
+        expect(await next.grantConsent(), isTrue);
+        final fresh = await next.currentInstallId();
+        expect(fresh, isNotNull);
+        expect(fresh, isNot(oldId));
+        expect(api.installIds, contains(fresh));
+        expect(api.installIds, isNot(contains(oldId)));
+        expect(harness.repository.reportedActiveDates, isEmpty);
+        original.dispose();
+      });
+    }
+
+    test('I 旧版 accepted 与无轮次身份时间不符时不沿用 UUID', () async {
+      final original = build();
+      final oldId = await seedRound(original);
+      await stripLegacyFields();
+      final raw = jsonDecode(await identityFile().readAsString()) as Map;
+      raw['first_launch_at'] = harness.clock
+          .now()
+          .subtract(const Duration(days: 1))
+          .toIso8601String();
+      await identityFile().writeAsString(jsonEncode(raw));
+
+      final next = restart();
+      await next.start();
+      expect(await next.currentInstallId(), isNot(oldId));
+      expect(api.installIds, isNot(contains(oldId)));
+      original.dispose();
+    });
+
+    test('G 后台的旧身份缓存不能与新授权拼成一批', () async {
+      final foreground = build();
+      final oldId = await seedRound(foreground);
+      final cached = harness.identityManager();
+      expect(await cached.getInstallId(), oldId);
+      final background = build(identity: cached);
+
+      expect(await foreground.withdrawConsent(), isTrue);
+      expect(await foreground.grantConsent(), isTrue);
+      final fresh = (await foreground.currentInstallId())!;
+      expect(fresh, isNot(oldId));
+      await enqueueActive(harness.repository, oldId);
+      await enqueueActive(harness.repository, fresh);
+      api.installIds.clear();
+
+      await background.runBackgroundUpload();
+      expect(api.installIds, [fresh]);
+      expect(await harness.repository.pendingCountForInstall(oldId), 1);
+      foreground.dispose();
+    });
+
+    test('G 取批后撤回重授，旧批不发且旧上传不接手新轮', () async {
+      final foreground = build();
+      final oldId = await seedRound(foreground);
+      await enqueueActive(harness.repository, oldId);
+      final blocked = _BlockedGate();
+      final background = build(gate: blocked);
+      final upload = background.runBackgroundUpload();
+
+      try {
+        await blocked.entered.future.timeout(const Duration(seconds: 5));
+        expect(await foreground.withdrawConsent(), isTrue);
+        expect(await foreground.grantConsent(), isTrue);
+        final fresh = (await foreground.currentInstallId())!;
+        await enqueueActive(harness.repository, fresh);
+        api.installIds.clear();
+
+        blocked.resume.complete();
+        expect((await upload).sent, 0);
+        expect(api.installIds, isEmpty);
+        expect(await harness.repository.pendingCountForInstall(fresh), 1);
+      } finally {
+        if (!blocked.resume.isCompleted) {
+          blocked.resume.complete();
+        }
+        await upload;
+        foreground.dispose();
+      }
+    });
+
+    test('G 旧轮开始的前台计时不能向新一轮入队', () async {
+      final ready = Completer<Future<void> Function()>();
+      final original = build(
+        timerFactory: (_, callback) {
+          if (!ready.isCompleted) {
+            ready.complete(callback);
+          }
+          return Timer(const Duration(days: 1), () {});
+        },
+      );
+      final oldId = await seedRound(original);
+      final tick = await ready.future;
+      final next = restart();
+      expect(await next.withdrawConsent(), isTrue);
+      expect(await next.grantConsent(), isTrue);
+      api.installIds.clear();
+      harness.clock.advance(const Duration(seconds: 11));
+      await tick();
+      expect(await harness.repository.all(), isEmpty);
+      expect(api.installIds, isEmpty);
+      expect(await next.currentInstallId(), isNot(oldId));
+      original.dispose();
+    });
+
+    test('H 两个授权管理器共享同一磁盘写锁', () async {
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final first = consent().withLocalState(() async {
+        entered.complete();
+        await release.future;
+      });
+      await entered.future.timeout(const Duration(seconds: 5));
+      final second = consent().withLocalState(() async {
+        expect(release.isCompleted, isTrue);
+      });
+      try {
+        await expectLater(
+          second.timeout(const Duration(milliseconds: 100)),
+          throwsA(isA<TimeoutException>()),
+        );
+      } finally {
+        release.complete();
+        await first;
+        await second;
+      }
+    });
+
+    test('H 旧后台清理解除 cancel 后保留新轮身份、队列和已上报日期', () async {
+      final databasePath = '${harness.supportDirectory.path}/round-test.db';
+      final db = await openDatabase(
+        databasePath,
+        version: AnalyticsEventRepository.schemaVersion,
+        onCreate: (db, _) => AnalyticsEventRepository.debugCreateSchema(db),
+      );
+      addTearDown(db.close);
+      AnalyticsEventRepository repository() => AnalyticsEventRepository(
+            clock: harness.clock,
+            databaseProvider: () async => db,
+            databaseExistsProvider: () async => true,
+          );
+
+      final first = build(repository: repository());
+      expect(await first.grantConsent(), isTrue);
+      final oldId = await first.currentInstallId();
+      await consent().decline();
+
+      final blocked = _BlockedCancelWorker();
+      final workerRepository = repository();
+      final background =
+          build(uploadWorker: blocked, repository: workerRepository);
+      final cleanup = background.runBackgroundUpload();
+      try {
+        await blocked.entered.future.timeout(const Duration(seconds: 5));
+        final freshRepository = repository();
+        final foreground = build(repository: freshRepository);
+        expect(
+          await foreground.grantConsent().timeout(const Duration(seconds: 5)),
+          isTrue,
+        );
+        final fresh = (await foreground.currentInstallId())!;
+        expect(fresh, isNot(oldId));
+        await enqueueActive(freshRepository, fresh);
+        final statDate = harness.clock.todayStatDate();
+        await freshRepository.markActiveReported(statDate);
+        final state = await consent().read(refresh: true);
+        final events = await freshRepository.all();
+        expect(events, hasLength(1));
+        expect(events.single.installId, fresh);
+        api.installIds.clear();
+
+        blocked.release.complete();
+        expect((await cleanup).sent, 0);
+
+        final readBack = repository();
+        await readBack.loadReportedDates();
+        expect(readBack.reportedActiveDates, {statDate});
+        expect(
+          (await readBack.all())
+              .map((event) => (event.localId, event.installId)),
+          events.map((event) => (event.localId, event.installId)),
+        );
+        expect(await harness.identityManager().getInstallId(), fresh);
+        expect((await consent().read(refresh: true)).roundId, state.roundId);
+        expect(api.installIds, isEmpty);
+      } finally {
+        if (!blocked.release.isCompleted) {
+          blocked.release.complete();
+        }
+        await cleanup;
+        background.dispose();
+        first.dispose();
+      }
     });
 
     test('迟到的旧身份事件进不了新一轮的上传批次', () async {
@@ -414,6 +686,29 @@ void main() {
   });
 }
 
+class _BlockedGate extends _Gate {
+  final entered = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<int> reserve(int count) async {
+    entered.complete();
+    await resume.future;
+    return count;
+  }
+}
+
+class _BlockedCancelWorker extends _Worker {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<void> cancel() async {
+    entered.complete();
+    await release.future;
+  }
+}
+
 /// 删除身份永远失败的替身：用来模拟「清理进行到一半」。
 class _FailingIdentityManager extends InstallIdentityManager {
   _FailingIdentityManager({required InstallIdentityManager inner})
@@ -429,8 +724,22 @@ class _FailingIdentityManager extends InstallIdentityManager {
 
   @override
   Future<({String installId, bool createdNow, DateTime firstLaunchAt})>
-      getOrCreateInstallIdWithState({String? consentRound}) =>
-          _inner.getOrCreateInstallIdWithState(consentRound: consentRound);
+      getOrCreateInstallIdWithState({
+    String? consentRound,
+    String? verifiedLegacyInstallId,
+  }) =>
+          _inner.getOrCreateInstallIdWithState(
+            consentRound: consentRound,
+            verifiedLegacyInstallId: verifiedLegacyInstallId,
+          );
+
+  @override
+  Future<AnalyticsRoundIdentity?> readRoundIdentity(String roundId) =>
+      _inner.readRoundIdentity(roundId);
+
+  @override
+  Future<({String installId, DateTime firstLaunchAt})?> readLegacyIdentity() =>
+      _inner.readLegacyIdentity();
 
   @override
   Future<bool> clearInstallId() async => false;
@@ -454,8 +763,22 @@ class _ThrowingIdentityManager extends InstallIdentityManager {
 
   @override
   Future<({String installId, bool createdNow, DateTime firstLaunchAt})>
-      getOrCreateInstallIdWithState({String? consentRound}) =>
-          _inner.getOrCreateInstallIdWithState(consentRound: consentRound);
+      getOrCreateInstallIdWithState({
+    String? consentRound,
+    String? verifiedLegacyInstallId,
+  }) =>
+          _inner.getOrCreateInstallIdWithState(
+            consentRound: consentRound,
+            verifiedLegacyInstallId: verifiedLegacyInstallId,
+          );
+
+  @override
+  Future<AnalyticsRoundIdentity?> readRoundIdentity(String roundId) =>
+      _inner.readRoundIdentity(roundId);
+
+  @override
+  Future<({String installId, DateTime firstLaunchAt})?> readLegacyIdentity() =>
+      _inner.readLegacyIdentity();
 
   @override
   Future<bool> clearInstallId() async {

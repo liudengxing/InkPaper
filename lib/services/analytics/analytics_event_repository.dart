@@ -253,6 +253,21 @@ class AnalyticsEventRepository {
     return rows.isNotEmpty;
   }
 
+  Future<bool> hasInstallEventAt(String installId, DateTime consentedAt) async {
+    if (!await hasLocalDatabase) {
+      return false;
+    }
+    final db = await _db;
+    final rows = await db.query(
+      _table,
+      columns: const ['id'],
+      where: "event_type = 'install' AND install_id = ? AND occurred_at = ?",
+      whereArgs: [installId, consentedAt.millisecondsSinceEpoch],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
   /// 某个北京自然日是否已经产生过 active。
   ///
   /// 两个来源：队列里还有这条 active（未上传），或已上报记录里记过这个日期
@@ -499,17 +514,12 @@ class AnalyticsEventRepository {
   /// 语义不同不该混成一个方法。
   Future<void> resetReportedDates() async {
     _reportedActiveDates.clear();
-    try {
-      final db = await _db;
-      await db.delete(
-        _metaTable,
-        where: 'key = ?',
-        whereArgs: <Object?>[_reportedDatesKey],
-      );
-    } on Object catch (error) {
-      // 清不掉也不会产生错误统计：新身份当天最多少一条 active，服务端幂等兜底。
-      _log.debug('Resetting reported dates failed: $error');
-    }
+    final db = await _db;
+    await db.delete(
+      _metaTable,
+      where: 'key = ?',
+      whereArgs: <Object?>[_reportedDatesKey],
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -563,13 +573,7 @@ class AnalyticsEventRepository {
         whereArgs: [_reportedDatesKey],
         limit: 1,
       );
-      if (rows.isEmpty) {
-        return;
-      }
-      final raw = rows.first['value']?.toString() ?? '';
-      if (raw.isEmpty) {
-        return;
-      }
+      final raw = rows.isEmpty ? '' : rows.first['value']?.toString() ?? '';
       final cutoff = _clock
           .nowShanghai()
           .subtract(const Duration(days: _reportedDatesRetentionDays));

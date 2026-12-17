@@ -17,20 +17,20 @@
 
 ## 当前版本
 
-`1.1.157`
+`1.1.158`
 
 已发布的 Android 安装包以发行页为准。历史交付见[更新日志](CHANGELOG.md)。
 
 ## 当前版本开发进度
 
-更新于 2026-12-16。最近发布的是 **1.1.157+10260**，包含 Obsidian 本地导入、问笔记筛选与范围设置、页面焕新。当前开发基于该版本，源码包版本仍为 1.1.157+10260，下一次发布的正式版本号和日期待定。
+更新于 2026-12-17。当前源码版本 **1.1.158+10261** 正在进行发布候选验收。已发布版本以发行页为准。
 
 | 事项 | 进展 | 待验收 |
 |---|---|---|
 | 应用锁 | 已实现 PIN、图案和系统生物识别，二次复核修复已并入本地 main。 | 最终候选包上的生物识别变更、凭据回退和锁定恢复。 |
 | 捐赠 | 设置与关于页已接入捐赠。模拟器验证了微信、支付宝切换及二维码保存。 | 真机相册行为和扫码结果。 |
 | 用户反馈 | 已实现反馈页面、匿名提交和邮件入口，已有相关定向测试记录。 | 最终候选包的真机提交、失败反馈和服务端接收。 |
-| 匿名统计 V1.1 | 已实现授权、撤回和补传。隔离验证已通过，保存策略数据库迁移已完成。上传默认关闭。 | 清理调度、备份及恢复核验、生产接口冒烟、历史数据请求流程与隐私说明。启用范围和时间待确认。 |
+| 匿名统计 V1.1 | 已实现授权、撤回和补传。隔离验证已通过，保存策略数据库迁移已完成。候选包开启邀请，用户同意后才上传。定时清理处于演练模式。 | 生产接口、授权与撤回、清理及恢复流程、隐私说明。 |
 | 界面修复 | vivo X200 Pro mini 的玻璃效果已真机确认。问笔记角色对齐已在小米 14 的普通态和键盘态实测。 | 最终候选包回归及其他设备覆盖。 |
 | 联网与错误记录 | 待发布日志记录了关闭启动自动请求和将错误记录保留在本机的变更。 | 按最终候选包核对冷启动、用户主动联网、授权任务和错误日志行为。 |
 
@@ -100,11 +100,11 @@ dart tool/inkpaper.dart doctor
 dart tool/inkpaper.dart analyze
 dart tool/inkpaper.dart test
 dart tool/inkpaper.dart store-check
-dart tool/inkpaper.dart build android-debug
-dart tool/inkpaper.dart build android-release
+python scripts/build_android.py debug
+python scripts/build_android.py release --plan
 ```
 
-构建需要 Android SDK（见下方"Android 环境"）与 JDK 17。
+[Android 标准构建流程](scripts/BUILD_ANDROID.md)使用 Python 3、Android SDK 与 JDK 17。
 
 ### Android 环境
 
@@ -123,7 +123,7 @@ sdkmanager --licenses
 版本号统一维护在 `pubspec.yaml`，`x.y.z` 是语义版本，`+N` 是构建号：
 
 ```yaml
-version: 1.1.157+10260
+version: 1.1.158+10261
 ```
 
 构建新版本时同步增加 `x.y.z` 的 patch 和 `+N`，并更新中英文 README 的当前版本。`dart tool/inkpaper.dart store-check` 会核对版本一致性。

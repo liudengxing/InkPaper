@@ -172,8 +172,13 @@ class InkPaperCli {
     // 硬编码进其他页面」这一历史约束的说明。
     await _assertFileContains(
       '.github/workflows/release.yml',
-      'android-aab',
-      'Release workflow must build the Play Store AAB.',
+      'scripts/build_android.py release',
+      'Release workflow must use the standard Android build script.',
+    );
+    await _assertFileContains(
+      'scripts/build_android.py',
+      "'android-aab'",
+      'The standard release profile must include the Play Store AAB.',
     );
     await _assertFileContains(
       '.github/workflows/release.yml',
@@ -335,6 +340,7 @@ class InkPaperCli {
       case 'android-debug':
         await _run(_flutterBuildCommand(['apk', '--debug']));
         return;
+      case 'android-arm64':
       case 'android-release':
         // 发布用 universal APK：单个文件，不挑机型，CI 与商店渠道都依赖这个产物。
         // --obfuscate 需要配合 --split-debug-info 才有可读堆栈（symbols 落到 build/symbols）。
@@ -343,7 +349,10 @@ class InkPaperCli {
           _flutterBuildCommand([
             'apk',
             '--release',
-            '--target-platform=android-arm,android-arm64',
+            if (target == 'android-arm64')
+              '--target-platform=android-arm64'
+            else
+              '--target-platform=android-arm,android-arm64',
             '--obfuscate',
             '--split-debug-info=build/symbols',
           ]),
@@ -368,6 +377,7 @@ class InkPaperCli {
           _flutterBuildCommand([
             'appbundle',
             '--release',
+            '--target-platform=android-arm,android-arm64',
             '--obfuscate',
             '--split-debug-info=build/symbols',
           ]),
@@ -404,24 +414,30 @@ class InkPaperCli {
       ];
 
   List<String> _dartDefines({required bool isRelease}) {
-    final defines = <String>[];
     final environment = _envValue('ENVIRONMENT');
-
-    defines.add(
-      '--dart-define=ENVIRONMENT=${environment ?? (isRelease ? 'production' : 'development')}',
-    );
-
-    for (final key in _optionalBuildDefineKeys) {
-      final value = _envValue(key);
-      if (value != null) {
-        defines.add('--dart-define=$key=$value');
-      }
+    const dateKey = 'INKPAPER_RELEASE_DATE';
+    final date = _envValue(dateKey);
+    if (date != null &&
+        (!RegExp(r'^\d{8}$').hasMatch(date) ||
+            DateTime.tryParse(date)
+                    ?.toIso8601String()
+                    .substring(0, 10)
+                    .replaceAll('-', '') !=
+                date)) {
+      throw ToolExit(2, 'Expected $dateKey in YYYYMMDD format.');
+    }
+    const analyticsKey = 'ANALYTICS_UPLOAD_ENABLED';
+    final analyticsValue = Platform.environment[analyticsKey] ?? 'false';
+    if (analyticsValue != 'true' && analyticsValue != 'false') {
+      throw ToolExit(2, '$analyticsKey must be exactly true or false.');
     }
 
-    return defines;
+    return [
+      '--dart-define=ENVIRONMENT=${environment ?? (isRelease ? 'production' : 'development')}',
+      '--dart-define=$analyticsKey=$analyticsValue',
+      if (date != null) '--dart-define=$dateKey=$date',
+    ];
   }
-
-  static const List<String> _optionalBuildDefineKeys = [];
 
   bool _isReleaseBuildArgs(List<String> args) =>
       args.contains('--release') ||
@@ -594,7 +610,7 @@ Commands:
 
 Build targets:
   all                            Alias of android-release
-  android-debug | android-release | android-release-split | android-aab
+  android-debug | android-arm64 | android-release | android-release-split | android-aab
 ''');
   }
 }

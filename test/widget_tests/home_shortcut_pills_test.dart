@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:inkpaper/config/app_config.dart';
-import 'package:inkpaper/models/app_config_model.dart' show NoteBodyFont;
 import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -129,7 +128,7 @@ void main() {
     final provider = await _pumpHome(tester, size: const Size(360, 800));
     expect(
       tester.widget<Text>(find.text('InkPaper')).style?.fontFamily,
-      NoteBodyFont.sourceHanSerif.family,
+      'InkPaperBrand',
     );
     expect(tester.widget<Text>(find.text('InkPaper')).style?.fontSize, 20);
     await provider.setMediaFilter(NoteMediaFilter.images);

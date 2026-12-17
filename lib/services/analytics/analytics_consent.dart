@@ -6,6 +6,7 @@ import 'package:inkpaper/services/analytics/analytics_clock.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:sqflite/sqflite.dart';
 
 /// 用户对「InkPaper 用户体验改善计划」的授权状态。
 ///
@@ -45,6 +46,7 @@ class ConsentState {
     this.declinedAt,
     this.roundId,
     this.pendingCleanup = false,
+    this.cleanupId,
   });
 
   /// 尚未作出任何选择时的初始快照。
@@ -67,7 +69,7 @@ class ConsentState {
   ///
   /// 用来判断「手上这批待发数据属于哪一轮授权」：后台实例取出批次后，用户可能
   /// 已经撤回又重新同意，此时旧的批次不能再发出去，迟到的回包也不能去改新一轮的
-  /// 「已上报日期」。为空表示老版本写下的状态（没有标识，不做这层判定）。
+  /// 「已上报日期」。老版本需要先补写轮次。
   final String? roundId;
 
   /// 上一轮授权留下的数据是否还没清干净。
@@ -76,6 +78,25 @@ class ConsentState {
   /// 执行。只要清理没有确认完成，这个标记就一直留在文件里，**进程被杀也不会丢**，
   /// 下次启动能接着清，而且在清完之前不允许开始新一轮统计。
   final bool pendingCleanup;
+
+  /// 区分不同次撤回。旧格式的待清理标记没有此字段。
+  final String? cleanupId;
+
+  bool get canMigrateLegacyConsent =>
+      allowsCollection &&
+      roundId == null &&
+      version == AnalyticsConsentManager.currentVersion &&
+      consentedAt != null &&
+      declinedAt == null;
+
+  bool sameSnapshot(ConsentState other) =>
+      status == other.status &&
+      version == other.version &&
+      consentedAt == other.consentedAt &&
+      declinedAt == other.declinedAt &&
+      roundId == other.roundId &&
+      pendingCleanup == other.pendingCleanup &&
+      cleanupId == other.cleanupId;
 
   /// 用户是否已同意参与。**只回答授权这一半**，完整判断见
   /// [AnalyticsConsentManager.isEnabled]。
@@ -103,6 +124,7 @@ class ConsentState {
         'declined_at': declinedAt?.toIso8601String(),
         'round_id': roundId,
         if (pendingCleanup) 'pending_cleanup': true,
+        if (cleanupId != null) 'cleanup_id': cleanupId,
       };
 
   @override
@@ -161,6 +183,47 @@ class AnalyticsConsentManager {
     return File(p.join(dir.path, fileName));
   }
 
+  /// 跨 FlutterEngine 串行化本地授权、身份和队列变更。
+  /// SQLite 的写事务跨连接互斥，进程退出时会释放。这个库不存数据，
+  /// 独立于事件库，调用方可在事务内访问事件库。
+  Future<T> withLocalState<T>(Future<T> Function() operation) async {
+    final file = await _file();
+    final db = await openDatabase(
+      '${file.path}.coordination',
+      singleInstance: false,
+      onConfigure: (db) async {
+        // Android 的 SQLite 平台线程也要处理持锁方的队列请求。
+        // 遇到争用先让出线程，在 Dart 端等下一次尝试。
+        await db.rawQuery('PRAGMA busy_timeout = 0');
+      },
+    );
+    try {
+      final timer = Stopwatch()..start();
+      while (true) {
+        var entered = false;
+        try {
+          return await db.transaction(
+            (_) {
+              entered = true;
+              return operation();
+            },
+            exclusive: true,
+          );
+        } on DatabaseException catch (error) {
+          final message = error.toString().toLowerCase();
+          if (entered ||
+              timer.elapsed >= const Duration(seconds: 5) ||
+              (!message.contains('locked') && !message.contains('busy'))) {
+            rethrow;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+    } finally {
+      await db.close();
+    }
+  }
+
   /// 读取当前授权状态。任何读取/解析失败一律按 [ConsentStatus.unknown] 处理——
   /// **失败时宁可少统计，也不能误统计**。
   Future<ConsentState> read({bool refresh = false}) async {
@@ -216,6 +279,7 @@ class AnalyticsConsentManager {
         declinedAt: _parseUtc(payload['declined_at'] as String?),
         roundId: payload['round_id'] as String?,
         pendingCleanup: payload['pending_cleanup'] == true,
+        cleanupId: payload['cleanup_id'] as String?,
       );
     } on Object catch (error) {
       // 文件损坏 / 权限异常：当作「没同意过」处理，并保留现场供排查。
@@ -252,18 +316,20 @@ class AnalyticsConsentManager {
   /// 幂等：已经 accepted 且版本一致时**不刷新 consentedAt**，避免每次启动都
   /// 覆盖同意时间（任务书 §3.4「首次参与统计的时间作为 install 事件时间」）。
   Future<ConsentState> accept() async {
-    final current = await read();
+    final current = await read(refresh: true);
     if (current.status == ConsentStatus.accepted &&
         current.version == currentVersion &&
         current.consentedAt != null &&
-        !current.pendingCleanup) {
+        !current.pendingCleanup &&
+        current.roundId != null &&
+        current.roundId!.isNotEmpty) {
       return current;
     }
     final now = _clock.now().toUtc();
     final state = ConsentState(
       status: ConsentStatus.accepted,
       version: currentVersion,
-      consentedAt: now,
+      consentedAt: current.canMigrateLegacyConsent ? current.consentedAt : now,
       // 新一轮同意：换一个新标识。后台实例手上属于上一轮的数据据此作废。
       roundId: _newRoundId(),
       // declinedAt 不传：默认 null。明确同意后必须清掉上一次的拒绝时间，
@@ -272,6 +338,7 @@ class AnalyticsConsentManager {
       // pendingCleanup 原样带过来：上一轮的旧数据没清完之前，即使授权写成
       // accepted 也不能开始统计（协调器会先补完清理再重写一次）。
       pendingCleanup: current.pendingCleanup,
+      cleanupId: current.cleanupId,
     );
     await _persist(state);
     _log.info('Consent accepted', data: {'version': currentVersion});
@@ -286,7 +353,7 @@ class AnalyticsConsentManager {
   /// [explicit] 为 false 表示「用户关掉了告知页、没有作出选择」：状态同样是
   /// declined（否则下次启动会反复弹窗），但不写 `declined_at`，便于区分意图。
   Future<ConsentState> decline({bool explicit = true}) async {
-    final current = await read();
+    final current = await read(refresh: true);
     // 之前同意过（有轮次）就说明本地可能已经有身份和事件：撤回必须留下「还没清
     // 干净」的持久标记，清理失败或被进程打断时才有人接着做。
     final needsCleanup = current.isAccepted || current.roundId != null;
@@ -300,6 +367,7 @@ class AnalyticsConsentManager {
       consentedAt: explicit ? null : current.consentedAt,
       declinedAt: explicit ? _clock.now().toUtc() : current.declinedAt,
       pendingCleanup: needsCleanup || current.pendingCleanup,
+      cleanupId: _newRoundId(),
     );
     await _persist(state);
     _log.info(
@@ -382,6 +450,8 @@ class AnalyticsConsentManager {
       await temp.writeAsString(payload, flush: true);
       // 同目录 rename 是原子的：要么旧文件、要么新文件，不会读到半截。
       await temp.rename(file.path);
+      _revision++;
+      _cached = state;
     } on Object catch (error) {
       _log.error('Persisting consent state failed', data: {'error': '$error'});
       // 旧文件还在磁盘上，下次启动会读到它——而那正是用户刚刚否掉的状态。

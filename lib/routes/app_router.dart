@@ -30,7 +30,6 @@ import 'package:inkpaper/screens/note_edit_history_screen.dart';
 import 'package:inkpaper/screens/notifications_screen.dart';
 import 'package:inkpaper/screens/notion_settings_screen.dart';
 import 'package:inkpaper/screens/obsidian_import_screen.dart';
-import 'package:inkpaper/screens/onboarding_screen.dart';
 import 'package:inkpaper/screens/performance_dashboard_screen.dart';
 import 'package:inkpaper/screens/periodic_review_screen.dart';
 import 'package:inkpaper/screens/preferences_screen.dart';
@@ -46,12 +45,14 @@ import 'package:inkpaper/screens/tag_notes_screen.dart';
 import 'package:inkpaper/screens/tags_screen.dart';
 import 'package:inkpaper/screens/webdav_settings_screen.dart';
 import 'package:inkpaper/screens/weread_sync_screen.dart';
+import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/note_card_save_service.dart';
 import 'package:inkpaper/services/note_card_split_service.dart';
 import 'package:inkpaper/services/obsidian_import_service.dart';
 import 'package:inkpaper/services/obsidian_markdown_parser.dart';
 import 'package:inkpaper/services/obsidian_source_registry_store.dart';
+import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
 
 const bool _screenshotMode = bool.fromEnvironment('INKPAPER_SCREENSHOT_MODE');
@@ -232,7 +233,34 @@ Page<void> buildSlideTransition({
 }
 
 class AppRouter {
-  AppRouter(this.appProvider);
+  AppRouter(this.appProvider) : _offerProgram = null;
+  AppRouter._welcome(this.appProvider, this._offerProgram);
+
+  // null 表示正常启动，false 表示只欢迎，不征求统计授权。
+  final bool? _offerProgram;
+  bool get startsWithWelcome => _offerProgram != null;
+
+  /// 首帧前确定入口，避免首页、缺失字体弹窗与欢迎页争抢导航。
+  static Future<AppRouter> forStartup(AppProvider provider) async {
+    if (_screenshotMode || _resolvedInitialLocation() != '/') {
+      return AppRouter(provider);
+    }
+    try {
+      final coordinator = AnalyticsCoordinator.instance;
+      if (coordinator.buildEnabled) {
+        final consent = await coordinator.consentState();
+        if (!consent.hasDecided) {
+          return AppRouter._welcome(provider, true);
+        }
+      } else if (await PreferencesService().isFirstLaunch()) {
+        return AppRouter._welcome(provider, false);
+      }
+    } on Object {
+      // 无法确认已有选择时不弹出邀请，也不改写授权。
+    }
+    return AppRouter(provider);
+  }
+
   final AppProvider appProvider;
 
   static final _obsidianDatabase = DatabaseService();
@@ -246,7 +274,8 @@ class AppRouter {
   );
 
   late final GoRouter router = GoRouter(
-    initialLocation: _resolvedInitialLocation(),
+    initialLocation:
+        startsWithWelcome ? '/welcome' : _resolvedInitialLocation(),
     routes: [
       // 🚀 大厂标准：移除自定义启动页，只使用系统Native Splash
       // GoRoute(
@@ -261,35 +290,23 @@ class AppRouter {
       GoRoute(
         path: '/onboarding',
         name: 'onboarding',
-        pageBuilder: (context, state) => buildSlideTransition(
-          context: context,
-          state: state,
-          child: const OnboardingScreen(),
-        ),
+        redirect: (context, state) => state.uri.replace(path: '/').toString(),
       ),
 
-      // 用户体验改善计划首次告知页（V1.1）。
-      //
-      // 独立于 /onboarding：它可能在引导页之后出现，也可能在已有用户升级到
-      // 本版本后第一次启动时出现。用 go 而不是 push，是因为离开本页一律回到
-      // 主页，不需要保留返回栈。
+      // 旧邀请链接不再单独展示授权页。
       GoRoute(
         path: '/experience-program',
         name: 'experienceProgram',
-        pageBuilder: (context, state) => buildSlideTransition(
-          context: context,
-          state: state,
-          child: const AnalyticsConsentScreen(),
-        ),
+        redirect: (context, state) => '/',
       ),
 
       GoRoute(
         path: '/welcome',
         name: 'welcome',
-        pageBuilder: (context, state) => buildSlideTransition(
-          context: context,
-          state: state,
-          child: const OnboardingScreen(),
+        redirect: (context, state) => _offerProgram == null ? '/' : null,
+        pageBuilder: (context, state) => NoTransitionPage<void>(
+          key: state.pageKey,
+          child: AnalyticsConsentScreen(offerProgram: _offerProgram ?? false),
         ),
       ),
 
@@ -732,7 +749,7 @@ class AppRouter {
             ),
           ),
 
-          // 隐私政策（V1.1 新增）：用户体验改善计划告知页与设置页都指向这里。
+          // 欢迎页打开只读政策，避免用户在两个页面分别提交选择。
           GoRoute(
             path: 'privacy',
             name: 'settingsPrivacy',
@@ -740,11 +757,13 @@ class AppRouter {
               context: context,
               state: state,
               begin: const Offset(1, 0),
-              child: const PrivacyPolicyScreen(),
+              child: PrivacyPolicyScreen(
+                showProgramEntry: state.extra != false,
+              ),
             ),
           ),
 
-          // 设置里的「用户体验改善计划」开关页。
+          // 从隐私政策进入用户体验计划。
           GoRoute(
             path: 'experience-program',
             name: 'settingsExperienceProgram',

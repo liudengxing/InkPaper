@@ -30,4 +30,3 @@ python scripts/verify_fonts.py --source both
 ```powershell
 pyftsubset fonts/sourceHanSerif/SourceHanSerifCN-Bold.otf --text=InkPaper --output-file=assets/fonts/InkPaperBrand-Bold.otf '--layout-features=*'
 ```
-

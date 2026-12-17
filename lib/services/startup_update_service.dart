@@ -91,7 +91,7 @@ class StartupUpdateService {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (prefs.getBool(AppConfig.prefKeyFirstLaunch) ?? true) {
-        // 首次启动：先让引导页走完，不叠加弹窗。
+        // 首次启动时跳过自动更新提示，留到后续冷启动检查。
         return;
       }
       final diagnostics = UpdateCheckDiagnostics.fromPrefs(prefs);

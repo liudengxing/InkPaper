@@ -73,16 +73,16 @@ void main() {
     await tester.pumpWidget(
       ChangeNotifierProvider<AppProvider>.value(
         value: provider,
-        child: const MaterialApp(
-          supportedLocales: [Locale('zh', 'CN')],
-          locale: Locale('zh', 'CN'),
-          localizationsDelegates: [
+        child: MaterialApp(
+          supportedLocales: const [Locale('zh', 'CN')],
+          locale: const Locale('zh', 'CN'),
+          localizationsDelegates: const [
             AppLocalizationsSimple.delegate,
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          home: PreferencesScreen(),
+          home: PreferencesScreen(prepareFont: (_) async {}),
         ),
       ),
     );

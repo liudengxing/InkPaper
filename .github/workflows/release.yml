@@ -184,7 +184,11 @@ jobs:
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - run: dart tool/inkpaper.dart deps
+      - name: Ensure Android package inspection tools
+        run: |
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
       - name: Restore Android release credentials
         shell: bash
         env:
@@ -222,8 +226,14 @@ jobs:
             exit 1
           fi
           openssl x509 -in android/release-cert.pem -outform DER -out android/release-cert.der
-      - run: dart tool/inkpaper.dart build android-release
-      - run: dart tool/inkpaper.dart build android-aab
+      - name: Build Android release APK and AAB
+        shell: bash
+        env:
+          ANALYTICS_UPLOAD_ENABLED: ${{ vars.ANALYTICS_UPLOAD_ENABLED || 'false' }}
+        run: |
+          set -euo pipefail
+          python3 scripts/build_android.py release --analytics "$ANALYTICS_UPLOAD_ENABLED"
+          printf 'Android release (APK and AAB): `ANALYTICS_UPLOAD_ENABLED=%s`\n' "$ANALYTICS_UPLOAD_ENABLED" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify Android package certificate
         shell: bash
         run: |
@@ -233,7 +243,8 @@ jobs:
           from pathlib import Path
 
           cert = Path('android/release-cert.der').read_bytes()
-          apk = Path('build/app/outputs/flutter-apk/app-release.apk')
+          import os
+          apk, = Path(os.environ['INKPAPER_PACKAGES']).glob('*.apk')
           if cert not in apk.read_bytes():
               raise SystemExit(
                   f'{apk} does not contain the expected release certificate.'
@@ -241,7 +252,7 @@ jobs:
           print(f'{apk}: expected release certificate found')
           PY
           aab_actual="$(
-            keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab \
+            keytool -printcert -jarfile "$INKPAPER_PACKAGES"/*.aab \
               | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' \
               | tr -d ':' \
               | tr '[:upper:]' '[:lower:]'
@@ -250,19 +261,25 @@ jobs:
             echo "Android AAB certificate fingerprint mismatch." >&2
             exit 1
           fi
-          echo "build/app/outputs/bundle/release/app-release.aab: expected release certificate found"
+          echo "AAB: expected release certificate found"
       - name: Rename Android package
         shell: bash
         run: |
           mkdir -p dist
-          cp build/app/outputs/flutter-apk/app-release.apk "dist/InkPaper-${{ needs.prepare.outputs.tag }}-android.apk"
-          cp build/app/outputs/bundle/release/app-release.aab "dist/InkPaper-${{ needs.prepare.outputs.tag }}-android.aab"
+          cp "$INKPAPER_PACKAGES"/*.apk "dist/InkPaper-${{ needs.prepare.outputs.tag }}-android.apk"
+          cp "$INKPAPER_PACKAGES"/*.aab "dist/InkPaper-${{ needs.prepare.outputs.tag }}-android.aab"
       - uses: actions/upload-artifact@v6
         with:
           name: android-release
           path: |
             dist/*.apk
             dist/*.aab
+      - name: Archive build manifest
+        uses: actions/upload-artifact@v6
+        with:
+          name: android-build-record
+          path: ${{ env.INKPAPER_PACKAGES }}/manifest.json
+          if-no-files-found: error
 
   # 目前只发 Android。以后要恢复桌面端 / iOS，从 git 历史里把对应作业搬回来，
   # 并在这里把作业名加回 needs 与 files 列表。

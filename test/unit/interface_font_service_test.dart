@@ -22,7 +22,7 @@ void main() {
 
   test('imports a real font, deduplicates it, and loads it again from disk',
       () async {
-    final source = File('assets/fonts/SourceHanSansCN-Regular.otf');
+    final source = File('fonts/sourceHanSans/SourceHanSansCN-Regular.otf');
     final font = await service.importFile(source, '我的黑体.otf');
     final duplicate = await service.importFile(source, 'another.otf');
     expect(duplicate.id, font.id);
@@ -78,7 +78,7 @@ void main() {
 
   test('imports TrueType under a long multilingual file name', () async {
     final font = await service.importFile(
-      File('assets/fonts/LXGWWenKaiLite-Regular.ttf'),
+      File('fonts/lxgwWenKai/LXGWWenKaiLite-Regular.ttf'),
       '${List.filled(40, '文楷').join()}.TTF',
     );
     expect(font.name, startsWith('文楷'));

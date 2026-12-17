@@ -104,9 +104,11 @@ class WebDavConfig {
     // 内网例外只接受完整 IPv4 地址，避免误放行以 10. 等开头的域名。
     final parts = host.split('.');
     if (parts.length != 4 ||
-        !parts.every((s) =>
-            RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(s) &&
-            int.parse(s) <= 255)) {
+        !parts.every(
+          (s) =>
+              RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(s) &&
+              int.parse(s) <= 255,
+        )) {
       return false;
     }
     final first = int.parse(parts[0]);

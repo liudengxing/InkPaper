@@ -34,9 +34,13 @@ void main() {
     expect(row, findsOneWidget);
     final node = tester.getSemantics(row);
     expect(
-        node,
-        isSemantics(
-            hasToggledState: true, isToggled: false, hasTapAction: true));
+      node,
+      isSemantics(
+        hasToggledState: true,
+        isToggled: false,
+        hasTapAction: true,
+      ),
+    );
     expect(node.childrenCount, 0);
 
     node.owner!.performAction(node.id, SemanticsAction.tap);

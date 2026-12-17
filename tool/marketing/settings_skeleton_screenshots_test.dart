@@ -77,7 +77,10 @@ void main() {
 
   testWidgets('capture laboratory skeleton', (tester) async {
     await _capture(
-        tester, 'skeleton-laboratory', _shell(const LaboratoryScreen()));
+      tester,
+      'skeleton-laboratory',
+      _shell(const LaboratoryScreen()),
+    );
   });
 
   testWidgets('capture import/export skeleton', (tester) async {

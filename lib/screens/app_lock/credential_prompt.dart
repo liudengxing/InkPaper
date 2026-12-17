@@ -30,7 +30,7 @@ Future<bool> showCredentialPrompt(
       title: title,
     ),
   );
-  return result == true && controller.isSettingsSessionCurrent(session);
+  return (result ?? false) && controller.isSettingsSessionCurrent(session);
 }
 
 class _CredentialPromptSheet extends StatefulWidget {

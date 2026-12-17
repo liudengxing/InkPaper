@@ -8,14 +8,14 @@ void main() {
     final router = GoRouter(
       initialLocation: '/help',
       routes: [
-        GoRoute(path: '/help', builder: (_, _) => const HelpScreen()),
+        GoRoute(path: '/help', builder: (_, __) => const HelpScreen()),
         GoRoute(
           path: '/settings',
-          builder: (_, _) => const Scaffold(body: Text('设置首页')),
+          builder: (_, __) => const Scaffold(body: Text('设置首页')),
           routes: [
             GoRoute(
               path: 'help',
-              builder: (_, _) => const HelpScreen(showBackButton: true),
+              builder: (_, __) => const HelpScreen(showBackButton: true),
             ),
           ],
         ),

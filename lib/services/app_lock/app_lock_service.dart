@@ -445,20 +445,22 @@ class AppLockService {
       return;
     }
     _syncQueued = true;
-    unawaited(_enqueueStorage(() async {
-      _syncQueued = false;
-      final record = _record;
-      if (!_recordNeedsSync || record == null) {
-        return;
-      }
-      try {
-        await _store.write(record);
-        if (identical(_record, record)) {
-          _recordNeedsSync = false;
+    unawaited(
+      _enqueueStorage(() async {
+        _syncQueued = false;
+        final record = _record;
+        if (!_recordNeedsSync || record == null) {
+          return;
         }
-      } on Object catch (error) {
-        Log.custom('AppLock').error('保存启动锁记录失败', error: error);
-      }
-    }));
+        try {
+          await _store.write(record);
+          if (identical(_record, record)) {
+            _recordNeedsSync = false;
+          }
+        } on Object catch (error) {
+          Log.custom('AppLock').error('保存启动锁记录失败', error: error);
+        }
+      }),
+    );
   }
 }

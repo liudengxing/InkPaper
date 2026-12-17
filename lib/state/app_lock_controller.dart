@@ -76,13 +76,16 @@ class AppLockController extends ChangeNotifier {
 
   /// 启动时调用：读配置，有锁就立刻进入锁定态。
   Future<void> initialize() async {
+    // 读安全存储和探测指纹能力互不依赖，并行发起：启动只等较慢的那一项。
+    final availableFuture = _probeBiometricAvailability();
     await _service.load();
-    // 指纹开关未开时也要探测：设置页要能判断「指纹解锁」这一行是否能点。
-    _biometricAvailable = await _biometrics.isAvailable();
     // 读取失败（读取失败或记录损坏）时不能当作没开锁：继续上锁，等待重试。
     _locked = enabled || loadFailed;
     _initialized = true;
-    await _applySecureFlag();
+    final secureFlagFuture = _applySecureFlag();
+    // 指纹开关未开时也要探测：设置页要能判断「指纹解锁」这一行是否能点。
+    _biometricAvailable = await availableFuture;
+    await secureFlagFuture;
     notifyListeners();
   }
 
@@ -91,13 +94,27 @@ class AppLockController extends ChangeNotifier {
     if (!loadFailed) {
       return;
     }
+    final availableFuture = _probeBiometricAvailability();
     await _service.load();
-    _biometricAvailable = await _biometrics.isAvailable();
     _locked = enabled || loadFailed;
     _initialized = true;
-    await _applySecureFlag();
+    final secureFlagFuture = _applySecureFlag();
+    _biometricAvailable = await availableFuture;
+    await secureFlagFuture;
     notifyListeners();
   }
+
+  /// 探测指纹能力；任何平台异常都按「不可用」处理，不能卡住启动或解锁。
+  Future<bool> _probeBiometricAvailability() async {
+    try {
+      return await _biometrics.isAvailable();
+    } on Object {
+      return false;
+    }
+  }
+
+  /// 当前冷却还剩多久；锁屏重新挂载时用它在第一时间恢复倒计时。
+  Duration get lockoutRemaining => _service.lockoutRemaining;
 
   /// App 进入后台。
   ///
@@ -207,7 +224,7 @@ class AppLockController extends ChangeNotifier {
         // 指纹，或记录已经读不出来，都说明这次验证的依据变了：必须先核验再
         // 放行。先解锁再核验会留下一段「笔记已经可见、锁还判定未解锁」的窗口。
         if (!await _reconcileBiometricEnrollment()) {
-          _biometricAvailable = await _biometrics.isAvailable();
+          _biometricAvailable = await _probeBiometricAvailability();
           notifyListeners();
           return BiometricOutcome.enrollmentChanged;
         }
@@ -242,14 +259,14 @@ class AppLockController extends ChangeNotifier {
       secret: secret,
       enrolledBiometrics: enrolled,
     );
-    _biometricAvailable = await _biometrics.isAvailable();
+    _biometricAvailable = await _probeBiometricAvailability();
     notifyListeners();
   }
 
   /// 开启 / 关闭指纹解锁。开启前调用方应已校验过主凭据。
   Future<bool> setBiometricEnabled(bool enabled) async {
     if (enabled) {
-      final available = await _biometrics.isAvailable();
+      final available = await _probeBiometricAvailability();
       if (!available) {
         _biometricAvailable = false;
         notifyListeners();
@@ -284,7 +301,7 @@ class AppLockController extends ChangeNotifier {
   /// 重新从存储读取（设置页在本机之外改过记录时用）。
   Future<void> reload() async {
     await _service.load();
-    _biometricAvailable = await _biometrics.isAvailable();
+    _biometricAvailable = await _probeBiometricAvailability();
     notifyListeners();
   }
 
@@ -292,7 +309,7 @@ class AppLockController extends ChangeNotifier {
   ///
   /// 用户可能刚去系统设置里录了指纹 / 删了指纹，这里只刷新可用性，不改任何记录。
   Future<void> refreshBiometricAvailability() async {
-    final available = await _biometrics.isAvailable();
+    final available = await _probeBiometricAvailability();
     if (available == _biometricAvailable) {
       return;
     }
@@ -319,7 +336,13 @@ class AppLockController extends ChangeNotifier {
     if (!biometricEnabled) {
       return true;
     }
-    final current = await _biometrics.enrolledBiometrics();
+    List<String> current;
+    try {
+      current = await _biometrics.enrolledBiometrics();
+    } on Object {
+      // 读不到当前登记就无法确认指纹仍然可信，按「登记已变化」处理。
+      current = const <String>[];
+    }
     if (_service.biometricEnrollmentMatches(current)) {
       return true;
     }
@@ -328,7 +351,7 @@ class AppLockController extends ChangeNotifier {
     } on Object {
       // 开关落盘失败也不能放行：内存里的记录同样已经不再可信。
     }
-    _biometricAvailable = await _biometrics.isAvailable();
+    _biometricAvailable = await _probeBiometricAvailability();
     notifyListeners();
     return false;
   }

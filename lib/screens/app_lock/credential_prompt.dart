@@ -80,12 +80,8 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
       _error = null;
     });
     if (_pin.length == AppLockService.pinLength) {
-      final pin = _pin;
-      Future<void>.delayed(const Duration(milliseconds: 90), () {
-        if (mounted && _pin == pin) {
-          _submit(pin);
-        }
-      });
+      // 输满六位立刻验证，不再人为等 90ms。
+      unawaited(_submit(_pin));
     }
   }
 
@@ -101,7 +97,21 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
 
   Future<void> _submit(String secret) async {
     setState(() => _busy = true);
-    final result = await widget.controller.service.verifySecret(secret);
+    LockVerification result;
+    try {
+      result = await widget.controller.service.verifySecret(secret);
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _busy = false;
+        _pin = '';
+        _patternResetToken++;
+        _error = _l10n.appLockVerifyFailed;
+      });
+      return;
+    }
     if (!mounted) {
       return;
     }
@@ -146,7 +156,7 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
   }
 
   String _formatDuration(Duration duration) {
-    final seconds = duration.inSeconds.clamp(0, 3599);
+    final seconds = (duration.inMilliseconds / 1000).ceil().clamp(0, 3599);
     final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
     final rest = (seconds % 60).toString().padLeft(2, '0');
     return '$minutes:$rest';
@@ -156,6 +166,13 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final isPattern = _method == LockMethod.pattern;
+    // 冷却中的提示每秒重算，倒计时才会跟着走。
+    final cooldown =
+        _inCooldown ? _cooldownEnd!.difference(DateTime.now()) : Duration.zero;
+    final error = cooldown > Duration.zero
+        ? _l10n.appLockTooManyAttempts
+            .replaceAll('%s', _formatDuration(cooldown))
+        : _error;
     return Padding(
       padding: EdgeInsets.only(
         left: 24,
@@ -189,14 +206,14 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
               PinDots(
                 count: AppLockService.pinLength,
                 filled: _pin.length,
-                error: _error != null,
+                error: error != null,
               ),
               const SizedBox(height: 8),
               SizedBox(
                 height: 24,
                 child: Center(
                   child: Text(
-                    _error ?? '',
+                    error ?? '',
                     style: TextStyle(fontSize: 13, color: colors.error),
                   ),
                 ),
@@ -209,7 +226,7 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
             ] else ...[
               PatternPad(
                 enabled: !_busy && !_inCooldown,
-                error: _error != null,
+                error: error != null,
                 resetToken: _patternResetToken,
                 size: 260,
                 onCompleted: (indices) => _submit(indices.join('-')),
@@ -219,10 +236,10 @@ class _CredentialPromptSheetState extends State<_CredentialPromptSheet> {
                 height: 24,
                 child: Center(
                   child: Text(
-                    _error ?? _l10n.appLockPatternHint,
+                    error ?? _l10n.appLockPatternHint,
                     style: TextStyle(
                       fontSize: 13,
-                      color: _error == null
+                      color: error == null
                           ? colors.onSurface.withValues(alpha: 0.45)
                           : colors.error,
                     ),

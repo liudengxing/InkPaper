@@ -2890,6 +2890,10 @@ class Translations {
       'zh': '还可以尝试 %d 次',
       'en': '%d attempts left',
     },
+    'appLockPinProgress': {
+      'zh': '密码已输入 %d / %s 位',
+      'en': 'PIN: %d of %s digits entered',
+    },
     'appLockBiometricReason': {
       'zh': '验证指纹以解锁小纸',
       'en': 'Verify your fingerprint to unlock InkPaper',

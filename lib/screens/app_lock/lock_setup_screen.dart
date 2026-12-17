@@ -71,12 +71,8 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
       _error = null;
     });
     if (_pin.length == AppLockService.pinLength) {
-      final pin = _pin;
-      Future<void>.delayed(const Duration(milliseconds: 90), () {
-        if (mounted && _pin == pin) {
-          _onPinComplete(pin);
-        }
-      });
+      // 输满六位立刻进入下一步，不再人为等 90ms。
+      unawaited(_onPinComplete(_pin));
     }
   }
 
@@ -273,7 +269,7 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
   }
 
   String _formatDuration(Duration duration) {
-    final seconds = duration.inSeconds.clamp(0, 3599);
+    final seconds = (duration.inMilliseconds / 1000).ceil().clamp(0, 3599);
     final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
     final rest = (seconds % 60).toString().padLeft(2, '0');
     return '$minutes:$rest';
@@ -314,6 +310,13 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final canSwitchMethod = _phase != _Phase.verifyCurrent;
+    // 冷却中的提示每秒重算，倒计时才会跟着走。
+    final cooldown =
+        _inCooldown ? _cooldownEnd!.difference(DateTime.now()) : Duration.zero;
+    final error = cooldown > Duration.zero
+        ? _l10n.appLockTooManyAttempts
+            .replaceAll('%s', _formatDuration(cooldown))
+        : _error;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -403,9 +406,9 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
                           ),
                           const SizedBox(height: 26),
                           if (_method == LockMethod.pin)
-                            ..._buildPinBody()
+                            ..._buildPinBody(error)
                           else
-                            ..._buildPatternBody(padSize),
+                            ..._buildPatternBody(padSize, error),
                         ],
                       ),
                     );
@@ -419,23 +422,23 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
     );
   }
 
-  List<Widget> _buildPinBody() {
+  List<Widget> _buildPinBody(String? error) {
     return [
       PinDots(
         count: AppLockService.pinLength,
         filled: _pin.length,
-        error: _error != null,
+        error: error != null,
       ),
       const SizedBox(height: 14),
       SizedBox(
         height: 26,
         child: Center(
           child: Text(
-            _error ?? '',
+            error ?? '',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
-              color: _error == null
+              color: error == null
                   ? Colors.transparent
                   : Theme.of(context).colorScheme.error,
             ),
@@ -451,11 +454,11 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
     ];
   }
 
-  List<Widget> _buildPatternBody(double padSize) {
+  List<Widget> _buildPatternBody(double padSize, String? error) {
     return [
       PatternPad(
         enabled: !_busy && !_inCooldown,
-        error: _error != null,
+        error: error != null,
         size: padSize,
         resetToken: _patternResetToken,
         onCompleted: _onPatternComplete,
@@ -465,11 +468,11 @@ class _LockSetupScreenState extends State<LockSetupScreen> {
         height: 26,
         child: Center(
           child: Text(
-            _error ?? _l10n.appLockPatternHint,
+            error ?? _l10n.appLockPatternHint,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
-              color: _error == null
+              color: error == null
                   ? Theme.of(context)
                       .colorScheme
                       .onSurface

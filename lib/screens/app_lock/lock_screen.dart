@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/screens/app_lock/widgets/pattern_pad.dart';
 import 'package:inkpaper/screens/app_lock/widgets/pin_dots.dart';
@@ -21,9 +22,13 @@ class AppLockScreen extends StatefulWidget {
   State<AppLockScreen> createState() => _AppLockScreenState();
 }
 
-class _AppLockScreenState extends State<AppLockScreen> {
+class _AppLockScreenState extends State<AppLockScreen>
+    with WidgetsBindingObserver {
   /// 指纹最多自动/手动重试的次数。
   static const int maxBiometricTries = 3;
+
+  /// 锁屏挂上后稍等片刻再弹系统指纹框：让锁屏先画出来，又不会让用户干等。
+  static const Duration autoBiometricDelay = Duration(milliseconds: 160);
 
   String _pin = '';
   String? _error;
@@ -34,8 +39,11 @@ class _AppLockScreenState extends State<AppLockScreen> {
   int _biometricTries = 0;
   bool _biometricHidden = false;
   bool _showForgotHelp = false;
+  bool _biometricInFlight = false;
+  bool _interruptedByOwnPrompt = false;
 
   DateTime? _cooldownEnd;
+  Timer? _autoPromptTimer;
   Timer? _cooldownTimer;
   Timer? _patternErrorTimer;
 
@@ -45,23 +53,63 @@ class _AppLockScreenState extends State<AppLockScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // 重新进入锁屏（从后台回来或页面重建）时，把还在走的冷却倒计时接上，
+    // 不然键盘看着能用，输完六位才被告知还要等。
+    final remaining = widget.controller.lockoutRemaining;
+    if (remaining > Duration.zero) {
+      _startCooldown(remaining);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.controller.biometricReady) {
-        return;
+      if (mounted) {
+        _scheduleAutoBiometric();
       }
-      Future<void>.delayed(const Duration(milliseconds: 320), () {
-        if (mounted) {
-          _tryBiometric();
-        }
-      });
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _autoPromptTimer?.cancel();
     _cooldownTimer?.cancel();
     _patternErrorTimer?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final fromOwnPrompt = _interruptedByOwnPrompt;
+      _interruptedByOwnPrompt = false;
+      if (!fromOwnPrompt) {
+        // 从真正的后台回来（而不是指纹框自己收起）：重新主动弹一次指纹。
+        _scheduleAutoBiometric();
+      }
+      return;
+    }
+    // 指纹框自己也会让 Activity 失去前台。那一下之后回来的 resumed 不能再
+    // 自动弹一次，否则用户刚点取消，指纹框马上又弹回来。
+    if (_biometricInFlight) {
+      _interruptedByOwnPrompt = true;
+    }
+  }
+
+  void _scheduleAutoBiometric() {
+    _autoPromptTimer?.cancel();
+    if (!widget.controller.biometricReady || _biometricHidden) {
+      return;
+    }
+    _autoPromptTimer = Timer(autoBiometricDelay, () {
+      if (!mounted) {
+        return;
+      }
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) {
+        // 还在后台：别在后台弹系统指纹框，等 resume 再弹。
+        return;
+      }
+      unawaited(_tryBiometric());
+    });
   }
 
   LockMethod get _method => widget.controller.method;
@@ -78,13 +126,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
       _error = null;
     });
     if (_pin.length == AppLockService.pinLength) {
-      final pin = _pin;
-      // 让最后一颗圆点先画出来，再开始算哈希。
-      Future<void>.delayed(const Duration(milliseconds: 90), () {
-        if (mounted && _pin == pin) {
-          _submitPin(pin);
-        }
-      });
+      // 输满六位立刻开始验证，不再人为等 90ms：最后一颗圆点和「正在验证…」
+      // 会在同一帧里画出来。
+      unawaited(_submitPin(_pin));
     }
   }
 
@@ -114,6 +158,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
         _error = AppLocalizationsSimple.of(context)!.appLockVerifyFailed;
         _shakeTick++;
       });
+      unawaited(HapticFeedback.mediumImpact());
       return;
     }
     if (!mounted || result.success) {
@@ -135,6 +180,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
       _error = _failureText(result, isPattern: false);
       _shakeTick++;
     });
+    unawaited(HapticFeedback.mediumImpact());
     _startCooldown(result.lockout);
   }
 
@@ -160,6 +206,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
         _error = AppLocalizationsSimple.of(context)!.appLockVerifyFailed;
         _shakeTick++;
       });
+      unawaited(HapticFeedback.mediumImpact());
       return;
     }
     if (!mounted || result.success) {
@@ -181,6 +228,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
       _error = _failureText(result, isPattern: true);
       _shakeTick++;
     });
+    unawaited(HapticFeedback.mediumImpact());
     _startCooldown(result.lockout);
     // 图案盘的红圈过一会儿淡掉，免得一直像报错。
     _patternErrorTimer?.cancel();
@@ -230,22 +278,42 @@ class _AppLockScreenState extends State<AppLockScreen> {
   }
 
   String _formatDuration(Duration duration) {
-    final seconds = duration.inSeconds.clamp(0, 3599);
+    // 向上取整：还剩 29.2 秒时显示 00:30 而不是 00:29，倒计时更符合直觉。
+    final seconds = (duration.inMilliseconds / 1000).ceil().clamp(0, 3599);
     final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
     final rest = (seconds % 60).toString().padLeft(2, '0');
     return '$minutes:$rest';
   }
 
   Future<void> _tryBiometric() async {
-    if (_verifying || _inCooldown || !widget.controller.biometricReady) {
+    if (_verifying ||
+        _inCooldown ||
+        _biometricInFlight ||
+        _biometricHidden ||
+        !widget.controller.biometricReady) {
       return;
     }
     final l10n = AppLocalizationsSimple.of(context)!;
+    _biometricInFlight = true;
     setState(() => _error = null);
-    final outcome = await widget.controller.authenticateWithBiometrics(
-      reason: l10n.appLockBiometricReason,
-    );
-    if (!mounted) {
+    BiometricOutcome? outcome;
+    try {
+      outcome = await widget.controller.authenticateWithBiometrics(
+        reason: l10n.appLockBiometricReason,
+      );
+    } on Object {
+      // 平台异常不能让锁屏「点了没反应」：给一次可见的失败反馈。
+      if (mounted) {
+        setState(() {
+          _error = l10n.appLockVerifyFailed;
+          _shakeTick++;
+        });
+        unawaited(HapticFeedback.mediumImpact());
+      }
+    } finally {
+      _biometricInFlight = false;
+    }
+    if (!mounted || outcome == null) {
       return;
     }
     switch (outcome) {
@@ -266,6 +334,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
               : l10n.appLockBiometricFailed;
           _shakeTick++;
         });
+        unawaited(HapticFeedback.mediumImpact());
       case BiometricOutcome.lockedOut:
       case BiometricOutcome.unavailable:
         setState(() {
@@ -293,6 +362,13 @@ class _AppLockScreenState extends State<AppLockScreen> {
     final colors = Theme.of(context).colorScheme;
     final l10n = AppLocalizationsSimple.of(context)!;
     final isPattern = _method == LockMethod.pattern;
+    // 冷却中的提示每秒重算一次（_cooldownTimer 会触发重建），倒计时才会真的走。
+    final cooldown =
+        _inCooldown ? _cooldownEnd!.difference(DateTime.now()) : Duration.zero;
+    final error = cooldown > Duration.zero
+        ? l10n.appLockTooManyAttempts
+            .replaceAll('%s', _formatDuration(cooldown))
+        : _error;
 
     final screen = Scaffold(
       backgroundColor: colors.surface,
@@ -340,9 +416,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
                             if (widget.controller.loadFailed)
                               ..._buildLoadFailedBody(l10n)
                             else if (!isPattern)
-                              ..._buildPinBody(l10n)
+                              ..._buildPinBody(l10n, error)
                             else
-                              ..._buildPatternBody(l10n, padSize),
+                              ..._buildPatternBody(l10n, padSize, error),
                           ],
                         ),
                       ),
@@ -415,18 +491,18 @@ class _AppLockScreenState extends State<AppLockScreen> {
     setState(() {});
   }
 
-  List<Widget> _buildPinBody(AppLocalizationsSimple l10n) {
+  List<Widget> _buildPinBody(AppLocalizationsSimple l10n, String? error) {
     return [
       PinDots(
         count: AppLockService.pinLength,
         filled: _pin.length,
-        error: _error != null && !_verifying,
+        error: error != null && !_verifying,
       ),
       const SizedBox(height: 12),
       _StatusLine(
-        text: _verifying ? l10n.appLockVerifying : _error,
+        text: _verifying ? l10n.appLockVerifying : error,
         tick: _shakeTick,
-        isError: _error != null && _verifying == false,
+        isError: error != null && _verifying == false,
       ),
       const SizedBox(height: 20),
       PinKeypad(
@@ -441,6 +517,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
   List<Widget> _buildPatternBody(
     AppLocalizationsSimple l10n,
     double padSize,
+    String? error,
   ) {
     return [
       PatternPad(
@@ -461,9 +538,9 @@ class _AppLockScreenState extends State<AppLockScreen> {
       ),
       const SizedBox(height: 14),
       _StatusLine(
-        text: _verifying ? l10n.appLockVerifying : _error,
+        text: _verifying ? l10n.appLockVerifying : error,
         tick: _shakeTick,
-        isError: _error != null && !_verifying,
+        isError: error != null && !_verifying,
       ),
       if (_biometricVisible)
         TextButton.icon(
@@ -542,20 +619,23 @@ class _StatusLine extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return SizedBox(
       height: 30,
-      child: Center(
-        child: _Shake(
-          tick: tick,
-          child: AnimatedOpacity(
-            duration: const Duration(milliseconds: 160),
-            opacity: text == null ? 0 : 1,
-            child: Text(
-              text ?? '',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                color: isError
-                    ? colors.error
-                    : colors.onSurface.withValues(alpha: 0.5),
+      child: Semantics(
+        liveRegion: true,
+        child: Center(
+          child: _Shake(
+            tick: tick,
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 160),
+              opacity: text == null ? 0 : 1,
+              child: Text(
+                text ?? '',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isError
+                      ? colors.error
+                      : colors.onSurface.withValues(alpha: 0.5),
+                ),
               ),
             ),
           ),

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/screens/app_lock/widgets/pattern_pad.dart';
+import 'package:inkpaper/screens/app_lock/widgets/pin_dots.dart';
 import 'package:inkpaper/services/app_lock/app_lock_record.dart';
 import 'package:inkpaper/services/app_lock/app_lock_service.dart';
 import 'package:inkpaper/services/app_lock/app_lock_store.dart';
@@ -23,9 +26,16 @@ class _FakeBiometrics implements BiometricAuthenticator {
   BiometricOutcome outcome;
   int calls = 0;
 
+  /// 设了就让 authenticate 停在半路，模拟系统指纹框还开着。
+  Completer<void>? authGate;
+
   @override
   Future<BiometricOutcome> authenticate({required String reason}) async {
     calls++;
+    final gate = authGate;
+    if (gate != null) {
+      await gate.future;
+    }
     return outcome;
   }
 
@@ -56,12 +66,15 @@ Future<AppLockController> _buildController({
   return controller;
 }
 
-Widget _app(AppLockController controller) {
+Widget _app(
+  AppLockController controller, {
+  Locale locale = const Locale('zh', 'CN'),
+}) {
   return ChangeNotifierProvider<AppLockController>.value(
     value: controller,
     child: MaterialApp(
-      locale: const Locale('zh', 'CN'),
-      supportedLocales: const [Locale('zh', 'CN')],
+      locale: locale,
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
       localizationsDelegates: const [
         AppLocalizationsSimple.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -202,5 +215,127 @@ void main() {
     await _drawPattern(tester, const [0, 1, 5, 2]);
     expect(controller.locked, isTrue);
     expect(find.textContaining('图案不正确'), findsOneWidget);
+  });
+
+  testWidgets('输满六位立刻验证，不再空等 90ms', (tester) async {
+    final controller = await _buildController();
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    for (final digit in '123456'.split('')) {
+      await tester.tap(find.text(digit));
+      await tester.pump();
+    }
+    await tester.pump();
+
+    expect(
+      controller.locked,
+      isFalse,
+      reason: '最后一位输入后不该再等 90ms 才开始验证',
+    );
+    expect(find.text('小纸已上锁'), findsNothing);
+  });
+
+  testWidgets('锁屏挂载后 160ms 自动弹指纹', (tester) async {
+    final biometrics = _FakeBiometrics();
+    final controller = await _buildController(biometrics: biometrics);
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(biometrics.calls, 0);
+    await tester.pump(const Duration(milliseconds: 20));
+    await tester.pump();
+
+    expect(biometrics.calls, 1);
+    expect(controller.locked, isFalse);
+  });
+
+  testWidgets('从真正的后台回到锁屏会重新自动弹指纹', (tester) async {
+    final biometrics = _FakeBiometrics(outcome: BiometricOutcome.cancelled);
+    final controller = await _buildController(biometrics: biometrics);
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(biometrics.calls, 1);
+    expect(controller.locked, isTrue);
+
+    addTearDown(() {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    // 用户取消后把 App 切到后台再回来：不是指纹框自己收起，应该重新弹一次。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await controller.onAppPaused();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(biometrics.calls, 2);
+  });
+
+  testWidgets('指纹框自己收起触发的 resumed 不会再自动弹一次', (tester) async {
+    final biometrics = _FakeBiometrics(outcome: BiometricOutcome.cancelled);
+    biometrics.authGate = Completer<void>();
+    final controller = await _buildController(biometrics: biometrics);
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(biometrics.calls, 1);
+
+    addTearDown(() {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    // 系统指纹框弹出 → Activity 失去前台 → 用户取消、框收起 → 恢复前台。
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    biometrics.authGate!.complete();
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(
+      biometrics.calls,
+      1,
+      reason: '用户刚取消，不能被自己触发的 resumed 立刻再弹一次',
+    );
+  });
+
+  testWidgets('冷却中重建锁屏会恢复倒计时，键盘不可用', (tester) async {
+    final controller = await _buildController();
+    for (var i = 0; i < AppLockService.maxAttemptsBeforeCooldown; i++) {
+      await controller.submitPin('000000');
+    }
+    // 模拟锁屏重新挂载（例如从后台回来）。
+    await tester.pumpWidget(_app(controller));
+    await tester.pump();
+
+    expect(find.textContaining('尝试次数过多'), findsOneWidget);
+    expect(find.textContaining('00:'), findsOneWidget);
+    expect(tester.widget<PinDots>(find.byType(PinDots)).filled, 0);
+
+    // 冷却里点键盘不该输入任何一位。
+    await tester.tap(find.text('1'), warnIfMissed: false);
+    await tester.pump();
+    expect(tester.widget<PinDots>(find.byType(PinDots)).filled, 0);
+    expect(controller.locked, isTrue);
+
+    await tester.pumpWidget(const SizedBox()); // 释放冷却定时器
+  });
+
+  testWidgets('英文界面下键盘和密码圆点的语义标签跟随语言', (tester) async {
+    final handle = tester.ensureSemantics();
+    final controller = await _buildController(biometrics: _FakeBiometrics());
+    await tester.pumpWidget(_app(controller, locale: const Locale('en')));
+    await tester.pump();
+
+    expect(find.bySemanticsLabel('Use fingerprint'), findsOneWidget);
+    expect(find.bySemanticsLabel('Delete'), findsOneWidget);
+    expect(find.bySemanticsLabel('PIN: 0 of 6 digits entered'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 200)); // 让自动指纹定时器落地
+    await tester.pump();
+    handle.dispose();
   });
 }

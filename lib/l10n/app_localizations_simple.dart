@@ -2819,6 +2819,8 @@ class AppLocalizationsSimple {
       );
   String get appLockAttemptsLeft =>
       _t('appLockAttemptsLeft', fallback: '还可以尝试 %d 次');
+  String get appLockPinProgress =>
+      _t('appLockPinProgress', fallback: '密码已输入 %d / %s 位');
   String get appLockBiometricReason =>
       _t('appLockBiometricReason', fallback: '验证指纹以解锁小纸');
   String get appLockBiometricFailed =>

@@ -119,6 +119,18 @@ class AppLockService {
 
   int get iterations => _record?.iterations ?? _iterations;
 
+  /// 当前记录离可以再次尝试验证还要等多久；没有冷却时为零。
+  ///
+  /// 锁屏重新挂载（从后台回来、页面重建）时用它在第一时间恢复倒计时，
+  /// 不然键盘看着能用，输完六位才被告知还要等。
+  Duration get lockoutRemaining {
+    final record = _record;
+    if (record == null || !record.enabled || !record.hasCredential) {
+      return Duration.zero;
+    }
+    return record.lockoutRemaining;
+  }
+
   /// 读一次记录并缓存。并发调用共用同一个 Future。
   Future<AppLockRecord?> load() {
     if (_loaded) {

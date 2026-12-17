@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
 
 /// 自绘数字键盘。不用系统键盘的原因：不弹输入法、不留输入法候选词记录、
 /// 六位输满即自动提交，节奏和系统锁屏一致。
@@ -21,6 +22,10 @@ class PinKeypad extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 语义标签跟随界面语言，读屏用户听到的不再是写死的中文。
+    final l10n = AppLocalizationsSimple.of(context);
+    final biometricLabel = l10n?.appLockUseBiometric ?? '使用指纹';
+    final deleteLabel = l10n?.appLockDelete ?? '删除';
     Widget key(String digit) => _KeyButton(
           label: digit,
           semanticsLabel: digit,
@@ -40,7 +45,7 @@ class PinKeypad extends StatelessWidget {
             if (onBiometric != null)
               _KeyButton(
                 icon: Icons.fingerprint_rounded,
-                semanticsLabel: '使用指纹',
+                semanticsLabel: biometricLabel,
                 enabled: enabled,
                 onTap: onBiometric!,
               )
@@ -49,7 +54,7 @@ class PinKeypad extends StatelessWidget {
             key('0'),
             _KeyButton(
               icon: Icons.backspace_outlined,
-              semanticsLabel: '删除',
+              semanticsLabel: deleteLabel,
               enabled: enabled,
               onTap: onDelete,
             ),

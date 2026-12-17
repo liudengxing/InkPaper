@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/services/app_lock/app_lock_record.dart';
 import 'package:inkpaper/services/app_lock/app_lock_service.dart';
@@ -38,6 +40,45 @@ class _FakeBiometrics implements BiometricAuthenticator {
 
   @override
   Future<bool> isAvailable() async => available;
+}
+
+/// 让 read() 停在半路，用来观察 initialize() 有没有串行等待。
+class _GateStore implements AppLockStore {
+  final Completer<AppLockReadResult> readCompleter =
+      Completer<AppLockReadResult>();
+
+  @override
+  Future<AppLockReadResult> read() => readCompleter.future;
+
+  @override
+  Future<void> write(AppLockRecord record) async {}
+
+  @override
+  Future<void> clear() async {}
+}
+
+/// 让 isAvailable() 停在半路，用来观察它和读记录是否并行。
+class _GateBiometrics extends _FakeBiometrics {
+  final Completer<bool> availableCompleter = Completer<bool>();
+  int availableCalls = 0;
+
+  @override
+  Future<bool> isAvailable() {
+    availableCalls++;
+    return availableCompleter.future;
+  }
+}
+
+class _ThrowingBiometrics extends _FakeBiometrics {
+  @override
+  Future<bool> isAvailable() async =>
+      throw StateError('platform channel unavailable');
+}
+
+class _BrokenEnrollmentBiometrics extends _FakeBiometrics {
+  @override
+  Future<List<String>> enrolledBiometrics() async =>
+      throw StateError('platform channel unavailable');
 }
 
 void main() {
@@ -274,5 +315,81 @@ void main() {
     biometrics.available = true;
     await controller.refreshBiometricAvailability();
     expect(controller.biometricAvailable, isTrue);
+  });
+
+  test('启动时读取记录与探测指纹并行，不串行互等', () async {
+    final gateStore = _GateStore();
+    final gateBiometrics = _GateBiometrics();
+    final controller = AppLockController(
+      service: AppLockService(store: gateStore, iterations: 500),
+      biometrics: gateBiometrics,
+      secureScreen: const _NoopSecureScreen(),
+      now: () => now,
+    );
+
+    final init = controller.initialize();
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      gateBiometrics.availableCalls,
+      1,
+      reason: '安全存储还没读完，就应该已经发起指纹探测',
+    );
+
+    gateStore.readCompleter.complete(const AppLockRecordMissing());
+    gateBiometrics.availableCompleter.complete(true);
+    await init;
+    expect(controller.biometricAvailable, isTrue);
+    expect(controller.locked, isFalse);
+  });
+
+  test('指纹能力探测抛异常时按不可用处理，不卡住启动', () async {
+    final controller = AppLockController(
+      service: service,
+      biometrics: _ThrowingBiometrics(),
+      secureScreen: const _NoopSecureScreen(),
+      now: () => now,
+    );
+    await controller.initialize();
+    expect(controller.biometricAvailable, isFalse);
+    expect(controller.locked, isTrue);
+
+    final result = await controller.submitPin('123456');
+    expect(result.success, isTrue);
+    expect(controller.locked, isFalse);
+  });
+
+  test('冷却中 lockoutRemaining 报告剩余时间，锁屏重建可据此恢复倒计时', () async {
+    expect(buildController().lockoutRemaining, Duration.zero);
+    for (var i = 0; i < AppLockService.maxAttemptsBeforeCooldown; i++) {
+      await service.verifySecret('000000');
+    }
+    final controller = buildController();
+    await controller.initialize();
+    expect(controller.locked, isTrue);
+    expect(controller.lockoutRemaining, greaterThan(Duration.zero));
+    expect(
+      controller.lockoutRemaining,
+      lessThanOrEqualTo(const Duration(seconds: 30)),
+    );
+  });
+
+  test('读取指纹登记抛异常时按登记变化处理，先核验、不解锁', () async {
+    await service.setBiometricEnabled(
+      true,
+      enrolledBiometrics: const ['fingerprint'],
+    );
+    final controller = AppLockController(
+      service: service,
+      biometrics: _BrokenEnrollmentBiometrics(),
+      secureScreen: const _NoopSecureScreen(),
+      now: () => now,
+    );
+    await controller.initialize();
+    expect(controller.biometricReady, isTrue);
+
+    final outcome = await controller.authenticateWithBiometrics(reason: 'test');
+    expect(outcome, BiometricOutcome.enrollmentChanged);
+    expect(controller.locked, isTrue);
+    expect(controller.biometricEnabled, isFalse);
   });
 }

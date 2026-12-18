@@ -34,6 +34,11 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
   List<NoteRecording> _recordings = const [];
   bool _loading = true;
 
+  /// 录音文件不可用（缺失/损坏）的 recordingId 集合。
+  /// 方案 5.2：「录音缺失或损坏时正文仍可打开和修改。展示「录音文件不可用」，
+  /// 支持从有效备份恢复或移除失效引用，避免每次打开都重试播放。」
+  final Set<String> _missing = <String>{};
+
   late final NoteRecordingRepository _repo =
       widget.repository ?? NoteRecordingRepository();
   late final RecordingPlaybackService _playback =
@@ -76,11 +81,25 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
       debugPrint('NoteRecordingsSection: 读取录音失败 $e');
       list = const [];
     }
+    // 逐段确认录音文件还在：缺失的段显示「录音文件不可用」而不是每次点播放才报错。
+    final missing = <String>{};
+    for (final r in list) {
+      try {
+        if (!await _storage.exists(r.relativePath)) {
+          missing.add(r.recordingId);
+        }
+      } on Object catch (_) {
+        missing.add(r.recordingId);
+      }
+    }
     if (!mounted) {
       return;
     }
     setState(() {
       _recordings = list;
+      _missing
+        ..clear()
+        ..addAll(missing);
       _loading = false;
     });
   }
@@ -108,6 +127,7 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
             position: _playback.currentId == _recordings[i].recordingId
                 ? _playback.position
                 : Duration.zero,
+            isMissing: _missing.contains(_recordings[i].recordingId),
             onPlayTap: () => _togglePlay(_recordings[i]),
             onDelete: () => _confirmDelete(_recordings[i]),
           ),
@@ -116,11 +136,16 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
   }
 
   Future<void> _togglePlay(NoteRecording r) async {
+    // 已知缺失的段：不重试播放（方案 5.2「避免每次打开都重试播放」）。
+    if (_missing.contains(r.recordingId)) {
+      return;
+    }
     final file = await _storage.fileFor(r.relativePath);
     if (!await file.exists()) {
       if (mounted) {
+        setState(() => _missing.add(r.recordingId));
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          const SnackBar(content: Text('录音文件不存在')),
+          const SnackBar(content: Text('录音文件不可用')),
         );
       }
       return;
@@ -176,6 +201,7 @@ class _RecordingTile extends StatelessWidget {
     required this.textColor,
     required this.isPlaying,
     required this.position,
+    required this.isMissing,
     required this.onPlayTap,
     required this.onDelete,
     super.key,
@@ -186,6 +212,7 @@ class _RecordingTile extends StatelessWidget {
   final Color textColor;
   final bool isPlaying;
   final Duration position;
+  final bool isMissing;
   final VoidCallback onPlayTap;
   final VoidCallback onDelete;
 
@@ -198,6 +225,43 @@ class _RecordingTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final duration = Duration(milliseconds: recording.durationMs);
+    if (isMissing) {
+      // 方案 5.2：录音缺失或损坏时正文仍可打开和修改，展示「录音文件不可用」，
+      // 支持移除失效引用（已无可播放文件，不给播放按钮）。
+      return Row(
+        children: [
+          IconButton(
+            onPressed: null,
+            icon: const Icon(Icons.report_problem_outlined),
+            color: textColor,
+            tooltip: '录音文件不可用',
+          ),
+          Expanded(
+            child: Text(
+              '录音 ${index + 1}  录音文件不可用',
+              style: TextStyle(
+                fontSize: 13,
+                color: textColor.withValues(alpha: 0.6),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: '更多',
+            onSelected: (v) {
+              if (v == 'delete') {
+                onDelete();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem<String>(
+                value: 'delete',
+                child: Text('移除失效引用'),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
     return Row(
       children: [
         IconButton(

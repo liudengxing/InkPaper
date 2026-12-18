@@ -18,6 +18,7 @@ import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/speech_service.dart';
 import 'package:inkpaper/services/voice_input_controller.dart';
+import 'package:inkpaper/state/app_lock_controller.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/legacy_remote_media.dart';
@@ -196,6 +197,16 @@ class _NoteEditorState extends State<NoteEditor>
       !Provider.of<AppProvider>(context, listen: false)
           .appConfig
           .iflytekSpeechInputEnabled;
+
+  /// 启动锁当前是否上着。没装 AppLockController 的测试/场景下视为没锁。
+  bool get _isAppLocked {
+    try {
+      return Provider.of<AppLockController>(context, listen: false).locked;
+    } on ProviderNotFoundException {
+      return false;
+    }
+  }
+
   // 🚀 标签自动补全相关
   OverlayEntry? _tagSuggestionOverlay;
   int _tagStartPosition = 0;
@@ -588,7 +599,9 @@ class _NoteEditorState extends State<NoteEditor>
     if (widget.startWithSpeech && _speechEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         Future<void>.delayed(const Duration(milliseconds: 320), () {
-          if (mounted && !_isSpeechListening) {
+          // 启动锁未解开时不自动开麦：只保留「待录音」的意图，解锁后由用户
+          // 自己点麦克风确认（外部入口不得绕过可见页面自行打开麦克风）。
+          if (mounted && !_isSpeechListening && !_isAppLocked) {
             _toggleSpeechRecognition();
           }
         });

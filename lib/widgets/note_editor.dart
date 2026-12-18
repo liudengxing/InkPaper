@@ -3493,8 +3493,6 @@ class _NoteEditorState extends State<NoteEditor>
     final success = await _speechService.startListening(
       appConfig: Provider.of<AppProvider>(context, listen: false).appConfig,
       onResult: (text) async {
-        debugPrint('NoteEditor: 收到识别结果 - "$text"');
-
         if (text.isNotEmpty && mounted) {
           // 有结果说明识别链路是通的，看门狗可以撤了
           _speechWatchdog?.cancel();

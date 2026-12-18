@@ -1,0 +1,211 @@
+// ============================================================
+// B2 VoiceInputController：录音 → 写入 → 识别 → 待确认 的会话状态机
+// ============================================================
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/services/local_speech_recognizer.dart';
+import 'package:inkpaper/services/recording_service.dart';
+import 'package:inkpaper/services/recording_writer.dart';
+import 'package:inkpaper/services/voice_input_controller.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:record/record.dart';
+
+class _FakeRecordPlatform extends RecordPlatform
+    with MockPlatformInterfaceMixin {
+  // ignore: close_sinks
+  StreamController<Uint8List>? controller;
+  bool permission = true;
+
+  @override
+  Future<void> create(String recorderId) async {}
+
+  @override
+  Future<Stream<Uint8List>> startStream(
+    String recorderId,
+    RecordConfig config,
+  ) async {
+    controller = StreamController<Uint8List>.broadcast();
+    return controller!.stream;
+  }
+
+  @override
+  Future<String?> stop(String recorderId) async => null;
+  @override
+  Future<bool> isRecording(String recorderId) async => false;
+  @override
+  Future<bool> hasPermission(String recorderId, {bool request = true}) async =>
+      permission;
+  @override
+  Future<void> dispose(String recorderId) async {}
+  @override
+  Future<void> start(
+    String recorderId,
+    RecordConfig config, {
+    required String path,
+  }) async {}
+  @override
+  Future<void> pause(String recorderId) async {}
+  @override
+  Future<void> resume(String recorderId) async {}
+  @override
+  Future<bool> isPaused(String recorderId) async => false;
+  @override
+  Future<Amplitude> getAmplitude(String recorderId) async =>
+      Amplitude(current: 0, max: 0);
+  @override
+  Future<bool> isEncoderSupported(
+    String recorderId,
+    AudioEncoder encoder,
+  ) async =>
+      true;
+  @override
+  Future<List<InputDevice>> listInputDevices(String recorderId) async =>
+      const [];
+  @override
+  Future<void> cancel(String recorderId) async {}
+  @override
+  Stream<RecordState> onStateChanged(String recorderId) => const Stream.empty();
+}
+
+/// 假识别引擎：第 1 块出 partial「你好」；第 2 块后是 endpoint → final。
+class _FakeEngine implements LocalSpeechEngine {
+  @override
+  LocalSpeechEngineSession beginSession() => _FakeSession();
+  @override
+  void dispose() {}
+}
+
+class _FakeSession implements LocalSpeechEngineSession {
+  int _fed = 0;
+  String _text = '';
+  bool _endpoint = false;
+
+  @override
+  String get text => _text;
+  @override
+  bool get isEndpoint => _endpoint;
+  @override
+  void acceptPcm16(Uint8List data) {
+    _fed++;
+    _text = _fed == 1 ? '你好' : '你好呀';
+    if (_fed >= 2) {
+      _endpoint = true;
+    }
+  }
+
+  @override
+  void inputFinished() {}
+  @override
+  String takeFinalAndReset() {
+    final t = _text;
+    _text = '';
+    _endpoint = false;
+    _fed = 0;
+    return t;
+  }
+
+  @override
+  void free() {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late _FakeRecordPlatform fake;
+  late Directory tmp;
+
+  setUp(() async {
+    fake = _FakeRecordPlatform();
+    RecordPlatform.instance = fake;
+    tmp = await Directory.systemTemp.createTemp('inkpaper_voice_ctl_');
+  });
+
+  tearDown(() async {
+    if (await tmp.exists()) {
+      await tmp.delete(recursive: true);
+    }
+  });
+
+  VoiceInputController makeController() => VoiceInputController(
+        recordingService: RecordingService(),
+        recognition: LocalRecognitionController(engine: _FakeEngine()),
+        writerFactory: (sessionId) => RecordingWriter(
+          file: File('${tmp.path}/$sessionId.wav'),
+          sampleRate: 16000,
+        ),
+      );
+
+  Uint8List pcm(int n) => Uint8List.fromList(List.filled(n, 1));
+
+  test('start → recording 状态；feed 后 partial 文字更新', () async {
+    final c = makeController();
+    expect(await c.start(), isTrue);
+    expect(c.phase, VoiceInputPhase.recording);
+    expect(c.sessionId, isNotNull);
+
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    expect(c.partialText, '你好');
+    expect(c.text, '你好');
+
+    // 端点 → final → committedText
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    expect(c.committedText, '你好呀');
+
+    await c.cancel();
+  });
+
+  test('stop 后 awaitingConfirm：draft 有文字和录音路径', () async {
+    final c = makeController();
+    await c.start();
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+
+    final draft = await c.stop();
+    expect(c.phase, VoiceInputPhase.awaitingConfirm);
+    expect(draft, isNotNull);
+    expect(draft!.text, isNotEmpty);
+    expect(draft.recordingReady, isTrue);
+    expect(draft.recordingPath, isNotNull);
+    expect(File(draft.recordingPath!).existsSync(), isTrue);
+    expect(draft.recordingBytes, greaterThan(0));
+  });
+
+  test('cancel 后 phase=cancelled，且不能重复 start（_started 释放）', () async {
+    final c = makeController();
+    await c.start();
+    await c.cancel();
+    expect(c.phase, VoiceInputPhase.cancelled);
+
+    // 可以再次 start
+    expect(await c.start(), isTrue);
+    await c.cancel();
+  });
+
+  test('没有权限时 start 返回 false 并给 error', () async {
+    fake.permission = false;
+    final c = makeController();
+    expect(await c.start(), isFalse);
+    expect(c.error, isNotNull);
+    expect(c.phase, VoiceInputPhase.idle);
+  });
+
+  test('discardDraft 删除临时录音文件', () async {
+    final c = makeController();
+    await c.start();
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    final draft = await c.stop();
+    final path = draft!.recordingPath!;
+    expect(File(path).existsSync(), isTrue);
+
+    await c.discardDraft();
+    expect(File(path).existsSync(), isFalse);
+    expect(c.draft, isNull);
+  });
+}

@@ -1,0 +1,283 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
+
+/// 本地识别引擎的抽象：把 PCM16 音频喂进来，产出文字。
+///
+/// 真实实现是 sherpa_onnx 的 [sherpa.OnlineRecognizer]（流式 zipformer）。
+/// 抽出来是为了让「会话状态机 / 文本分段」逻辑能在没有原生库的测试里跑。
+abstract class LocalSpeechEngine {
+  /// 新建一条识别流（每段会话一条）。
+  LocalSpeechEngineSession beginSession();
+
+  /// 释放引擎（模型卸载）。
+  void dispose();
+}
+
+/// 一条流式识别会话。
+abstract class LocalSpeechEngineSession {
+  /// 喂入 PCM16 单声道 16 kHz 的字节块。
+  void acceptPcm16(Uint8List data);
+
+  /// 当前已解码到的文字（未定稿的实时文本）。
+  String get text;
+
+  /// 是否到达了端点（说完一句）。
+  bool get isEndpoint;
+
+  /// 通知输入结束（流式模型 inputFinished）。
+  void inputFinished();
+
+  /// 取当前文字并 reset 流，开始下一段。
+  String takeFinalAndReset();
+
+  void free();
+}
+
+/// sherpa_onnx 的 [sherpa.OnlineRecognizer] 引擎实现。
+class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
+  SherpaOnlineSpeechEngine._(this._recognizer);
+
+  final sherpa.OnlineRecognizer _recognizer;
+
+  /// 用模型目录构造。
+  ///
+  /// [modelDir] 内需有：
+  /// - `encoder-chunk-32-left-128.fp16.onnx`
+  /// - `decoder-chunk-32-left-128.onnx`
+  /// - `joiner-chunk-32-left-128.fp16.onnx`
+  /// - `tokens.txt`
+  ///
+  /// 文件名为 Xiaomi Zipformer Small 35M 官方包（chunk-32-left-128）原始名字。
+  static SherpaOnlineSpeechEngine load({
+    required String modelDir,
+    int numThreads = 2,
+  }) {
+    sherpa.initBindings();
+    final recognizer = sherpa.OnlineRecognizer(
+      sherpa.OnlineRecognizerConfig(
+        model: sherpa.OnlineModelConfig(
+          transducer: sherpa.OnlineTransducerModelConfig(
+            encoder: '$modelDir/encoder-chunk-32-left-128.fp16.onnx',
+            decoder: '$modelDir/decoder-chunk-32-left-128.onnx',
+            joiner: '$modelDir/joiner-chunk-32-left-128.fp16.onnx',
+          ),
+          tokens: '$modelDir/tokens.txt',
+          numThreads: numThreads,
+          debug: false,
+        ),
+      ),
+    );
+    return SherpaOnlineSpeechEngine._(recognizer);
+  }
+
+  @override
+  LocalSpeechEngineSession beginSession() =>
+      _SherpaOnlineSpeechEngineSession(_recognizer);
+
+  @override
+  void dispose() {
+    _recognizer.free();
+  }
+}
+
+class _SherpaOnlineSpeechEngineSession implements LocalSpeechEngineSession {
+  _SherpaOnlineSpeechEngineSession(this._recognizer)
+      : _stream = _recognizer.createStream();
+
+  final sherpa.OnlineRecognizer _recognizer;
+  final sherpa.OnlineStream _stream;
+
+  @override
+  String get text => _recognizer.getResult(_stream).text;
+
+  @override
+  bool get isEndpoint => _recognizer.isEndpoint(_stream);
+
+  @override
+  void acceptPcm16(Uint8List data) {
+    _stream.acceptWaveform(
+      samples: pcm16ToFloat32(data),
+      sampleRate: 16000,
+    );
+    _drain();
+  }
+
+  @override
+  void inputFinished() {
+    _stream.inputFinished();
+    _drain();
+  }
+
+  void _drain() {
+    while (_recognizer.isReady(_stream)) {
+      _recognizer.decode(_stream);
+    }
+  }
+
+  @override
+  String takeFinalAndReset() {
+    final t = text;
+    _recognizer.reset(_stream);
+    return t;
+  }
+
+  @override
+  void free() {
+    _stream.free();
+  }
+}
+
+/// PCM16 小端字节 → Float32（归一化到 -1..1，与 sherpa-onnx 要求一致）。
+Float32List pcm16ToFloat32(Uint8List data) {
+  final n = data.length ~/ 2;
+  final out = Float32List(n);
+  for (var i = 0; i < n; i++) {
+    final lo = data[i * 2];
+    final hi = data[i * 2 + 1];
+    var s = lo | (hi << 8);
+    if (s >= 0x8000) {
+      s -= 0x10000;
+    }
+    out[i] = s / 32768.0;
+  }
+  return out;
+}
+
+/// 本地识别事件（方案 4.2）。
+///
+/// - `partial` 替换本段预览
+/// - `final` 确认本段
+/// - 端点只结束一段，不触发保存
+@immutable
+class LocalRecognitionEvent {
+  const LocalRecognitionEvent({
+    required this.sessionId,
+    required this.segmentId,
+    required this.revision,
+    required this.text,
+    required this.isFinal,
+  });
+
+  final String sessionId;
+  final int segmentId;
+  final int revision;
+  final String text;
+
+  /// true = 本段已确认（final）；false = 本段实时预览（partial）。
+  final bool isFinal;
+}
+
+/// 本地识别驱动：绑定一个 PCM16 音频块流，逐段产出识别事件。
+class LocalRecognitionController {
+  LocalRecognitionController({required LocalSpeechEngine engine})
+      : _engine = engine;
+
+  final LocalSpeechEngine _engine;
+  LocalSpeechEngineSession? _session;
+
+  String? _sessionId;
+  int _segmentId = 0;
+  int _revision = 0;
+
+  final StreamController<LocalRecognitionEvent> _events =
+      StreamController<LocalRecognitionEvent>.broadcast(sync: true);
+
+  /// 识别事件流。
+  Stream<LocalRecognitionEvent> get events => _events.stream;
+
+  bool get isActive => _session != null;
+
+  /// 开始收听指定 sessionId 的音频块（调用方负责订阅并转发）。
+  void begin(String sessionId) {
+    _session?.free();
+    _session = _engine.beginSession();
+    _sessionId = sessionId;
+    _segmentId = 0;
+    _revision = 0;
+  }
+
+  /// 喂一块 PCM16。
+  void feed(Uint8List pcm16) {
+    final session = _session;
+    if (session == null) {
+      return;
+    }
+    session.acceptPcm16(pcm16);
+    _emitPartial();
+
+    if (session.isEndpoint) {
+      _finalizeSegment();
+    }
+  }
+
+  /// 停止并收尾：inputFinished → 取最终文字 → 产出 final。
+  void end() {
+    final session = _session;
+    if (session == null) {
+      return;
+    }
+    session.inputFinished();
+    _emitPartial();
+    final text = session.takeFinalAndReset();
+    if (text.isNotEmpty) {
+      _events.add(
+        LocalRecognitionEvent(
+          sessionId: _sessionId ?? '',
+          segmentId: _segmentId,
+          revision: ++_revision,
+          text: text,
+          isFinal: true,
+        ),
+      );
+    }
+    session.free();
+    _session = null;
+  }
+
+  void _emitPartial() {
+    final session = _session;
+    if (session == null) {
+      return;
+    }
+    final text = session.text;
+    if (text.isEmpty) {
+      return;
+    }
+    _events.add(
+      LocalRecognitionEvent(
+        sessionId: _sessionId ?? '',
+        segmentId: _segmentId,
+        revision: ++_revision,
+        text: text,
+        isFinal: false,
+      ),
+    );
+  }
+
+  void _finalizeSegment() {
+    final session = _session!;
+    final text = session.takeFinalAndReset();
+    if (text.isNotEmpty) {
+      _events.add(
+        LocalRecognitionEvent(
+          sessionId: _sessionId ?? '',
+          segmentId: _segmentId,
+          revision: ++_revision,
+          text: text,
+          isFinal: true,
+        ),
+      );
+    }
+    _segmentId++;
+  }
+
+  /// 释放（不产出事件）。
+  Future<void> dispose() async {
+    _session?.free();
+    _session = null;
+    _engine.dispose();
+    await _events.close();
+  }
+}

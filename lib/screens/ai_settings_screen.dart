@@ -34,6 +34,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   bool _obscureIflytekApiKey = true;
   bool _obscureIflytekApiSecret = true;
   bool _speechInputEnabled = false;
+  bool _localSpeechEnabled = false;
 
   // API 服务预设：DeepSeek 官方 / 自定义（兼容 OpenAI 格式的任意服务）
   String _apiPreset = AppConfig.AI_PRESET_DEEPSEEK;
@@ -62,6 +63,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     _speechInputEnabled =
         appConfig.speechRecognitionMode == AppConfig.SPEECH_MODE_IFLYTEK &&
             appConfig.iflytekSpeechEnabled;
+    _localSpeechEnabled = appConfig.localSpeechEnabled;
 
     // API 服务预设：旧配置按地址/模型推断，新配置直接读字段
     _apiPreset = appConfig.aiApiPreset;
@@ -181,6 +183,17 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
           SettingsSection(
             title: _text('语音输入', 'Voice Input'),
             children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.mic,
+                title: _text('本地语音输入', 'On-device voice input'),
+                subtitle: _text(
+                  '使用随安装包内置的本地模型，离线可用，无需账号或密钥。',
+                  'Uses the built-in on-device model. Works offline; no account or key needed.',
+                ),
+                value: _localSpeechEnabled,
+                onChanged: (value) =>
+                    setState(() => _localSpeechEnabled = value),
+              ),
               SettingsSwitchRow(
                 glyph: SettingsGlyph.mic,
                 title: _text('讯飞语音输入', 'iFlytek voice input'),
@@ -967,6 +980,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     return base.copyWith(
       speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
       iflytekSpeechEnabled: _speechInputEnabled,
+      localSpeechEnabled: _localSpeechEnabled,
       iflytekAppId: appId.isEmpty ? null : appId,
       iflytekApiKey: apiKey.isEmpty ? null : apiKey,
       iflytekApiSecret: apiSecret.isEmpty ? null : apiSecret,
@@ -1289,6 +1303,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
       updateAiApiKey: true,
       speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
       iflytekSpeechEnabled: _speechInputEnabled,
+      localSpeechEnabled: _localSpeechEnabled,
       iflytekAppId: iflytekAppId.isEmpty ? null : iflytekAppId,
       iflytekApiKey: iflytekApiKey.isEmpty ? null : iflytekApiKey,
       iflytekApiSecret: iflytekApiSecret.isEmpty ? null : iflytekApiSecret,

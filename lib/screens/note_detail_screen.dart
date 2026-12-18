@@ -23,6 +23,7 @@ import 'package:inkpaper/widgets/note_editor_page.dart';
 import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:inkpaper/widgets/note_more_options_menu.dart';
 import 'package:inkpaper/widgets/note_preview_text.dart';
+import 'package:inkpaper/widgets/note_recordings_section.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
@@ -601,6 +602,10 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                           );
                         },
                       ),
+
+                      // 本笔记的录音（本地语音输入）：可试听、可单段删除
+                      if (_note != null)
+                        NoteRecordingsSection(noteId: _note!.id),
                     ],
                   ),
                 ),

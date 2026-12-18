@@ -5,22 +5,28 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/app_config_model.dart';
-import 'package:record/record.dart';
+import 'package:inkpaper/services/recording_service.dart';
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+/// 讯飞在线语音识别（WebSocket 实时听写）适配器。
+///
+/// 麦克风采集不再由本类持有：统一走 [RecordingService]（唯一的麦克风持有者，
+/// PCM16 / 16 kHz / 单声道）。本类只负责讯飞协议（签名 URL、帧格式、结果解析）。
 class IflytekSpeechService {
-  IflytekSpeechService(this.config);
+  IflytekSpeechService(this.config, {RecordingService? recordingService})
+      : _recording = recordingService ?? RecordingService.instance;
 
   static const String _host = 'iat-api.xfyun.cn';
   static const String _path = '/v2/iat';
   static const String _baseUrl = 'wss://$_host$_path';
 
   final AppConfig config;
-  final AudioRecorder _recorder = AudioRecorder();
+  final RecordingService _recording;
   WebSocketChannel? _channel;
-  StreamSubscription<List<int>>? _audioSubscription;
+  StreamSubscription<RecordingChunk>? _audioSubscription;
   StreamSubscription<dynamic>? _socketSubscription;
+  StreamSubscription<double>? _levelSubscription;
   bool _isListening = false;
   String _lastText = '';
 
@@ -56,11 +62,6 @@ class IflytekSpeechService {
     }
 
     try {
-      if (!await _recorder.hasPermission()) {
-        onError?.call('没有麦克风权限');
-        return false;
-      }
-
       _lastText = '';
       _onDone = onDone;
       _doneEmitted = false;
@@ -77,21 +78,22 @@ class IflytekSpeechService {
         },
       );
 
-      final stream = await _recorder.startStream(
-        const RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-      );
+      // 统一录音服务：只从它取 PCM16 / 16 kHz / 单声道 的音频块。
+      final session = await _recording.start();
+      if (session == null) {
+        onError?.call(_recording.lastError ?? '没有麦克风权限');
+        await stopListening();
+        return false;
+      }
 
       var isFirstFrame = true;
       _isListening = true;
-      _audioSubscription = stream.listen(
-        (audioData) {
+      _audioSubscription = _recording.chunks.listen(
+        (chunk) {
           if (!_isListening || _channel == null) {
             return;
           }
+          final audioData = chunk.data;
           final frame = <String, dynamic>{
             'data': {
               'status': isFirstFrame ? 0 : 1,
@@ -112,12 +114,12 @@ class IflytekSpeechService {
           }
           _channel!.sink.add(jsonEncode(frame));
           isFirstFrame = false;
-          onSoundLevel?.call(_soundLevel(audioData));
         },
         onError: (Object error) {
           onError?.call(error.toString());
         },
       );
+      _levelSubscription = _recording.levels.listen(onSoundLevel ?? (_) {});
       return true;
     } on Object catch (e) {
       onError?.call(e.toString());
@@ -132,11 +134,11 @@ class IflytekSpeechService {
     }
     _isListening = false;
     try {
-      if (await _recorder.isRecording()) {
-        await _recorder.stop();
-      }
       await _audioSubscription?.cancel();
       _audioSubscription = null;
+      await _levelSubscription?.cancel();
+      _levelSubscription = null;
+      await _recording.stop();
       _channel?.sink.add(
         jsonEncode({
           'data': {
@@ -269,26 +271,7 @@ class IflytekSpeechService {
     return buffer.toString().trim();
   }
 
-  double _soundLevel(List<int> audioData) {
-    if (audioData.isEmpty) {
-      return 0;
-    }
-    var sum = 0.0;
-    var count = 0;
-    for (var i = 0; i + 1 < audioData.length; i += 2) {
-      final sample = audioData[i] | (audioData[i + 1] << 8);
-      final signed = sample > 32767 ? sample - 65536 : sample;
-      sum += signed * signed;
-      count += 1;
-    }
-    if (count == 0) {
-      return 0;
-    }
-    return (sum / count / (32768 * 32768)).clamp(0, 1).toDouble();
-  }
-
   Future<void> dispose() async {
     await stopListening();
-    await _recorder.dispose();
   }
 }

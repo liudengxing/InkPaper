@@ -186,7 +186,35 @@ class DatabaseService {
     await db.execute(createObsidianSourcesSql);
     await db.execute(createObsidianBindingsSql);
     await db.execute(createObsidianBindingsIndexSql);
+
+    // 笔记录音关联表（v18）
+    await db.execute(createNoteRecordingsSql);
+    await db.execute(createNoteRecordingsIndexSql);
   }
+
+  /// 笔记录音（v18）。一条笔记对应零到多段录音（方案 6.1）。
+  static const String tableNoteRecordings = 'note_recordings';
+
+  static const String createNoteRecordingsSql = '''
+    CREATE TABLE IF NOT EXISTS $tableNoteRecordings(
+      recording_id TEXT PRIMARY KEY,
+      note_id TEXT NOT NULL,
+      relative_path TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'audio/wav',
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      byte_length INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL DEFAULT '',
+      created_at TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      transcription_status TEXT NOT NULL DEFAULT 'done',
+      model_version TEXT
+    )
+  ''';
+
+  static const String createNoteRecordingsIndexSql = '''
+    CREATE INDEX IF NOT EXISTS idx_note_recordings_note
+    ON $tableNoteRecordings(note_id)
+  ''';
 
   /// Obsidian 导入的来源注册表（v17）。
   ///
@@ -441,6 +469,11 @@ class DatabaseService {
       await db.execute(createObsidianSourcesSql);
       await db.execute(createObsidianBindingsSql);
       await db.execute(createObsidianBindingsIndexSql);
+    }
+    if (oldVersion < 18) {
+      // v18: 笔记录音关联表（note_recordings）。纯增量建表，无数据回填。
+      await db.execute(createNoteRecordingsSql);
+      await db.execute(createNoteRecordingsIndexSql);
     }
   }
 

@@ -7,12 +7,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
 import 'package:inkpaper/services/draft_service.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_edit_history_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
+import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/speech_service.dart';
+import 'package:inkpaper/services/voice_input_controller.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/legacy_remote_media.dart';
@@ -174,6 +179,23 @@ class _NoteEditorState extends State<NoteEditor>
   final SpeechService _speechService = SpeechService();
   bool _isSpeechListening = false;
   String _partialSpeechText = '';
+
+  // 本地语音输入（1.1.158）：内置模型，离线可用。
+  LocalVoiceInputService? _localVoiceService;
+  VoiceInputController? _voiceInputController;
+  bool _isLocalSpeechListening = false;
+
+  /// 本次编辑里已确认、待随笔记保存的录音草稿。
+  final List<VoiceInputDraft> _pendingRecordings = [];
+
+  /// 是否走本地识别：开了本地开关且没有走讯飞在线模式。
+  bool get _useLocalSpeech =>
+      Provider.of<AppProvider>(context, listen: false)
+          .appConfig
+          .localSpeechEnabled &&
+      !Provider.of<AppProvider>(context, listen: false)
+          .appConfig
+          .iflytekSpeechInputEnabled;
   // 🚀 标签自动补全相关
   OverlayEntry? _tagSuggestionOverlay;
   int _tagStartPosition = 0;
@@ -631,6 +653,12 @@ class _NoteEditorState extends State<NoteEditor>
       _speechAnimationController.stop();
       _speechAnimationController.reset();
     }
+    // 本地语音输入：结束会话并释放引擎。
+    if (_voiceInputController != null) {
+      _voiceInputController!.removeListener(_onLocalVoiceChanged);
+      unawaited(_voiceInputController!.cancel());
+      _voiceInputController = null;
+    }
 
     _textController.dispose();
     _lineCountNotifier.dispose();
@@ -954,7 +982,11 @@ class _NoteEditorState extends State<NoteEditor>
       // 版本分界线：这次保存成功后编辑器就关闭，把保存前的内容留档
       await _snapshotHistory(_initialSavedContent);
 
-      await widget.onSave(finalContent);
+      // onSave 可能返回新建笔记的 id（home_screen 的 createNote 返回 Note.id）。
+      final saved = await widget.onSave(finalContent);
+      final savedNoteId =
+          saved is String && saved.isNotEmpty ? saved : widget.currentNoteId;
+      await _bindPendingRecordings(savedNoteId);
       await _clearDraft();
       _hasSuccessfullySaved = true;
 
@@ -3535,6 +3567,12 @@ class _NoteEditorState extends State<NoteEditor>
       return;
     }
 
+    // 本地语音输入（离线，内置模型）走独立会话。
+    if (_useLocalSpeech) {
+      await _toggleLocalSpeechRecognition();
+      return;
+    }
+
     _speechToggleStartedAt = DateTime.now();
 
     try {
@@ -3601,6 +3639,143 @@ class _NoteEditorState extends State<NoteEditor>
       // [_speechToggleGuard] 之后自动过期，按钮不会永久失效
       _speechToggleStartedAt = null;
     }
+  }
+
+  // ── 本地语音输入（1.1.158，内置模型，离线）────────────────────────────
+
+  /// 本地语音输入的开始/停止切换：同一时刻只有一个 VoiceInputController。
+  Future<void> _toggleLocalSpeechRecognition() async {
+    _speechToggleStartedAt = DateTime.now();
+    try {
+      if (_isLocalSpeechListening) {
+        await _stopLocalSpeechRecognition();
+      } else {
+        await _startLocalSpeechRecognition();
+      }
+    } finally {
+      _speechToggleStartedAt = null;
+    }
+  }
+
+  Future<void> _startLocalSpeechRecognition() async {
+    final hasPermission = await _speechService.checkPermission();
+    if (!hasPermission) {
+      final granted = await _speechService.requestPermission();
+      if (!granted) {
+        if (mounted) {
+          SnackBarUtils.showError(
+            context,
+            AppLocalizationsSimple.of(context)?.microphonePermissionRequired ??
+                '需要麦克风权限才能使用语音识别',
+          );
+        }
+        return;
+      }
+    }
+
+    final service = _localVoiceService ??= LocalVoiceInputService();
+    final controller = await service.createController();
+    if (controller == null) {
+      if (mounted) {
+        SnackBarUtils.showError(context, '本地语音模型初始化失败');
+      }
+      return;
+    }
+    _voiceInputController = controller;
+    controller.addListener(_onLocalVoiceChanged);
+
+    setState(() {
+      _partialSpeechText = '';
+      _isLocalSpeechListening = true;
+    });
+
+    final ok = await controller.start();
+    if (!ok) {
+      _isLocalSpeechListening = false;
+      controller.removeListener(_onLocalVoiceChanged);
+      if (mounted) {
+        SnackBarUtils.showError(context, controller.error ?? '无法开始录音');
+      }
+    }
+  }
+
+  void _onLocalVoiceChanged() {
+    final c = _voiceInputController;
+    if (c == null || !mounted) {
+      return;
+    }
+    if (c.phase == VoiceInputPhase.recording) {
+      setState(() {
+        _partialSpeechText = c.text;
+      });
+      if (c.soundLevel > 0.1) {
+        _speechHeardAnySound = true;
+        if (!_speechAnimationController.isAnimating) {
+          _speechAnimationController.repeat();
+        }
+      } else if (_speechAnimationController.isAnimating) {
+        _speechAnimationController.stop();
+        _speechAnimationController.reset();
+      }
+    }
+  }
+
+  Future<void> _stopLocalSpeechRecognition() async {
+    final controller = _voiceInputController;
+    if (controller == null) {
+      return;
+    }
+    controller.removeListener(_onLocalVoiceChanged);
+    setState(() => _isLocalSpeechListening = false);
+    _speechAnimationController.stop();
+    _speechAnimationController.reset();
+
+    final draft = await controller.stop();
+    _voiceInputController = null;
+    if (!mounted) {
+      return;
+    }
+    if (draft != null && draft.text.trim().isNotEmpty) {
+      _insertText(draft.text.trim());
+    }
+    if (draft != null && draft.recordingReady) {
+      _pendingRecordings.add(draft);
+    }
+    setState(() => _partialSpeechText = '');
+  }
+
+  /// 保存成功后，把本次编辑里已确认的录音写进 `note_recordings` 关联表。
+  Future<void> _bindPendingRecordings(String? noteId) async {
+    if (noteId == null || noteId.isEmpty || _pendingRecordings.isEmpty) {
+      return;
+    }
+    final repo = NoteRecordingRepository();
+    for (final draft in _pendingRecordings) {
+      final path = draft.recordingPath;
+      if (path == null) {
+        continue;
+      }
+      final f = File(path);
+      if (!await f.exists()) {
+        continue;
+      }
+      final recordingId = draft.sessionId.isNotEmpty
+          ? draft.sessionId
+          : 'rec-${DateTime.now().microsecondsSinceEpoch}';
+      final bytes = await f.length();
+      final recording = NoteRecording(
+        recordingId: recordingId,
+        noteId: noteId,
+        relativePath: RecordingStorageService.relativePathFor(recordingId),
+        durationMs: draft.recordingDurationMs,
+        byteLength: bytes,
+        sha256: await RecordingStorageService().sha256Of(f),
+        createdAt: DateTime.now(),
+        sortOrder: await repo.nextSortOrder(noteId),
+      );
+      await repo.save(recording);
+    }
+    _pendingRecordings.clear();
   }
 
   Widget _buildMoreOptionButton({

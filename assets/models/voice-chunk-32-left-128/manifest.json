@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "modelId": "xiaomi-zipformer-small-35m",
+  "revision": "chunk-32-left-128",
+  "variant": "fp16",
+  "delivery": "bundled",
+  "recognizerFamily": "zipformer-transducer",
+  "languages": ["zh", "en", "yue"],
+  "streaming": true,
+  "license": "Apache-2.0",
+  "source": "https://huggingface.co/pkufool/zipformer-small-streaming",
+  "files": [
+    {
+      "name": "encoder-chunk-32-left-128.fp16.onnx",
+      "bytes": 46246891,
+      "sha256": "1eda69dd322e78ffac6e9549a7e2ba878be7f1ddb149fa1e6fedd70ded7c39d1"
+    },
+    {
+      "name": "decoder-chunk-32-left-128.onnx",
+      "bytes": 24950841,
+      "sha256": "f01d5714af722620e4e4805f596511f80b4abdb67c7a046df00d5dfa4d869a26"
+    },
+    {
+      "name": "joiner-chunk-32-left-128.fp16.onnx",
+      "bytes": 11965189,
+      "sha256": "8c25dcaaa6f04c0a642e0fc1b05aa21b58e3af9bcd053e11dd7c589f25b73157"
+    },
+    {
+      "name": "tokens.txt",
+      "bytes": 114134,
+      "sha256": "5beaddf82e078ef5644dcad130f3c4817a04016bfb0f31c0df28c6b4fa8df3af"
+    },
+    {
+      "name": "zh-en-yue-11661.vocab",
+      "bytes": 158066,
+      "sha256": "df2ce60539c45c7650726a5174817fe65fb3b3595e94578a910f905df3a69a67"
+    }
+  ]
+}

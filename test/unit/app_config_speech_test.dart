@@ -71,4 +71,27 @@ void main() {
       expect(legacy.speechInputEnabled, isFalse);
     });
   });
+
+  group('AppConfig.localSpeechEnabled（本地语音识别）', () {
+    test('默认关闭；开了本地开关即可用（无需讯飞密钥）', () {
+      expect(AppConfig().localSpeechEnabled, isFalse);
+      final local = AppConfig(localSpeechEnabled: true);
+      expect(local.speechInputEnabled, isTrue);
+      expect(local.iflytekSpeechInputEnabled, isFalse);
+    });
+
+    test('localSpeechEnabled 走 fromJson/toJson 往返', () {
+      final parsed = AppConfig.fromJson({'localSpeechEnabled': true});
+      expect(parsed.localSpeechEnabled, isTrue);
+      expect(parsed.toJson()['localSpeechEnabled'], isTrue);
+    });
+
+    test('copyWith localSpeechEnabled 可开可关', () {
+      final on = AppConfig().copyWith(localSpeechEnabled: true);
+      expect(on.localSpeechEnabled, isTrue);
+      expect(on.speechInputEnabled, isTrue);
+      expect(
+          on.copyWith(localSpeechEnabled: false).speechInputEnabled, isFalse);
+    });
+  });
 }

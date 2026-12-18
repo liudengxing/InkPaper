@@ -281,7 +281,7 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
             try {
               final appProvider =
                   Provider.of<AppProvider>(context, listen: false);
-              await appProvider.createNote(content);
+              final created = await appProvider.createNote(content);
 
               if (mounted && context.mounted) {
                 Navigator.pop(context); // 关闭编辑器
@@ -291,6 +291,7 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
                       '笔记已创建',
                 );
               }
+              return created.id;
             } on Object catch (e) {
               if (mounted && context.mounted) {
                 SnackBarUtils.showError(

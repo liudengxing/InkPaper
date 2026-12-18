@@ -1706,13 +1706,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             try {
               final appProvider =
                   Provider.of<AppProvider>(context, listen: false);
-              await appProvider.createNote(content);
+              final created = await appProvider.createNote(content);
 
               if (!mounted || !context.mounted) {
-                return;
+                return created.id;
               }
 
               _afterNoteCreated(appProvider);
+              return created.id;
             } on Object catch (e) {
               if (kDebugMode) {
                 debugPrint('HomeScreen: 创建笔记失败: $e');
@@ -1766,10 +1767,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             try {
               final appProvider =
                   Provider.of<AppProvider>(context, listen: false);
-              await appProvider.createNote(content);
+              final created = await appProvider.createNote(content);
 
               if (!mounted || !context.mounted) {
-                return;
+                return created.id;
               }
 
               _afterNoteCreated(appProvider);
@@ -1782,6 +1783,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       '已添加来自分享的笔记',
                 );
               }
+              return created.id;
             } on Object catch (e) {
               if (kDebugMode) {
                 debugPrint('HomeScreen: 创建笔记失败: $e');

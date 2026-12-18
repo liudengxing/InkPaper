@@ -142,7 +142,7 @@ class AppConfig {
   static const String databaseName = 'notes.db';
 
   /// 数据库版本
-  static const int databaseVersion = 17;
+  static const int databaseVersion = 18;
 
   /// 表名 - 笔记表
   static const String tableNotes = 'notes';

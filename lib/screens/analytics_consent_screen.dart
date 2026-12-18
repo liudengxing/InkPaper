@@ -71,7 +71,7 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
         ],
       ),
     );
-    if (readPolicy == true && mounted) {
+    if ((readPolicy ?? false) && mounted) {
       await _openPrivacy();
     }
   }
@@ -109,7 +109,9 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
                           child: Text(
                             '加入用户体验计划',
                             style: TextStyle(
-                                fontSize: 15.5, fontWeight: FontWeight.w500),
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
                       ),

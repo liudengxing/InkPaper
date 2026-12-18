@@ -45,6 +45,102 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
     }
   }
 
+  Future<void> _showProgramDetails() async {
+    if (_busy || _readingPrivacy || !_isCurrent) {
+      return;
+    }
+    final readPolicy = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: const Text('用户体验计划'),
+        content: const Text(
+          '开启开关并点击「进入 Ink Paper」即表示同意加入。关闭开关也能正常使用全部笔记功能。\n\n'
+          '加入后，小纸会上传随机安装编号、安装和每日活跃事件、版本、平台与时间，用于改进产品。不会上传笔记内容。\n\n'
+          '你可以随时在「设置 → 隐私政策 → 用户体验计划」中退出。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('阅读隐私政策'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+    if (readPolicy == true && mounted) {
+      await _openPrivacy();
+    }
+  }
+
+  void _toggleProgram(bool value) {
+    if (!_busy && !_needsWithdrawal && _isCurrent) {
+      setState(() => _joinCandidate = value);
+    }
+  }
+
+  Widget _programRow() {
+    final enabled = !_busy && !_needsWithdrawal;
+    final selected = _joinCandidate && !_needsWithdrawal;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: SettingsMetrics.rowHorizontalPadding,
+        vertical: 8,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Semantics(
+                    toggled: selected,
+                    enabled: enabled,
+                    child: InkWell(
+                      onTap: enabled ? () => _toggleProgram(!selected) : null,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: const Align(
+                          widthFactor: 1,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '加入用户体验计划',
+                            style: TextStyle(
+                                fontSize: 15.5, fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '了解用户体验计划',
+                  onPressed: _busy ? null : _showProgramDetails,
+                  icon: Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: SettingsPalette.icon(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ExcludeFocus(
+            child: ExcludeSemantics(
+              child: SettingsSwitch(
+                value: selected,
+                onChanged: enabled ? _toggleProgram : null,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _enter(_Choice choice) async {
     if (_busy || _readingPrivacy || !_isCurrent) {
       return;
@@ -76,9 +172,9 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
         SnackBar(
           content: Text(
             _needsWithdrawal
-                ? '未能确认退出，重启后仍可能参与。请重试退出。'
+                ? '未能确认退出，重启后仍可能参与。请点击「进入 Ink Paper」重试退出。'
                 : choice == _Choice.join
-                    ? '加入未完成，请重试或选择不加入。'
+                    ? '加入未完成，请重试或关闭开关后进入。'
                     : '未能保存选择，下次启动可能会再次询问。',
           ),
         ),
@@ -131,8 +227,7 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final accent = SettingsPalette.accent(context);
-    final showJoin = widget.offerProgram && _joinCandidate && !_needsWithdrawal;
+    final join = widget.offerProgram && _joinCandidate && !_needsWithdrawal;
 
     return PopScope(
       canPop: false,
@@ -144,36 +239,22 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
       child: SettingsScaffold(
         title: '欢迎使用小纸笔记',
         showBack: false,
-        bottomBar: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_busy) ...[
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: LinearProgressIndicator(color: accent),
-              ),
-            ],
-            if (showJoin) ...[
-              SettingsPrimaryButton(
-                label: '同意加入并进入 Ink Paper',
-                glyph: SettingsGlyph.check,
-                onPressed: _busy ? null : () => _enter(_Choice.join),
-              ),
-              const SizedBox(height: 8),
-              SettingsSecondaryButton(
-                label: '不加入，直接进入',
-                onPressed: _busy ? null : () => _enter(_Choice.decline),
-              ),
-            ] else
-              SettingsPrimaryButton(
-                label: _needsWithdrawal ? '重试退出并进入 Ink Paper' : '进入 Ink Paper',
-                glyph: _needsWithdrawal
-                    ? SettingsGlyph.refresh
-                    : SettingsGlyph.chevronRight,
-                onPressed: _busy ? null : () => _enter(_Choice.decline),
-              ),
-          ],
+        actions: widget.offerProgram
+            ? null
+            : [
+                IconButton(
+                  tooltip: '阅读隐私政策',
+                  onPressed: _busy ? null : _openPrivacy,
+                  icon: const Icon(Icons.privacy_tip_outlined),
+                ),
+              ],
+        bottomBar: SettingsPrimaryButton(
+          label: '进入 Ink Paper',
+          glyph: SettingsGlyph.chevronRight,
+          busy: _busy,
+          onPressed: _busy
+              ? null
+              : () => _enter(join ? _Choice.join : _Choice.decline),
         ),
         children: [
           Padding(
@@ -188,33 +269,7 @@ class _AnalyticsConsentScreenState extends State<AnalyticsConsentScreen> {
               ),
             ),
           ),
-          if (widget.offerProgram) ...[
-            SettingsSection(
-              children: [
-                SettingsSwitchRow(
-                  glyph: SettingsGlyph.shield,
-                  title: '加入用户体验计划',
-                  value: _joinCandidate && !_needsWithdrawal,
-                  onChanged: _busy || _needsWithdrawal
-                      ? null
-                      : (value) => setState(() => _joinCandidate = value),
-                ),
-              ],
-            ),
-            const SettingsInfo(
-              '参与后会上传随机安装编号、安装和每日活跃事件、版本、平台与时间，用于改进小纸。'
-              '笔记内容不会随统计上传。可在设置的「隐私政策」中随时退出。',
-            ),
-          ],
-          SettingsSection(
-            children: [
-              SettingsRow(
-                glyph: SettingsGlyph.lock,
-                title: '阅读隐私政策',
-                onTap: _busy ? null : _openPrivacy,
-              ),
-            ],
-          ),
+          if (widget.offerProgram) SettingsSection(children: [_programRow()]),
         ],
       ),
     );

@@ -993,6 +993,12 @@ class Translations {
       'en':
           'Pack videos too; the archive grows a lot and clips over 150MB are skipped',
     },
+    'includeRecordingsLabel': {'zh': '包含录音', 'en': 'Include Recordings'},
+    'includeRecordingsDescription': {
+      'zh': '把笔记里的录音一并打包；纯文字/Markdown 导出不含音频，请用完整 ZIP',
+      'en':
+          'Pack note recordings too; plain text/Markdown exports carry no audio',
+    },
     'includeTagsLabel': {'zh': '包含标签', 'en': 'Include Tags'},
     'includeTagsDescription': {'zh': '保留笔记的标签信息', 'en': 'Keep tag information'},
     'encryptionOptionsTitle': {'zh': '加密选项', 'en': 'Encryption Options'},

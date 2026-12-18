@@ -1809,6 +1809,9 @@ class DatabaseService {
   }) async {
     final db = await database;
     var imported = 0;
+    // 最近一次导入的「原 id → 当前库里 id」映射。
+    // asNewNotes 会换新 id；录音等附加数据靠它找回关联的笔记。
+    lastImportIdMap.clear();
 
     await db.transaction((txn) async {
       for (final note in notes) {
@@ -1826,6 +1829,7 @@ class DatabaseService {
             );
 
             await upsertNote(txn, newNote);
+            lastImportIdMap[note.id] = newNote.id;
             imported++;
           } else if (overwriteExisting) {
             // 存在则更新、不存在则插入（已软删的行保持删除状态）
@@ -1833,6 +1837,7 @@ class DatabaseService {
               txn,
               await _detachConflictingRemoteId(txn, note),
             );
+            lastImportIdMap[note.id] = note.id;
             imported++;
           } else {
             // 检查是否存在相同ID的笔记
@@ -1850,6 +1855,7 @@ class DatabaseService {
                 txn,
                 await _detachConflictingRemoteId(txn, note),
               );
+              lastImportIdMap[note.id] = note.id;
               imported++;
             }
           }
@@ -1861,6 +1867,12 @@ class DatabaseService {
 
     return imported;
   }
+
+  /// 最近一次导入：备份包里的 note id → 导入后库里的 note id。
+  ///
+  /// 只有真正落库的笔记才有条目；`asNewNotes` 会换新 id，调用方据此
+  /// 把录音等附加数据的 noteId 改写成新 id 再入库。
+  final Map<String, String> lastImportIdMap = {};
 
   /// 同一个服务端 uid 只能被一条本地笔记认领。
   ///

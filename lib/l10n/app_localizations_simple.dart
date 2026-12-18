@@ -656,6 +656,12 @@ class AppLocalizationsSimple {
         'includeVideosDescription',
         fallback: '视频也一并打包；备份包会明显变大，单段超过 150MB 会跳过',
       );
+  String get includeRecordingsLabel =>
+      _t('includeRecordingsLabel', fallback: '包含录音');
+  String get includeRecordingsDescription => _t(
+        'includeRecordingsDescription',
+        fallback: '把笔记里的录音一并打包；纯文字/Markdown 导出不含音频，请用完整 ZIP',
+      );
   String get includeTagsLabel => _t('includeTagsLabel', fallback: '包含标签');
   String get includeTagsDescription =>
       _t('includeTagsDescription', fallback: '保留笔记的标签信息');

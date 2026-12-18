@@ -8,14 +8,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/attachment_maintenance_service.dart';
 import 'package:inkpaper/services/backup_archive_service.dart';
 import 'package:inkpaper/services/backup_encryption_service.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/services/preferences_service.dart';
+import 'package:inkpaper/services/recording_backup_restore_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -51,20 +54,27 @@ class _DecodedBackupContent {
 Future<BackupArchiveFileResult> _buildBackupOnDisk({
   required File target,
   required Directory images,
+  required Directory recordingsDirectory,
   required List<Note> notes,
   required BackupContentFormat format,
   required bool includeImages,
   required bool includeVideos,
+  bool includeRecordings = false,
+  List<NoteRecording> recordings = const [],
   BackupObsidianRegistry? obsidianRegistry,
 }) =>
     Isolate.run(
-      () => BackupArchiveService(imagesDirectoryProvider: () async => images)
-          .buildArchiveToFile(
+      () => BackupArchiveService(
+        imagesDirectoryProvider: () async => images,
+        recordingsDirectoryProvider: () async => recordingsDirectory,
+      ).buildArchiveToFile(
         target: target,
         notes: notes,
         format: format,
         includeImages: includeImages,
         includeVideos: includeVideos,
+        includeRecordings: includeRecordings,
+        recordings: recordings,
         obsidianRegistry: obsidianRegistry,
         markdownExporter: DatabaseService().exportNoteToMarkdown,
       ),
@@ -83,6 +93,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   String _selectedExportFormat = 'JSON';
   bool _includeImages = true;
   bool _includeVideos = true;
+  bool _includeRecordings = true;
   bool _includeTags = true;
   bool _encryptBackup = false;
   final TextEditingController _passwordController = TextEditingController();
@@ -695,6 +706,19 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
             });
           },
         ),
+        // 包含录音选项（方案 6.3：完整本地 ZIP 默认包含保留的录音）
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.mic,
+          title: l10n?.includeRecordingsLabel ?? '包含录音',
+          subtitle: l10n?.includeRecordingsDescription ??
+              '把笔记里的录音一并打包；纯文字/Markdown 导出不含音频，请用完整 ZIP',
+          value: _includeRecordings,
+          onChanged: (value) {
+            setState(() {
+              _includeRecordings = value;
+            });
+          },
+        ),
         // 包含标签选项
         SettingsSwitchRow(
           glyph: SettingsGlyph.tag,
@@ -1006,13 +1030,20 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
 
       try {
         final docs = await getApplicationDocumentsDirectory();
+        // 录音一律走 note_recordings 关联表读；已删除的录音不在表里，天然不进包
+        final recordings = _includeRecordings
+            ? await NoteRecordingRepository().listAll()
+            : const <NoteRecording>[];
         final built = await _buildBackupOnDisk(
           target: backupFile,
           images: Directory('${docs.path}/images'),
+          recordingsDirectory: Directory('${docs.path}/recordings'),
           notes: exportNotes,
           format: exportFormat,
           includeImages: _includeImages,
           includeVideos: _includeVideos,
+          includeRecordings: _includeRecordings,
+          recordings: recordings,
           obsidianRegistry: obsidianRegistry,
         );
         missingImages = built.missingImageCount;
@@ -1269,6 +1300,12 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
         if (discardedRestoredCount == 0) {
           restoredImages = decodedArchive.restoredImageCount;
           restoredVideos = decodedArchive.restoredVideoCount;
+        }
+        if (imported > 0 && decodedArchive.restoredRecordings.isNotEmpty) {
+          await RecordingBackupRestoreService().bindRestored(
+            restored: decodedArchive.restoredRecordings,
+            idMap: _databaseService.lastImportIdMap,
+          );
         }
         final obsidianRegistry = decodedArchive.obsidianRegistry;
         if (obsidianRegistry != null) {

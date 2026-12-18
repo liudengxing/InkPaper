@@ -28,7 +28,9 @@ class _FakeRecordPlatform extends RecordPlatform
 
   @override
   Future<Stream<Uint8List>> startStream(
-      String recorderId, RecordConfig config) async {
+    String recorderId,
+    RecordConfig config,
+  ) async {
     startStreamCalls++;
     lastConfig = config;
     recording = true;
@@ -75,7 +77,9 @@ class _FakeRecordPlatform extends RecordPlatform
 
   @override
   Future<bool> isEncoderSupported(
-          String recorderId, AudioEncoder encoder) async =>
+    String recorderId,
+    AudioEncoder encoder,
+  ) async =>
       true;
 
   @override
@@ -97,7 +101,8 @@ void main() {
       expect(RecordingService.computeSoundLevel(Uint8List(0)), 0);
       expect(
         RecordingService.computeSoundLevel(
-            Uint8List.fromList(List.filled(64, 0))),
+          Uint8List.fromList(List.filled(64, 0)),
+        ),
         0,
       );
     });

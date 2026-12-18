@@ -92,7 +92,8 @@ class NoteRecordingRepository {
 
   /// 该笔记的录音数量与总时长（列表摘要用）。
   Future<({int count, int totalDurationMs})> summaryForNote(
-      String noteId) async {
+    String noteId,
+  ) async {
     final db = await _db.database;
     final rows = await db.rawQuery(
       'SELECT COUNT(*) AS c, IFNULL(SUM(duration_ms), 0) AS d '
@@ -102,7 +103,7 @@ class NoteRecordingRepository {
     final row = rows.first;
     return (
       count: (row['c'] as int?) ?? 0,
-      totalDurationMs: (row['d'] as int?) ?? 0
+      totalDurationMs: (row['d'] as int?) ?? 0,
     );
   }
 

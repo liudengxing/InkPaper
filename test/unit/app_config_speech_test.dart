@@ -91,7 +91,9 @@ void main() {
       expect(on.localSpeechEnabled, isTrue);
       expect(on.speechInputEnabled, isTrue);
       expect(
-          on.copyWith(localSpeechEnabled: false).speechInputEnabled, isFalse);
+        on.copyWith(localSpeechEnabled: false).speechInputEnabled,
+        isFalse,
+      );
     });
   });
 }

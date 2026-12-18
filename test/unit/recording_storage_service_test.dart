@@ -26,8 +26,10 @@ void main() {
       RecordingStorageService(documentsDirectory: () async => tmp);
 
   test('relativePathFor 是 recordings/<id>.wav', () {
-    expect(RecordingStorageService.relativePathFor('rec-1'),
-        'recordings/rec-1.wav');
+    expect(
+      RecordingStorageService.relativePathFor('rec-1'),
+      'recordings/rec-1.wav',
+    );
   });
 
   test('newRecordingFile → RecordingWriter 写完 → exists 为 true', () async {
@@ -41,8 +43,10 @@ void main() {
     await w.finish();
 
     expect(await svc.exists('recordings/rec-1.wav'), isTrue);
-    expect(await svc.fileFor('recordings/rec-1.wav').then((x) => x.exists()),
-        isTrue);
+    expect(
+      await svc.fileFor('recordings/rec-1.wav').then((x) => x.exists()),
+      isTrue,
+    );
 
     // sha256 与 byteLength 可算
     final digest = await svc.sha256Of(f);
@@ -74,8 +78,10 @@ void main() {
       ..[10] = 0x56
       ..[11] = 0x45;
     expect(RecordingStorageService.looksLikeWav(wav), isTrue);
-    expect(RecordingStorageService.looksLikeWav(Uint8List.fromList([1, 2, 3])),
-        isFalse);
+    expect(
+      RecordingStorageService.looksLikeWav(Uint8List.fromList([1, 2, 3])),
+      isFalse,
+    );
   });
 
   test('listFileNames 列出 recordings 目录下的文件', () async {

@@ -36,3 +36,14 @@
 脚本校验 APK 包名和版本、APK/AAB 签名、签名包架构、品牌字体、授权文本及大字库排除。AAB 的版本仍需在发布渠道复核。混淆符号按目标保存在本地归档的 symbols 下，排查崩溃时须与包匹配。flutter clean 会清理 build 目录，长期留存的产物和符号须先移到受控位置。CI 将清单作为独立附件，符号不上传到公开 Release。
 
 真机验收时核对手机已安装 base.apk 与候选 APK 的 SHA-256，记录版本和启动结果。把 APK 复制到下载目录不能作为已安装证据。商店分包安装不适用单 APK 哈希比较。
+
+## 发版后补齐各渠道（用本地包）
+
+CI 的 Gitee 镜像只同步代码、tag 和 Release 本体（SKIP_ASSET_UPLOAD=1），不带 APK 附件。Release 页会先出现、用户已能看到，但上面没有本版 APK——发版人在 CI 成功后要立刻补齐，别等 GitHub 下载：
+
+- **直接用本地包**：刚跑过的 python scripts/build_android.py release --release-date <当天> --analytics true 产出的 build/packages/<版本>/<时间>-release-<短 sha>/ 里就是正式包（manifest.json 的 dirty 必须是 false）。跨零点的日期要显式传 --release-date。
+- **夸克网盘（主渠道）**：upload 到「软件分享 / inkPaper 笔记」，再把上一版移进「历史版本」。
+- **Gitee**：python scripts/gitee_release.py --tag v1.1.x --dist build/release-<号> --assets InkPaper-v1.1.x-android.apk（复用 CI 已建的 Release）。
+- **验证**：匿名下载核对字节数和 SHA-256 与本地包一致；公开分享页能看到新文件名。
+- Gitee 旧版按「保留最新五版」清理；只删 Gitee Release，不动 git tag。
+

@@ -27,6 +27,7 @@ import 'package:inkpaper/services/note_search_pager.dart';
 import 'package:inkpaper/services/notification_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
+import 'package:inkpaper/services/recording_cleanup_service.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
 import 'package:inkpaper/services/unified_reference_manager.dart';
 import 'package:inkpaper/services/webdav_service.dart';
@@ -2332,6 +2333,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await _databaseService.purgeDeletedNote(id);
       // 笔记行没了，历史版本也一并清掉
       unawaited(NoteEditHistoryService.instance.clearForNote(id));
+      // 录音（关联行 + 物理文件）跟着这条笔记一起彻底清掉（6.2 第 5 条）。
+      unawaited(RecordingCleanupService().purgeForNotes([id]));
       return true;
     } on Object catch (e) {
       debugPrint('AppProvider: 彻底删除笔记失败: $e');
@@ -2349,6 +2352,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       for (final id in ids) {
         unawaited(NoteEditHistoryService.instance.clearForNote(id));
       }
+      unawaited(RecordingCleanupService().purgeForNotes(ids));
       return count;
     } on Object catch (e) {
       debugPrint('AppProvider: 清空最近删除失败: $e');

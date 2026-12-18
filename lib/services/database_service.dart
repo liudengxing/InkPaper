@@ -883,6 +883,23 @@ class DatabaseService {
     );
   }
 
+  /// 软删超过 [age] 的笔记 id（到期清理前用来先找出要连带清理的录音）。
+  Future<List<String>> getDeletedNoteIdsOlderThan(
+    Duration age, {
+    DatabaseExecutor? executor,
+  }) async {
+    final db = executor ?? await database;
+    final threshold = DateTime.now().subtract(age).toIso8601String();
+    final rows = await db.query(
+      'notes',
+      columns: ['id'],
+      where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED' "
+          'AND IFNULL(deleted_at, ?) < ?',
+      whereArgs: [threshold, threshold],
+    );
+    return rows.map((r) => r['id']! as String).toList();
+  }
+
   // 获取所有笔记
   /// 获取所有笔记（兼容旧代码）
   Future<List<Note>> getNotes() async {

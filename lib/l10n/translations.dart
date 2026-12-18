@@ -2578,6 +2578,14 @@ class Translations {
       'zh': '按选择跳过视频：{count} 个',
       'en': 'Videos skipped: {count}',
     },
+    'webdavRecordingsUploaded': {
+      'zh': '录音：{count} 个',
+      'en': 'Recordings: {count}',
+    },
+    'webdavRecordingsRestored': {
+      'zh': '恢复录音：{count} 个',
+      'en': 'Recordings restored: {count}',
+    },
     'webdavBackupNotesCount': {
       'zh': '笔记：{count} 条',
       'en': 'Notes: {count}',

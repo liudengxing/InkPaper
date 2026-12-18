@@ -1481,6 +1481,17 @@ class AppLocalizationsSimple {
   String get backupImageAttachmentsDesc => locale.languageCode == 'zh'
       ? '开启后会把笔记里的图片和视频一起备份到 WebDAV；视频走增量，已备份过的不会重传'
       : 'Back up images and videos in notes to WebDAV. Videos are incremental — already-backed-up files are not re-uploaded';
+  String get backupRecordings =>
+      locale.languageCode == 'zh' ? '包含录音' : 'Include Recordings';
+  String get backupRecordingsDesc => locale.languageCode == 'zh'
+      ? '把笔记里的录音一起备份到 WebDAV（默认关）；开启后录音会上传到云端的 recordings 目录'
+      : 'Include note recordings in WebDAV backups (off by default); recordings are uploaded to the recordings folder on the server';
+  String webdavRecordingsUploaded(int count) =>
+      _t('webdavRecordingsUploaded', fallback: '录音：{count} 个')
+          .replaceAll('{count}', count.toString());
+  String webdavRecordingsRestored(int count) =>
+      _t('webdavRecordingsRestored', fallback: '恢复录音：{count} 个')
+          .replaceAll('{count}', count.toString());
   String get enableTimedBackup =>
       locale.languageCode == 'zh' ? '启用定时备份' : 'Enable Timed Backup';
   String get autoBackupToWebdav => locale.languageCode == 'zh'

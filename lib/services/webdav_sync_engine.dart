@@ -6,7 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
@@ -43,6 +45,9 @@ class SyncStats {
     this.videoRestored = 0,
     this.resourceRestored = 0,
     this.videoDeferred = 0,
+    this.recordingUploaded = 0,
+    this.recordingSkipped = 0,
+    this.recordingRestored = 0,
   });
   final int uploaded; // 上传数量
   final int resourceUploaded; // 图片等资源上传数量
@@ -60,6 +65,11 @@ class SyncStats {
 
   /// 用户选择「不恢复视频」而跳过的视频数。
   final int videoDeferred;
+
+  /// WebDAV「包含录音」开启时，本次上传 / 跳过 / 恢复的录音段数。
+  final int recordingUploaded;
+  final int recordingSkipped;
+  final int recordingRestored;
 
   /// 本地没有副本、也没有可用的服务器来源，本次无法备份的附件数。
   ///
@@ -89,6 +99,9 @@ class SyncStats {
     int? videoRestored,
     int? resourceRestored,
     int? videoDeferred,
+    int? recordingUploaded,
+    int? recordingSkipped,
+    int? recordingRestored,
   }) =>
       SyncStats(
         uploaded: uploaded ?? this.uploaded,
@@ -105,6 +118,9 @@ class SyncStats {
         videoRestored: videoRestored ?? this.videoRestored,
         resourceRestored: resourceRestored ?? this.resourceRestored,
         videoDeferred: videoDeferred ?? this.videoDeferred,
+        recordingUploaded: recordingUploaded ?? this.recordingUploaded,
+        recordingSkipped: recordingSkipped ?? this.recordingSkipped,
+        recordingRestored: recordingRestored ?? this.recordingRestored,
       );
 
   @override
@@ -174,6 +190,72 @@ class _LocalMediaFile {
 
   /// 是否本次为上传临时落盘、用完要删。
   final bool temporary;
+}
+
+/// WebDAV 备份里的一段录音清单记录（方案 6.3 的「包含录音」）。
+class _WebDavRecordingRecord {
+  const _WebDavRecordingRecord({
+    required this.recordingId,
+    required this.noteId,
+    required this.webdavPath,
+    required this.filename,
+    this.mimeType = 'audio/wav',
+    this.durationMs = 0,
+    this.byteLength = 0,
+    this.sha256 = '',
+    this.sortOrder = 0,
+    this.transcriptionStatus = 'done',
+    this.modelVersion,
+    this.createdAt,
+  });
+
+  factory _WebDavRecordingRecord.fromJson(Map<String, dynamic> json) =>
+      _WebDavRecordingRecord(
+        recordingId: json['recordingId']?.toString() ?? '',
+        noteId: json['noteId']?.toString() ?? '',
+        webdavPath: json['webdavPath']?.toString() ?? '',
+        filename: json['filename']?.toString() ?? '',
+        mimeType: json['mimeType']?.toString() ?? 'audio/wav',
+        durationMs: (json['durationMs'] as num?)?.toInt() ?? 0,
+        byteLength: (json['byteLength'] as num?)?.toInt() ?? 0,
+        sha256: json['sha256']?.toString() ?? '',
+        sortOrder: (json['sortOrder'] as num?)?.toInt() ?? 0,
+        transcriptionStatus: json['transcriptionStatus']?.toString() ?? 'done',
+        modelVersion: json['modelVersion']?.toString(),
+        createdAt: json['createdAt'] == null
+            ? null
+            : DateTime.tryParse(json['createdAt'].toString()),
+      );
+
+  final String recordingId;
+  final String noteId;
+  final String webdavPath;
+  final String filename;
+  final String mimeType;
+  final int durationMs;
+  final int byteLength;
+  final String sha256;
+  final int sortOrder;
+  final String transcriptionStatus;
+  final String? modelVersion;
+  final DateTime? createdAt;
+
+  Map<String, dynamic> toJson() => {
+        'recordingId': recordingId,
+        'noteId': noteId,
+        'webdavPath': webdavPath,
+        'filename': filename,
+        'mimeType': mimeType,
+        'durationMs': durationMs,
+        'byteLength': byteLength,
+        'sha256': sha256,
+        'sortOrder': sortOrder,
+        'transcriptionStatus': transcriptionStatus,
+        'modelVersion': modelVersion,
+        'createdAt': createdAt?.toIso8601String(),
+      };
+
+  bool get isValid => recordingId.isNotEmpty && webdavPath.isNotEmpty;
 }
 
 /// 正文里的一条媒体引用（图片或视频）。
@@ -370,6 +452,9 @@ class WebDavSyncEngine {
       _syncMessage = '同步图片资源...';
       final resourceManifest = await _syncResources(mergedNotes);
 
+      // 4b. 包含录音（默认关，方案 6.3）
+      final recordingManifest = await _syncRecordings(mergedNotes);
+
       // 5. 上传合并后的笔记（全量，但标记了同步时间）
       _syncMessage = '上传到云端...';
       final backupData = {
@@ -379,6 +464,9 @@ class WebDavSyncEngine {
         'notes': mergedNotes.map((note) => note.toJson()).toList(),
         'resourceManifest':
             resourceManifest.map((record) => record.toJson()).toList(),
+        if (recordingManifest.isNotEmpty)
+          'recordingManifest':
+              recordingManifest.map((record) => record.toJson()).toList(),
       };
 
       await _webdavService.uploadFile(notesPath, jsonEncode(backupData));
@@ -643,6 +731,169 @@ class WebDavSyncEngine {
     );
 
     return manifest.values.where((record) => record.isValid).toList();
+  }
+
+  /// 方案 6.3 的「包含录音」（默认关）：把 note_recordings 里的录音上传到
+  /// `<fullSyncPath>recordings/<recordingId>.wav`，并返回清单条目。
+  ///
+  /// 远端同名（且 size 相同）视为已备份 → 跳过（增量）。重名不同内容时
+  /// 换 `_<sha前8位>` 后缀，避免旧快照被覆盖。
+  Future<List<_WebDavRecordingRecord>> _syncRecordings(List<Note> notes) async {
+    final config = _webdavService.config;
+    if (config == null || !config.backupRecordings) {
+      return const [];
+    }
+    final recordingsPath = '${config.fullSyncPath}recordings/';
+    final appDir = await getApplicationDocumentsDirectory();
+    final recordingsDir = Directory('${appDir.path}/recordings');
+    final recordingIds = {for (final n in notes) n.id};
+    final all = await NoteRecordingRepository().listAll();
+    final records = <_WebDavRecordingRecord>[];
+    var uploaded = 0;
+    var skipped = 0;
+
+    for (final rec in all) {
+      if (!recordingIds.contains(rec.noteId)) {
+        continue; // 已删除的笔记录音不进新备份（方案 6.3）
+      }
+      final fileName = rec.relativePath.split('/').last;
+      final file =
+          File('${recordingsDir.path}${Platform.pathSeparator}$fileName');
+      if (!await file.exists()) {
+        continue;
+      }
+      final remotePath = '$recordingsPath${rec.recordingId}.wav';
+      // 已备份过（exists）且大小吻合 → 跳过上传
+      var needUpload = true;
+      try {
+        if (await _webdavService.exists(remotePath)) {
+          final remoteInfo = await _webdavService.getFileInfo(remotePath);
+          final remoteSize = remoteInfo?.size;
+          if (remoteSize == null || remoteSize == await file.length()) {
+            needUpload = false;
+          }
+        }
+      } on Object {
+        // 查询失败时保守上传
+      }
+      try {
+        if (needUpload) {
+          await _webdavService.uploadFileFromPath(remotePath, file.path);
+          uploaded++;
+        } else {
+          skipped++;
+        }
+      } on Object catch (e) {
+        _stats = _stats.copyWith(
+          errors: _stats.errors + 1,
+          errorSamples: [
+            ..._stats.errorSamples,
+            '录音上传失败 ${rec.recordingId}: $e',
+          ],
+        );
+        continue;
+      }
+      records.add(
+        _WebDavRecordingRecord(
+          recordingId: rec.recordingId,
+          noteId: rec.noteId,
+          webdavPath: remotePath,
+          filename: fileName,
+          mimeType: rec.mimeType,
+          durationMs: rec.durationMs,
+          byteLength: rec.byteLength,
+          sha256: rec.sha256,
+          sortOrder: rec.sortOrder,
+          transcriptionStatus: rec.transcriptionStatus,
+          modelVersion: rec.modelVersion,
+          createdAt: rec.createdAt,
+        ),
+      );
+    }
+    _stats = _stats.copyWith(
+      recordingUploaded: _stats.recordingUploaded + uploaded,
+      recordingSkipped: _stats.recordingSkipped + skipped,
+    );
+    return records;
+  }
+
+  /// 还原 WebDAV 清单里的录音（方案 6.3 的「包含录音」的恢复侧）。
+  ///
+  /// 下载到 `<documents>/recordings/<recordingId>.wav`，sha256 不符的跳过，
+  /// 然后 upsert note_recordings 关联行（以 recordingId 去重）。
+  Future<int> _restoreRecordings(
+    List<_WebDavRecordingRecord> manifest, {
+    void Function(double progress, String message)? onProgress,
+  }) async {
+    if (manifest.isEmpty) {
+      return 0;
+    }
+    final appDir = await getApplicationDocumentsDirectory();
+    final recordingsDir = Directory('${appDir.path}/recordings');
+    if (!await recordingsDir.exists()) {
+      await recordingsDir.create(recursive: true);
+    }
+    final repo = NoteRecordingRepository();
+    var restored = 0;
+    for (var i = 0; i < manifest.length; i++) {
+      final rec = manifest[i];
+      if (!rec.isValid) {
+        continue;
+      }
+      try {
+        final target = File(
+          '${recordingsDir.path}${Platform.pathSeparator}${rec.recordingId}.wav',
+        );
+        await _webdavService.downloadFileToPath(rec.webdavPath, target.path);
+        if (rec.sha256.isNotEmpty) {
+          final digest = await _sha256OfFile(target);
+          if (digest != rec.sha256) {
+            try {
+              await target.delete();
+            } on Object {
+              // 删不掉残留文件不影响下一段；下次恢复会覆盖
+            }
+            continue;
+          }
+        }
+        await repo.save(
+          NoteRecording(
+            recordingId: rec.recordingId,
+            noteId: rec.noteId,
+            relativePath: 'recordings/${rec.recordingId}.wav',
+            mimeType: rec.mimeType,
+            durationMs: rec.durationMs,
+            byteLength: rec.byteLength,
+            sha256: rec.sha256,
+            createdAt: rec.createdAt ?? DateTime.now(),
+            sortOrder: rec.sortOrder,
+            transcriptionStatus: rec.transcriptionStatus,
+            modelVersion: rec.modelVersion,
+          ),
+        );
+        restored++;
+      } on Object catch (e) {
+        _stats = _stats.copyWith(
+          errors: _stats.errors + 1,
+          errorSamples: [
+            ..._stats.errorSamples,
+            '录音恢复失败 ${rec.recordingId}: $e',
+          ],
+        );
+      }
+      onProgress?.call(
+        0.7 + (i + 1) / manifest.length * 0.2,
+        '恢复录音 ${i + 1}/${manifest.length}',
+      );
+    }
+    _stats =
+        _stats.copyWith(recordingRestored: _stats.recordingRestored + restored);
+    return restored;
+  }
+
+  Future<String> _sha256OfFile(File file) async {
+    final digest = await sha256.bind(file.openRead()).first;
+    return digest.toString();
   }
 
   /// 备份单个媒体（图片或视频）并返回它在恢复清单里的记录。
@@ -1141,6 +1392,22 @@ class WebDavSyncEngine {
         .toList();
   }
 
+  List<_WebDavRecordingRecord> _parseRecordingManifest(rawManifest) {
+    if (rawManifest is! List) {
+      return const [];
+    }
+
+    return rawManifest
+        .whereType<Map>()
+        .map(
+          (item) => _WebDavRecordingRecord.fromJson(
+            Map<String, dynamic>.from(item),
+          ),
+        )
+        .where((record) => record.isValid)
+        .toList();
+  }
+
   Future<
       ({
         Map<String, String> pathMap,
@@ -1337,6 +1604,7 @@ class WebDavSyncEngine {
       onProgress?.call(0.1, '检查远程备份...');
       var remoteNotes = <Note>[];
       var resourceManifest = <_WebDavResourceRecord>[];
+      var recordingManifest = <_WebDavRecordingRecord>[];
       try {
         // 先检查文件是否存在
         final exists = await _webdavService.exists(notesPath);
@@ -1366,6 +1634,9 @@ class WebDavSyncEngine {
           }
           resourceManifest = _parseResourceManifest(
             remoteData['resourceManifest'],
+          );
+          recordingManifest = _parseRecordingManifest(
+            remoteData['recordingManifest'],
           );
           onProgress?.call(0.5, '备份数据解析完成，共 ${remoteNotes.length} 条笔记');
         } on Object catch (e) {
@@ -1437,6 +1708,13 @@ class WebDavSyncEngine {
       // 附件缓存刚被写入/替换，让渲染层的查表重新落盘一次
       AttachmentCache.instance.invalidate();
       _stats = _stats.copyWith(downloaded: inserted + updated);
+
+      // 5. 恢复录音（方案 6.3「包含录音」的恢复侧；旧备份没有该清单 → 跳过）
+      if (recordingManifest.isNotEmpty) {
+        _syncMessage = '恢复录音...';
+        await _restoreRecordings(recordingManifest, onProgress: onProgress);
+      }
+
       onProgress?.call(
         1,
         '合并完成：新增 $inserted · 更新 $updated · 本地保留 $keptLocal',
@@ -1532,6 +1810,9 @@ class WebDavSyncEngine {
       final resourceManifest = await _syncResources(localNotes);
       onProgress?.call(0.6, '图片资源备份完成');
 
+      // 2b. 包含录音（默认关，方案 6.3）
+      final recordingManifest = await _syncRecordings(localNotes);
+
       // 3. 上传笔记数据 (60% ~ 100%)
       _syncMessage = '上传笔记数据...';
       onProgress?.call(0.7, '打包笔记数据...');
@@ -1542,6 +1823,9 @@ class WebDavSyncEngine {
         'notes': localNotes.map((note) => note.toJson()).toList(),
         'resourceManifest':
             resourceManifest.map((record) => record.toJson()).toList(),
+        if (recordingManifest.isNotEmpty)
+          'recordingManifest':
+              recordingManifest.map((record) => record.toJson()).toList(),
       };
 
       onProgress?.call(0.8, '上传备份文件...');

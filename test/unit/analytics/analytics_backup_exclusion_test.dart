@@ -188,4 +188,24 @@ void main() {
       expect(backupSet, hasLength(extractionSet.length));
     });
   });
+
+  group('本地语音（方案 6.3）系统备份排除', () {
+    test('backup_rules 排除 voice_models 与 recordings', () {
+      final paths = _allExcludePaths(backupRules);
+      expect(paths, contains('voice_models'), reason: '模型权重不进任何系统备份');
+      expect(paths, contains('recordings'), reason: '录音属隐私音频');
+    });
+
+    test(
+        'data_extraction_rules cloud-backup 与 device-transfer 都排除 voice_models 与 recordings',
+        () {
+      final cloud = _sectionExcludePaths(dataExtractionRules, 'cloud-backup');
+      final transfer =
+          _sectionExcludePaths(dataExtractionRules, 'device-transfer');
+      for (final path in ['voice_models', 'recordings']) {
+        expect(cloud, contains(path));
+        expect(transfer, contains(path));
+      }
+    });
+  });
 }

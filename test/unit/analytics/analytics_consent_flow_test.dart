@@ -621,6 +621,75 @@ void main() {
       coordinator.dispose();
     });
   });
+
+  // ---------------------------------------------------------------------------
+  // 欢迎页只弹一次：welcomeSeen 持久标记
+  // ---------------------------------------------------------------------------
+
+  group('欢迎页只弹一次', () {
+    test('没看过欢迎页时 welcomeSeen 为 false', () async {
+      final coordinator = buildCoordinator();
+      expect((await coordinator.consentState()).welcomeSeen, isFalse);
+      coordinator.dispose();
+    });
+
+    test('markWelcomeSeen 写入并跨重启保留', () async {
+      final coordinator = buildCoordinator();
+      await coordinator.markWelcomeSeen();
+      expect((await coordinator.consentState()).welcomeSeen, isTrue);
+      coordinator.dispose();
+
+      // 模拟进程重启：新的授权管理器读盘。
+      final restarted = AnalyticsConsentManager(
+        supportDirectoryProvider: () async => harness.supportDirectory,
+        clock: harness.clock,
+      );
+      expect((await restarted.read()).welcomeSeen, isTrue);
+    });
+
+    test('markWelcomeSeen 不改授权状态：不生成身份，也不允许统计', () async {
+      final coordinator = buildCoordinator();
+      await coordinator.markWelcomeSeen();
+
+      final state = await coordinator.consentState();
+      expect(state.status, ConsentStatus.unknown);
+      expect(state.hasDecided, isFalse);
+      expect(state.allowsCollection, isFalse);
+      expect(await coordinator.currentInstallId(), isNull);
+      expect(await harness.repository.count(), 0);
+      expect(harness.generatedUuids, isEmpty);
+      coordinator.dispose();
+    });
+
+    test('同意的同时就记下 welcomeSeen', () async {
+      final coordinator = buildCoordinator();
+      api.failNext = true; // 留住事件
+      await coordinator.grantConsent();
+      expect((await coordinator.consentState()).welcomeSeen, isTrue);
+      coordinator.dispose();
+    });
+
+    test('拒绝也记下 welcomeSeen（拒绝后不再弹）', () async {
+      final coordinator = buildCoordinator();
+      await coordinator.withdrawConsent();
+      expect((await coordinator.consentState()).welcomeSeen, isTrue);
+      coordinator.dispose();
+    });
+
+    test('重复 markWelcomeSeen 幂等，不刷新同意时间', () async {
+      final coordinator = buildCoordinator();
+      api.failNext = true;
+      await coordinator.grantConsent();
+      final acceptedAt = (await coordinator.consentState()).consentedAt;
+      harness.clock.advance(const Duration(hours: 3));
+
+      await coordinator.markWelcomeSeen();
+      final state = await coordinator.consentState();
+      expect(state.consentedAt, acceptedAt);
+      expect(state.welcomeSeen, isTrue);
+      coordinator.dispose();
+    });
+  });
 }
 
 /// 让协调器内部的异步回调跑完。

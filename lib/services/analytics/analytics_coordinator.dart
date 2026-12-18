@@ -224,6 +224,24 @@ class AnalyticsCoordinator {
   /// 读取当前授权状态。
   Future<ConsentState> consentState() => _consent.read();
 
+  /// 欢迎页已经展示过（按过「进入 InkPaper」）时调用，持久记录以免下次启动再弹。
+  ///
+  /// 即使编译期总开关关闭也要记：没开放统计的构建同样只该弹一次欢迎页。
+  Future<void> markWelcomeSeen() async {
+    if (_disposed) {
+      return;
+    }
+    try {
+      await _consent.markWelcomeSeen();
+      _notify();
+    } on Object catch (error) {
+      _log.warning(
+        'Marking welcome seen failed',
+        data: {'error': '$error'},
+      );
+    }
+  }
+
   /// 用户**现在**是否真正参与统计（总开关 + 授权都满足）。
   Future<bool> isParticipationActive() async {
     try {

@@ -17,203 +17,21 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 /// ⚠️ 本文本是与代码同步维护的**实现口径说明**，不是经过法务审核的正式隐私
 /// 政策。正式文本以发布渠道为准，二者不一致时以发布文本为准（见
 /// `docs/云开发/匿名统计/统计隐私政策草稿.md` 的定稿清单）。
-class PrivacyPolicyScreen extends StatelessWidget {
-  const PrivacyPolicyScreen({super.key, this.showProgramEntry = true});
-
-  final bool showProgramEntry;
-
-  @override
-  Widget build(BuildContext context) {
-    return SettingsScaffold(
-      title: '隐私政策',
-      showBack: false,
-      actions: [
-        CloseButton(onPressed: () => context.pop()),
-      ],
-      children: [
-        if (showProgramEntry)
-          SettingsSection(
-            title: '参与设置',
-            children: [
-              SettingsRow(
-                glyph: SettingsGlyph.activity,
-                title: '用户体验计划',
-                subtitle: '仅在版本开放且你主动参与后上报安装和活跃情况',
-                onTap: () => context.push('/settings/experience-program'),
-              ),
-            ],
-          ),
-        const _Section(
-          title: '1. 收集目的',
-          paragraphs: [
-            'InkPaper 是一款本地优先的笔记应用，笔记数据默认保存在你的设备上。为了解产品的整体使用情况、判断后续功能改进方向，我们提供了「InkPaper 用户体验计划」（User Experience Improvement Program）。',
-            '该计划用于统计累计参与安装数量、每日新增安装数量与每日活跃安装数量，并作为后续留存分析的数据基础。',
-            '我们按安装编号计数。同一编号在北京时间同一天只计一次活跃。退出后重新参与会生成新编号，因此安装数不等于实际人数。',
-          ],
-        ),
-        const _Section(
-          title: '2. 收集字段',
-          paragraphs: [
-            '只有在你主动参与后，客户端才会生成并上传以下字段：',
-          ],
-          bullets: [
-            'event_type：事件类型，取值仅为 install（安装）或 active（每日活跃）',
-            'install_id：随机生成的安装实例标识（UUID v4）',
-            'platform：平台标识，当前固定为 android',
-            'app_version：APP 版本号',
-            'occurred_at：事件发生的真实时间',
-          ],
-        ),
-        const _Section(
-          title: '3. 我们不收集什么',
-          paragraphs: [
-            '以下内容不会通过统计接口上传：',
-          ],
-          bullets: [
-            '笔记标题、正文、图片与附件',
-            '标签名称、搜索关键词与待办内容',
-            '设备硬件标识（IMEI、Android ID、广告 ID 等）',
-            '用户账号信息（本应用没有注册和登录系统）',
-            '地理位置、通讯录、通话记录等系统隐私数据',
-          ],
-        ),
-        const _Section(
-          title: '4. 安装标识如何生成',
-          paragraphs: [
-            'install_id 是客户端随机生成的 UUID v4，不使用任何设备硬件标识或指纹。这个编号可以关联同一次参与期间的多条统计记录。',
-            '标识保存在应用私有目录。我们已在 Android 的备份和换机规则中排除安装标识、授权状态和待上传事件。',
-            '清除应用数据或重新安装后，只有再次参与才会生成新标识。',
-          ],
-        ),
-        const _Section(
-          title: '5. 自愿参与与退出',
-          paragraphs: [
-            '欢迎页的「加入用户体验计划」开关默认开启。保持开启并点击「进入 Ink Paper」即同意加入。关闭开关后进入也能正常使用全部笔记功能。你可以在计划页随时更改选择。',
-            '你可以随时在「设置 → 支持 → 隐私政策 → 用户体验计划」中关闭开关退出。',
-            '在你明确同意之前，客户端不会生成安装标识、不会产生统计事件、不会创建待上传队列，也不会向统计接口发起任何请求。',
-          ],
-        ),
-        const _Section(
-          title: '6. 退出后会发生什么',
-          paragraphs: [
-            '关闭后，应用会停止新的统计上报，并尝试取消后台任务、清空本地队列、删除安装标识。已经发出的请求可能仍会到达服务器。',
-            '如果退出状态未保存，请按提示重试。如果本地数据未清理完，应用会在下次启动或重新参与前重试清理。',
-            '退出不会自动删除已上传的历史数据。需要查询或删除时，请尽量在退出前保存统计参考编号。',
-          ],
-        ),
-        const _Section(
-          title: '7. 云端服务与部署地域',
-          paragraphs: [
-            '统计数据由腾讯云 CloudBase 提供云端处理服务，当前部署地域为中国上海。数据传输使用 HTTPS 加密。',
-            '服务端记录接收时间并汇总每日安装量与活跃量。网关访问日志还会记录来源 IP、请求头、请求时间和状态码，用于限流、安全与故障排查。统计业务表不保存 IP。',
-          ],
-        ),
-        const _Section(
-          title: '8. 数据保存期限',
-          paragraphs: [
-            '本地待上传队列上限为 500 条，应用在维护队列时清理超过 30 天的事件。',
-            '含安装编号的云端明细计划从服务端收到时起保留 90 天。自动清理仍在演练，明细可能保留更久。无法识别个人的每日汇总计划长期保留。',
-            '普通排错日志的保存目标为 30 天。我们仍在核实实际日志覆盖范围、安全日志及备份的保存期限。',
-          ],
-        ),
-        const _Section(
-          title: '9. 数据安全与意见反馈',
-          paragraphs: [
-            '统计队列使用独立的本地数据库，不读取笔记内容。',
-            '提交意见反馈时，我们会收到你填写的内容、可选联系方式、反馈类型、应用版本和平台。参与计划时，反馈可能附带已有的安装标识用于限制提交频率。匿名反馈不会自动附带该标识。',
-          ],
-        ),
-        const _Section(
-          title: '10. 查阅或删除历史统计数据',
-          paragraphs: [
-            '可通过下方邮箱或意见反馈提出请求。请说明要查阅还是删除、参与的大致时间，并留下回复方式。我们会在 15 个工作日内答复。',
-            '如有统计参考编号，可一并提供以帮助定位。它不是身份证明。没有编号也可以联系我们，但可能无法定位记录。请勿提供密码、验证码或笔记内容。',
-            '目前没有云端自助删除入口。服务端的请求核验和处理流程仍需验证。',
-          ],
-        ),
-        SettingsSection(
-          children: [
-            SettingsRow(
-              glyph: SettingsGlyph.email,
-              title: '电子邮件',
-              subtitle: AppConfig.supportEmail,
-              onTap: () => openSupportEmail(context),
-            ),
-            SettingsRow(
-              glyph: SettingsGlyph.editNote,
-              title: '意见反馈',
-              subtitle: '问题和建议直达',
-              onTap: () => context.push('/feedback'),
-            ),
-          ],
-        ),
-        const SettingsInfo(
-          '本页面说明与客户端实现保持一致，随功能变更同步更新。正式发布文本以应用商店与官网公示版本为准。',
-        ),
-      ],
-    );
-  }
-}
-
-/// 带标题的说明段落，沿用纸本目录的分组标题 + 正文排版。
-class _Section extends StatelessWidget {
-  const _Section({
-    required this.title,
-    required this.paragraphs,
-    this.bullets = const <String>[],
-  });
-
-  final String title;
-  final List<String> paragraphs;
-  final List<String> bullets;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final bodyStyle = TextStyle(
-      fontSize: 14,
-      height: 1.75,
-      color: colors.onSurface.withValues(alpha: 0.72),
-    );
-    return SettingsSection(
-      title: title,
-      divided: false,
-      children: [
-        for (final text in paragraphs)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
-            child: Text(text, style: bodyStyle),
-          ),
-        for (final item in bullets)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('· ', style: bodyStyle),
-                Expanded(child: Text(item, style: bodyStyle)),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// 设置里的「用户体验计划」页面（任务书 V1.1 §3.6）。
+/// 首次启动的同意页里，《隐私政策》链接到这里；设置 → 支持 → 隐私政策也到这里。
 ///
-/// 同时检查实际参与状态和保存的授权，区分已退出和仍需重试退出。
-class ExperienceProgramScreen extends StatefulWidget {
-  const ExperienceProgramScreen({super.key, this.coordinator});
+/// 「参与设置」里的「加入用户体验计划」开关就在本页顶部（默认打开）：
+/// 用户点「进入 InkPaper」就按当前选择写授权（见 analytics_consent_screen.dart 的
+/// `AnalyticsConsentScreen`）。授权后在这里关闭开关 = 退出体验计划。
+class PrivacyPolicyScreen extends StatefulWidget {
+  const PrivacyPolicyScreen({super.key, this.coordinator});
 
   final AnalyticsCoordinator? coordinator;
 
   @override
-  State<ExperienceProgramScreen> createState() =>
-      _ExperienceProgramScreenState();
+  State<PrivacyPolicyScreen> createState() => _PrivacyPolicyScreenState();
 }
 
-class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
+class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
   // 退出写盘失败后，重新进入页面时也要允许重试，即使暂时读不到旧授权。
   static final _unsavedWithdrawals = Expando<bool>();
 
@@ -230,6 +48,15 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
   bool get _needsExitRetry =>
       (_unsavedWithdrawals[_coordinator] ?? false) ||
       (!_loadFailed && _consent.isAccepted && !_enabled);
+
+  /// 还没作出选择的首次启动用户：欢迎页的开关「默认打开」。
+  ///
+  /// 尚未落盘任何授权时（unknown）开关按候选默认显示为开；用户在这里把它关掉
+  /// 就是明确拒绝（after [ConsentState.hasDecided] 之后 [_enabled] 才是真值）。
+  bool get _defaultOnForUndecided =>
+      !_busy && !_loadFailed && !_consent.hasDecided;
+
+  bool get _switchValue => _defaultOnForUndecided || _enabled;
 
   @override
   void initState() {
@@ -381,7 +208,7 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
     );
 
     return SettingsScaffold(
-      title: '用户体验计划',
+      title: '隐私政策',
       showBack: false,
       actions: [
         CloseButton(onPressed: () => context.pop()),
@@ -416,30 +243,14 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
           )
         else if (_coordinator.buildEnabled)
           SettingsSection(
+            title: '参与设置',
             children: [
               SettingsSwitchRow(
-                glyph: SettingsGlyph.sparkle,
-                title: '参与用户体验计划',
+                glyph: SettingsGlyph.activity,
+                title: '加入用户体验计划',
                 subtitle: _statusText(),
-                value: _enabled,
+                value: _switchValue,
                 onChanged: _busy ? null : _toggle,
-              ),
-            ],
-          )
-        else
-          SettingsSection(
-            divided: false,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-                child: Text(
-                  '当前版本未开放统计功能。',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    height: 1.7,
-                    color: colors.onSurface.withValues(alpha: 0.72),
-                  ),
-                ),
               ),
             ],
           ),
@@ -470,6 +281,113 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
             '退出会停止统计，已上传的记录仍会保留。需要查阅或删除时，可在退出前保存编号。',
           ),
         ],
+        const _Section(
+          title: '1. 收集目的',
+          paragraphs: [
+            'InkPaper 是一款本地优先的笔记应用，笔记数据默认保存在你的设备上。为了解产品的整体使用情况、判断后续功能改进方向，我们提供了「InkPaper 用户体验计划」（User Experience Improvement Program）。',
+            '该计划用于统计累计参与安装数量、每日新增安装数量与每日活跃安装数量，并作为后续留存分析的数据基础。',
+            '我们按安装编号计数。同一编号在北京时间同一天只计一次活跃。退出后重新参与会生成新编号，因此安装数不等于实际人数。',
+          ],
+        ),
+        const _Section(
+          title: '2. 收集字段',
+          paragraphs: [
+            '只有在你主动参与后，客户端才会生成并上传以下字段：',
+          ],
+          bullets: [
+            'event_type：事件类型，取值仅为 install（安装）或 active（每日活跃）',
+            'install_id：随机生成的安装实例标识（UUID v4）',
+            'platform：平台标识，当前固定为 android',
+            'app_version：APP 版本号',
+            'occurred_at：事件发生的真实时间',
+          ],
+        ),
+        const _Section(
+          title: '3. 我们不收集什么',
+          paragraphs: [
+            '以下内容不会通过统计接口上传：',
+          ],
+          bullets: [
+            '笔记标题、正文、图片与附件',
+            '标签名称、搜索关键词与待办内容',
+            '设备硬件标识（IMEI、Android ID、广告 ID 等）',
+            '用户账号信息（本应用没有注册和登录系统）',
+            '地理位置、通讯录、通话记录等系统隐私数据',
+          ],
+        ),
+        const _Section(
+          title: '4. 安装标识如何生成',
+          paragraphs: [
+            'install_id 是客户端随机生成的 UUID v4，不使用任何设备硬件标识或指纹。这个编号可以关联同一次参与期间的多条统计记录。',
+            '标识保存在应用私有目录。我们已在 Android 的备份和换机规则中排除安装标识、授权状态和待上传事件。',
+            '清除应用数据或重新安装后，只有再次参与才会生成新标识。',
+          ],
+        ),
+        const _Section(
+          title: '5. 自愿参与与退出',
+          paragraphs: [
+            '首次启动的同意页只说明我们会为改进产品而收集统计信息，并默认勾选「加入用户体验计划」；在你点击「进入 InkPaper」之前，什么都不上报。点击即表示同意加入。',
+            '你也可以随时在本页顶部的「加入用户体验计划」开关里关闭它。关闭后仍可正常使用全部笔记功能。',
+            '在你明确同意之前，客户端不会生成安装标识、不会产生统计事件、不会创建待上传队列，也不会向统计接口发起任何请求。',
+          ],
+        ),
+        const _Section(
+          title: '6. 退出后会发生什么',
+          paragraphs: [
+            '关闭后，应用会停止新的统计上报，并尝试取消后台任务、清空本地队列、删除安装标识。已经发出的请求可能仍会到达服务器。',
+            '如果退出状态未保存，请按提示重试。如果本地数据未清理完，应用会在下次启动或重新参与前重试清理。',
+            '退出不会自动删除已上传的历史数据。需要查询或删除时，请尽量在退出前保存统计参考编号。',
+          ],
+        ),
+        const _Section(
+          title: '7. 云端服务与部署地域',
+          paragraphs: [
+            '统计数据由腾讯云 CloudBase 提供云端处理服务，当前部署地域为中国上海。数据传输使用 HTTPS 加密。',
+            '服务端记录接收时间并汇总每日安装量与活跃量。网关访问日志还会记录来源 IP、请求头、请求时间和状态码，用于限流、安全与故障排查。统计业务表不保存 IP。',
+          ],
+        ),
+        const _Section(
+          title: '8. 数据保存期限',
+          paragraphs: [
+            '本地待上传队列上限为 500 条，应用在维护队列时清理超过 30 天的事件。',
+            '含安装编号的云端明细计划从服务端收到时起保留 90 天。自动清理仍在演练，明细可能保留更久。无法识别个人的每日汇总计划长期保留。',
+            '普通排错日志的保存目标为 30 天。我们仍在核实实际日志覆盖范围、安全日志及备份的保存期限。',
+          ],
+        ),
+        const _Section(
+          title: '9. 数据安全与意见反馈',
+          paragraphs: [
+            '统计队列使用独立的本地数据库，不读取笔记内容。',
+            '提交意见反馈时，我们会收到你填写的内容、可选联系方式、反馈类型、应用版本和平台。参与计划时，反馈可能附带已有的安装标识用于限制提交频率。匿名反馈不会自动附带该标识。',
+          ],
+        ),
+        const _Section(
+          title: '10. 查阅或删除历史统计数据',
+          paragraphs: [
+            '可通过下方邮箱或意见反馈提出请求。请说明要查阅还是删除、参与的大致时间，并留下回复方式。我们会在 15 个工作日内答复。',
+            '如有统计参考编号，可一并提供以帮助定位。它不是身份证明。没有编号也可以联系我们，但可能无法定位记录。请勿提供密码、验证码或笔记内容。',
+            '目前没有云端自助删除入口。服务端的请求核验和处理流程仍需验证。',
+          ],
+        ),
+        SettingsSection(
+          children: [
+            SettingsRow(
+              glyph: SettingsGlyph.email,
+              title: '电子邮件',
+              subtitle: AppConfig.supportEmail,
+              onTap: () => openSupportEmail(context),
+            ),
+            SettingsRow(
+              glyph: SettingsGlyph.editNote,
+              title: '意见反馈',
+              subtitle: '问题和建议直达',
+              onTap: () => context.push('/feedback'),
+            ),
+          ],
+        ),
+        const SettingsInfo(
+          '本页面说明与客户端实现保持一致，随功能变更同步更新。正式发布文本以应用商店与官网公示版本为准。',
+        ),
       ],
     );
   }
@@ -481,6 +399,54 @@ class _ExperienceProgramScreenState extends State<ExperienceProgramScreen> {
     if (_consent.pendingCleanup) {
       return '已停止统计，本地清理尚未完成。';
     }
+    if (_defaultOnForUndecided) {
+      return '默认开启，点击「进入 InkPaper」即表示同意加入。';
+    }
     return _enabled ? '已参与，可随时关闭。' : '开启后会上报安装和每日活跃情况。';
+  }
+}
+
+/// 带标题的说明段落，沿用纸本目录的分组标题 + 正文排版。
+class _Section extends StatelessWidget {
+  const _Section({
+    required this.title,
+    required this.paragraphs,
+    this.bullets = const <String>[],
+  });
+
+  final String title;
+  final List<String> paragraphs;
+  final List<String> bullets;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final bodyStyle = TextStyle(
+      fontSize: 14,
+      height: 1.75,
+      color: colors.onSurface.withValues(alpha: 0.72),
+    );
+    return SettingsSection(
+      title: title,
+      divided: false,
+      children: [
+        for (final text in paragraphs)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 12, 4, 0),
+            child: Text(text, style: bodyStyle),
+          ),
+        for (final item in bullets)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('· ', style: bodyStyle),
+                Expanded(child: Text(item, style: bodyStyle)),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 }

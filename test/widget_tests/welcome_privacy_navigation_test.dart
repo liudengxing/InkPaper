@@ -1,9 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/screens/analytics_consent_screen.dart';
 import 'package:inkpaper/screens/privacy_policy_screen.dart';
 import 'package:inkpaper/screens/settings_screen.dart';
+import 'package:inkpaper/screens/user_agreement_screen.dart';
 import 'package:inkpaper/services/analytics/analytics_consent.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -11,6 +13,18 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 class _Consent implements AnalyticsCoordinator {
   final actions = <String>[];
   bool failGrant = false;
+  @override
+  final consentRevision = ValueNotifier<int>(0);
+
+  @override
+  bool buildEnabled = true;
+
+  @override
+  Future<bool> isParticipationActive() async => state.isAccepted;
+
+  @override
+  Future<String?> currentInstallId() async => null;
+
   bool failExit = false;
   ConsentState state = ConsentState.unknown;
 
@@ -28,11 +42,29 @@ class _Consent implements AnalyticsCoordinator {
   Future<AnalyticsExitReport> withdrawConsentDetailed() async {
     actions.add('decline');
     if (!failExit) {
-      state = const ConsentState(status: ConsentStatus.declined);
+      state =
+          const ConsentState(status: ConsentStatus.declined, welcomeSeen: true);
     }
     return AnalyticsExitReport(
       consentPersisted: !failExit,
       cleanup: const AnalyticsCleanupReport(),
+    );
+  }
+
+  int welcomeSeenWrites = 0;
+
+  @override
+  Future<void> markWelcomeSeen() async {
+    welcomeSeenWrites++;
+    state = ConsentState(
+      status: state.status,
+      version: state.version,
+      consentedAt: state.consentedAt,
+      declinedAt: state.declinedAt,
+      roundId: state.roundId,
+      pendingCleanup: state.pendingCleanup,
+      cleanupId: state.cleanupId,
+      welcomeSeen: true,
     );
   }
 
@@ -41,8 +73,15 @@ class _Consent implements AnalyticsCoordinator {
 }
 
 void main() {
-  Future<_Consent> open(WidgetTester tester, {bool offer = true}) async {
+  Future<_Consent> open(
+    WidgetTester tester, {
+    bool offer = true,
+    ConsentState? initial,
+  }) async {
     final consent = _Consent();
+    if (initial != null) {
+      consent.state = initial;
+    }
     final router = GoRouter(
       initialLocation: '/welcome',
       routes: [
@@ -56,9 +95,11 @@ void main() {
         ),
         GoRoute(
           path: '/settings/privacy',
-          builder: (_, state) => PrivacyPolicyScreen(
-            showProgramEntry: state.extra != false,
-          ),
+          builder: (_, __) => PrivacyPolicyScreen(coordinator: consent),
+        ),
+        GoRoute(
+          path: '/settings/agreement',
+          builder: (_, __) => const UserAgreementScreen(),
         ),
       ],
     );
@@ -75,192 +116,118 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  void expectProgramSwitch(
-    WidgetTester tester, {
-    required bool value,
-    bool enabled = true,
-  }) {
-    final control = find.byType(SettingsSwitch);
-    expect(control, findsOneWidget);
-    final settingsSwitch = tester.widget<SettingsSwitch>(control);
-    final materialSwitch = tester.widget<Switch>(
-      find.descendant(of: control, matching: find.byType(Switch)),
+  Future<void> tapFirstLink(WidgetTester tester, String link) async {
+    final paragraph = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Text &&
+            w.textSpan != null &&
+            w.textSpan!.toPlainText().contains(link),
+      ),
     );
-    expect(settingsSwitch.value, value);
-    expect(materialSwitch.value, value);
-    expect(settingsSwitch.onChanged, enabled ? isNotNull : isNull);
-    expect(materialSwitch.onChanged, enabled ? isNotNull : isNull);
+    final recognizer = <TextSpan>[];
+    paragraph.textSpan!.visitChildren((span) {
+      if (span is TextSpan && span.recognizer != null) {
+        recognizer.add(span);
+      }
+      return true;
+    });
+    final span = recognizer.firstWhere((s) => s.text == link);
+    (span.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pumpAndSettle();
   }
 
   void expectEnterButton(WidgetTester tester) {
     final button = find.byType(SettingsPrimaryButton);
     expect(button, findsOneWidget);
-    expect(tester.widget<SettingsPrimaryButton>(button).label, '进入 Ink Paper');
+    expect(tester.widget<SettingsPrimaryButton>(button).label, '进入 InkPaper');
     expect(find.byType(SettingsSecondaryButton), findsNothing);
   }
 
-  Future<void> openProgramDialog(WidgetTester tester) async {
-    final info = find.byWidgetPredicate(
-      (widget) => widget is IconButton && widget.tooltip == '了解用户体验计划',
-    );
-    expect(info, findsOneWidget);
-    await tester.ensureVisible(info);
-    expect(
-      tester.getTopLeft(info).dx,
-      greaterThanOrEqualTo(tester.getTopRight(find.text('加入用户体验计划')).dx),
-    );
-    await tester.tap(info);
-    await tester.pumpAndSettle();
-
-    final dialog = find.byType(AlertDialog);
-    expect(dialog, findsOneWidget);
-    expect(
-      tester.widget<AlertDialog>(dialog).title,
-      isA<Text>().having((text) => text.data, 'data', '用户体验计划'),
-    );
-    expect(
-      find.descendant(of: dialog, matching: find.text('阅读隐私政策')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: dialog, matching: find.text('知道了')),
-      findsOneWidget,
-    );
-  }
-
-  testWidgets('预选、开闭说明和阅读政策不授权，返回欢迎页后显式加入一次', (tester) async {
+  testWidgets('首次启动是「用户服务协议和隐私政策」页：没有开关，只有「进入 InkPaper」', (tester) async {
     final consent = await open(tester);
-    expect(find.text('加入用户体验计划'), findsOneWidget);
-    expectProgramSwitch(tester, value: true);
+    expect(find.text('用户服务协议和隐私政策'), findsOneWidget);
+    expect(find.textContaining('《用户协议》'), findsWidgets);
+    expect(find.textContaining('《隐私政策》'), findsWidgets);
+    expect(find.text('进入 InkPaper'), findsOneWidget);
+    expect(find.text('不同意并退出'), findsNothing);
+    expect(find.byType(Switch), findsNothing);
+    expect(find.text('加入用户体验计划'), findsNothing);
     expectEnterButton(tester);
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('阅读隐私政策'), findsNothing);
     expect(consent.actions, isEmpty);
+  });
 
-    await openProgramDialog(tester);
-    expectProgramSwitch(tester, value: true);
+  testWidgets('还没作出选择的首次启动用户：隐私政策页的开关默认打开', (tester) async {
+    final consent = await open(tester);
+    await tapFirstLink(tester, '《隐私政策》');
+    final control = find.byType(SettingsSwitch);
+    expect(control, findsOneWidget);
+    expect(tester.widget<SettingsSwitch>(control).value, isTrue);
     expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
-    await tap(tester, '知道了');
-    expect(find.byType(AlertDialog), findsNothing);
-    expectProgramSwitch(tester, value: true);
-    expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
+  });
 
-    await openProgramDialog(tester);
-    expectProgramSwitch(tester, value: true);
-    expect(consent.actions, isEmpty);
-    await tap(tester, '阅读隐私政策');
-    expect(find.byType(AlertDialog), findsNothing);
+  testWidgets('点《隐私政策》能看到用户体验计划开关，默认打开；关闭后进入记为拒绝', (tester) async {
+    final consent = await open(
+      tester,
+      initial:
+          const ConsentState(status: ConsentStatus.accepted, roundId: 'r1'),
+    );
+    await tapFirstLink(tester, '《隐私政策》');
     expect(find.byType(PrivacyPolicyScreen), findsOneWidget);
-    expect(find.text('用户体验计划'), findsNothing);
+    expect(find.text('加入用户体验计划'), findsOneWidget);
+    final control = find.byType(SettingsSwitch);
+    expect(control, findsOneWidget);
+    expect(tester.widget<SettingsSwitch>(control).value, isTrue);
     expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
-    await tester.tap(find.byType(CloseButton));
-    await tester.pumpAndSettle();
-    expect(find.byType(PrivacyPolicyScreen), findsNothing);
-    expect(find.byType(AnalyticsConsentScreen), findsOneWidget);
-    expect(find.byType(AlertDialog), findsNothing);
-    expectProgramSwitch(tester, value: true);
-    expectEnterButton(tester);
-    expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.actions, ['join']);
-    expect(find.text('首页'), findsOneWidget);
-  });
 
-  testWidgets('加入部分成功后回滚失败，重试只能退出', (tester) async {
-    final consent = await open(tester);
-    consent.failGrant = true;
-    consent.failExit = true;
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.actions, ['join', 'decline']);
-    expect(find.text('首页'), findsNothing);
-    expectProgramSwitch(tester, value: false, enabled: false);
-    expectEnterButton(tester);
-    await tap(tester, '加入用户体验计划');
-    expectProgramSwitch(tester, value: false, enabled: false);
-    expect(consent.actions, ['join', 'decline']);
-    consent.failExit = false;
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.actions, ['join', 'decline', 'decline']);
-    expect(consent.state.isAccepted, isFalse);
-    expect(find.text('首页'), findsOneWidget);
-  });
-
-  testWidgets('加入失败且已回滚，重试会重新提交授权', (tester) async {
-    final consent = await open(tester);
-    consent.failGrant = true;
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.state.isAccepted, isFalse);
-    expectProgramSwitch(tester, value: true);
-    expectEnterButton(tester);
-    consent.failGrant = false;
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.actions, ['join', 'decline', 'join']);
-    expect(find.text('首页'), findsOneWidget);
-  });
-
-  testWidgets('点击计划行文字关闭开关后进入仅记录拒绝', (tester) async {
-    final consent = await open(tester);
-    await tap(tester, '加入用户体验计划');
-    expectProgramSwitch(tester, value: false);
-    expectEnterButton(tester);
-    expect(consent.actions, isEmpty);
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.actions, ['decline']);
-    expect(find.text('首页'), findsOneWidget);
-  });
-
-  testWidgets('不加入也能直接进入', (tester) async {
-    final consent = await open(tester);
+    // 关闭隐私政策页里的用户体验计划开关，等于拒绝。
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
-    expectProgramSwitch(tester, value: false);
-    await openProgramDialog(tester);
-    expectProgramSwitch(tester, value: false);
-    expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
-    await tap(tester, '知道了');
-    expect(find.byType(AlertDialog), findsNothing);
-    expectProgramSwitch(tester, value: false);
-    expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
-    await openProgramDialog(tester);
-    expectProgramSwitch(tester, value: false);
-    expect(consent.actions, isEmpty);
-    await tap(tester, '阅读隐私政策');
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byType(PrivacyPolicyScreen), findsOneWidget);
-    expect(consent.actions, isEmpty);
+    expect(
+      tester.widget<SettingsSwitch>(find.byType(SettingsSwitch)).value,
+      isFalse,
+    );
+    expect(consent.actions, contains('decline'));
+
     await tester.tap(find.byType(CloseButton));
     await tester.pumpAndSettle();
-    expect(find.byType(PrivacyPolicyScreen), findsNothing);
     expect(find.byType(AnalyticsConsentScreen), findsOneWidget);
-    expect(find.byType(AlertDialog), findsNothing);
-    expectProgramSwitch(tester, value: false);
-    expectEnterButton(tester);
-    expect(consent.actions, isEmpty);
-    expect(consent.state.hasDecided, isFalse);
-    await tap(tester, '进入 Ink Paper');
-    expect(consent.actions, ['decline']);
+    await tap(tester, '进入 InkPaper');
     expect(find.text('首页'), findsOneWidget);
+  });
+
+  testWidgets('点《用户协议》进入用户协议页', (tester) async {
+    await open(tester);
+    await tapFirstLink(tester, '《用户协议》');
+    expect(find.byType(UserAgreementScreen), findsOneWidget);
+    expect(find.text('用户协议'), findsOneWidget);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    expect(find.byType(AnalyticsConsentScreen), findsOneWidget);
+  });
+
+  testWidgets('点「进入 InkPaper」即同意加入并进入首页，只记一次 welcomeSeen', (tester) async {
+    final consent = await open(tester);
+    await tap(tester, '进入 InkPaper');
+    expect(consent.actions, ['join']);
+    expect(find.text('首页'), findsOneWidget);
+    expect(consent.welcomeSeenWrites, 1);
+    expect(consent.state.welcomeSeen, isTrue);
   });
 
   testWidgets('未开放统计时仅欢迎，不写授权', (tester) async {
     final consent = await open(tester, offer: false);
-    expect(find.byType(SettingsSwitch), findsNothing);
     expect(find.byType(Switch), findsNothing);
     expect(find.text('加入用户体验计划'), findsNothing);
-    expect(find.byTooltip('了解用户体验计划'), findsNothing);
     expectEnterButton(tester);
-    await tap(tester, '进入 Ink Paper');
+    await tap(tester, '进入 InkPaper');
     expect(consent.actions, isEmpty);
     expect(find.text('首页'), findsOneWidget);
+    expect(consent.welcomeSeenWrites, 1);
+    expect(consent.state.welcomeSeen, isTrue);
   });
 
-  testWidgets('设置只留隐私政策，政策页提供计划入口', (tester) async {
+  testWidgets('设置只留隐私政策，政策页顶部就是用户体验计划开关', (tester) async {
     tester.view.physicalSize = const Size(800, 1600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -268,7 +235,58 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
     expect(find.text('隐私政策'), findsOneWidget);
     expect(find.text('用户体验计划'), findsNothing);
-    await tester.pumpWidget(const MaterialApp(home: PrivacyPolicyScreen()));
-    expect(find.text('用户体验计划'), findsOneWidget);
+  });
+
+  testWidgets('加入失败且已回滚，重试会重新提交授权', (tester) async {
+    final consent = await open(tester);
+    consent.failGrant = true;
+    await tap(tester, '进入 InkPaper');
+    expect(consent.state.isAccepted, isFalse);
+    expect(find.text('首页'), findsNothing);
+    consent.failGrant = false;
+    await tap(tester, '进入 InkPaper');
+    expect(consent.actions, ['join', 'decline', 'join']);
+    expect(find.text('首页'), findsOneWidget);
+  });
+
+  testWidgets('老用户（已拒绝、尚未看过欢迎页）点进入：按同意申请加入', (tester) async {
+    final consent = await open(
+      tester,
+      initial: const ConsentState(status: ConsentStatus.declined),
+    );
+    await tap(tester, '进入 InkPaper');
+    expect(consent.actions, ['join']);
+    expect(consent.state.isAccepted, isTrue);
+    expect(consent.state.welcomeSeen, isTrue);
+    expect(find.text('首页'), findsOneWidget);
+  });
+
+  testWidgets('老用户（已同意、尚未看过欢迎页）看一次欢迎页，进入是幂等的', (tester) async {
+    final consent = await open(
+      tester,
+      initial: const ConsentState(
+        status: ConsentStatus.accepted,
+        version: 1,
+        roundId: 'r1',
+      ),
+    );
+    await tap(tester, '进入 InkPaper');
+    expect(consent.state.welcomeSeen, isTrue);
+    expect(find.text('首页'), findsOneWidget);
+  });
+
+  testWidgets('老用户看欢迎页时按返回，不改变原有授权', (tester) async {
+    final consent = await open(
+      tester,
+      initial:
+          const ConsentState(status: ConsentStatus.accepted, roundId: 'r1'),
+    );
+    final result = await tester.binding.handlePopRoute();
+    expect(result, isTrue);
+    await tester.pumpAndSettle();
+    expect(consent.actions, isEmpty);
+    expect(consent.state.isAccepted, isTrue);
+    expect(consent.state.welcomeSeen, isTrue);
+    expect(find.text('首页'), findsOneWidget);
   });
 }

@@ -27,11 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Feedback** — Send questions and suggestions from Settings.
 - **Donations** — Find ways to support development in Settings.
 
-- **User experience program**: Opt in to installation and daily activity statistics. You can leave at any time under Privacy Policy.
-
 ### Changed
 
-- **First launch**: A single welcome screen replaces the tutorial.
+- **First launch**: The welcome screen is now a User Agreement and Privacy Policy consent page with links to both documents.
 - **Fonts** — Download optional fonts on demand. After upgrading, follow the prompt to restore your preferred font.
 - **Settings** — Find options more easily with consistent groups, icons and switches.
 - **About** — See the release date alongside the version number.
@@ -40,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 Fixed known issues, improved stability and runtime efficiency.
+
+### Removed
+
+- **Network access**: Startup no longer makes background requests; the app does not go online unless you act.
 
 ---
 

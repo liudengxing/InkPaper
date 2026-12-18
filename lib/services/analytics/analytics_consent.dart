@@ -47,6 +47,7 @@ class ConsentState {
     this.roundId,
     this.pendingCleanup = false,
     this.cleanupId,
+    this.welcomeSeen = false,
   });
 
   /// 尚未作出任何选择时的初始快照。
@@ -82,6 +83,12 @@ class ConsentState {
   /// 区分不同次撤回。旧格式的待清理标记没有此字段。
   final String? cleanupId;
 
+  /// 欢迎页是否已经展示过（1.1.158 的首次欢迎只弹一次）。
+  ///
+  /// 单独记在授权快照里，而不是复用 [status]：用户可能还在欢迎页上就被杀进程，
+  /// 此时 status 仍是 unknown，不能因此再弹一次。旧文件没有这个字段时默认 false。
+  final bool welcomeSeen;
+
   bool get canMigrateLegacyConsent =>
       allowsCollection &&
       roundId == null &&
@@ -96,7 +103,8 @@ class ConsentState {
       declinedAt == other.declinedAt &&
       roundId == other.roundId &&
       pendingCleanup == other.pendingCleanup &&
-      cleanupId == other.cleanupId;
+      cleanupId == other.cleanupId &&
+      welcomeSeen == other.welcomeSeen;
 
   /// 用户是否已同意参与。**只回答授权这一半**，完整判断见
   /// [AnalyticsConsentManager.isEnabled]。
@@ -125,6 +133,7 @@ class ConsentState {
         'round_id': roundId,
         if (pendingCleanup) 'pending_cleanup': true,
         if (cleanupId != null) 'cleanup_id': cleanupId,
+        if (welcomeSeen) 'welcome_seen': true,
       };
 
   @override
@@ -165,6 +174,35 @@ class AnalyticsConsentManager {
   static const int currentVersion = 1;
 
   static const int _fileVersion = 1;
+
+  /// 用户已经在欢迎页按过「进入 InkPaper」（或者用户已作出过授权选择）时，
+  /// 持久记录欢迎页已展示过，避免下次启动再弹。
+  Future<ConsentState> markWelcomeSeen() async {
+    final current = await read(refresh: true);
+    if (current.welcomeSeen) {
+      return current;
+    }
+    final next = ConsentState(
+      status: current.status,
+      version: current.version,
+      consentedAt: current.consentedAt,
+      declinedAt: current.declinedAt,
+      roundId: current.roundId,
+      pendingCleanup: current.pendingCleanup,
+      cleanupId: current.cleanupId,
+      welcomeSeen: true,
+    );
+    try {
+      await _persist(next);
+    } on Object catch (error) {
+      _log.warning(
+        'Marking welcome seen failed',
+        data: {'error': '$error'},
+      );
+      return current;
+    }
+    return next;
+  }
 
   final Future<Directory> Function() _supportDirectoryProvider;
   final AnalyticsClock _clock;
@@ -280,6 +318,7 @@ class AnalyticsConsentManager {
         roundId: payload['round_id'] as String?,
         pendingCleanup: payload['pending_cleanup'] == true,
         cleanupId: payload['cleanup_id'] as String?,
+        welcomeSeen: payload['welcome_seen'] == true,
       );
     } on Object catch (error) {
       // 文件损坏 / 权限异常：当作「没同意过」处理，并保留现场供排查。
@@ -339,6 +378,7 @@ class AnalyticsConsentManager {
       // accepted 也不能开始统计（协调器会先补完清理再重写一次）。
       pendingCleanup: current.pendingCleanup,
       cleanupId: current.cleanupId,
+      welcomeSeen: true,
     );
     await _persist(state);
     _log.info('Consent accepted', data: {'version': currentVersion});
@@ -368,6 +408,7 @@ class AnalyticsConsentManager {
       declinedAt: explicit ? _clock.now().toUtc() : current.declinedAt,
       pendingCleanup: needsCleanup || current.pendingCleanup,
       cleanupId: _newRoundId(),
+      welcomeSeen: true,
     );
     await _persist(state);
     _log.info(
@@ -398,6 +439,7 @@ class AnalyticsConsentManager {
       consentedAt: current.consentedAt,
       declinedAt: current.declinedAt,
       roundId: current.roundId,
+      welcomeSeen: current.welcomeSeen,
     );
     try {
       await _persist(next);

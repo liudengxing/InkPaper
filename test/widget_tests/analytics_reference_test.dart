@@ -78,7 +78,7 @@ void main() {
   Future<void> open(WidgetTester tester, _Coordinator coordinator) async {
     await tester.pumpWidget(
       MaterialApp(
-        home: ExperienceProgramScreen(coordinator: coordinator),
+        home: PrivacyPolicyScreen(coordinator: coordinator),
       ),
     );
     await tester.pumpAndSettle();
@@ -144,7 +144,7 @@ void main() {
     Future<void> enter() async {
       navigator.currentState!.push<void>(
         MaterialPageRoute<void>(
-          builder: (_) => ExperienceProgramScreen(coordinator: coordinator),
+          builder: (_) => PrivacyPolicyScreen(coordinator: coordinator),
         ),
       );
       await tester.pumpAndSettle();

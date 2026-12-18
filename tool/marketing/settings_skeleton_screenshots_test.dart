@@ -99,7 +99,7 @@ void main() {
     await _capture(
       tester,
       'skeleton-privacy',
-      _shell(const PrivacyPolicyScreen(showProgramEntry: false)),
+      _shell(const PrivacyPolicyScreen()),
     );
   });
 }

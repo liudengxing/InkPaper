@@ -43,6 +43,7 @@ import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/screens/tag_notes_screen.dart';
 // import 'package:inkpaper/screens/splash_screen.dart'; // 🚀 大厂标准：不需要自定义启动页，只用Native Splash
 import 'package:inkpaper/screens/tags_screen.dart';
+import 'package:inkpaper/screens/user_agreement_screen.dart';
 import 'package:inkpaper/screens/webdav_settings_screen.dart';
 import 'package:inkpaper/screens/weread_sync_screen.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
@@ -241,18 +242,23 @@ class AppRouter {
   bool get startsWithWelcome => _offerProgram != null;
 
   /// 首帧前确定入口，避免首页、缺失字体弹窗与欢迎页争抢导航。
-  static Future<AppRouter> forStartup(AppProvider provider) async {
+  static Future<AppRouter> forStartup(
+    AppProvider provider, {
+    AnalyticsCoordinator? coordinator,
+    bool? firstLaunch,
+  }) async {
     if (_screenshotMode || _resolvedInitialLocation() != '/') {
       return AppRouter(provider);
     }
     try {
-      final coordinator = AnalyticsCoordinator.instance;
-      if (coordinator.buildEnabled) {
-        final consent = await coordinator.consentState();
-        if (!consent.hasDecided) {
+      final gate = coordinator ?? AnalyticsCoordinator.instance;
+      // 无论新老用户、也无论是否开放统计，每个人都只在该版本第一次启动时看一次欢迎页。
+      if (gate.buildEnabled) {
+        final consent = await gate.consentState();
+        if (!consent.welcomeSeen) {
           return AppRouter._welcome(provider, true);
         }
-      } else if (await PreferencesService().isFirstLaunch()) {
+      } else if (firstLaunch ?? await PreferencesService().isFirstLaunch()) {
         return AppRouter._welcome(provider, false);
       }
     } on Object {
@@ -749,7 +755,6 @@ class AppRouter {
             ),
           ),
 
-          // 欢迎页打开只读政策，避免用户在两个页面分别提交选择。
           GoRoute(
             path: 'privacy',
             name: 'settingsPrivacy',
@@ -757,22 +762,28 @@ class AppRouter {
               context: context,
               state: state,
               begin: const Offset(1, 0),
-              child: PrivacyPolicyScreen(
-                showProgramEntry: state.extra != false,
-              ),
+              child: const PrivacyPolicyScreen(),
             ),
           ),
 
-          // 从隐私政策进入用户体验计划。
+          // 首次启动同意页的《用户协议》链接到这里。
           GoRoute(
-            path: 'experience-program',
-            name: 'settingsExperienceProgram',
+            path: 'agreement',
+            name: 'settingsAgreement',
             pageBuilder: (context, state) => buildSlideTransition(
               context: context,
               state: state,
               begin: const Offset(1, 0),
-              child: const ExperienceProgramScreen(),
+              child: const UserAgreementScreen(),
             ),
+          ),
+
+          // 旧的独立「用户体验计划」页已并入隐私政策页顶部的开关。
+          // 保留路由重定向，避免旧链接 404。
+          GoRoute(
+            path: 'experience-program',
+            name: 'settingsExperienceProgram',
+            redirect: (context, state) => '/settings/privacy',
           ),
 
           // 导入导出主页面

@@ -223,27 +223,27 @@ class IOSDateTimePicker {
       {
         'label': '1小时后',
         'time': now.add(const Duration(hours: 1)),
-        'icon': CupertinoIcons.time,
+        'icon': Icons.schedule,
       },
       {
         'label': '今晚8点',
         'time': DateTime(now.year, now.month, now.day, 20),
-        'icon': CupertinoIcons.moon_stars,
+        'icon': Icons.nights_stay_outlined,
       },
       {
         'label': '明早9点',
         'time': DateTime(now.year, now.month, now.day + 1, 9),
-        'icon': CupertinoIcons.sunrise,
+        'icon': Icons.wb_twilight,
       },
       {
         'label': '明晚8点',
         'time': DateTime(now.year, now.month, now.day + 1, 20),
-        'icon': CupertinoIcons.moon,
+        'icon': Icons.dark_mode_outlined,
       },
       {
         'label': '下周一9点',
         'time': _getNextWeekday(now, DateTime.monday, 9),
-        'icon': CupertinoIcons.calendar,
+        'icon': Icons.calendar_today_outlined,
       },
     ];
 

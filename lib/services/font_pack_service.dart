@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -49,6 +50,8 @@ class FontPackService {
   final Future<Directory> Function() _supportDirectory;
 
   static final instance = FontPackService();
+  static const _githubContents =
+      'https://api.github.com/repos/liudengxing/InkPaper/contents/fonts/';
   static const _timeout = Duration(seconds: 25);
   Future<List<FontPack>>? _catalog;
   final _ready = <String>{};
@@ -125,10 +128,35 @@ class FontPackService {
         if (downloadFrom == null) {
           return false;
         }
-        final uri = Uri.parse(downloadFrom.base).resolve(
-          '${Uri.encodeComponent(pack.id)}/${Uri.encodeComponent(face.name)}',
-        );
-        data = await _download(uri, face.bytes);
+        final path =
+            '${Uri.encodeComponent(pack.id)}/${Uri.encodeComponent(face.name)}';
+        final compressed =
+            downloadFrom == FontSource.gitee && face.bytes > 10000000;
+        var uri = Uri.parse(downloadFrom.base)
+            .resolve(compressed ? '$path.gz' : path);
+        try {
+          data = await _download(uri, face.bytes);
+        } catch (error) {
+          if (downloadFrom != FontSource.github ||
+              !(error is TimeoutException ||
+                  error is SocketException ||
+                  (error is HttpException &&
+                      error.message ==
+                          'Connection closed before response was received'))) {
+            rethrow;
+          }
+          uri = Uri.parse(_githubContents).resolve('$path?ref=main');
+          data = await _download(uri, face.bytes, githubContents: true);
+        }
+        final signature = switch (p.extension(face.name)) {
+          '.otf' => 0x4F54544F,
+          '.ttf' => 0x00010000,
+          _ => null,
+        };
+        if (data.length < 4 ||
+            ByteData.sublistView(data).getUint32(0) != signature) {
+          throw const FormatException('Invalid font signature');
+        }
         if (sha256.convert(data).toString() != face.sha256) {
           throw const FormatException('Font checksum mismatch');
         }
@@ -138,6 +166,7 @@ class FontPackService {
           final temporary = File(p.join(staging.path, 'font'));
           await temporary.writeAsBytes(data, flush: true);
           await temporary.rename(file.path);
+          debugPrint('Font downloaded from $uri');
         } finally {
           await staging.delete(recursive: true);
         }
@@ -149,10 +178,16 @@ class FontPackService {
     return true;
   }
 
-  Future<Uint8List> _download(Uri uri, int expected) async {
-    final client = HttpClient()..connectionTimeout = _timeout;
+  Future<Uint8List> _download(
+    Uri uri,
+    int expected, {
+    bool githubContents = false,
+  }) async {
+    final client = HttpClient()
+      ..connectionTimeout = _timeout
+      ..autoUncompress = false;
     try {
-      return await _receive(client, uri, expected).timeout(
+      return await _receive(client, uri, expected, githubContents).timeout(
         const Duration(minutes: 3),
       );
     } finally {
@@ -160,15 +195,78 @@ class FontPackService {
     }
   }
 
-  Future<Uint8List> _receive(HttpClient client, Uri uri, int expected) async {
-    final request = await client.getUrl(uri).timeout(_timeout);
-    final response = await request.close().timeout(_timeout);
+  Future<Uint8List> _receive(
+    HttpClient client,
+    Uri original,
+    int expected,
+    bool githubContents,
+  ) async {
+    var uri = original;
+    for (var hop = 0;; hop++) {
+      final request = await client.getUrl(uri).timeout(_timeout);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      if (githubContents) {
+        request.headers
+            .set(HttpHeaders.acceptHeader, 'application/vnd.github.raw+json');
+        request.headers
+            .set(HttpHeaders.userAgentHeader, 'InkPaper-Release-Check');
+      }
+      final response = await request.close().timeout(_timeout);
+      if (!response.isRedirect) {
+        return _readFont(response, expected, original.path.endsWith('.gz'));
+      }
+
+      final locations = response.headers[HttpHeaders.locationHeader];
+      if (locations == null || locations.length != 1 || hop == 3) {
+        throw const FormatException(
+          'Missing, ambiguous, or excessive redirects',
+        );
+      }
+      uri = uri.resolve(locations.single);
+      if (uri.scheme != original.scheme ||
+          (uri.origin != original.origin &&
+              !(original.host == 'gitee.com' &&
+                  uri.origin == 'https://raw.giteeusercontent.com')) ||
+          (githubContents && uri.query != original.query) ||
+          uri.userInfo.isNotEmpty ||
+          uri.path != original.path ||
+          (githubContents && uri.query != original.query) ||
+          uri.hasFragment) {
+        throw const FormatException('Unsafe font download redirect');
+      }
+      await response.drain<void>().timeout(_timeout);
+    }
+  }
+
+  Future<Uint8List> _readFont(
+    HttpClientResponse response,
+    int expected,
+    bool compressed,
+  ) async {
+    final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
+    final mediaType = response.headers.contentType?.mimeType;
     if (response.statusCode != HttpStatus.ok ||
-        (response.contentLength >= 0 && response.contentLength != expected)) {
+        mediaType == 'text/html' ||
+        mediaType == 'application/xhtml+xml' ||
+        (encoding != null && encoding.toLowerCase() != 'identity') ||
+        (response.contentLength >= 0 &&
+            (compressed
+                ? response.contentLength > expected
+                : response.contentLength != expected))) {
       throw const FormatException('Font download returned unexpected content');
     }
     final data = BytesBuilder(copy: false);
-    await for (final chunk in response.timeout(_timeout)) {
+    var received = 0;
+    final wire = response.timeout(_timeout).map((chunk) {
+      received += chunk.length;
+      if (received > expected) {
+        throw const FormatException('Font exceeds download limit');
+      }
+      return chunk;
+    });
+    final stream = compressed ? gzip.decoder.bind(wire) : wire;
+    await for (final chunk in stream) {
       if (data.length + chunk.length > expected) {
         throw const FormatException('Font download exceeded expected size');
       }

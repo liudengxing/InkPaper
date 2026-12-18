@@ -1,10 +1,13 @@
-"""Verify InkPaper's local font catalog and, optionally, its raw mirrors."""
+"""Verify InkPaper's local font catalog and, optionally, its download sources."""
 
 import argparse
+import gzip
+import errno
 import hashlib
 import http.client
 import json
 import re
+import socket
 import sys
 import time
 from pathlib import Path
@@ -12,11 +15,23 @@ from urllib.parse import quote, urljoin, urlsplit
 
 
 FONTS = Path(__file__).resolve().parents[1] / "fonts"
-# Keep the raw URLs and catalog identifiers aligned with font_pack_service.dart.
+# Keep the URLs and catalog identifiers aligned with font_pack_service.dart.
 SOURCES = {
     "gitee": "https://gitee.com/liudengxing233/ink-paper/raw/main/fonts/",
     "github": "https://raw.githubusercontent.com/liudengxing/InkPaper/main/fonts/",
 }
+GITHUB_CONTENTS = "https://api.github.com/repos/liudengxing/InkPaper/contents/fonts/"
+GITHUB_CONTENTS_HEADERS = {
+    "Accept": "application/vnd.github.raw+json",
+    "User-Agent": "InkPaper-Release-Check",
+}
+NETWORK_ERRNOS = {
+    getattr(errno, name, None)
+    for name in (
+        "ENETDOWN", "ENETUNREACH", "EHOSTDOWN", "EHOSTUNREACH",
+        "WSAENETDOWN", "WSAENETUNREACH", "WSAEHOSTDOWN", "WSAEHOSTUNREACH",
+    )
+} - {None}
 PACKS = {
     "sourceHanSerif": (
         "InkPaperSourceHanSerif",
@@ -116,7 +131,7 @@ def verify_stream(read, suffix, expected_size, expected_sha, deadline=None):
         # Read one byte past the expected size when the response framing permits it.
         chunk = read(min(CHUNK_SIZE, expected_size - count + 1))
         if deadline is not None and time.monotonic() >= deadline:
-            raise ValueError("Download timed out")
+            raise TimeoutError("Download timed out")
         if not chunk:
             break
         count += len(chunk)
@@ -133,25 +148,32 @@ def verify_stream(read, suffix, expected_size, expected_sha, deadline=None):
         raise ValueError("SHA-256 mismatch")
 
 
-def verify_remote(url, suffix, expected_size, expected_sha):
+def verify_remote(url, suffix, expected_size, expected_sha, *, headers=None):
     original = urlsplit(url)
+    compressed = original.path.endswith(".gz")
+    hosts = {original.netloc, f"{original.netloc}:443"}
+    if original.hostname == "gitee.com":
+        hosts.update({"raw.giteeusercontent.com", "raw.giteeusercontent.com:443"})
     deadline = time.monotonic() + DOWNLOAD_TIMEOUT
     for hop in range(MAX_REDIRECTS + 1):
         current = urlsplit(url)
         if (current.scheme != "https"
-                or current.netloc.lower() not in {original.netloc, f"{original.netloc}:443"}
-                or current.path != original.path or current.fragment):
-            raise ValueError("Unsafe redirect: expected the original HTTPS host and raw path")
+                or current.netloc.lower() not in hosts
+                or current.path != original.path or current.fragment
+                or (headers and current.query != original.query)):
+            raise ValueError("Unsafe redirect: expected the original HTTPS host and path")
 
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise ValueError("Download timed out")
+            raise TimeoutError("Download timed out")
         target = current.path + (f"?{current.query}" if current.query else "")
         connection = http.client.HTTPSConnection(
             current.hostname, timeout=min(SOCKET_TIMEOUT, remaining),
         )
         try:
-            connection.request("GET", target, headers={"Accept-Encoding": "identity"})
+            connection.request(
+                "GET", target, headers={"Accept-Encoding": "identity", **(headers or {})},
+            )
             with connection.getresponse() as response:
                 if response.status in {301, 302, 303, 307, 308}:
                     locations = response.headers.get_all("Location", [])
@@ -171,6 +193,12 @@ def verify_remote(url, suffix, expected_size, expected_sha):
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     raise ValueError("Unexpected Content-Encoding")
                 lengths = response.headers.get_all("Content-Length", [])
+                if compressed:
+                    if lengths and (len(lengths) != 1 or int(lengths[0]) > expected_size):
+                        raise ValueError("Invalid gzip length")
+                    with gzip.GzipFile(fileobj=response) as stream:
+                        verify_stream(stream.read1, suffix, expected_size, expected_sha, deadline)
+                    return
                 if lengths and lengths != [str(expected_size)]:
                     raise ValueError(f"Unexpected Content-Length: expected {expected_size} bytes")
                 verify_stream(response.read1, suffix, expected_size, expected_sha, deadline)
@@ -179,14 +207,39 @@ def verify_remote(url, suffix, expected_size, expected_sha):
             connection.close()
 
 
+def verify_source(source, path, size, checksum):
+    relative = f"{quote(path.parent.name, safe='')}/{quote(path.name, safe='')}"
+    if source == "gitee" and size > 10_000_000:
+        relative += ".gz"
+    url = SOURCES[source] + relative
+    try:
+        verify_remote(url, path.suffix, size, checksum)
+    except OSError as error:
+        connection_failed = (
+            isinstance(error, (TimeoutError, socket.timeout, ConnectionError, socket.gaierror))
+            or error.errno in NETWORK_ERRNOS
+            or getattr(error, "winerror", None) in NETWORK_ERRNOS
+        )
+        if source != "github" or not connection_failed:
+            raise
+
+        url = f"{GITHUB_CONTENTS}{relative}?ref=main"
+        verify_remote(url, path.suffix, size, checksum, headers=GITHUB_CONTENTS_HEADERS)
+        return "GitHub Contents API", url
+    return ("GitHub raw" if source == "github" else "Gitee"), url
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--source", choices=(*SOURCES, "both"), help="also verify raw downloads")
+    parser.add_argument("--source", choices=(*SOURCES, "both"), help="also verify remote downloads")
     args = parser.parse_args()
 
     try:
         faces = catalog_faces()
         for path, size, checksum in faces:
+            if size > 10_000_000:
+                with gzip.open(checked_path(path.with_name(path.name + ".gz")), "rb") as stream:
+                    verify_stream(stream.read, path.suffix, size, checksum)
             with path.open("rb") as stream:
                 try:
                     verify_stream(stream.read, path.suffix, size, checksum)
@@ -206,14 +259,13 @@ def main():
     for source in sources:
         for path, size, checksum in faces:
             pack_id, name = path.parent.name, path.name
-            url = f"{SOURCES[source]}{quote(pack_id, safe='')}/{quote(name, safe='')}"
             try:
-                verify_remote(url, path.suffix, size, checksum)
+                endpoint, url = verify_source(source, path, size, checksum)
             except (OSError, ValueError, http.client.HTTPException) as error:
                 print(f"FAIL {source} {pack_id}/{name}: {error}", file=sys.stderr)
                 failed = True
             else:
-                print(f"OK {source} {pack_id}/{name}")
+                print(f"OK {source} {pack_id}/{name} via {endpoint} ({url})")
     return int(failed)
 
 

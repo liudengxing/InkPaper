@@ -3,6 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/screens/help_screen.dart';
 
+import 'package:inkpaper/providers/app_provider.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _HelpProvider extends AppProvider {
+  @override
+  bool get isStatisticsReady => true;
+}
+
 void main() {
   testWidgets('顶层帮助有菜单，设置子页可返回设置', (tester) async {
     final router = GoRouter(
@@ -22,7 +31,13 @@ void main() {
       ],
     );
     addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppProvider>(
+        create: (_) => _HelpProvider(),
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
     await tester.pumpAndSettle();
 
     final menu = find.byType(DrawerButton);
@@ -30,7 +45,9 @@ void main() {
     final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
     await tester.tap(menu);
     expect(scaffold.isDrawerOpen, isTrue);
+    await tester.pumpAndSettle();
     scaffold.closeDrawer();
+    await tester.pumpAndSettle();
 
     router.go('/settings/help');
     await tester.pumpAndSettle();

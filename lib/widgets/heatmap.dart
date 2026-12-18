@@ -331,12 +331,15 @@ class _HeatmapState extends State<Heatmap> {
             ),
 
             // 区间标题（半年窗口，例如「2026年5月 - 2026年10月」）
-            Text(
-              _rangeLabel(context),
-              style: AppTextStyles.labelSmall(
-                context,
-                fontWeight: FontWeight.w600,
-                color: textColor,
+            Flexible(
+              child: Text(
+                _rangeLabel(context),
+                textAlign: TextAlign.center,
+                style: AppTextStyles.labelSmall(
+                  context,
+                  fontWeight: FontWeight.w600,
+                  color: textColor,
+                ),
               ),
             ),
 

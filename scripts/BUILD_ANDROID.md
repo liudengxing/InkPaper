@@ -27,6 +27,8 @@
 
 每次正式执行脚本时先离线核对本地三套字库、许可和文件哈希。此步骤不请求镜像。同步两个仓库后，在发布前执行一次 `python scripts/verify_fonts.py --source both`，或从 Actions 手动运行 Font distribution。若某个源不可用，分别用 gitee 或 github 排查。在线校验每个源约 68 MB，避免在日常构建中重复下载。只有两个来源的文件均通过且真机验证可用，才能将双源分发标为已验收。
 
+应用默认从 Gitee 下载。大于 10,000,000 字节的字体使用同目录的 .gz 压缩文件，解压后核对原始字体大小和哈希。Gitee 可跳转到 raw.giteeusercontent.com 的同一路径。选择 GitHub 后，每个字体文件先请求 GitHub raw，遇到超时或连接失败时才通过同仓库 `main` 的 Contents API 重试一次。应用和在线校验都沿用文件大小、字体签名与 SHA-256 校验。HTTP 状态异常或文件校验失败时直接报错，两个镜像之间不会互相回退。在线校验每条 `OK` 会标明实际提供文件的 Gitee、GitHub raw 或 GitHub Contents API。应用也会在校验通过并写入缓存后记录下载 URL。
+
 ## 验收与归档
 
 仅使用本次成功结束时显示的 build/packages/版本/时间-模式-提交 目录。缺少 manifest.json 表示未完成。清单记录版本、提交、开始时是否有未提交改动、统计开关、验证模式、每个包的大小、架构和 SHA-256。dirty 为 true 时，仅靠提交号无法重现包内改动。

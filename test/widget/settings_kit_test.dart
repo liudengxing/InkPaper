@@ -5,8 +5,6 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 
 void main() {
   testWidgets('开关行只暴露一个带名称、状态和操作的读屏节点', (tester) async {
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     var value = false;
     var changes = 0;
 
@@ -55,8 +53,6 @@ void main() {
   });
 
   testWidgets('两个密码框分别带有名称及密码输入语义', (tester) async {
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     const labels = ['设置密码', '确认密码'];
 
     await tester.pumpWidget(

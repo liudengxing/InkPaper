@@ -30,3 +30,5 @@ python scripts/verify_fonts.py --source both
 ```powershell
 pyftsubset fonts/sourceHanSerif/SourceHanSerifCN-Bold.otf --text=InkPaper --output-file=assets/fonts/InkPaperBrand-Bold.otf '--layout-features=*'
 ```
+
+Gitee 匿名下载使用同路径的压缩副本。超过 10,000,000 字节的字体还要提供同名追加 .gz 的文件，保持在 10 MiB 以下。可用 Python gzip.compress(data, compresslevel=6, mtime=0) 生成。更新原字体后重新生成，运行 python scripts/verify_fonts.py 验证解压内容。

@@ -205,6 +205,8 @@ void main() {
       find.ancestor(of: submit, matching: find.byType(ListView)),
       findsOneWidget,
     );
+    await Scrollable.ensureVisible(tester.element(submit), alignment: 0.5);
+    await tester.pumpAndSettle();
     expect(submit.hitTestable(), findsOneWidget);
     expect(
       tester

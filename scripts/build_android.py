@@ -71,7 +71,11 @@ def inspect_package(path, tools, version, profile, cert):
     else:
         signer, aapt = tools
         report = output(str(signer), 'verify', '--print-certs', str(path))
-        fingerprints = re.findall(r'Signer #\d+ certificate SHA-256 digest: (\w+)', report)
+        # apksigner ≤36 prints "Signer #1 certificate SHA-256 digest: …"; 37.0.0
+        # (the highest build-tools on the ubuntu-26.04 runner) prints
+        # "V3.0 Signer: certificate SHA-256 digest: …". Match the digest line
+        # whatever names the signer; the count check below still requires one.
+        fingerprints = re.findall(r'certificate SHA-256 digest: (\w+)', report)
         package = output(str(aapt), 'dump', 'badging', str(path)).splitlines()[0]
         name, code = version.split('+')
         for field in ("name='com.didichou.inkpaper'", f"versionCode='{code}'", f"versionName='{name}'"):

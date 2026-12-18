@@ -660,7 +660,7 @@ class AppLocalizationsSimple {
       _t('includeRecordingsLabel', fallback: '包含录音');
   String get includeRecordingsDescription => _t(
         'includeRecordingsDescription',
-        fallback: '把笔记里的录音一并打包；纯文字/Markdown 导出不含音频，请用完整 ZIP',
+        fallback: '把笔记里的录音一并打包进备份 ZIP；关闭后备份只含文字，不含录音',
       );
   String get includeTagsLabel => _t('includeTagsLabel', fallback: '包含标签');
   String get includeTagsDescription =>
@@ -1569,8 +1569,8 @@ class AppLocalizationsSimple {
   String get confirmRestore =>
       locale.languageCode == 'zh' ? '确认恢复' : 'Confirm Restore';
   String get confirmRestoreMessage => locale.languageCode == 'zh'
-      ? '此操作将从 WebDAV 下载云备份并与本地合并：\n\n· 本地独有的笔记会保留\n· 两边都有的笔记取更新时间较新的版本\n· 恢复前会先把本地数据应急备份到 WebDAV\n\n是否继续？'
-      : 'This downloads the cloud backup from WebDAV and merges it into local notes:\n\n· Notes that exist only locally are kept\n· Notes on both sides keep the newer version\n· A safety snapshot of local data is uploaded to WebDAV first\n\nContinue?';
+      ? '此操作将从 WebDAV 下载云备份并与本地合并：\n\n· 本地独有的笔记会保留\n· 两边都有的笔记取更新时间较新的版本\n· 恢复前会先把本地数据应急备份到 WebDAV\n· 旧快照可能带回之前删除的录音等历史附件\n\n是否继续？'
+      : 'This downloads the cloud backup from WebDAV and merges it into local notes:\n\n· Notes that exist only locally are kept\n· Notes on both sides keep the newer version\n· A safety snapshot of local data is uploaded to WebDAV first\n· An old snapshot may also restore recordings and other attachments you already deleted\n\nContinue?';
   String get webdavHelpText => locale.languageCode == 'zh'
       ? '• 推荐使用坚果云等专业 WebDAV 服务\n• 坚果云需要使用"应用专用密码"而不是登录密码\n• 立即测试：测试 WebDAV 服务器连接\n• 立即备份：单向上传，完整备份所有数据到云端\n• 从 WebDAV 恢复：下载云备份并与本地合并，本地独有的笔记保留\n• 定时备份：可选择每次启动或定时自动备份'
       : '• Recommend using professional WebDAV services like Nutstore\n• Nutstore requires using "App-specific password" instead of login password\n• Test Now: Test WebDAV server connection\n• Backup Now: One-way upload, full backup of all data to cloud\n• Restore from WebDAV: Download cloud backup and merge into local notes, local-only notes are kept\n• Timed Backup: Choose to auto backup on every startup or timed intervals';

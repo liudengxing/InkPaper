@@ -711,7 +711,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
           glyph: SettingsGlyph.mic,
           title: l10n?.includeRecordingsLabel ?? '包含录音',
           subtitle: l10n?.includeRecordingsDescription ??
-              '把笔记里的录音一并打包；纯文字/Markdown 导出不含音频，请用完整 ZIP',
+              '把笔记里的录音一并打包进备份 ZIP；关闭后备份只含文字，不含录音',
           value: _includeRecordings,
           onChanged: (value) {
             setState(() {

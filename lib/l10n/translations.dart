@@ -995,9 +995,9 @@ class Translations {
     },
     'includeRecordingsLabel': {'zh': '包含录音', 'en': 'Include Recordings'},
     'includeRecordingsDescription': {
-      'zh': '把笔记里的录音一并打包；纯文字/Markdown 导出不含音频，请用完整 ZIP',
+      'zh': '把笔记里的录音一并打包进备份 ZIP；关闭后备份只含文字，不含录音',
       'en':
-          'Pack note recordings too; plain text/Markdown exports carry no audio',
+          'Pack note recordings into the backup ZIP; turn off to back up text only',
     },
     'includeTagsLabel': {'zh': '包含标签', 'en': 'Include Tags'},
     'includeTagsDescription': {'zh': '保留笔记的标签信息', 'en': 'Keep tag information'},

@@ -171,7 +171,7 @@ InkPaper-Windows/
 ### 7.1 静态检查
 
 - 基线（worktree 创建时）：`flutter analyze` 60 issues（0 error / 1 warning `_withdrawConsent`）。
-- 当前：`flutter analyze` 全工程 **0 error / 0 warning**，97 条 info（均为原存 info，新增代码未引入 warning）。
+- 当前：`flutter analyze` 全工程 **0 error**；1 条 warning（存量 `_withdrawConsent`，与基线同一处、本轮未改该文件）；117 条 info（lint 提示，无 error/warning 级别新增）。
 
 ### 7.2 自动化测试
 
@@ -199,11 +199,14 @@ InkPaper-Windows/
   - ✅ 直接运行 `Release\inkpaper.exe`：进程存活，窗口标题「InkPaper 小纸笔记」。
   - ✅ 移走现有库后首次启动：自动创建全新的 `notes.db`（81920 字节），随后恢复原库。
   - ✅ 分发包：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`）；解压到含中文与空格的独立路径 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功。
-- Android Debug / Release：见 §9 已知问题 / PROGRESS.md。
+- Android Debug：✅ `flutter build apk --debug` 成功（约 204s），产物 `build\app\outputs\flutter-apk\app-debug.apk`（184,924,298 字节），共享层改动未破坏 Android 编译。
+- Android Release：⛔ `flutter build apk --release` 失败于既有签名要求（`android/app/build.gradle` 第 26 行要求 `android/key.properties`，本机无此文件）；未绕过、未伪造签名，需在有发布签名配置的环境执行。
 
 ### 7.4 实机 / 运行态验证
 
 - ✅ Debug exe 启动、首屏打开、SQLite 初始化建库（`notes.db`）并读取笔记列表。
+- ✅ Windows Release：`inkpaper.exe` 直接运行存活（标题「InkPaper 小纸笔记」）；移走数据库后首次启动自动新建 `notes.db`（81920 字节）；分发 ZIP 解压到含中文与空格的独立目录后启动成功。
+- ✅ 桌面 UI 逻辑：widget 测试覆盖三栏、新建、防抖保存、搜索、标签筛选、删除、窗口尺寸（见 §7.2）。
 - ⏳ GUI 内的交互操作（输入正文、点按钮、对话框）因测试时 Windows 处于锁屏（LockApp）无法继续键盘输入，未逐项人工点验；逻辑层由 widget 测试与单元测试覆盖。
 - ⏳ Windows ↔ Android 真实 WebDAV 端到端联调未做。
 
@@ -235,12 +238,13 @@ Release 目录：`build\windows\x64\runner\Release\`；分发包：`build\window
 2. **桌面首启跳过 AnalyticsConsent 欢迎/隐私同意页**：`AppRouter.forStartup` 桌面直接返回主路由。若需要合规展示隐私协议，应在桌面首启补一个确认页。
 3. **桌面自动同步仅代码路径接通**，未在真实 WebDAV 服务上端到端验证；Android 端自动备份仍走旧的单向上传（Android 手动「双向同步」按钮可用）。
 4. **冲突解决无图形界面**：自动保留「原笔记 + 冲突副本」并记冲突日志；无对比合并 UI。
-5. **Android 构建本轮未验证**：worktree 未跑 `flutter build apk`，Android 侧改动均为共享层的小适配，但需要一次 Android 构建回归。
+5. **Android Release APK 本机无法产出**：缺少 `android/key.properties` 发布签名配置（既有项目约束）；Android Debug APK 构建通过。
 6. **`test/widget_tests/home_shortcut_pills_test.dart` 在本机挂起**（与本次改动无关的既有文件，单独运行也挂起不退出）。
 7. **`obsidian_import_performance_test.dart` 极慢**（单文件约 6 分钟，1000 篇笔记），全量测试时注意超时设置。
 8. Windows 插件目录 `windows\flutter\ephemeral\.plugin_symlinks` 在无创建符号链接权限时会让构建崩溃，已改用 NTFS Junction；`flutter clean` 后需重建。
 9. MSVC 编译 `windows/runner/*.cpp` 不允许非 ASCII 注释（C4819 → C2220），Runner 源码保持纯 ASCII 注释。
 10. 桌面图片插入/附件、AI、导入导出对话框未在 GUI 中逐项人工点验。
+11. 全量测试中 `analytics_round_isolation_test.dart` 一条用例在并行运行下偶发失败，单独运行 24/24 通过（既有测试时序问题，本轮未改 analytics）。
 
 ## 10. 下一阶段建议
 

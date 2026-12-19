@@ -5,7 +5,7 @@
 
 ## 当前阶段
 
-P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验证已完成；Android 构建回归与 git 提交进行中。
+P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验证、Android Debug 构建回归、git 提交均已完成；Android Release 因缺少签名配置无法在本机产出（既有项目约束，已如实记录）。
 
 ## 阶段记录
 
@@ -48,7 +48,7 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 
 ### P6 自动化测试（✅ 完成）
 
-- `flutter analyze`：全工程 0 error / 0 warning / 97 info。
+- `flutter analyze`：**0 error**；1 条 warning（存量 `_withdrawConsent`，原仓库基线即存在，本轮未改该文件）；117 条 info（lint 提示；格式经 `dart format` 与仓库格式工具对齐）。
 - 新增测试：`desktop_shell_test.dart` 7/7 通过；`webdav_folder_sync_test.dart` 9/9 通过。
 - 全量 `flutter test` 分段执行（210 个测试文件中 209 个已跑完，1 个既有文件挂起）：
   - 第 1 段（原全量命令）：跑到 `+2461 -1` 时因 `test/widget_tests/home_shortcut_pills_test.dart` 挂起（既有文件，单独重跑也挂起不退出，已终止进程）。
@@ -65,28 +65,32 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
   - 临时移走现有数据库再启动 Release：首次启动自动创建全新 `notes.db`（81920 字节，与 Debug 初始化结果一致），随后恢复原库。
   - 打包分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 个条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`），解压到含中文与空格的独立目录 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功（进程存活、标题正确），随后清理临时目录。
 
-### Android 构建回归（进行中）
+### Android 构建回归（Debug ✅ / Release ⛔ 缺签名）
 
 - `flutter doctor`：Android toolchain 可用（Android SDK 35.0.0）。
-- `flutter build apk --debug` 正在后台执行，日志 `F:\VibeCoding_Setup_BuildTools\android_build_debug.log`。
+- `flutter build apk --debug`：✅ 成功（约 204s），产物 `build\app\outputs\flutter-apk\app-debug.apk`（184,924,298 字节）。说明共享层改动未破坏 Android 编译。
+- `flutter build apk --release`：⛔ 失败于既有项目签名约束——`android/app/build.gradle` 第 26 行要求 `android/key.properties` 提供完整签名凭据（该文件被 gitignore，本机不存在）。未绕过、未伪造签名，需要用户在有发布签名配置的环境执行。
 
-### Git 提交（进行中）
+### Git 提交（✅ 已在 `feature/windows-desktop` 上分模块提交，未 push、未合并）
 
-- 计划在本分支 `feature/windows-desktop` 上分模块提交（不 push、不合并）。
+- `78d4590` feat(windows): 新增 Windows Runner 工程与桌面窗口配置
+- `22397f6` feat(platform): 新增平台能力抽象、SQLite FFI 与桌面路径适配
+- `e94a488` feat(desktop): 三栏桌面 UI 与 WebDAV 文件级双向同步
+- `ea21424` test+docs: 桌面 UI 与 WebDAV 同步测试及交付文档
+- 注：`docs/` 在原仓库 `.gitignore` 第 172 行被忽略，三份文档用 `git add -f` 纳入本分支版本管理。
 
 ## 已完成任务
 
 - 独立 Worktree 与分支，单仓库；原工作区零修改。
-- Windows 工程 + P1 平台接入 + P2 桌面 UI + P4 同步引擎 + 新增 16 条测试 + analyze 0 error / 0 warning + Debug 实机启动验证。
-- 三份文档。
+- Windows 工程 + P1 平台接入 + P2 桌面 UI + P4 同步引擎 + 新增 16 条测试 + Debug/Release 构建与运行验证 + Android Debug 构建回归 + 三份文档 + 4 个 Git 提交。
 
 ## 正在执行任务
 
-- 全量测试补跑；Windows Release 构建与 ZIP 分发包；git 分模块提交。
+- 无（本轮高优先级工作已完成；剩余项见「下一步工作」）。
 
 ## 最新测试结果
 
-（见下方「测试日志」小节，完成后回填）
+见下方「测试日志」汇总表。
 
 ## 当前问题（详见交付文档 §9）
 
@@ -94,16 +98,16 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 2. `obsidian_import_performance_test.dart` 单文件约 6 分钟，全量测试需充足超时。
 3. Windows 无系统级提醒通知；桌面首启跳过 AnalyticsConsent 欢迎页。
 4. WebDAV 同步未做真实服务端到端；无冲突解决 UI。
-5. Android 构建回归本轮未跑。
+5. Android Debug 已通过；Android Release 因本机缺少 `android/key.properties` 签名配置无法产出（既有项目约束）。
 6. GUI 交互因锁屏未能逐项人工点验。
 7. `windows\flutter\ephemeral\.plugin_symlinks` 需 Junction；`flutter clean` 后要重建；Runner 源码注释禁止非 ASCII。
 
 ## 下一步工作
 
-1. 完成 Release 构建、核查目录、打 ZIP、回填本文件。
-2. `git add` + 分模块 commit（平台接入 / 桌面 UI / WebDAV 同步 / 测试 / 文档）。
-3. 补 Android 构建回归（需 Android SDK 环境）。
-4. 真实 WebDAV 双端联调、冲突解决 UI、Windows 通知。
+1. 在 Windows 桌面实机做一轮 GUI 交互冒烟（新建/编辑/搜索/标签/待办/图片/导入导出/AI/提醒降级）。
+2. 真实 WebDAV 双端联调；冲突解决 UI；Android 自动备份切换与集成测试。
+3. 在具备 Android 发布签名（`android/key.properties`）的环境执行 `flutter build apk --release`。
+4. 排查既有 `home_shortcut_pills_test.dart` 挂起；评估 Windows 系统通知与桌面首启隐私确认页。
 
 ## 测试日志
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -6,6 +7,7 @@ import 'package:inkpaper/services/ai_insight_engine.dart';
 import 'package:inkpaper/services/deepseek_api_service.dart';
 import 'package:inkpaper/services/iflytek_speech_service.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -177,6 +179,16 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     });
   }
 
+  /// 语音模型入口的副标题：当前选的模型名（null = 内置轻量模型）。
+  String _voiceModelLabel() {
+    final id =
+        Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
+    if (id == null) {
+      return _text('内置轻量模型', 'Built-in light model');
+    }
+    return VoiceModelCatalog.find(id)?.label ?? id;
+  }
+
   Widget _buildSpeechSettings(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -207,6 +219,17 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
               ),
             ],
           ),
+          if (_localSpeechEnabled)
+            SettingsSection(
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.mic,
+                  title: _text('语音模型', 'Voice model'),
+                  subtitle: _voiceModelLabel(),
+                  onTap: () => context.push('/voice-model-settings'),
+                ),
+              ],
+            ),
           if (_speechInputEnabled) ...[
             SettingsSection(
               divided: false,

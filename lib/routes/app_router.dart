@@ -43,6 +43,7 @@ import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/screens/tag_notes_screen.dart';
 // import 'package:inkpaper/screens/splash_screen.dart'; // 🚀 大厂标准：不需要自定义启动页，只用Native Splash
 import 'package:inkpaper/screens/tags_screen.dart';
+import 'package:inkpaper/screens/voice_model_settings_screen.dart';
 import 'package:inkpaper/screens/webdav_settings_screen.dart';
 import 'package:inkpaper/screens/weread_sync_screen.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
@@ -412,6 +413,16 @@ class AppRouter {
               context: context,
               state: state,
               child: const AiSettingsScreen(),
+            ),
+          ),
+
+          GoRoute(
+            path: 'voice-model-settings',
+            name: 'voiceModelSettings',
+            pageBuilder: (context, state) => buildSlideTransition(
+              context: context,
+              state: state,
+              child: const VoiceModelSettingsScreen(),
             ),
           ),
 

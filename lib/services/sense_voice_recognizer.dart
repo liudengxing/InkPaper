@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:inkpaper/services/local_speech_recognizer.dart';
+import 'package:inkpaper/services/voice_perf_metrics.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 /// C2 多语言模型的离线引擎：SenseVoiceSmall INT8（按语音段转写）。
@@ -210,11 +211,16 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
   SenseVoiceSpeechSession({
     required SenseVoiceDecoder decoder,
     required SpeechSegmentDetector detector,
+    VoicePerfMetrics? metrics,
   })  : _decoder = decoder,
-        _detector = detector;
+        _detector = detector,
+        _metrics = metrics;
 
   final SenseVoiceDecoder _decoder;
   final SpeechSegmentDetector _detector;
+
+  /// 可选性能采集（方案 §7.1）：记录每段解码耗时与音频时长，用于算 RTF。
+  final VoicePerfMetrics? _metrics;
 
   /// 最近一次解码出的段文字。
   String _text = '';
@@ -256,7 +262,15 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
     for (final s in segments) {
       // 连续长句强制分段（方案 4.3）：VAD 给的一段太长就按 30 秒上限切开再逐一解码。
       for (final part in splitLongSegment(s, _maxSegmentSamples)) {
+        final sw = _metrics != null ? (Stopwatch()..start()) : null;
         final t = sanitizeSenseVoiceText(_decoder.decode(part));
+        if (sw != null) {
+          sw.stop();
+          // 16 kHz 单声道：音频时长 = 采样数 / 16。
+          final audioMs = (part.length / 16000 * 1000).round();
+          _metrics!
+              .recordDecode(decodeMs: sw.elapsedMilliseconds, audioMs: audioMs);
+        }
         if (t.isNotEmpty) {
           buf.write(t);
         }
@@ -293,11 +307,14 @@ class SherpaSenseVoiceSpeechEngine implements LocalSpeechEngine {
   SherpaSenseVoiceSpeechEngine({
     required SenseVoiceDecoder decoder,
     required SpeechSegmentDetector Function() detectorFactory,
+    VoicePerfMetrics? metrics,
   })  : _decoder = decoder,
-        _detectorFactory = detectorFactory;
+        _detectorFactory = detectorFactory,
+        _metrics = metrics;
 
   final SenseVoiceDecoder _decoder;
   final SpeechSegmentDetector Function() _detectorFactory;
+  final VoicePerfMetrics? _metrics;
   final List<SpeechSegmentDetector> _live = [];
 
   /// 用模型目录 + silero_vad.onnx 的路径直接加载（生产路径）。
@@ -325,7 +342,11 @@ class SherpaSenseVoiceSpeechEngine implements LocalSpeechEngine {
   LocalSpeechEngineSession beginSession() {
     final d = _detectorFactory();
     _live.add(d);
-    return SenseVoiceSpeechSession(decoder: _decoder, detector: d);
+    return SenseVoiceSpeechSession(
+      decoder: _decoder,
+      detector: d,
+      metrics: _metrics,
+    );
   }
 
   @override

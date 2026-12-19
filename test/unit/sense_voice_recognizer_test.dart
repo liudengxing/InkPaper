@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/sense_voice_recognizer.dart';
+import 'package:inkpaper/services/voice_perf_metrics.dart';
 
 /// 假解码器：按段内容返回固定文字（记录每次被解码的采样数）。
 class _FakeDecoder implements SenseVoiceDecoder {
@@ -138,6 +139,26 @@ void main() {
   });
 
   group('SenseVoiceSpeechSession 分段 → 出字 → 末段收尾', () {
+    test('注入 VoicePerfMetrics → 每段解码记录耗时与音频时长（算 RTF）', () {
+      final decoder = _FakeDecoder('段');
+      final detector = _FakeDetector();
+      final metrics = VoicePerfMetrics();
+      final session = SenseVoiceSpeechSession(
+        decoder: decoder,
+        detector: detector,
+        metrics: metrics,
+      );
+
+      // 一段 16000 采样 = 1 秒音频 → 解码一次，应记录 1 个 decode 样本。
+      detector.push(_f32(16000));
+      session.acceptPcm16(Uint8List(64));
+      expect(metrics.decodeCount, 1);
+      // RTF = 解码耗时 / 1000ms，必然 >= 0。
+      expect(metrics.rtf(), isNotNull);
+      expect(metrics.rtf(), greaterThanOrEqualTo(0));
+      session.free();
+    });
+
     test('VAD 吐出一段 → 解码 → isEndpoint = true，takeFinalAndReset 返回文字', () {
       final decoder = _FakeDecoder('第一段');
       final detector = _FakeDetector();

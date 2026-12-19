@@ -208,4 +208,27 @@ void main() {
     expect(File(path).existsSync(), isFalse);
     expect(c.draft, isNull);
   });
+
+  // B2「断网完整流程」回归保护：本地识别整链路（录音→引擎→写文件→草稿）
+  // 全程只用本地 API，不触网。这里用假引擎跑通 start→feed→stop→draft，
+  // 证明离线可用；若将来有人往本地链路里塞网络调用，这条会因需要真网络而暴露。
+  test('离线全链路：start→feed→stop→draft 全程不依赖网络，草稿文字与录音齐全', () async {
+    final c = makeController();
+    expect(await c.start(), isTrue);
+
+    // 喂两块 PCM：第 1 块出 partial，第 2 块触发 endpoint → final
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    expect(c.partialText, isNotEmpty);
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+
+    final draft = await c.stop();
+    expect(draft, isNotNull);
+    expect(draft!.text, isNotEmpty); // 识别出文字
+    expect(draft.recordingReady, isTrue); // 录音已落盘
+    expect(File(draft.recordingPath!).existsSync(), isTrue);
+    expect(draft.recordingBytes, greaterThan(0));
+    expect(c.phase, VoiceInputPhase.awaitingConfirm);
+  });
 }

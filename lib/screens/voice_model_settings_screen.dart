@@ -58,6 +58,17 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   String _text(String zh, String en) =>
       Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
+  /// 模型卡的一句话特征：语言 + 实时/分段 + 下载量。
+  String _modelTrait(VoiceModelDescriptor d) {
+    final lang = d.languages.contains('zh')
+        ? _text('中文', 'Chinese')
+        : d.languages.join('/');
+    final mode =
+        d.streaming ? _text('实时', 'real-time') : _text('分段', 'segmented');
+    final mb = (d.sizeBytes / 1024 / 1024).round();
+    return '$lang · $mode · $mb MiB';
+  }
+
   Future<void> _select(String? modelId) async {
     if (modelId != null) {
       final d = VoiceModelCatalog.find(modelId);
@@ -108,6 +119,35 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
 
   Future<void> _download(VoiceModelDescriptor d) async {
     if (_progress.containsKey(d.modelId)) {
+      return;
+    }
+    // 方案 3.5：下载前展示大小及所需存储空间。
+    final mb = (d.sizeBytes / 1024 / 1024).round();
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_text('下载「${d.label}」？', 'Download ${d.label}?')),
+        content: Text(
+          _text(
+            '将下载约 $mb MiB 的模型文件，需要同样大小的可用存储空间。'
+                '下载会连接第三方站点（GitHub）。',
+            'Will download about $mb MiB; the same amount of free '
+                'storage is needed. Downloads connect to a third-party site.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(_text('取消', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(_text('下载', 'Download')),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) {
       return;
     }
     _cancelRequested = false;
@@ -238,9 +278,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                         '下载中 ${(_progress[d.modelId]! * 100).round()}%',
                         'Downloading ${(_progress[d.modelId]! * 100).round()}%',
                       )
-                    : _installed.contains(d.modelId)
-                        ? _text('已安装 · 可切换', 'Installed · ready to use')
-                        : _text('未安装 · 需下载或本地导入', 'Not installed'),
+                    : '${_modelTrait(d)} · ${_installed.contains(d.modelId) ? _text('已安装', 'Installed') : _text('未安装', 'Not installed')}',
                 trailing: selected == d.modelId ? check() : null,
                 onTap: _installed.contains(d.modelId)
                     ? () => _select(d.modelId)

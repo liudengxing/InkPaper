@@ -231,4 +231,43 @@ void main() {
     expect(draft.recordingBytes, greaterThan(0));
     expect(c.phase, VoiceInputPhase.awaitingConfirm);
   });
+
+  // 方案 §7.2「性能与构建」：开关 30 次无崩溃、无状态残留。
+  // 同一个控制器连续 30 轮 start→feed→stop→discardDraft，每轮都应回到 idle、
+  // 草稿被丢弃、临时文件删除；不抛异常、不卡在中间态。
+  test('§7.2 开关 30 次：每轮 start→feed→stop→discard 都正常收尾、无崩溃', () async {
+    final c = makeController();
+    for (var i = 0; i < 30; i++) {
+      expect(await c.start(), isTrue, reason: '第 ${i + 1} 轮 start 应成功');
+      expect(c.phase, VoiceInputPhase.recording);
+
+      fake.controller!.add(pcm(320));
+      await Future<void>.delayed(Duration.zero);
+      fake.controller!.add(pcm(320));
+      await Future<void>.delayed(Duration.zero);
+
+      final draft = await c.stop();
+      expect(draft, isNotNull, reason: '第 ${i + 1} 轮 stop 应有草稿');
+      expect(c.phase, VoiceInputPhase.awaitingConfirm);
+
+      final path = draft!.recordingPath;
+      await c.discardDraft();
+      expect(c.draft, isNull, reason: '第 ${i + 1} 轮 discard 后草稿应清空');
+      expect(
+        c.phase,
+        VoiceInputPhase.cancelled,
+        reason: '第 ${i + 1} 轮 discard 后应为 cancelled',
+      );
+      if (path != null) {
+        expect(
+          File(path).existsSync(),
+          isFalse,
+          reason: '第 ${i + 1} 轮临时录音文件应被删除',
+        );
+      }
+    }
+    // 收尾：仍能正常再开一次（没有把控制器用坏）
+    expect(await c.start(), isTrue);
+    await c.cancel();
+  });
 }

@@ -72,6 +72,48 @@ class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
     return SherpaOnlineSpeechEngine._(recognizer);
   }
 
+  /// 用模型目录 + manifest 的文件名清单构造（C1 可选模型：文件名与内置不同）。
+  ///
+  /// [files] 里按内容约定：含 `encoder` 的 → encoder、含 `decoder` 的 →
+  /// decoder、含 `joiner` 的 → joiner、`tokens.txt` → tokens。
+  static SherpaOnlineSpeechEngine loadWithFiles({
+    required String modelDir,
+    required List<String> files,
+    int numThreads = 2,
+  }) {
+    String pick(String keyword) {
+      for (final f in files) {
+        if (f.toLowerCase().contains(keyword)) {
+          return '$modelDir/$f';
+        }
+      }
+      throw StateError('模型 manifest 缺文件: $keyword');
+    }
+
+    final tokens = files.firstWhere(
+      (f) =>
+          f.toLowerCase() == 'tokens.txt' ||
+          f.toLowerCase().endsWith('tokens.txt'),
+      orElse: () => throw StateError('模型 manifest 缺 tokens.txt'),
+    );
+    sherpa.initBindings();
+    final recognizer = sherpa.OnlineRecognizer(
+      sherpa.OnlineRecognizerConfig(
+        model: sherpa.OnlineModelConfig(
+          transducer: sherpa.OnlineTransducerModelConfig(
+            encoder: pick('encoder'),
+            decoder: pick('decoder'),
+            joiner: pick('joiner'),
+          ),
+          tokens: '$modelDir/$tokens',
+          numThreads: numThreads,
+          debug: false,
+        ),
+      ),
+    );
+    return SherpaOnlineSpeechEngine._(recognizer);
+  }
+
   @override
   LocalSpeechEngineSession beginSession() =>
       _SherpaOnlineSpeechEngineSession(_recognizer);

@@ -3669,6 +3669,8 @@ class _NoteEditorState extends State<NoteEditor>
   }
 
   Future<void> _startLocalSpeechRecognition() async {
+    final voiceModelId =
+        Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
     final hasPermission = await _speechService.checkPermission();
     if (!hasPermission) {
       final granted = await _speechService.requestPermission();
@@ -3684,7 +3686,8 @@ class _NoteEditorState extends State<NoteEditor>
       }
     }
 
-    final service = _localVoiceService ??= LocalVoiceInputService();
+    final service = _localVoiceService ??=
+        LocalVoiceInputService(voiceModelId: voiceModelId);
     final controller = await service.createController();
     if (controller == null) {
       if (mounted) {

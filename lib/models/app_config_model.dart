@@ -40,6 +40,7 @@ class AppConfig {
     this.speechRecognitionMode = SPEECH_MODE_IFLYTEK,
     this.iflytekSpeechEnabled = false,
     this.localSpeechEnabled = false,
+    this.voiceModelId,
     this.iflytekAppId,
     this.iflytekApiKey,
     this.iflytekApiSecret,
@@ -85,6 +86,7 @@ class AppConfig {
           json['speechRecognitionMode'] ?? SPEECH_MODE_IFLYTEK,
       iflytekSpeechEnabled: json['iflytekSpeechEnabled'] ?? false,
       localSpeechEnabled: json['localSpeechEnabled'] ?? false,
+      voiceModelId: json['voiceModelId'] as String?,
       iflytekAppId: json['iflytekAppId'],
       iflytekApiKey: json['iflytekApiKey'],
       iflytekApiSecret: json['iflytekApiSecret'],
@@ -157,6 +159,9 @@ class AppConfig {
   final String speechRecognitionMode; // 已废弃：系统识别移除后只剩讯飞，保留仅为兼容旧配置
   final bool iflytekSpeechEnabled; // 语音输入总开关（讯飞在线）
   final bool localSpeechEnabled; // 本地语音识别开关（内置模型）
+  /// 选中的本地识别模型（null = 内置轻量模型）。
+  /// 只存 modelId；没有装好或加载失败的回退在加载层处理（方案 2.2）。
+  final String? voiceModelId;
   final String? iflytekAppId; // 讯飞 APPID
   final String? iflytekApiKey; // 讯飞 APIKey
   final String? iflytekApiSecret; // 讯飞 APISecret
@@ -446,6 +451,8 @@ class AppConfig {
     String? speechRecognitionMode,
     bool? iflytekSpeechEnabled,
     bool? localSpeechEnabled,
+    String? voiceModelId,
+    bool updateVoiceModelId = false,
     String? iflytekAppId,
     String? iflytekApiKey,
     String? iflytekApiSecret,
@@ -490,6 +497,9 @@ class AppConfig {
             speechRecognitionMode ?? this.speechRecognitionMode,
         iflytekSpeechEnabled: iflytekSpeechEnabled ?? this.iflytekSpeechEnabled,
         localSpeechEnabled: localSpeechEnabled ?? this.localSpeechEnabled,
+        voiceModelId: updateVoiceModelId
+            ? voiceModelId
+            : (voiceModelId ?? this.voiceModelId),
         iflytekAppId: updateIflytekAppId
             ? iflytekAppId
             : (iflytekAppId ?? this.iflytekAppId),
@@ -530,6 +540,7 @@ class AppConfig {
         'speechRecognitionMode': speechRecognitionMode,
         'iflytekSpeechEnabled': iflytekSpeechEnabled,
         'localSpeechEnabled': localSpeechEnabled,
+        'voiceModelId': voiceModelId,
         'iflytekAppId': iflytekAppId,
         'iflytekApiKey': iflytekApiKey,
         'iflytekApiSecret': iflytekApiSecret,

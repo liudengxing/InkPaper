@@ -96,4 +96,27 @@ void main() {
       );
     });
   });
+
+  group('AppConfig.voiceModelId（C1 可选模型选择）', () {
+    test('默认 null = 内置轻量模型', () {
+      expect(AppConfig().voiceModelId, isNull);
+    });
+
+    test('fromJson/toJson 往返', () {
+      final parsed = AppConfig.fromJson({'voiceModelId': 'zipformer-zh-int8'});
+      expect(parsed.voiceModelId, 'zipformer-zh-int8');
+      expect(parsed.toJson()['voiceModelId'], 'zipformer-zh-int8');
+    });
+
+    test('copyWith 可设、可清回内置（updateVoiceModelId: true）', () {
+      final picked = AppConfig().copyWith(voiceModelId: 'zipformer-zh-int8');
+      expect(picked.voiceModelId, 'zipformer-zh-int8');
+      final cleared = picked.voiceModelId == 'zipformer-zh-int8' ? null : 'x';
+      final back = picked.copyWith(
+        voiceModelId: cleared,
+        updateVoiceModelId: true,
+      );
+      expect(back.voiceModelId, isNull);
+    });
+  });
 }

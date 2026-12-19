@@ -1,0 +1,203 @@
+// ============================================================
+// C1 可选模型接入装配层：LocalVoiceInputService 的模型选择与回落
+// ============================================================
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/services/local_speech_recognizer.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/voice_model_asset_service.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
+import 'package:record/record.dart';
+
+/// record 插件的假平台：unit test 里没有原生通道，构造 AudioRecorder 会抛
+/// MissingPluginException（RecordingService.instance 的静态初始化要它）。
+class _FakeRecordPlatform extends RecordPlatform
+    with MockPlatformInterfaceMixin {
+  @override
+  Future<void> create(String recorderId) async {}
+  @override
+  Future<Stream<Uint8List>> startStream(
+    String recorderId,
+    RecordConfig c,
+  ) async =>
+      const Stream.empty();
+  @override
+  Future<String?> stop(String recorderId) async => null;
+  @override
+  Future<bool> isRecording(String recorderId) async => false;
+  @override
+  Future<bool> hasPermission(String recorderId, {bool request = true}) async =>
+      true;
+  @override
+  Future<void> dispose(String recorderId) async {}
+  @override
+  Future<void> start(
+    String recorderId,
+    RecordConfig config, {
+    required String path,
+  }) async {}
+  @override
+  Future<void> pause(String recorderId) async {}
+  @override
+  Future<void> resume(String recorderId) async {}
+  @override
+  Future<bool> isPaused(String recorderId) async => false;
+  @override
+  Future<Amplitude> getAmplitude(String recorderId) async =>
+      Amplitude(current: 0, max: 0);
+  @override
+  Future<bool> isEncoderSupported(String recorderId, AudioEncoder e) async =>
+      true;
+  @override
+  Future<List<InputDevice>> listInputDevices(String recorderId) async =>
+      const [];
+  @override
+  Future<void> cancel(String recorderId) async {}
+  @override
+  Stream<RecordState> onStateChanged(String recorderId) => const Stream.empty();
+}
+
+class _FakeEngine implements LocalSpeechEngine {
+  @override
+  LocalSpeechEngineSession beginSession() => throw UnimplementedError();
+
+  @override
+  void dispose() {}
+}
+
+/// 用最小的合法内置模型资产（1 个文件）构造可用的 VoiceModelAssetService。
+VoiceModelAssetService _assetService(Directory support) {
+  final bytes = utf8.encode('builtin');
+  final manifest = jsonEncode({
+    'modelId': 'builtin-test',
+    'revision': 'rev-1',
+    'files': [
+      {
+        'name': 'tokens.txt',
+        'bytes': bytes.length,
+        'sha256': sha256.convert(bytes).toString(),
+      },
+    ],
+  });
+  final manifestBytes = utf8.encode(manifest);
+  return VoiceModelAssetService(
+    supportDirectory: () async => support,
+    loadAsset: (path) async {
+      final data = path.endsWith('manifest.json') ? manifestBytes : bytes;
+      return ByteData.sublistView(Uint8List.fromList(data));
+    },
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late Directory tmpRoot;
+
+  setUp(() async {
+    RecordPlatform.instance = _FakeRecordPlatform();
+    tmpRoot = await Directory.systemTemp.createTemp('inkpaper_lvis_test_');
+  });
+
+  tearDown(() async {
+    if (await tmpRoot.exists()) {
+      await tmpRoot.delete(recursive: true);
+    }
+  });
+
+  Future<void> writeInstalledModel(Directory support) async {
+    const d = VoiceModelCatalog.standardZh;
+    final dir = Directory(
+      '${support.path}/voice_models/${d.modelId}/${d.revision}',
+    );
+    await dir.create(recursive: true);
+    final bytes = utf8.encode('fake');
+    await File('${dir.path}/encoder-xx.onnx').writeAsBytes(bytes);
+    await File('${dir.path}/manifest.json').writeAsString(
+      jsonEncode({
+        'files': [
+          {
+            'name': 'encoder-xx.onnx',
+            'bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+          },
+        ],
+      }),
+    );
+  }
+
+  test('未选模型 → 走内置资产释放，loader 收到内置目录', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    String? seenDir;
+    final svc = LocalVoiceInputService(
+      modelAssets: _assetService(support),
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+      engineLoader: (dir, files) {
+        seenDir = dir;
+        return _FakeEngine();
+      },
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(svc.resolvedModelId, isNull);
+    expect(seenDir, isNotNull);
+  });
+
+  test('选了已安装的模型 → loader 拿到该模型目录与 manifest 文件名，resolvedModelId 正确', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    await writeInstalledModel(support);
+    String? seenDir;
+    List<String>? seenFiles;
+    final svc = LocalVoiceInputService(
+      modelAssets: _assetService(support),
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+      voiceModelId: VoiceModelCatalog.standardZh.modelId,
+      engineLoader: (dir, files) {
+        seenDir = dir;
+        seenFiles = files;
+        return _FakeEngine();
+      },
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(svc.resolvedModelId, VoiceModelCatalog.standardZh.modelId);
+    expect(seenDir, contains(VoiceModelCatalog.standardZh.modelId));
+    expect(seenFiles, ['encoder-xx.onnx']);
+  });
+
+  test('选了但没安装 → 回落到内置模型（resolvedModelId null）', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    final svc = LocalVoiceInputService(
+      modelAssets: _assetService(support),
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+      voiceModelId: VoiceModelCatalog.standardZh.modelId,
+      engineLoader: (dir, files) => _FakeEngine(),
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(svc.resolvedModelId, isNull);
+  });
+
+  test('选了但模型文件被改坏（校验失败）→ 回落到内置模型', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    await writeInstalledModel(support);
+    const d = VoiceModelCatalog.standardZh;
+    final f = File(
+      '${support.path}/voice_models/${d.modelId}/${d.revision}/encoder-xx.onnx',
+    );
+    await f.writeAsBytes(utf8.encode('tampered'));
+
+    final svc = LocalVoiceInputService(
+      modelAssets: _assetService(support),
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+      voiceModelId: d.modelId,
+      engineLoader: (dir, files) => _FakeEngine(),
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(svc.resolvedModelId, isNull);
+  });
+}

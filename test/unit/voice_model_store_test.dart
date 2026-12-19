@@ -58,7 +58,7 @@ void main() {
 
   group('VoiceModelCatalog', () {
     test('目录里有标准中文可选模型，默认不是流式以外的类型', () {
-      final d = VoiceModelCatalog.standardZh;
+      const d = VoiceModelCatalog.standardZh;
       expect(d.label, '标准中文');
       expect(d.streaming, isTrue);
       expect(d.languages, contains('zh'));
@@ -84,10 +84,13 @@ void main() {
 
     test('写入合法模型 → isInstalled / verify true，installedPath 指向目录', () async {
       final s = store();
-      await writeModel(s, files: {
-        'a.bin': List<int>.generate(16, (i) => i),
-        'b.txt': utf8.encode('tokens'),
-      });
+      await writeModel(
+        s,
+        files: {
+          'a.bin': List<int>.generate(16, (i) => i),
+          'b.txt': utf8.encode('tokens'),
+        },
+      );
       expect(await s.isInstalled(descriptor), isTrue);
       expect(await s.verify(descriptor), isTrue);
       expect(await s.installedPath(descriptor), isNotNull);
@@ -113,9 +116,10 @@ void main() {
 
     test('uninstall 只删该模型目录，其它模型不受影响', () async {
       final s = store();
-      await writeModel(s, files: {
-        'a.bin': [1, 2, 3]
-      });
+      final small = <String, List<int>>{
+        'a.bin': [1, 2, 3],
+      };
+      await writeModel(s, files: small);
       final other = await s.modelDir('other-model', 'rev-1');
       await other.create(recursive: true);
       await File('${other.path}/keep.bin').writeAsBytes([9]);
@@ -128,9 +132,10 @@ void main() {
 
     test('usedBytes 统计 voice_models 下全部文件字节', () async {
       final s = store();
-      await writeModel(s, files: {
-        'a.bin': [1, 2, 3]
-      });
+      final small = <String, List<int>>{
+        'a.bin': [1, 2, 3],
+      };
+      await writeModel(s, files: small);
       // manifest.json 自身也算在内
       final total = await s.usedBytes();
       expect(total, greaterThan(3));

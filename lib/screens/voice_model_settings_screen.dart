@@ -110,6 +110,36 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   }
 
   Future<void> _uninstall(VoiceModelDescriptor d) async {
+    // 方案 2.2-5：删除当前可选模型前确认切回内置版。
+    final provider0 = Provider.of<AppProvider>(context, listen: false);
+    if (provider0.appConfig.voiceModelId == d.modelId) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(_text('卸载「${d.label}」？', 'Uninstall ${d.label}?')),
+          content: Text(
+            _text(
+              '这是当前正在使用的模型。卸载后会切回内置轻量模型，已有录音仍可播放。',
+              'This is the model in use. Uninstalling switches back to the '
+                  'built-in model; existing recordings are unaffected.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(_text('取消', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(_text('卸载并切回内置', 'Uninstall and switch back')),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) {
+        return;
+      }
+    }
     await _store.uninstall(d);
     if (!mounted) {
       return;

@@ -67,7 +67,38 @@ class _FakeRecordPlatform extends RecordPlatform
 
 class _FakeEngine implements LocalSpeechEngine {
   @override
-  LocalSpeechEngineSession beginSession() => throw UnimplementedError();
+  LocalSpeechEngineSession beginSession() => _FakeSession();
+
+  @override
+  void dispose() {}
+}
+
+/// 正常会话：accept/inputFinished/takeFinal 都不抛，返回空串。
+class _FakeSession implements LocalSpeechEngineSession {
+  @override
+  void acceptPcm16(Uint8List data) {}
+
+  @override
+  String get text => '';
+
+  @override
+  void inputFinished() {}
+
+  @override
+  String takeFinalAndReset() => '';
+
+  @override
+  bool get isEndpoint => false;
+
+  @override
+  void free() {}
+}
+
+/// 加载能过、但推理阶段（beginSession 或 accept）抛错的引擎——模拟「文件校验过、
+/// 权重/词表坏到推理才炸」的模型，用于验证短样本自检能挡住它。
+class _ThrowingSessionEngine implements LocalSpeechEngine {
+  @override
+  LocalSpeechEngineSession beginSession() => throw StateError('inference boom');
 
   @override
   void dispose() {}
@@ -234,6 +265,20 @@ void main() {
       engineLoader: (dir, files) => throw StateError('bad model'),
     );
     expect(why, isNotNull);
+  });
+
+  test('probeModel：加载过但推理阶段抛错 → 短样本自检挡住，返回原因', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    await writeInstalledModel(support);
+    final svc = LocalVoiceInputService(
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+    );
+    final why = await svc.probeModel(
+      VoiceModelCatalog.standardZh,
+      engineLoader: (dir, files) => _ThrowingSessionEngine(),
+    );
+    expect(why, isNotNull);
+    expect(why, contains('自检失败'));
   });
 
   group('C2 多语言（SenseVoice）在装配层的分支', () {

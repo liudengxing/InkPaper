@@ -250,11 +250,43 @@ class LocalVoiceInputService {
           files: files,
         );
       }
+      // 方案 2.2-4：加载通过后再跑一次短样本自检（合成 0.3s 静音 PCM16），
+      // 确认能真正跑一轮解码而不崩。能挡住「文件校验过、但权重/词表坏到推理才炸」的模型。
+      final selfTestError = _runShortSelfTest(engine);
       engine.dispose();
+      if (selfTestError != null) {
+        return selfTestError;
+      }
       return null;
     } on Object catch (e) {
       debugPrint('LocalVoiceInputService: 试加载失败 $e');
       return '模型加载失败：$e';
+    }
+  }
+
+  /// 短样本自检：喂 0.3 秒合成 PCM16（16kHz 单声道静音）走一遍
+  /// beginSession → acceptPcm16 → inputFinished → takeFinalAndReset。
+  /// 返回 null = 通过；否则返回失败文案。静音不要求出字，只要求不抛异常。
+  String? _runShortSelfTest(LocalSpeechEngine engine) {
+    try {
+      // 0.3s @ 16kHz 单声道 = 4800 采样 = 9600 字节，全 0（静音）。
+      final pcm = Uint8List(9600);
+      final session = engine.beginSession();
+      try {
+        const chunk = 3200; // 0.1s 一块
+        for (var i = 0; i < pcm.length; i += chunk) {
+          final end = (i + chunk < pcm.length) ? i + chunk : pcm.length;
+          session.acceptPcm16(Uint8List.sublistView(pcm, i, end));
+        }
+        session.inputFinished();
+        session.takeFinalAndReset();
+      } finally {
+        session.free();
+      }
+      return null;
+    } on Object catch (e) {
+      debugPrint('LocalVoiceInputService: 短样本自检失败 $e');
+      return '模型自检失败：$e';
     }
   }
 }

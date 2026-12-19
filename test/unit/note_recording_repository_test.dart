@@ -109,4 +109,21 @@ void main() {
     expect(got!.noteId, 'n1');
     expect(await repo.getById('missing'), isNull);
   });
+
+  // B3 验收「多段」：模拟 note_editor._bindPendingRecordings 的保存循环——
+  // 每段都取 nextSortOrder(noteId) 再 save，两段应各自落库、sort_order 递增、顺序稳定。
+  test('多段录音按 _bindPendingRecordings 循环保存：两段都在且 sort_order 递增', () async {
+    // 第一段
+    await repo.save(_rec('seg-1', 'n1', sort: await repo.nextSortOrder('n1')));
+    // 第二段
+    await repo.save(_rec('seg-2', 'n1', sort: await repo.nextSortOrder('n1')));
+
+    final list = await repo.listForNote('n1');
+    expect(list.map((r) => r.recordingId), ['seg-1', 'seg-2']);
+    expect(list.map((r) => r.sortOrder), [0, 1]);
+    // 两段各自独立，删一段另一段仍在
+    await repo.delete('seg-1');
+    final after = await repo.listForNote('n1');
+    expect(after.map((r) => r.recordingId), ['seg-2']);
+  });
 }

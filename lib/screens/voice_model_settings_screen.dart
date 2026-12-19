@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/voice_model_downloader.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -70,6 +71,15 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   }
 
   Future<void> _select(String? modelId) async {
+    // 方案 2.2-5：录音或收尾期间禁止替换正在使用的模型。
+    if (RecordingService.instance.isRecording) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_text('正在录音，请结束后再切换模型', 'Recording — try again later')),
+        ),
+      );
+      return;
+    }
     if (modelId != null) {
       final d = VoiceModelCatalog.find(modelId);
       if (d == null) {

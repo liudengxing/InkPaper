@@ -100,16 +100,22 @@ class SherpaSenseVoiceDecoder implements SenseVoiceDecoder {
 
 /// 基于 sherpa_onnx [sherpa.VoiceActivityDetector]（Silero VAD）的分段器。
 ///
-/// 2.0.4 的 VoiceActivityDetector 是「一次性喂、isEmpty/front/pop 取段」的 API：
-/// - acceptWaveform 一小块（建议 0.2 秒 = 3200 采样）后看 isEmpty()；
-/// - 非空 → front() 取出 SpeechSegment（samples 为 Float32，start 为采样下标）→ pop()。
+/// 2.0.4 的 VoiceActivityDetector 是「一次性喂、isEmpty/front/pop 取段」的 API，
+/// 且 **acceptWaveform 必须正好喂 windowSize（512 = 32ms）个采样**（官方
+/// sense-voice.dart 示例：`numIter = numSamples ~/ windowSize`，每次 sublistView
+/// 正好 windowSize）。所以这里内部缓冲：accept() 可以收任意长度，攒满 windowSize
+/// 才喂一次。
+/// - 喂完看 isEmpty() → 非空 → front() 取出 SpeechSegment（samples 为 Float32，
+///   start 为采样下标）→ pop()。
 ///
 /// Silero VAD 自带 minSpeechDuration 等参数（见 sherpa 的 VadModelConfig）。
 class SileroVadSegmentDetector implements SpeechSegmentDetector {
-  SileroVadSegmentDetector._(this._vad);
+  SileroVadSegmentDetector._(this._vad, this._windowSize);
 
   final sherpa.VoiceActivityDetector _vad;
+  final int _windowSize;
   bool _flushed = false;
+  Float32List _pending = Float32List(0);
 
   /// 用 silero_vad.onnx 的路径构造（方案 4.3：随多语言模型按需获取并校验）。
   static SileroVadSegmentDetector load({
@@ -136,7 +142,7 @@ class SileroVadSegmentDetector implements SpeechSegmentDetector {
       // 缓冲 60 秒，够长段识别用；回调用不到。
       bufferSizeInSeconds: 60,
     );
-    return SileroVadSegmentDetector._(vad);
+    return SileroVadSegmentDetector._(vad, windowSize);
   }
 
   @override
@@ -147,7 +153,22 @@ class SileroVadSegmentDetector implements SpeechSegmentDetector {
     if (samples.isEmpty) {
       return;
     }
-    _vad.acceptWaveform(samples);
+    // 攒够一个 windowSize 才喂 VAD（旧 API 要求正好一个窗）。
+    final buf = _pending.isEmpty
+        ? Float32List.fromList(samples)
+        : (Float32List(_pending.length + samples.length)
+          ..setAll(0, _pending)
+          ..setAll(_pending.length, samples));
+    var offset = 0;
+    while (buf.length - offset >= _windowSize) {
+      _vad.acceptWaveform(
+        Float32List.sublistView(buf, offset, offset + _windowSize),
+      );
+      offset += _windowSize;
+    }
+    _pending = offset == buf.length
+        ? Float32List(0)
+        : Float32List.fromList(buf.sublist(offset));
   }
 
   @override
@@ -155,6 +176,10 @@ class SileroVadSegmentDetector implements SpeechSegmentDetector {
     if (_flushed) {
       return const [];
     }
+    return _collect();
+  }
+
+  List<Float32List> _collect() {
     final out = <Float32List>[];
     while (!_vad.isEmpty()) {
       final seg = _vad.front();
@@ -173,7 +198,8 @@ class SileroVadSegmentDetector implements SpeechSegmentDetector {
     }
     _flushed = true;
     _vad.flush();
-    return drain();
+    // 不能走 drain()：它见 _flushed 就返回空 → 末段永远出不来。
+    return _collect();
   }
 
   @override

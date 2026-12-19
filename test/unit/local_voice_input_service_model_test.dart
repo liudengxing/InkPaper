@@ -200,4 +200,38 @@ void main() {
     expect(await svc.ensureEngine(), isA<_FakeEngine>());
     expect(svc.resolvedModelId, isNull);
   });
+
+  test('probeModel：已安装的模型试加载通过 → 返回 null', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    await writeInstalledModel(support);
+    final svc = LocalVoiceInputService(
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+    );
+    final why = await svc.probeModel(
+      VoiceModelCatalog.standardZh,
+      engineLoader: (dir, files) => _FakeEngine(),
+    );
+    expect(why, isNull);
+  });
+
+  test('probeModel：没装 → 返回原因（不抛）', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    final svc = LocalVoiceInputService(
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+    );
+    expect(await svc.probeModel(VoiceModelCatalog.standardZh), isNotNull);
+  });
+
+  test('probeModel：加载抛错 → 返回原因', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    await writeInstalledModel(support);
+    final svc = LocalVoiceInputService(
+      modelStore: VoiceModelStore(supportDirectory: () async => support),
+    );
+    final why = await svc.probeModel(
+      VoiceModelCatalog.standardZh,
+      engineLoader: (dir, files) => throw StateError('bad model'),
+    );
+    expect(why, isNotNull);
+  });
 }

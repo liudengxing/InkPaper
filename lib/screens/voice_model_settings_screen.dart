@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/voice_model_downloader.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -58,6 +59,23 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
 
   Future<void> _select(String? modelId) async {
+    if (modelId != null) {
+      final d = VoiceModelCatalog.find(modelId);
+      if (d == null) {
+        return;
+      }
+      // 方案 2.2-4：选用前试加载；失败保留上次可用选择，不写配置。
+      final why = await LocalVoiceInputService().probeModel(d);
+      if (!mounted) {
+        return;
+      }
+      if (why != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_text('无法使用「${d.label}」：$why', why))),
+        );
+        return;
+      }
+    }
     final provider = Provider.of<AppProvider>(context, listen: false);
     await provider.updateConfig(
       provider.appConfig.copyWith(

@@ -154,4 +154,37 @@ class LocalVoiceInputService {
     _engine?.dispose();
     _engine = null;
   }
+
+  /// 试加载一个可选模型（方案 2.2-4：用户选用时先检查兼容性，再试加载）。
+  ///
+  /// 返回 null = 试加载通过；否则返回失败原因的文案。只读目录，不改任何状态。
+  /// 现在只做「能否用 loadWithFiles 载入」这一项；短样本自检尚未接。
+  Future<String?> probeModel(
+    VoiceModelDescriptor d, {
+    LocalSpeechEngine Function(String modelDir, List<String> files)?
+        engineLoader,
+  }) async {
+    final path = await _modelStore.installedPath(d);
+    if (path == null) {
+      return '未安装';
+    }
+    if (!await _modelStore.verify(d)) {
+      return '模型文件损坏';
+    }
+    final files = _manifestFileNames(path);
+    try {
+      final loader = engineLoader ?? _engineLoader;
+      final engine = loader != null
+          ? loader(path, files)
+          : SherpaOnlineSpeechEngine.loadWithFiles(
+              modelDir: path,
+              files: files,
+            );
+      engine.dispose();
+      return null;
+    } on Object catch (e) {
+      debugPrint('LocalVoiceInputService: 试加载失败 $e');
+      return '模型加载失败：$e';
+    }
+  }
 }

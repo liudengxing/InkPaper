@@ -180,7 +180,8 @@ void main() {
     expect(rows.first.recordingId, 'r2');
     // 文件也删了
     final gone = await tester.runAsync(
-        () => storage.exists(RecordingStorageService.relativePathFor('r1')));
+      () => storage.exists(RecordingStorageService.relativePathFor('r1')),
+    );
     expect(gone, isFalse);
   });
 

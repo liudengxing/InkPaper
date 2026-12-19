@@ -16,7 +16,15 @@ import 'package:provider/provider.dart';
 ///
 /// 方案 2.2：可下载/导入/切换/卸载；下载失败保留上次可用选择。
 class VoiceModelSettingsScreen extends StatefulWidget {
-  const VoiceModelSettingsScreen({super.key});
+  const VoiceModelSettingsScreen({
+    super.key,
+    this.store,
+    this.downloader,
+  });
+
+  /// 测试用：注入 store / downloader（默认用真实实例）。
+  final VoiceModelStore? store;
+  final VoiceModelDownloader? downloader;
 
   @override
   State<VoiceModelSettingsScreen> createState() =>
@@ -24,8 +32,8 @@ class VoiceModelSettingsScreen extends StatefulWidget {
 }
 
 class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
-  final _store = VoiceModelStore();
-  final _downloader = VoiceModelDownloader();
+  late final _store = widget.store ?? VoiceModelStore();
+  late final _downloader = widget.downloader ?? VoiceModelDownloader();
   bool _loading = true;
   final Set<String> _installed = {};
 

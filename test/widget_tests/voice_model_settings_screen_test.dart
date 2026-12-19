@@ -14,8 +14,38 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/voice_model_settings_screen.dart';
+import 'package:inkpaper/services/voice_model_downloader.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:provider/provider.dart';
+
+/// 假下载器：download 成功、installArchive 返回一个目录，但 downloadVad 失败，
+/// 用于验证「语音段检测模型下载失败」提示。
+class _FakeDownloader extends VoiceModelDownloader {
+  _FakeDownloader();
+
+  @override
+  Future<bool> download(
+    VoiceModelDescriptor d, {
+    void Function(int received, int total)? onProgress,
+    Future<bool> Function()? shouldCancel,
+  }) async {
+    onProgress?.call(d.sizeBytes, d.sizeBytes);
+    return true;
+  }
+
+  @override
+  Future<String?> installArchive(VoiceModelDescriptor d) async => '/fake/dir';
+
+  @override
+  Future<bool> downloadVad({
+    VoiceVadStore? vadStore,
+    void Function(int received, int total)? onProgress,
+    Future<bool> Function()? shouldCancel,
+    String? urlOverride,
+  }) async =>
+      false;
+}
 
 class _SettingsProvider extends AppProvider {
   _SettingsProvider(this._config);
@@ -32,18 +62,19 @@ class _SettingsProvider extends AppProvider {
   }
 }
 
-Widget _app(AppProvider provider) => ChangeNotifierProvider<AppProvider>.value(
+Widget _app(AppProvider provider, {VoiceModelDownloader? downloader}) =>
+    ChangeNotifierProvider<AppProvider>.value(
       value: provider,
-      child: const MaterialApp(
-        locale: Locale('zh', 'CN'),
-        supportedLocales: [Locale('zh', 'CN')],
-        localizationsDelegates: [
+      child: MaterialApp(
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN')],
+        localizationsDelegates: const [
           AppLocalizationsSimple.delegate,
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        home: VoiceModelSettingsScreen(),
+        home: VoiceModelSettingsScreen(downloader: downloader),
       ),
     );
 
@@ -169,5 +200,28 @@ void main() {
 
     expect(find.textContaining('分段出字'), findsNothing);
     expect(find.text('切回实时中文'), findsNothing);
+  });
+
+  testWidgets('下载多语言模型但 VAD 下载失败 → 提示「语音段检测模型下载失败」', (tester) async {
+    VoiceModelStore.debugOverrideIsInstalled((_) => false);
+
+    final provider = _SettingsProvider(AppConfig());
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      _app(provider, downloader: _FakeDownloader()),
+    );
+    await _settle(tester);
+
+    // 点「下载多语言」→ 确认弹窗 → 点「下载」
+    await tester.tap(find.textContaining('下载「多语言」'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.widgetWithText(FilledButton, '下载'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // download 成功 → installArchive 成功 → downloadVad 失败 → 提示
+    expect(find.textContaining('语音段检测模型下载失败'), findsOneWidget);
   });
 }

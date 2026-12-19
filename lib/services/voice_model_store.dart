@@ -77,19 +77,16 @@ class VoiceModelCatalog {
     label: '标准中文',
     languages: ['zh'],
     streaming: true,
-    // 约 160 MiB（方案 2.1 预估；实际以制品为准）。
-    sizeBytes: 167772160,
-    sha256: '',
+    // GitHub Release 资产的大小（132,634,597 B）。
+    sizeBytes: 132634597,
+    sha256: '5a2832047ea1f97dd0dc595b816c230c4bafad65cfc0341fa57517cadc50afd0',
     recognizerFamily: 'zipformer-transducer',
     sources: [
       VoiceModelSource(
-        id: 'modelscope',
-        url: '',
-        label: 'ModelScope 国内镜像',
-      ),
-      VoiceModelSource(
         id: 'github',
-        url: '',
+        url:
+            'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/'
+            'sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30.tar.bz2',
         label: 'GitHub Releases',
       ),
     ],

@@ -179,6 +179,37 @@ void main() {
     expect(await s.verify(d), isTrue);
   });
 
+  // 方案 §7.2「模型资源：空间不足」：安装时写 staging 失败（模拟磁盘写不进），
+  // 应返回 null（不抛）、清掉 staging 残渣、旧模型保持不动。
+  test('空间不足：写 staging 失败 → 返回 null、不残留 staging、旧模型不动', () async {
+    final d = descriptor();
+    final dl = downloader();
+    final s = VoiceModelStore(supportDirectory: () async => tmpRoot);
+
+    // 先正常装好一版。
+    final good = File('${tmpRoot.path}/good.tar.bz2');
+    await good.writeAsBytes(payload);
+    expect(await dl.importFromFile(d, good), isNotNull);
+    expect(await s.verify(d), isTrue);
+
+    // 制造「写不进」：把 <dir>.staging 占成一个普通文件，staging.create() 会失败。
+    final dir = await s.modelDir(d.modelId, d.revision);
+    final stagingPath = '${dir.path}.staging';
+    await File(stagingPath).writeAsBytes([0]);
+
+    final dirAfter = await dl.importFromFile(d, good);
+    expect(dirAfter, isNull, reason: '写 staging 失败应返回 null 而不是抛异常');
+    // 旧模型必须还在、还能用。
+    expect(await s.isInstalled(d), isTrue, reason: '旧模型不应被破坏');
+    expect(await s.verify(d), isTrue, reason: '旧模型校验仍应通过');
+    // 不该残留 staging 目录（占位文件本身不算 staging 目录，允许存在）。
+    expect(
+      Directory(stagingPath).existsSync(),
+      isFalse,
+      reason: '不应残留 staging 目录',
+    );
+  });
+
   test('本地导入：不是 tar.bz2 的文件 → null', () async {
     final d = descriptor();
     final file = File('${tmpRoot.path}/bad.tar.bz2');

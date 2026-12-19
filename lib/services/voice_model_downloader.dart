@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:path/path.dart' as p;
@@ -200,35 +201,67 @@ class VoiceModelDownloader {
 
     final dir = await _store.modelDir(d.modelId, d.revision);
     // 先写到临时目录，全部成功后再搬进模型目录（原子切换）。
+    // 空间不足 / 写入失败时：清掉 staging、保留旧模型不动，返回 null（不抛）。
     final staging = Directory('${dir.path}.staging');
-    if (await staging.exists()) {
-      await staging.delete(recursive: true);
-    }
-    await staging.create(recursive: true);
+    try {
+      if (await staging.exists()) {
+        await staging.delete(recursive: true);
+      }
+      await staging.create(recursive: true);
 
-    final entries = <Map<String, dynamic>>[];
-    for (final f in picked) {
-      final name = p.posix.basename(f.name);
-      final content = f.content as Uint8List? ?? Uint8List.fromList(f.content);
-      final out = File(p.join(staging.path, name));
-      await out.writeAsBytes(content);
-      entries.add({
-        'name': name,
-        'bytes': content.length,
-        'sha256': sha256.convert(content).toString(),
-      });
-    }
+      final entries = <Map<String, dynamic>>[];
+      for (final f in picked) {
+        final name = p.posix.basename(f.name);
+        final content =
+            f.content as Uint8List? ?? Uint8List.fromList(f.content);
+        final out = File(p.join(staging.path, name));
+        await out.writeAsBytes(content);
+        entries.add({
+          'name': name,
+          'bytes': content.length,
+          'sha256': sha256.convert(content).toString(),
+        });
+      }
 
-    // manifest.json 必须最后写（VoiceModelStore.isInstalled 靠它判定）。
-    await File(p.join(staging.path, 'manifest.json'))
-        .writeAsString(_manifestJson(entries));
+      // manifest.json 必须最后写（VoiceModelStore.isInstalled 靠它判定）。
+      await File(p.join(staging.path, 'manifest.json'))
+          .writeAsString(_manifestJson(entries));
 
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
+      // 原子切换：旧目录先改名备份，新目录就位后再删备份。
+      // 这样即使 rename 失败，旧模型仍能回滚，不会两头落空。
+      final backup = Directory('${dir.path}.old');
+      if (await backup.exists()) {
+        await backup.delete(recursive: true);
+      }
+      final hadOld = await dir.exists();
+      if (hadOld) {
+        await dir.rename(backup.path);
+      }
+      try {
+        await dir.parent.create(recursive: true);
+        await staging.rename(dir.path);
+      } on Object {
+        // 新目录就位失败：把旧模型换回来。
+        if (hadOld && await backup.exists()) {
+          try {
+            await backup.rename(dir.path);
+          } on Object catch (_) {}
+        }
+        rethrow;
+      }
+      if (await backup.exists()) {
+        await backup.delete(recursive: true);
+      }
+      return dir.path;
+    } on Object catch (e) {
+      debugPrint('VoiceModelDownloader: 安装失败（可能空间不足）$e');
+      try {
+        if (await staging.exists()) {
+          await staging.delete(recursive: true);
+        }
+      } on Object catch (_) {}
+      return null;
     }
-    await dir.parent.create(recursive: true);
-    await staging.rename(dir.path);
-    return dir.path;
   }
 
   String _manifestJson(List<Map<String, dynamic>> entries) {

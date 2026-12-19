@@ -26,6 +26,9 @@ import 'package:inkpaper/widgets/note_card.dart';
 import 'package:inkpaper/widgets/note_editor.dart';
 import 'package:inkpaper/widgets/note_editor_page.dart';
 import 'package:inkpaper/widgets/on_this_day_card.dart';
+import 'package:inkpaper/widgets/search_notebook_illustration.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:inkpaper/widgets/slide_out_row.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
@@ -50,10 +53,7 @@ typedef _FeedSnapshot = ({
   bool isMediaFilterLoading,
 });
 
-/// 标题下拉的一次选择：排序或媒体筛选，二选一。
-///
-/// 菜单原本直接 `showMenu<SortOrder>`，加筛选后再开一个菜单就会出现两个
-/// 入口。合成一个选择对象后仍是同一张卡片，只是多了一组「筛选」。
+/// 首页排序与筛选弹层的一次选择：排序或媒体筛选，二选一。
 class _FeedMenuChoice {
   const _FeedMenuChoice.sort(this.sortOrder) : filter = null;
   const _FeedMenuChoice.filter(this.filter) : sortOrder = null;
@@ -108,7 +108,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   // 🔧 恢复 _scaffoldKey 以修复侧边栏按钮
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
-  // 排序浮层的定位锚点（首页标题）
+  // 排序与筛选小菜单的定位锚点（首页标题）
   final GlobalKey _titleAnchorKey = GlobalKey();
   bool _isSearchActive = false;
   final TextEditingController _searchController = TextEditingController();
@@ -1391,7 +1391,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _scaffoldKey.currentState?.openDrawer();
   }
 
-  // 排序选项：参照 flomo，点标题后在标题下方直接展开一列选项
+  // 排序与筛选：点标题后在标题下方展开一张紧凑小卡片。
+  //
+  // 保持原来的锚点菜单形态，而不是整屏 Dialog；只是把卡片、分组、
+  // 图标和选中态统一到纸本目录的克制度。选项仍然点一下即生效并收起。
   Future<void> _showFeedOptions() async {
     final anchorBox = _titleAnchorKey.currentContext?.findRenderObject();
     final overlayBox = Overlay.of(context).context.findRenderObject();
@@ -1399,12 +1402,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       return;
     }
 
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
-    final primaryColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final colors = Theme.of(context).colorScheme;
+    final accent = SettingsPalette.accent(context);
+    final l10n = AppLocalizationsSimple.of(context);
+    final currentFilter =
+        Provider.of<AppProvider>(context, listen: false).mediaFilter;
 
     final topLeft = anchorBox.localToGlobal(Offset.zero, ancestor: overlayBox);
     final bottomRight = anchorBox.localToGlobal(
@@ -1419,67 +1421,157 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       Offset.zero & overlayBox.size,
     );
 
-    final headerColor = isDarkMode
-        ? Colors.white.withValues(alpha: 0.5)
-        : Colors.black.withValues(alpha: 0.5);
+    PopupMenuItem<_FeedMenuChoice> header(String title) {
+      return PopupMenuItem<_FeedMenuChoice>(
+        enabled: false,
+        height: 32,
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.2,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.75,
+              color: SettingsPalette.sectionTitle(context),
+            ),
+          ),
+        ),
+      );
+    }
 
-    final l10n = AppLocalizationsSimple.of(context);
+    PopupMenuItem<_FeedMenuChoice> divider() {
+      return PopupMenuItem<_FeedMenuChoice>(
+        enabled: false,
+        height: 9,
+        padding: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Container(
+            height: 1,
+            color: SettingsPalette.divider(context),
+          ),
+        ),
+      );
+    }
+
+    PopupMenuItem<_FeedMenuChoice> row({
+      required _FeedMenuChoice value,
+      required String title,
+      required SettingsGlyph glyph,
+      required bool selected,
+    }) {
+      final foreground =
+          selected ? accent : colors.onSurface.withValues(alpha: 0.86);
+      return PopupMenuItem<_FeedMenuChoice>(
+        value: value,
+        height: 44,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Container(
+          key: ValueKey(
+            'home-feed-row-${value.sortOrder?.name ?? value.filter?.name}',
+          ),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: [
+              SettingsIcon(
+                glyph,
+                size: 17,
+                color: selected ? accent : SettingsPalette.icon(context),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.25,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: foreground,
+                  ),
+                ),
+              ),
+              if (selected)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: SettingsIcon(
+                    SettingsGlyph.check,
+                    size: 14,
+                    color: accent,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final selected = await showMenu<_FeedMenuChoice>(
       context: context,
       position: position,
-      color: backgroundColor,
-      elevation: 10,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      color: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.black.withValues(alpha: 0.10),
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.onSurface.withValues(alpha: 0.10)),
+      ),
       // 贴着标题的一张小卡片，不要铺满大半个屏幕
-      constraints: const BoxConstraints(minWidth: 196, maxWidth: 248),
+      constraints: const BoxConstraints(minWidth: 212, maxWidth: 252),
       items: [
-        _buildSortMenuHeader(l10n?.sortBy ?? '排序方式', headerColor),
-        const PopupMenuDivider(height: 1),
-        _buildSortMenuItem(
-          l10n?.newestFirst ?? '创建时间：从新到旧',
-          SortOrder.newest,
-          primaryColor,
-          textColor,
+        header(l10n?.sortBy ?? '排序方式'),
+        divider(),
+        row(
+          value: const _FeedMenuChoice.sort(SortOrder.newest),
+          title: l10n?.newestFirst ?? '创建时间：从新到旧',
+          glyph: SettingsGlyph.draft,
+          selected: _currentSortOrder == SortOrder.newest,
         ),
-        _buildSortMenuItem(
-          l10n?.oldestFirst ?? '创建时间：从旧到新',
-          SortOrder.oldest,
-          primaryColor,
-          textColor,
+        row(
+          value: const _FeedMenuChoice.sort(SortOrder.oldest),
+          title: l10n?.oldestFirst ?? '创建时间：从旧到新',
+          glyph: SettingsGlyph.draft,
+          selected: _currentSortOrder == SortOrder.oldest,
         ),
-        _buildSortMenuItem(
-          l10n?.updatedTime ?? '编辑时间：从新到旧',
-          SortOrder.updated,
-          primaryColor,
-          textColor,
+        row(
+          value: const _FeedMenuChoice.sort(SortOrder.updated),
+          title: l10n?.updatedTime ?? '编辑时间：从新到旧',
+          glyph: SettingsGlyph.editNote,
+          selected: _currentSortOrder == SortOrder.updated,
         ),
-        _buildSortMenuItem(
-          l10n?.oldestEdited ?? '编辑时间：从旧到新',
-          SortOrder.updatedOldest,
-          primaryColor,
-          textColor,
+        row(
+          value: const _FeedMenuChoice.sort(SortOrder.updatedOldest),
+          title: l10n?.oldestEdited ?? '编辑时间：从旧到新',
+          glyph: SettingsGlyph.editNote,
+          selected: _currentSortOrder == SortOrder.updatedOldest,
         ),
-        const PopupMenuDivider(height: 1),
+        divider(),
         // 「有图片 / 有视频」是按媒体筛笔记，产出仍是笔记列表 ——
         // 和 flomo 一致，不是独立相册。相册入口挪到筛选态右上角的按钮。
-        _buildSortMenuHeader(l10n?.mediaFilter ?? '筛选', headerColor),
-        _buildFilterMenuItem(
-          l10n?.allNotes ?? '全部笔记',
-          NoteMediaFilter.all,
-          primaryColor,
-          textColor,
+        header(l10n?.mediaFilter ?? '筛选'),
+        row(
+          value: const _FeedMenuChoice.filter(NoteMediaFilter.all),
+          title: l10n?.allNotes ?? '全部笔记',
+          glyph: SettingsGlyph.book,
+          selected: currentFilter == NoteMediaFilter.all,
         ),
-        _buildFilterMenuItem(
-          l10n?.imageGallery ?? '有图片',
-          NoteMediaFilter.images,
-          primaryColor,
-          textColor,
+        row(
+          value: const _FeedMenuChoice.filter(NoteMediaFilter.images),
+          title: l10n?.imageGallery ?? '有图片',
+          glyph: SettingsGlyph.image,
+          selected: currentFilter == NoteMediaFilter.images,
         ),
-        _buildFilterMenuItem(
-          l10n?.videoGallery ?? '有视频',
-          NoteMediaFilter.videos,
-          primaryColor,
-          textColor,
+        row(
+          value: const _FeedMenuChoice.filter(NoteMediaFilter.videos),
+          title: l10n?.videoGallery ?? '有视频',
+          glyph: SettingsGlyph.video,
+          selected: currentFilter == NoteMediaFilter.videos,
         ),
       ],
     );
@@ -1586,97 +1678,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       NoteMediaFilter.videos => l10n?.videoGallery ?? '有视频',
       NoteMediaFilter.all => AppConfig.appName,
     };
-  }
-
-  /// 菜单头：只是标题，不可点击，也不会被选中
-  PopupMenuItem<_FeedMenuChoice> _buildSortMenuHeader(
-    String title,
-    Color color,
-  ) {
-    return PopupMenuItem<_FeedMenuChoice>(
-      enabled: false,
-      height: 34,
-      padding: const EdgeInsets.only(left: 16, right: 16, top: 8, bottom: 2),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.4,
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  PopupMenuItem<_FeedMenuChoice> _buildSortMenuItem(
-    String title,
-    SortOrder sortOrder,
-    Color primaryColor,
-    Color textColor,
-  ) {
-    final isSelected = _currentSortOrder == sortOrder;
-
-    return PopupMenuItem<_FeedMenuChoice>(
-      value: _FeedMenuChoice.sort(sortOrder),
-      height: 44,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              title,
-              style: TextStyle(
-                fontSize: 15,
-                color: isSelected ? primaryColor : textColor,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-          ),
-          if (isSelected)
-            Icon(
-              Icons.check_rounded,
-              color: primaryColor,
-              size: 18,
-            ),
-        ],
-      ),
-    );
-  }
-
-  /// 媒体筛选项（全部笔记 / 有图片 / 有视频）。
-  PopupMenuItem<_FeedMenuChoice> _buildFilterMenuItem(
-    String title,
-    NoteMediaFilter filter,
-    Color primaryColor,
-    Color textColor,
-  ) {
-    final appProvider = Provider.of<AppProvider>(context, listen: false);
-    final isSelected = appProvider.mediaFilter == filter;
-
-    return PopupMenuItem<_FeedMenuChoice>(
-      value: _FeedMenuChoice.filter(filter),
-      height: 44,
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              title,
-              style: TextStyle(
-                fontSize: 15,
-                color: isSelected ? primaryColor : textColor,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-              ),
-            ),
-          ),
-          if (isSelected)
-            Icon(
-              Icons.check_rounded,
-              color: primaryColor,
-              size: 18,
-            ),
-        ],
-      ),
-    );
   }
 
   // 应用排序
@@ -2074,54 +2075,45 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ),
       );
 
-  Widget _buildEmptyState() {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final secondaryTextColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
-    final cardShadow = AppTheme.neuCardShadow(isDark: isDarkMode);
+  /// 点开搜索框、还没输入任何东西时的引导。
+  ///
+  /// 这时用户还没有表达要找什么，不能误报「还没有笔记」；给一页轻速写 +
+  /// 一句怎么开始，让搜索框自己接住下一步。内容可随键盘压缩滚动，不设固定高。
+  Widget _buildSearchIdleState() {
+    final l10n = AppLocalizationsSimple.of(context);
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final illustrationWidth =
+        math.min(MediaQuery.sizeOf(context).width * 0.48, 184.0);
 
-    return Center(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 44, 24, 48),
       child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
         children: [
-          const SizedBox(height: 100),
-          Container(
-            width: 120,
-            height: 120,
-            decoration: BoxDecoration(
-              color: cardColor,
-              borderRadius: BorderRadius.circular(60),
-              boxShadow: cardShadow,
-            ),
-            child: Center(
-              child: Icon(
-                Icons.note_add_rounded,
-                size: 48,
-                color: iconColor.withValues(alpha: 0.6),
-              ),
-            ),
-          ),
-          const SizedBox(height: 24),
+          SearchNotebookIllustration(width: illustrationWidth),
+          const SizedBox(height: 22),
           Text(
-            AppLocalizationsSimple.of(context)?.noNotesYet ?? '还没有笔记',
+            l10n?.searchEmptyTitle ?? '搜索你的笔记',
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 20,
+              color: onSurface,
+              fontSize: ResponsiveUtils.responsiveFontSize(context, 17),
               fontWeight: FontWeight.w600,
-              color: textColor,
+              height: 1.3,
+              letterSpacing: 0.2,
             ),
           ),
-          const SizedBox(height: 12),
-          Text(
-            AppLocalizationsSimple.of(context)?.clickToCreate ?? '点击右下角的按钮开始创建',
-            style: TextStyle(
-              fontSize: 16,
-              color: secondaryTextColor,
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Text(
+              l10n?.searchEmptyHint ?? '输入关键词或标签，找回写下过的想法',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: SettingsPalette.subtitle(context),
+                fontSize: ResponsiveUtils.responsiveFontSize(context, 13),
+                height: 1.55,
+              ),
             ),
           ),
         ],
@@ -2675,13 +2667,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                           ),
                                         )
                                       else if (_isSearchActive)
-                                        SizedBox(
-                                          height: MediaQuery.of(context)
-                                                  .size
-                                                  .height -
-                                              240,
-                                          child: _buildEmptyState(),
-                                        )
+                                        _buildSearchIdleState()
                                       // 首屏数据没就绪时给骨架，别先闪一条「欢迎笔记」
                                       else if (!appProvider.isInitialized)
                                         _buildFeedSkeleton()
@@ -3129,15 +3115,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildSearchEmptyState(String query) {
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final l10n = AppLocalizationsSimple.of(context);
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final secondaryTextColor = isDarkMode
-        ? AppTheme.darkTextSecondaryColor
-        : AppTheme.textSecondaryColor;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final onSurface = Theme.of(context).colorScheme.onSurface;
+    final illustrationWidth =
+        math.min(MediaQuery.sizeOf(context).width * 0.44, 164.0);
 
     return Center(
       child: Padding(
@@ -3145,43 +3126,49 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 88,
-              height: 88,
-              decoration: BoxDecoration(
-                color: iconColor.withValues(alpha: isDarkMode ? 0.14 : 0.08),
-                borderRadius: BorderRadius.circular(44),
-              ),
-              child: Icon(
-                Icons.search_off_rounded,
-                size: ResponsiveUtils.fontScaledIconSize(context, 36),
-                color: iconColor.withValues(alpha: 0.72),
-              ),
-            ),
+            SearchNotebookIllustration(width: illustrationWidth),
             const SizedBox(height: 20),
             Text(
               l10n?.noSearchResults ?? '没有找到相关笔记',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: textColor,
+                color: onSurface,
                 fontSize: ResponsiveUtils.responsiveFontSize(context, 17),
                 fontWeight: FontWeight.w600,
+                height: 1.3,
+                letterSpacing: 0.2,
               ),
             ),
             if (query.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(
-                query,
-                textAlign: TextAlign.center,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: secondaryTextColor,
-                  fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
-                  height: 1.4,
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 280),
+                child: Text(
+                  '“$query”',
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: SettingsPalette.subtitle(context),
+                    fontSize: ResponsiveUtils.responsiveFontSize(context, 14),
+                    height: 1.4,
+                  ),
                 ),
               ),
             ],
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300),
+              child: Text(
+                l10n?.searchEmptyHint ?? '输入关键词或标签，找回写下过的想法',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: SettingsPalette.subtitle(context),
+                  fontSize: ResponsiveUtils.responsiveFontSize(context, 13),
+                  height: 1.55,
+                ),
+              ),
+            ),
           ],
         ),
       ),

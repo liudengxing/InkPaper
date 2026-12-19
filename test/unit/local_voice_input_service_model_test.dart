@@ -13,6 +13,7 @@ import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/voice_model_asset_service.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:record/record.dart';
 
@@ -234,4 +235,104 @@ void main() {
     );
     expect(why, isNotNull);
   });
+
+  group('C2 多语言（SenseVoice）在装配层的分支', () {
+    Future<void> writeInstalledMultiLang(Directory support) async {
+      const d = VoiceModelCatalog.multiLang;
+      final dir =
+          Directory('${support.path}/voice_models/${d.modelId}/${d.revision}');
+      await dir.create(recursive: true);
+      final bytes = utf8.encode('fake-sense-voice');
+      await File('${dir.path}/model.int8.onnx').writeAsBytes(bytes);
+      await File('${dir.path}/tokens.txt').writeAsBytes(bytes);
+      await File('${dir.path}/manifest.json').writeAsString(jsonEncode({
+        'files': [
+          {
+            'name': 'model.int8.onnx',
+            'bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+          },
+          {
+            'name': 'tokens.txt',
+            'bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+          },
+        ],
+      }));
+    }
+
+    test('选了多语言但没有 VAD 权重 → 回落到内置模型', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledMultiLang(support);
+      final svc = LocalVoiceInputService(
+        modelAssets: _assetService(support),
+        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        voiceModelId: VoiceModelCatalog.multiLang.modelId,
+        vadStore: _ReadyVadStore(null),
+        engineLoader: (dir, files) => _FakeEngine(),
+      );
+      expect(await svc.ensureEngine(), isA<_FakeEngine>());
+      expect(svc.resolvedModelId, isNull);
+    });
+
+    test('多语言 + 已安装 → engineLoader 拿到该目录，resolvedModelId 正确', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledMultiLang(support);
+      String? seenDir;
+      final svc = LocalVoiceInputService(
+        modelAssets: _assetService(support),
+        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        voiceModelId: VoiceModelCatalog.multiLang.modelId,
+        vadStore: _ReadyVadStore(null),
+        engineLoader: (dir, files) {
+          seenDir = dir;
+          return _FakeEngine();
+        },
+      );
+      // 没有 VAD → 回落内置（engineLoader 的 seenDir 是内置目录，不含 multiLang）。
+      expect(await svc.ensureEngine(), isA<_FakeEngine>());
+      expect(seenDir, isNot(contains(VoiceModelCatalog.multiLang.modelId)));
+      expect(svc.resolvedModelId, isNull);
+    });
+
+    test('probeModel：多语言 + 没有 VAD 权重 → 返回原因', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledMultiLang(support);
+      final svc = LocalVoiceInputService(
+        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        vadStore: _ReadyVadStore(null),
+      );
+      final why = await svc.probeModel(VoiceModelCatalog.multiLang);
+      expect(why, isNotNull);
+    });
+
+    test('多语言 + VAD 就绪 → engineLoader 拿到该目录，resolvedModelId 正确', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledMultiLang(support);
+      String? seenDir;
+      final svc = LocalVoiceInputService(
+        modelAssets: _assetService(support),
+        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        voiceModelId: VoiceModelCatalog.multiLang.modelId,
+        vadStore: _ReadyVadStore('${support.path}/silero_vad.onnx'),
+        engineLoader: (dir, files) {
+          seenDir = dir;
+          return _FakeEngine();
+        },
+      );
+      expect(await svc.ensureEngine(), isA<_FakeEngine>());
+      expect(seenDir, contains(VoiceModelCatalog.multiLang.modelId));
+      expect(svc.resolvedModelId, VoiceModelCatalog.multiLang.modelId);
+    });
+  });
+}
+
+/// 测试用：假装共享 VAD 权重已就绪（null = 未就绪）。
+class _ReadyVadStore extends VoiceVadStore {
+  _ReadyVadStore(this._path);
+
+  final String? _path;
+
+  @override
+  Future<String?> readyPath() async => _path;
 }

@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/services/voice_model_downloader.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:inkpaper/services/voice_vad_store.dart';
 
 /// 把若干文件打成 tar.bz2（与 GitHub Release 的制品同格式）。
 List<int> _tarBz2(Map<String, List<int>> files) {
@@ -191,5 +192,31 @@ void main() {
     expect(d.sha256, hasLength(64));
     expect(d.sources, isNotEmpty);
     expect(d.sources.first.url, startsWith('https://'));
+  });
+
+  test('downloadVad：返回的字节 size/sha 对不上 → false（不入库）', () async {
+    final dl = downloader();
+    final ok = await dl.downloadVad(
+      vadStore: VoiceVadStore(supportDirectory: () async => tmpRoot),
+      urlOverride: 'http://${server.address.address}:${server.port}/vad.onnx',
+    );
+    // server 回的是 tar.bz2 的 payload → 不是 643854 字节 → 校验不过。
+    expect(ok, isFalse);
+  });
+
+  test('downloadVad：HTTP 404 → false', () async {
+    final server404 = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server404.listen((req) async {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    final dl = downloader();
+    final ok = await dl.downloadVad(
+      vadStore: VoiceVadStore(supportDirectory: () async => tmpRoot),
+      urlOverride:
+          'http://${server404.address.address}:${server404.port}/vad.onnx',
+    );
+    await server404.close(force: true);
+    expect(ok, isFalse);
   });
 }

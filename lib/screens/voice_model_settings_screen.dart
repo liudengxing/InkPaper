@@ -7,6 +7,7 @@ import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/voice_model_downloader.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
@@ -61,7 +62,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
 
   /// 模型卡的一句话特征：语言 + 实时/分段 + 下载量。
   String _modelTrait(VoiceModelDescriptor d) {
-    final lang = d.languages.contains('zh')
+    final lang = d.languages.length == 1 && d.languages.first == 'zh'
         ? _text('中文', 'Chinese')
         : d.languages.join('/');
     final mode =
@@ -141,6 +142,20 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       }
     }
     await _store.uninstall(d);
+    if (d.recognizerFamily == 'sense-voice') {
+      // 共享资源按引用清理（方案 4.3）：还有别的已安装 sense-voice 模型就留着。
+      final stillNeeded = <bool>[];
+      for (final other in VoiceModelCatalog.optional) {
+        if (other.modelId != d.modelId &&
+            other.recognizerFamily == 'sense-voice' &&
+            await _store.isInstalled(other)) {
+          stillNeeded.add(true);
+        }
+      }
+      if (stillNeeded.isEmpty) {
+        await VoiceVadStore().uninstall();
+      }
+    }
     if (!mounted) {
       return;
     }
@@ -232,6 +247,26 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
         );
         return;
       }
+      // C2：多语言（SenseVoice）还要 Silero VAD 共享权重（方案 4.3）。
+      if (d.recognizerFamily == 'sense-voice') {
+        final vadOk = await _downloader.downloadVad();
+        if (!mounted) {
+          return;
+        }
+        if (!vadOk) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                _text(
+                  '语音段检测模型下载失败，请重试',
+                  'Voice activity model download failed',
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+      }
       await _refresh();
       if (!mounted) {
         return;
@@ -276,6 +311,26 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       );
       return;
     }
+    // C2：多语言（SenseVoice）还要 Silero VAD 共享权重（方案 4.3）。
+    if (d.recognizerFamily == 'sense-voice') {
+      final vadOk = await _downloader.downloadVad();
+      if (!mounted) {
+        return;
+      }
+      if (!vadOk) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              _text(
+                '语音段检测模型下载失败，请重试',
+                'Voice activity model download failed',
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+    }
     await _refresh();
     if (!mounted) {
       return;
@@ -296,6 +351,31 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     return SettingsScaffold(
       title: _text('语音模型', 'Voice models'),
       children: [
+        // C2（方案 2.2-2）：选多语言后明确显示「分段出字」，并提供切回实时中文入口。
+        if (selected != null &&
+            VoiceModelCatalog.find(selected)?.recognizerFamily ==
+                'sense-voice') ...[
+          SettingsInfo(
+            _text(
+              '多语言模型按语音段转写：说完一段才出字（分段出字），不是实时出字。',
+              'The multilingual model transcribes per speech segment: text '
+                  'appears after each segment (segmented), not in real time.',
+            ),
+          ),
+          SettingsSection(
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.mic,
+                title: _text('切回实时中文', 'Back to real-time Chinese'),
+                onTap: () => _select(
+                  _installed.contains(VoiceModelCatalog.standardZh.modelId)
+                      ? VoiceModelCatalog.standardZh.modelId
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ],
         SettingsSection(
           title: _text('识别模型', 'Recognition model'),
           children: [

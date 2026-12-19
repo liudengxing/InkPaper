@@ -67,7 +67,7 @@ class VoiceModelSource {
 
 /// 可选模型目录（内置可信清单的「可选」部分）。
 ///
-/// 目前只列「标准中文」（方案 2.1 表）。多语言（C2）尚未开放。
+/// 列「标准中文」与「多语言」（方案 2.1 表）。
 class VoiceModelCatalog {
   const VoiceModelCatalog._();
 
@@ -94,8 +94,32 @@ class VoiceModelCatalog {
     note: '首次下载或从本地文件导入后，可在「设置 → 语音输入」里切到标准中文。',
   );
 
+  /// 多语言（方案 2.1 / 3.1）：SenseVoiceSmall INT8 2024-07-17，按语音段转写。
+  static const multiLang = VoiceModelDescriptor(
+    modelId: 'sense-voice-zh-en-ja-ko-yue-int8-2024-07-17',
+    revision: '2024-07-17',
+    label: '多语言',
+    languages: ['zh', 'en', 'ja', 'ko', 'yue'],
+    streaming: false,
+    // GitHub Release 资产的大小（163,002,883 B）。
+    sizeBytes: 163002883,
+    sha256: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
+    recognizerFamily: 'sense-voice',
+    sources: [
+      VoiceModelSource(
+        id: 'github',
+        url:
+            'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/'
+            'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2',
+        label: 'GitHub Releases',
+      ),
+    ],
+    license: 'Apache-2.0',
+    note: '多语言按语音段转写（分段出字），不是实时出字；普通话、粤语、英语、日语、韩语。',
+  );
+
   /// 可选的模型列表。
-  static const List<VoiceModelDescriptor> optional = [standardZh];
+  static const List<VoiceModelDescriptor> optional = [standardZh, multiLang];
 
   static VoiceModelDescriptor? find(String? modelId) {
     if (modelId == null) {

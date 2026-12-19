@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:path/path.dart' as p;
 
 /// C1 可选语音模型的下载器（《本地语音识别与模型插件方案》3.5 / 4.4）。
@@ -29,12 +30,17 @@ class VoiceModelDownloader {
 
   /// 白名单：解包时只留这些运行文件（方案 3.3 必需文件：encoder.int8.onnx、
   /// decoder.onnx、joiner.int8.onnx、tokens.txt，外加 README.md 许可说明）。
+  ///
+  /// C2 多语言 SenseVoice 包：model.int8.onnx + tokens.txt（+ LICENSE）。
+  /// 示例音频 test_wavs、export-onnx.py 等非运行必需资源一律不进。
   static const Set<String> runtimeFiles = {
     'encoder.int8.onnx',
     'decoder.onnx',
     'joiner.int8.onnx',
     'tokens.txt',
     'README.md',
+    'model.int8.onnx',
+    'LICENSE',
   };
 
   Future<Directory> _tempRoot() async {
@@ -239,6 +245,46 @@ class VoiceModelDownloader {
     }
     buf.write(']}');
     return buf.toString();
+  }
+
+  /// 下载共享的 Silero VAD 权重（C2 多语言模型：方案 4.3 随多语言模型按需获取并校验）。
+  ///
+  /// 走同一条 HttpClient；单文件，整文件 sha256 校验后写 <support>/voice_models/_shared/。
+  /// 返回 true = 已就绪；false = 失败。
+  Future<bool> downloadVad({
+    VoiceVadStore? vadStore,
+    void Function(int received, int total)? onProgress,
+    Future<bool> Function()? shouldCancel,
+    String? urlOverride,
+  }) async {
+    final store = vadStore ?? VoiceVadStore();
+    if (await store.isReady()) {
+      return true;
+    }
+    final client = _httpClientFactory();
+    client.connectionTimeout = const Duration(seconds: 20);
+    try {
+      final request =
+          await client.getUrl(Uri.parse(urlOverride ?? VoiceVadAsset.url));
+      final response = await request.close();
+      if (response.statusCode != HttpStatus.ok) {
+        return false;
+      }
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        bytes.addAll(chunk);
+        onProgress?.call(bytes.length, VoiceVadAsset.sizeBytes);
+        if (shouldCancel != null && await shouldCancel()) {
+          return false;
+        }
+      }
+      if (bytes.length != VoiceVadAsset.sizeBytes) {
+        return false;
+      }
+      return await store.installBytes(bytes) != null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// 清理下载残片（取消下载时调用）。

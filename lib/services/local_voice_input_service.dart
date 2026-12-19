@@ -6,9 +6,11 @@ import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/recording_writer.dart';
+import 'package:inkpaper/services/sense_voice_recognizer.dart';
 import 'package:inkpaper/services/voice_input_controller.dart';
 import 'package:inkpaper/services/voice_model_asset_service.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
+import 'package:inkpaper/services/voice_vad_store.dart';
 
 /// 本地语音输入的装配层：把模型 → 引擎 → 识别控制器 → VoiceInputController 串好。
 ///
@@ -27,18 +29,23 @@ class LocalVoiceInputService {
     String? voiceModelId,
     LocalSpeechEngine Function(String modelDir, List<String> files)?
         engineLoader,
+    VoiceVadStore? vadStore,
   })  : _modelAssets = modelAssets ?? VoiceModelAssetService(),
         _modelStore = modelStore ?? VoiceModelStore(),
         _storage = storage ?? RecordingStorageService(),
         _recordingService = recordingService ?? RecordingService.instance,
         _voiceModelId = voiceModelId,
-        _engineLoader = engineLoader;
+        _engineLoader = engineLoader,
+        _vadStore = vadStore ?? VoiceVadStore();
 
   final VoiceModelAssetService _modelAssets;
   final VoiceModelStore _modelStore;
   final RecordingStorageService _storage;
   final RecordingService _recordingService;
   final String? _voiceModelId;
+
+  /// C2：多语言模型的共享 Silero VAD 权重。
+  final VoiceVadStore _vadStore;
 
   /// 测试用：注入的引擎加载器（默认走 sherpa 原生加载）。
   final LocalSpeechEngine Function(String modelDir, List<String> files)?
@@ -88,6 +95,23 @@ class LocalVoiceInputService {
       return null;
     }
     try {
+      // C2 多语言模型：要先有共享 Silero VAD 权重才能加载（没装 → 回落内置）。
+      final resolved = _resolvedModelId;
+      if (resolved != null &&
+          VoiceModelCatalog.find(resolved)?.recognizerFamily == 'sense-voice') {
+        _vadPath = await _vadStore.readyPath();
+        if (_vadPath == null) {
+          debugPrint('LocalVoiceInputService: 多语言模型缺少 VAD 权重，回落内置模型');
+          _resolvedModelId = null;
+          final builtin = await _modelAssets.prepare();
+          if (builtin == null) {
+            return null;
+          }
+          final engine = _loadEngine(builtin.path, null);
+          _engine = engine;
+          return engine;
+        }
+      }
       final engine = _loadEngine(dirPath, _resolvedModelId);
       _engine = engine;
       return engine;
@@ -97,8 +121,11 @@ class LocalVoiceInputService {
     }
   }
 
-  /// 按模型类型加载引擎。可选模型与内置模型同为 zipformer transducer，
-  /// 只是文件清单（文件名/大小）不同 → 读目录里的 manifest.json 取文件名。
+  /// 按模型类型加载引擎。
+  ///
+  /// - 内置 / 标准中文：zipformer transducer（流式），文件清单读 manifest.json。
+  /// - 多语言（recognizerFamily == 'sense-voice'）：SenseVoice 离线 + Silero VAD
+  ///   （共享权重，[VoiceVadStore.readyPath]）→ SherpaSenseVoiceSpeechEngine。
   LocalSpeechEngine _loadEngine(String dirPath, String? modelId) {
     final files =
         modelId == null ? const <String>[] : _manifestFileNames(dirPath);
@@ -110,10 +137,29 @@ class LocalVoiceInputService {
       // 内置模型的资产清单是固定的 chunk-32-left-128 文件名。
       return SherpaOnlineSpeechEngine.load(modelDir: dirPath);
     }
+    final d = VoiceModelCatalog.find(modelId);
+    if (d != null && d.recognizerFamily == 'sense-voice') {
+      final vadPath = _vadPath;
+      if (vadPath == null || vadPath.isEmpty) {
+        throw StateError('多语言模型缺少 Silero VAD 权重');
+      }
+      return SherpaSenseVoiceSpeechEngine.load(
+        modelDir: dirPath,
+        vadModelPath: vadPath,
+      );
+    }
     return SherpaOnlineSpeechEngine.loadWithFiles(
       modelDir: dirPath,
       files: files,
     );
+  }
+
+  /// 共享 VAD 权重的路径（ensureEngine 前由 [resolveVadPath] 解析）。
+  String? _vadPath;
+
+  /// 解析共享 VAD 权重（多语言模型需要）：没装 / 校验不过 → null。
+  Future<String?> resolveVadPath() async {
+    return _vadStore.readyPath();
   }
 
   /// 读可选模型目录里 manifest.json 的文件名清单。
@@ -174,12 +220,24 @@ class LocalVoiceInputService {
     final files = _manifestFileNames(path);
     try {
       final loader = engineLoader ?? _engineLoader;
-      final engine = loader != null
-          ? loader(path, files)
-          : SherpaOnlineSpeechEngine.loadWithFiles(
-              modelDir: path,
-              files: files,
-            );
+      LocalSpeechEngine engine;
+      if (loader != null) {
+        engine = loader(path, files);
+      } else if (d.recognizerFamily == 'sense-voice') {
+        final vadPath = await _vadStore.readyPath();
+        if (vadPath == null) {
+          return '缺少 Silero VAD 权重';
+        }
+        engine = SherpaSenseVoiceSpeechEngine.load(
+          modelDir: path,
+          vadModelPath: vadPath,
+        );
+      } else {
+        engine = SherpaOnlineSpeechEngine.loadWithFiles(
+          modelDir: path,
+          files: files,
+        );
+      }
       engine.dispose();
       return null;
     } on Object catch (e) {

@@ -133,4 +133,41 @@ void main() {
       VoiceModelCatalog.standardZh.modelId,
     );
   });
+
+  testWidgets('选多语言模型 → 显示「分段出字」说明 + 「切回实时中文」入口', (tester) async {
+    VoiceModelStore.debugOverrideIsInstalled(
+      (d) => d.modelId == VoiceModelCatalog.multiLang.modelId,
+    );
+
+    final provider = _SettingsProvider(
+      AppConfig(voiceModelId: VoiceModelCatalog.multiLang.modelId),
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(_app(provider));
+    await _settle(tester);
+
+    // 多语言卡片说明 + 切回实时中文入口出现
+    expect(find.textContaining('分段出字'), findsWidgets);
+    expect(find.text('切回实时中文'), findsOneWidget);
+
+    // 点「切回实时中文」→ standardZh 未安装，应切回内置（voiceModelId = null）
+    await tester.tap(find.text('切回实时中文'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(provider.appConfig.voiceModelId, isNull);
+  });
+
+  testWidgets('选内置模型（voiceModelId=null）→ 不显示多语言「分段出字」卡片', (tester) async {
+    VoiceModelStore.debugOverrideIsInstalled((_) => false);
+
+    final provider = _SettingsProvider(AppConfig());
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(_app(provider));
+    await _settle(tester);
+
+    expect(find.textContaining('分段出字'), findsNothing);
+    expect(find.text('切回实时中文'), findsNothing);
+  });
 }

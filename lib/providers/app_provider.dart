@@ -29,6 +29,7 @@ import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
 import 'package:inkpaper/services/unified_reference_manager.dart';
+import 'package:inkpaper/services/webdav_folder_sync.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart';
 import 'package:inkpaper/services/widget_snapshot_service.dart';
@@ -43,9 +44,10 @@ import 'package:inkpaper/utils/note_tags_helper.dart' as note_tags;
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/performance_tracker.dart';
 import 'package:inkpaper/utils/revisioned_future_cache.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
+import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 
 const bool _screenshotMode = bool.fromEnvironment('INKPAPER_SCREENSHOT_MODE');
 
@@ -1476,7 +1478,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     var hasUpdates = false;
 
     try {
-      final appDir = await getApplicationDocumentsDirectory();
+      final appDir = await getAppDataDirectory();
       final imagesDir = Directory('${appDir.path}/images');
 
       if (!await imagesDir.exists()) {
@@ -2897,7 +2899,11 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _webDavTransferActive = true;
   }
 
-  /// 执行 WebDAV 同步
+  /// 执行 WebDAV 双向同步（InkPaper Sync Protocol v1，文件级、带冲突保留）。
+  ///
+  /// 与旧的 `syncEngine.sync()`（整包 notes.json 按时间戳覆盖）不同，这里走
+  /// [WebDavFolderSyncEngine]：一条笔记一个文件、manifest 作提交点、删除记墓碑、
+  /// 两边同时修改时本机另存冲突副本。
   Future<SyncStats?> syncWithWebDav() async {
     if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
       return null;
@@ -2905,10 +2911,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
     _beginWebDavTransfer();
     try {
-      if (_webDavStore.syncEngine == null) {
+      if (_webDavStore.syncEngine == null || _webDavStore.service == null) {
         await _initializeWebDavService();
       }
-      final stats = await _webDavStore.syncEngine!.sync();
+      final engine = WebDavFolderSyncEngine(
+        _webDavStore.service!,
+        _databaseService,
+      );
+      final stats = await engine.sync();
 
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
       // 只刷新已浏览的窗口：整库回填会把分页状态归零，滑到底按第 1 页
@@ -3197,7 +3207,20 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       }
 
       if (kDebugMode) {
-        debugPrint('AppProvider: 开始执行 WebDAV 自动备份');
+        debugPrint('AppProvider: 开始执行 WebDAV 自动同步');
+      }
+
+      // 桌面端：自动任务跑文件级双向同步（启动时检查 + 定时）；移动端保持
+      // 原有自动备份行为不受影响。
+      if (PlatformCapabilities.isDesktop) {
+        final stats = await syncWithWebDav();
+        if (kDebugMode) {
+          debugPrint(
+            'AppProvider: WebDAV 自动同步完成 - 上传 ${stats?.uploaded} 下载 ${stats?.downloaded} '
+            '冲突 ${stats?.conflicts} 错误 ${stats?.errors}',
+          );
+        }
+        return;
       }
 
       final stats = await backupWithWebDav();

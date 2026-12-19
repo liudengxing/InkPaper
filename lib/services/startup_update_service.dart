@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:inkpaper/config/app_config.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/services/update_check_diagnostics.dart';
 import 'package:inkpaper/services/update_check_service.dart';
@@ -87,6 +88,10 @@ class StartupUpdateService {
   static Future<void> checkOnLaunch({
     required NavigatorState? Function() navigatorState,
   }) async {
+    // 桌面端暂未接入桌面安装包更新，不弹出 Android APK 更新提示。
+    if (PlatformCapabilities.isDesktop) {
+      return;
+    }
     final service = UpdateCheckService();
     try {
       final prefs = await SharedPreferences.getInstance();

@@ -30,8 +30,8 @@ import 'package:inkpaper/widgets/note_reference_dialog.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 class NoteEditor extends StatefulWidget {
   // 当前编辑的笔记ID，用于建立引用关系
@@ -733,7 +733,7 @@ class _NoteEditorState extends State<NoteEditor>
     List<_ImageItem> newItems,
     List<String> newMdCodes,
   ) async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     final imagesDir = Directory('${appDir.path}/images');
     if (!await imagesDir.exists()) {
       await imagesDir.create(recursive: true);
@@ -783,7 +783,7 @@ class _NoteEditorState extends State<NoteEditor>
     List<String> newMdCodes,
   ) async {
     // 获取应用文档目录
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     final imagesDir = Directory('${appDir.path}/images');
 
     // 确保图片目录存在

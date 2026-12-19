@@ -6,6 +6,7 @@ import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/widget_stat_note.dart';
+import 'package:inkpaper/platform/database_platform.dart';
 import 'package:inkpaper/utils/note_sorting_helper.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
@@ -84,7 +85,7 @@ class DatabaseService {
 
   // 初始化数据库
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
+    final dbPath = await resolvePlatformDatabaseDirectory();
     final path = join(dbPath, AppConfig.databaseName);
 
     return openDatabase(

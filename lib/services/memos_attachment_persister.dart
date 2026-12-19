@@ -8,7 +8,7 @@ import 'package:inkpaper/services/memos_read_session.dart';
 import 'package:inkpaper/services/memos_resource_service.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 /// 下载单个附件的回调。
 ///
@@ -86,7 +86,7 @@ class MemosAttachmentPersister {
   final Future<Directory> Function() _imagesDirectory;
 
   static Future<Directory> _defaultImagesDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory('${docs.path}/images');
   }
 

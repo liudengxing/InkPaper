@@ -7,7 +7,7 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 /// 附件离线缓存的结果。
 class AttachmentLocalizeReport {
@@ -69,7 +69,7 @@ class AttachmentMaintenanceService {
   final http.Client _client;
 
   Future<Directory> _imagesDir() async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     final dir = Directory('${appDir.path}/images');
     if (!await dir.exists()) {
       await dir.create(recursive: true);

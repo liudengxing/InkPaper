@@ -9,6 +9,7 @@ import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/native_thumb_decoder.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 /// 本地图片的缩略图持久化缓存。
 ///
@@ -306,7 +307,7 @@ class ThumbCache {
       // 不碰 path_provider。
       var imagesDirPath = overrideImagesDir;
       if (imagesDirPath == null) {
-        final docs = await getApplicationDocumentsDirectory();
+        final docs = await getAppDataDirectory();
         imagesDirPath = '${docs.path}/images';
       }
       _imagesDirPath = imagesDirPath;

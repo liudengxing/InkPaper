@@ -12,6 +12,7 @@ import 'package:inkpaper/utils/media_paths.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 /// 备份包内部的内容格式。
 ///
@@ -204,7 +205,7 @@ class BackupArchiveService {
   final Future<Directory> Function() _tempDirectoryProvider;
 
   static Future<Directory> _defaultImagesDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory('${docs.path}/images');
   }
 

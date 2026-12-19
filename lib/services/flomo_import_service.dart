@@ -9,9 +9,9 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/flomo_html_parser.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 /// 解析回调：把 HTML 文本变成 [FlomoParseResult]。
 ///
@@ -73,7 +73,7 @@ class FlomoImportService {
       FlomoHtmlParser.parse(html, options: options);
 
   static Future<Directory> _defaultImagesDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory('${docs.path}/images');
   }
 

@@ -25,6 +25,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 class LocalBackupRestoreScreen extends StatefulWidget {
   const LocalBackupRestoreScreen({super.key});
@@ -1005,7 +1006,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
           : null;
 
       try {
-        final docs = await getApplicationDocumentsDirectory();
+        final docs = await getAppDataDirectory();
         final built = await _buildBackupOnDisk(
           target: backupFile,
           images: Directory('${docs.path}/images'),
@@ -1529,7 +1530,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
         l10n?.saveToAppDirectoryFailed ?? '保存到应用目录失败';
     try {
       // 获取应用文档目录
-      final directory = await getApplicationDocumentsDirectory();
+      final directory = await getAppDataDirectory();
       final filePath = '${directory.path}/$fileName';
       final file = File(filePath);
 

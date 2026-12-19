@@ -11,6 +11,8 @@ import 'package:inkpaper/config/app_config.dart' as Config;
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/database_platform.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
@@ -116,6 +118,8 @@ Future<void> _resolveImageOnce(ImageProvider provider) {
 void main() async {
   // 需要在任何平台通道调用前初始化（package_info_plus 等）
   WidgetsFlutterBinding.ensureInitialized();
+  // 桌面端把 SQLite 切到 FFI 实现；Android/iOS 保持原生 sqflite 插件，空操作。
+  await initializePlatformDatabase();
   LicenseRegistry.addLicense(() async* {
     const bodyFontLicenses = {
       'Source Han Serif': 'SourceHanSerif-OFL.txt',
@@ -148,7 +152,12 @@ void main() async {
 Future<void> _runApp() async {
   // 🚀 初始化 Flutter 绑定并保留原生启动页
   final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
-  FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+  // flutter_native_splash 只有移动端有原生实现，桌面端直接跳过。
+  final isDesktopHost =
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  if (!isDesktopHost) {
+    FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+  }
 
   // 🚀 大厂标准：初始化日志系统
   Log.database.info('App starting...');
@@ -298,15 +307,17 @@ Future<void> _initializeApp() async {
   // ❌ 不在启动时请求任何权限！
 
   // 设置全局的页面转换配置，使所有动画更平滑
-  // 🔥 提前设置状态栏样式，避免启动时闪烁
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.dark, // 默认深色图标（浅色背景）
-      systemNavigationBarColor: Colors.white,
-      systemNavigationBarIconBrightness: Brightness.dark,
-    ),
-  );
+  // 🔥 提前设置状态栏样式，避免启动时闪烁（仅移动端有状态栏）
+  if (PlatformCapabilities.isMobile) {
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark, // 默认深色图标（浅色背景）
+        systemNavigationBarColor: Colors.white,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+    );
+  }
 
   // 首屏缩略图提前起解码（不 await）：卡片要到自己 build 时才发起请求，而
   // 「runApp → 首帧」之间这几百毫秒布局时间是白流的。提前 resolve 一次，
@@ -735,7 +746,9 @@ class _MyAppState extends State<MyApp> {
     super.initState();
     // 首屏渲染完成后立即移除启动页，减少用户感知启动时间
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      FlutterNativeSplash.remove();
+      if (PlatformCapabilities.isMobile) {
+        FlutterNativeSplash.remove();
+      }
     });
   }
 
@@ -769,16 +782,18 @@ class _MyAppState extends State<MyApp> {
             final statusBarColor =
                 isDarkMode ? AppTheme.darkSurfaceColor : Colors.white;
 
-            SystemChrome.setSystemUIOverlayStyle(
-              SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness:
-                    isDarkMode ? Brightness.light : Brightness.dark,
-                systemNavigationBarColor: statusBarColor,
-                systemNavigationBarIconBrightness:
-                    isDarkMode ? Brightness.light : Brightness.dark,
-              ),
-            );
+            if (PlatformCapabilities.isMobile) {
+              SystemChrome.setSystemUIOverlayStyle(
+                SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness:
+                      isDarkMode ? Brightness.light : Brightness.dark,
+                  systemNavigationBarColor: statusBarColor,
+                  systemNavigationBarIconBrightness:
+                      isDarkMode ? Brightness.light : Brightness.dark,
+                ),
+              );
+            }
 
             // 🚀 使用缓存主题，避免重复创建（大厂优化）
             final theme =

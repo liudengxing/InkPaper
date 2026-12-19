@@ -17,6 +17,7 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 class DataCleanupScreen extends StatefulWidget {
   const DataCleanupScreen({super.key});
@@ -73,7 +74,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
 
       // 获取图片数量与占用（原图目录 + 缩略图目录）
       final imagesCount = await _getImagesCount();
-      final appDocDir = await getApplicationDocumentsDirectory();
+      final appDocDir = await getAppDataDirectory();
       final imagesSize = await _directorySizeMb(
         Directory('${appDocDir.path}/images'),
       );
@@ -201,7 +202,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
   // 获取图片数量
   Future<int> _getImagesCount() async {
     try {
-      final appDocDir = await getApplicationDocumentsDirectory();
+      final appDocDir = await getAppDataDirectory();
       final imagesDir = Directory('${appDocDir.path}/images');
 
       if (!await imagesDir.exists()) {
@@ -357,7 +358,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
     });
 
     try {
-      final appDocDir = await getApplicationDocumentsDirectory();
+      final appDocDir = await getAppDataDirectory();
       if (!mounted) {
         return;
       }
@@ -404,7 +405,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
   }
 
   Future<Set<String>> _collectReferencedImagePaths() async {
-    final appDocDir = await getApplicationDocumentsDirectory();
+    final appDocDir = await getAppDataDirectory();
     final appDocPath = appDocDir.path;
     final notes = await _databaseService.getNotes();
     final referencedPaths = <String>{};

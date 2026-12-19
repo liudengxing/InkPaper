@@ -25,8 +25,8 @@ import 'package:inkpaper/services/obsidian_import_contract.dart';
 import 'package:inkpaper/services/obsidian_local_id.dart';
 import 'package:inkpaper/utils/note_reference.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
+import 'package:inkpaper/platform/app_storage.dart';
 
 /// prepare 扫描到的 Markdown 条数超过上限。
 ///
@@ -80,7 +80,7 @@ class LocalObsidianImportService implements ObsidianImportService {
       ObsidianLocalIdScheme.resolve(identity);
 
   static Future<Directory> _defaultImagesDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory(p.join(docs.path, 'images'));
   }
 

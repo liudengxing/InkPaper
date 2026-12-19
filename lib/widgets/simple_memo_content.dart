@@ -21,8 +21,8 @@ import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/widgets/animated_checkbox.dart';
 import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 
 class SimpleMemoContent extends StatefulWidget {
   // 🎯 大厂标准：直接限制行数（微信朋友圈方案）
@@ -892,7 +892,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
 
   // 🎯 将相对路径转换为绝对路径
   Future<String> _resolveLocalImagePath(String relativePath) async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     return '${appDir.path}/$relativePath';
   }
 

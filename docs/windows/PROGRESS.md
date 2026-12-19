@@ -1,7 +1,7 @@
 # InkPaper Windows 桌面版开发进度（PROGRESS）
 
 > 分支：`feature/windows-desktop` ｜ Worktree：`F:\VibeCoding Project\InkPaper-Windows`
-> 原工作区：`F:\VibeCoding Project\InkPaper`（分支 `main`，HEAD `8a8d7cc`，26 项未提交改动 —— **本轮全程未触碰**）
+> 原工作区：`F:\VibeCoding Project\InkPaper`（**本轮全程只读，未做任何修改**）。开始时为 `main@8a8d7cc` + 26 项未提交改动；收尾核对时发现原仓库状态被外部会话改变：`main` 前进到 `de20c1b`（新增 1 个提交 `feat(ui): polish note scope pickers and home filters`），工作区只剩 3 项未跟踪目录（`.dsh-acl-report/`、`_godot_save_probe/`、`config/`）。不是本轮操作；本分支基于 `8a8d7cc`，领先 `main` 5 个提交、落后 1 个提交，合并前需先 rebase/merge `main`。
 
 ## 当前阶段
 

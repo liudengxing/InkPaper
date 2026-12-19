@@ -27,6 +27,7 @@ enum SettingsGlyph {
   shield,
   help,
   info,
+  settings,
 
   // 偏好设置
   theme,
@@ -90,6 +91,7 @@ enum SettingsGlyph {
   drag,
   checkCircle,
   bell,
+  serverPreferences,
 }
 
 /// 24 × 24 网格上的路径数据。全部按「一笔画完」的方式拼接，`Path.parse` 直接吃。
@@ -135,6 +137,10 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
   // 信息：关于。
   SettingsGlyph.info: 'M12 10.9v5.4',
 
+  // 齿轮：设置。
+  SettingsGlyph.settings: 'M3.7 12.4h1.6M18.7 12.4h1.6M4.5 4.9l1.5 1.5'
+      'M18 17.6l1.5 1.5M4.5 19.9l1.5-1.5M18 7.4l1.5-1.5',
+
   // 半缺圆：主题（明暗切换）。圆圈本身由 `_glyphCircles` 画。
   SettingsGlyph.theme: 'M12 3.4v17.2',
 
@@ -177,6 +183,9 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
 
   // 下箭头 + 横线：下载。
   SettingsGlyph.download: 'M12 4.2v10.4M7.8 10.4L12 14.6l4.2-4.2M4.6 19.2h14.8',
+
+  // 下载来源：矩形源站，底部一道托盘线，不与具体服务商绑定。
+  SettingsGlyph.serverPreferences: 'M5.2 5h13.6M5.2 12h13.6M5.2 19h13.6',
 
   // 心形：赞助捐赠。
   SettingsGlyph.heart: 'M12 20.4l-7.1-7.1a4.4 4.4 0 016.2-6.2l.9.9.9-.9'
@@ -415,6 +424,15 @@ const Map<SettingsGlyph, List<List<double>>> _glyphCircles =
   // 圈里打勾的圆
   SettingsGlyph.checkCircle: <List<double>>[
     <double>[12, 12, 8.4],
+  ],
+  SettingsGlyph.settings: <List<double>>[
+    <double>[12, 12.4, 5.6],
+    <double>[12, 5.4, 1.35],
+    <double>[18.8, 9.1, 1.35],
+    <double>[18.8, 15.7, 1.35],
+    <double>[12, 19.4, 1.35],
+    <double>[5.2, 15.7, 1.35],
+    <double>[5.2, 9.1, 1.35],
   ],
 };
 

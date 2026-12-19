@@ -6,6 +6,10 @@ plugins {
 }
 
 def keystoreProperties = new Properties()
+if (System.getenv('INKPAPER_SIGN_FILE')) {
+    new File(System.getenv('INKPAPER_SIGN_FILE')).withInputStream { keystoreProperties.load(it) }
+    keystoreProperties['storeFile'] = System.getenv('INKPAPER_STORE_FILE')
+}
 def keystorePropertiesFile = rootProject.file('key.properties')
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(new FileInputStream(keystorePropertiesFile))

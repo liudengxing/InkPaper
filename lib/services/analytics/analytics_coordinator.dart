@@ -210,6 +210,9 @@ class AnalyticsCoordinator {
   /// 编译期总开关是否打开（不含用户授权）。
   bool get buildEnabled => _buildEnabled;
 
+  /// 只读共识，不做磁盘初始化或身份创建。
+  bool get isConsentLoaded => _consent.hasLoaded;
+
   /// 当前安装标识（尚未创建或已退出时为 null）。**不产生副作用**。
   Future<String?> currentInstallId() async =>
       (await _readAuthorizedIdentity())?.installId;
@@ -253,6 +256,18 @@ class AnalyticsCoordinator {
       );
       return false;
     }
+  }
+
+  /// 隐私页展示用的参与偏好。只读状态，不建或读取统计安装身份。
+  /// 未开放统计的构建只保存选择，不会开启数据收集。
+  Future<bool> isOptedInForDisplay({
+    required ConsentState consent,
+  }) async {
+    if (_disposed) return false;
+    if (consent.allowsCollection) return true;
+    return consent.status == ConsentStatus.declined &&
+        consent.welcomeSeen &&
+        consent.declinedAt != null;
   }
 
   Future<bool> _isAuthorized() async {
@@ -490,7 +505,9 @@ class AnalyticsCoordinator {
     _allowed = false;
     _observer.dispose();
     _uploader.cancel();
-    return _serializeConsent(_withdrawConsent);
+    return _serializeConsent(() => _withdrawConsentBody(
+          clearIdentityOnlyIfBuildEnabled: false,
+        ));
   }
 
   /// 用户在首次提示里选择「暂不参与」。
@@ -500,7 +517,12 @@ class AnalyticsCoordinator {
   /// 不在，不会为了「清空」把这个库打开并建出来。
   Future<bool> declineConsent() => withdrawConsent();
 
-  Future<AnalyticsExitReport> _withdrawConsent() async {
+  Future<AnalyticsExitReport> _withdrawConsent() =>
+      _withdrawConsentBody(clearIdentityOnlyIfBuildEnabled: true);
+
+  Future<AnalyticsExitReport> _withdrawConsentBody({
+    required bool clearIdentityOnlyIfBuildEnabled,
+  }) async {
     if (_disposed) {
       return const AnalyticsExitReport(
         consentPersisted: false,
@@ -526,7 +548,10 @@ class AnalyticsCoordinator {
           if ((await _consent.read(refresh: true)).allowsCollection) {
             failures.add('consent-marker');
           } else {
-            await _clearLocalData(failures);
+            await _clearLocalData(
+              failures,
+              readIdentity: !clearIdentityOnlyIfBuildEnabled,
+            );
           }
           return null;
         }
@@ -535,7 +560,10 @@ class AnalyticsCoordinator {
         await _cancelWorker(failures);
         cleanup = AnalyticsCleanupReport(failures);
       } else {
-        cleanup = await _cleanupLocalRoundData(target);
+        cleanup = await _cleanupLocalRoundData(
+          target,
+          readIdentity: !clearIdentityOnlyIfBuildEnabled,
+        );
       }
     } on Object catch (error) {
       _log.warning(
@@ -569,9 +597,8 @@ class AnalyticsCoordinator {
     }
   }
 
-  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(
-    ConsentState target,
-  ) async {
+  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(ConsentState target,
+      {bool readIdentity = true}) async {
     final failures = <String>[];
     // 系统 cancel 可能很慢。返回后在跨实例锁内重新验证清理对象。
     await _cancelWorker(failures);
@@ -580,13 +607,16 @@ class AnalyticsCoordinator {
       if (!target.sameSnapshot(current) || current.allowsCollection) {
         return const AnalyticsCleanupReport();
       }
-      await _clearLocalData(failures);
+      await _clearLocalData(failures, readIdentity: readIdentity);
       return AnalyticsCleanupReport(failures);
     });
   }
 
   // 调用方持有本地状态锁。每一步独立容错，全部成功才撤掉待清理标记。
-  Future<void> _clearLocalData(List<String> failures) async {
+  Future<void> _clearLocalData(
+    List<String> failures, {
+    bool readIdentity = true,
+  }) async {
     try {
       await _repository.clearQueueIfPresent();
     } on Object catch (error) {
@@ -610,7 +640,7 @@ class AnalyticsCoordinator {
     try {
       await _identityManager.clearInstallId();
       // clearInstallId 失败时只返回 false，不抛异常：回读一次才知道到底删没删。
-      if (await _identityManager.getInstallId() != null) {
+      if (readIdentity && await _identityManager.getInstallId() != null) {
         failures.add('identity');
       }
     } on Object catch (error) {

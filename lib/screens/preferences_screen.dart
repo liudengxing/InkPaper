@@ -186,8 +186,10 @@ class PreferencesScreen extends StatelessWidget {
             ),
             SettingsRow(
               glyph: SettingsGlyph.download,
-              title: '下载字体',
-              subtitle: '管理离线字体与下载来源',
+              title: l10n?.downloadFonts ?? '下载字体',
+              subtitle: isEnglish
+                  ? 'Manage offline fonts and download sources'
+                  : '管理离线字体与下载来源',
               onTap: () => showFontDownloads(context),
             ),
             _choice(
@@ -349,6 +351,53 @@ class PreferencesScreen extends StatelessWidget {
     return MapEntry(font.id, font.name);
   }
 
+  String? _choiceDescription(
+    AppLocalizationsSimple? l10n,
+    SettingsGlyph glyph,
+    Object? value,
+  ) {
+    final isEnglish = l10n?.locale.languageCode == 'en';
+    if (glyph == SettingsGlyph.theme) {
+      return switch (value) {
+        AppConfig.THEME_SYSTEM => l10n?.themeSystemDesc ?? '跟随系统设置',
+        AppConfig.THEME_LIGHT => l10n?.themeLightDesc ?? '浅色主题',
+        AppConfig.THEME_DARK => l10n?.themeDarkDesc ?? '深色主题',
+        _ => null,
+      };
+    }
+    if (value case final int minutes when glyph == SettingsGlyph.clock) {
+      return isEnglish
+          ? (minutes < 60 ? '$minutes min' : '${minutes ~/ 60} hr')
+          : (minutes < 60 ? '$minutes 分钟' : '${minutes ~/ 60} 小时');
+    }
+    if (value case final int days when glyph == SettingsGlyph.history) {
+      if (days == 0) {
+        return isEnglish ? 'All notes' : '全部';
+      }
+      if (days % 365 == 0) {
+        return isEnglish
+            ? 'Past ${days ~/ 365} ${days == 365 ? 'year' : 'years'}'
+            : (days == 365 ? '近一年' : '近${days ~/ 365}年');
+      }
+      if (days % 30 == 0) {
+        return isEnglish ? 'Past ${days ~/ 30} months' : '近${days ~/ 30}个月';
+      }
+    }
+    return null;
+  }
+
+  Widget _choiceGlyph<T>(SettingsGlyph glyph, T value) {
+    if (glyph == SettingsGlyph.theme) {
+      return switch (value) {
+        AppConfig.THEME_SYSTEM => const SettingsIcon(SettingsGlyph.devices),
+        AppConfig.THEME_LIGHT => const SettingsIcon(SettingsGlyph.theme),
+        AppConfig.THEME_DARK => const SettingsIcon(SettingsGlyph.book),
+        _ => const SizedBox(width: SettingsMetrics.iconSize),
+      };
+    }
+    return SettingsIcon(glyph);
+  }
+
   Widget _choice<T>(
     BuildContext context, {
     required SettingsGlyph glyph,
@@ -375,167 +424,239 @@ class PreferencesScreen extends StatelessWidget {
         var shouldLoadOptions = loadOptions != null;
         var draft = selected;
         var busy = false;
-        // 用结果包裹值，区分取消弹窗和选择「跟随系统」的 null。
-        final choice = await showDialog<({T value})>(
+        T? preparing;
+        // 取消不提交；确认「跟随系统」时选中的空值也是有效结果。
+        final choice = await showDialog<({T? value})>(
           context: context,
           builder: (dialogContext) => StatefulBuilder(
             builder: (context, setDialogState) {
               if (shouldLoadOptions) {
                 shouldLoadOptions = false;
-                unawaited(
-                  Future.microtask(() async {
-                    try {
-                      final imported = await loadOptions!();
-                      if (context.mounted) {
-                        setDialogState(() => availableOptions.addAll(imported));
-                      }
-                    } on Object {
-                      if (context.mounted) {
-                        setDialogState(() => error ??= unavailable);
-                      }
-                    }
-                  }),
-                );
+                unawaited(loadOptions!().then((imported) {
+                  if (context.mounted) {
+                    setDialogState(() => availableOptions.addAll(imported));
+                  }
+                }, onError: (Object _) {
+                  if (context.mounted) {
+                    setDialogState(() => error ??= unavailable);
+                  }
+                }));
               }
-              final theme = Theme.of(context);
-              final colors = theme.colorScheme;
-              final accent = theme.brightness == Brightness.dark
-                  ? colors.secondary
-                  : colors.primary;
               final l10n = AppLocalizationsSimple.of(context);
-              return AlertDialog(
-                title: Text(title),
-                scrollable: true,
-                contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                content: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+              return PopScope(
+                canPop: !busy,
+                child: SettingsDialog(
+                  title: title,
+                  leading: IconButton(
+                    tooltip:
+                        MaterialLocalizations.of(context).closeButtonTooltip,
+                    onPressed: busy ? null : () => Navigator.pop(dialogContext),
+                    icon: const SettingsIcon(SettingsGlyph.close, size: 18),
+                  ),
                   children: [
                     if (description != null)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: SettingsMetrics.rowHorizontalPadding,
+                          vertical: 4,
+                        ),
                         child: Text(
                           description,
-                          style: theme.textTheme.bodyMedium,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.35,
+                            color: SettingsPalette.subtitle(context),
+                          ),
                         ),
                       ),
-                    for (final entry in availableOptions.entries)
-                      ListTile(
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 12),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        title: Text(entry.value),
-                        selected: draft == entry.key,
-                        selectedColor: accent,
-                        selectedTileColor: accent.withValues(alpha: 0.12),
-                        trailing: draft == entry.key
-                            ? SettingsIcon(
-                                SettingsGlyph.check,
-                                size: 18,
-                                color: accent,
-                              )
-                            : null,
-                        onTap: busy
-                            ? null
-                            : () async {
-                                if (prepare == null) {
-                                  setDialogState(() => draft = entry.key);
-                                  return;
-                                }
-                                setDialogState(() {
-                                  busy = true;
-                                  error = null;
-                                });
-                                try {
-                                  await prepare(entry.key);
-                                  draft = entry.key;
-                                } on Object {
-                                  error = unavailable;
-                                } finally {
-                                  if (context.mounted) {
-                                    setDialogState(() => busy = false);
-                                  }
-                                }
-                              },
-                      ),
+                    SettingsSection(
+                      children: [
+                        for (final entry in availableOptions.entries)
+                          SettingsChoiceRow(
+                            label: entry.value,
+                            selected: draft == entry.key,
+                            leading: _choiceGlyph(glyph, entry.key),
+                            busy: busy && preparing == entry.key,
+                            preview: entry.key == draft
+                                ? (preview?.call(entry.key) ??
+                                    switch (_choiceDescription(
+                                        l10n, glyph, entry.key)) {
+                                      final description? => Text(
+                                          description,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            height: 1.35,
+                                            fontFamily: Theme.of(context)
+                                                .textTheme
+                                                .bodyMedium
+                                                ?.fontFamily,
+                                            color: SettingsPalette.subtitle(
+                                                context),
+                                            letterSpacing: 0,
+                                            fontWeight: FontWeight.w400,
+                                          ),
+                                        ),
+                                      _ => null,
+                                    })
+                                : null,
+                            onTap: busy
+                                ? null
+                                : () async {
+                                    if (prepare == null) {
+                                      setDialogState(() => draft = entry.key);
+                                      return;
+                                    }
+                                    setDialogState(() {
+                                      busy = true;
+                                      preparing = entry.key;
+                                      error = null;
+                                    });
+                                    try {
+                                      await prepare(entry.key);
+                                      if (context.mounted) {
+                                        setDialogState(() => draft = entry.key);
+                                      }
+                                    } on Object {
+                                      error = unavailable;
+                                    } finally {
+                                      if (context.mounted) {
+                                        setDialogState(() {
+                                          busy = false;
+                                          preparing = null;
+                                        });
+                                      }
+                                    }
+                                  },
+                          ),
+                      ],
+                    ),
                     if (importOption != null)
-                      TextButton.icon(
-                        icon: SettingsIcon(
-                          SettingsGlyph.download,
-                          size: 17,
-                          color: theme.colorScheme.primary,
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                          padding: const EdgeInsets.only(
+                            top: 8,
+                            left: SettingsMetrics.rowHorizontalPadding,
+                          ),
+                          child: TextButton.icon(
+                            icon: SettingsIcon(
+                              SettingsGlyph.download,
+                              size: 17,
+                              color: SettingsPalette.icon(context),
+                            ),
+                            label: Text(
+                              l10n?.importInterfaceFont ?? '导入字体（TTF / OTF）',
+                            ),
+                            style: TextButton.styleFrom(
+                              foregroundColor:
+                                  Theme.of(context).colorScheme.onSurface,
+                              textStyle: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    setDialogState(() {
+                                      busy = true;
+                                      error = null;
+                                    });
+                                    try {
+                                      final imported = await importOption();
+                                      if (imported != null) {
+                                        availableOptions[imported.key] =
+                                            imported.value;
+                                        draft = imported.key;
+                                      }
+                                    } on Object {
+                                      error = l10n?.importInterfaceFontFailed ??
+                                          '无法导入字体。请选择小于 48 MiB 的有效 TTF 或 OTF 文件。';
+                                    } finally {
+                                      if (context.mounted) {
+                                        setDialogState(() => busy = false);
+                                      }
+                                    }
+                                  },
+                          ),
                         ),
-                        label: Text(
-                          l10n?.importInterfaceFont ?? '导入字体（TTF / OTF）',
-                        ),
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                setDialogState(() {
-                                  busy = true;
-                                  error = null;
-                                });
-                                try {
-                                  final imported = await importOption();
-                                  if (imported != null) {
-                                    availableOptions[imported.key] =
-                                        imported.value;
-                                    draft = imported.key;
-                                  }
-                                } on Object {
-                                  error = l10n?.importInterfaceFontFailed ??
-                                      '无法导入字体。请选择小于 48 MiB 的有效 TTF 或 OTF 文件。';
-                                } finally {
-                                  if (context.mounted) {
-                                    setDialogState(() => busy = false);
-                                  }
-                                }
-                              },
                       ),
-                    if (busy) const LinearProgressIndicator(),
+                    if (busy) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(
+                        minHeight: 2,
+                        color: SettingsPalette.accent(context),
+                        backgroundColor: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withValues(alpha: 0.08),
+                      ),
+                    ],
                     if (error case final message?)
-                      Text(message, style: TextStyle(color: colors.error)),
-                    if (preview != null)
-                      Container(
-                        margin: const EdgeInsets.only(top: 12),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest
-                              .withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: preview(draft),
+                      Semantics(
+                        liveRegion: true,
+                        child: SettingsInfo(message, danger: true),
                       ),
+                    if (preview != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.035),
+                            border: Border.all(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withValues(alpha: 0.08),
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              SettingsMetrics.rowRadius,
+                            ),
+                          ),
+                          child: preview(draft),
+                        ),
+                      ),
+                    Semantics(
+                      container: true,
+                      button: true,
+                      enabled: !busy,
+                      label: l10n?.confirm ??
+                          MaterialLocalizations.of(context).okButtonLabel,
+                      excludeSemantics: true,
+                      child: SettingsDialogActions(
+                        cancelLabel: l10n?.cancel ??
+                            MaterialLocalizations.of(context).cancelButtonLabel,
+                        confirmLabel: l10n?.confirm ??
+                            MaterialLocalizations.of(context).okButtonLabel,
+                        onCancel:
+                            busy ? null : () => Navigator.pop(dialogContext),
+                        onConfirm: busy
+                            ? null
+                            : () => Navigator.pop(
+                                  dialogContext,
+                                  (value: draft),
+                                ),
+                      ),
+                    ),
                   ],
                 ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: Text(
-                      l10n?.cancel ??
-                          MaterialLocalizations.of(context).cancelButtonLabel,
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed: busy
-                        ? null
-                        : () => Navigator.pop(dialogContext, (value: draft)),
-                    child: Text(
-                      l10n?.confirm ??
-                          MaterialLocalizations.of(context).okButtonLabel,
-                    ),
-                  ),
-                ],
               );
             },
           ),
         );
-        if (!context.mounted || choice == null || choice.value == selected) {
+        if (choice == null || choice.value == selected) {
           return;
         }
-        await onSelected(choice.value);
+        final selectedValue = choice.value;
+        if (selectedValue != null) {
+          await onSelected(selectedValue);
+        } else if (null is T) {
+          await onSelected(null as T);
+        }
       },
     );
   }

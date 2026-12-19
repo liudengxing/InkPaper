@@ -166,6 +166,45 @@ void main() {
         ],
       );
     });
+
+    test('传输进度只增不减，校验成功才报告 100%', () async {
+      final original = (await service.find('sourceHanSerif'))!;
+      final face = original.faces.first;
+      final bytes =
+          await File(p.join('fonts', original.id, face.name)).readAsBytes();
+      final cut = bytes.length ~/ 2;
+      final filtered = FontPack.fromJson({
+        'id': original.id,
+        'family': original.family,
+        'label': original.label,
+        'faces': [
+          {'name': face.name, 'bytes': bytes.length, 'sha256': face.sha256},
+        ],
+      });
+      final reports = <double>[];
+      final restore = HttpOverrides.current;
+      HttpOverrides.global = _PartialFontOverrides(
+        _PartialFontResponse(bytes, cut: cut),
+      );
+      try {
+        final ready = await service.prepareWithProgress(
+          filtered,
+          downloadFrom: FontSource.github,
+          onProgress: reports.add,
+        );
+        expect(ready, isTrue);
+      } finally {
+        HttpOverrides.global = restore;
+      }
+      expect(reports.first, 0);
+      expect(reports.last, 1);
+      expect(reports.length, greaterThan(2));
+      for (var i = 1; i < reports.length; i++) {
+        expect(reports[i], greaterThanOrEqualTo(reports[i - 1]));
+      }
+      expect(reports.where((value) => value == 1), hasLength(1));
+      expect(reports.every((value) => value >= 0 && value <= 1), isTrue);
+    });
   });
 
   test('loads old font IDs from offline cache and rejects damaged files',
@@ -201,6 +240,56 @@ void main() {
     expect(await service.prepare(pack), isTrue);
     expect(await newSession().prepare(pack), isTrue);
   });
+}
+
+class _PartialFontOverrides extends HttpOverrides {
+  _PartialFontOverrides(this.chunks);
+  final HttpClientResponse chunks;
+  @override
+  HttpClient createHttpClient(SecurityContext? context) =>
+      _PartialFontClient(chunks);
+}
+
+class _PartialFontClient extends _FontClient {
+  _PartialFontClient(this.chunks) : super((_) => throw UnimplementedError());
+  final HttpClientResponse chunks;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    return _PartialFontRequest(chunks);
+  }
+}
+
+class _PartialFontRequest extends _FontRequest {
+  _PartialFontRequest(this.chunks) : super((_) => throw UnimplementedError());
+  final HttpClientResponse chunks;
+  @override
+  Future<HttpClientResponse> close() async {
+    return chunks;
+  }
+}
+
+class _PartialFontResponse extends StreamView<List<int>>
+    implements HttpClientResponse {
+  _PartialFontResponse(this.bytes, {required this.cut})
+      : contentLength = bytes.length,
+        super(Stream<List<int>>.multi((sink) async {
+          sink.add(bytes.sublist(0, cut));
+          await Future<void>.delayed(Duration.zero);
+          sink.add(bytes.sublist(cut));
+          await sink.close();
+        }));
+  final List<int> bytes;
+  final int cut;
+  @override
+  final int contentLength;
+  @override
+  final int statusCode = HttpStatus.ok;
+  @override
+  final _FontHeaders headers = _FontHeaders();
+  @override
+  bool get isRedirect => false;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FontClient extends Fake implements HttpClient {

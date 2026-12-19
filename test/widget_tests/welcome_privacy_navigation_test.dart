@@ -20,7 +20,14 @@ class _Consent implements AnalyticsCoordinator {
   bool buildEnabled = true;
 
   @override
+  bool get isConsentLoaded => true;
+
+  @override
   Future<bool> isParticipationActive() async => state.isAccepted;
+
+  @override
+  Future<bool> isOptedInForDisplay({required ConsentState consent}) async =>
+      consent.allowsCollection;
 
   @override
   Future<String?> currentInstallId() async => null;

@@ -88,7 +88,17 @@ class FontPackService {
   bool isReady(FontPack pack) => _ready.contains(pack.family);
 
   Future<bool> prepare(FontPack pack, {FontSource? downloadFrom}) async {
+    return prepareWithProgress(pack, downloadFrom: downloadFrom);
+  }
+
+  /// 下载并校验整包，报告 [0, 1] 的总进度。字体在全部校验完成后才注册。
+  Future<bool> prepareWithProgress(
+    FontPack pack, {
+    FontSource? downloadFrom,
+    ValueChanged<double>? onProgress,
+  }) async {
     if (isReady(pack)) {
+      onProgress?.call(1);
       return true;
     }
     final pending = _loading[pack.family];
@@ -100,10 +110,11 @@ class FontPackService {
     }
     final operation = _loading.putIfAbsent(
       pack.family,
-      () => _prepare(pack, downloadFrom),
+      () => _prepare(pack, downloadFrom, onProgress ?? (_) {}),
     );
     try {
-      return await operation;
+      final ready = await operation;
+      return ready;
     } finally {
       if (identical(_loading[pack.family], operation)) {
         unawaited(_loading.remove(pack.family));
@@ -111,7 +122,24 @@ class FontPackService {
     }
   }
 
-  Future<bool> _prepare(FontPack pack, FontSource? downloadFrom) async {
+  Future<bool> _prepare(
+    FontPack pack,
+    FontSource? downloadFrom,
+    ValueChanged<double> report,
+  ) async {
+    final total = pack.size;
+    var completed = 0;
+    double progress(int loaded) =>
+        total <= 0 ? 0 : (completed + loaded).clamp(0, total) / total;
+    var shown = -1.0;
+    void reportProgress(double value) {
+      if (value > shown) {
+        shown = value;
+        report(value);
+      }
+    }
+
+    reportProgress(0);
     final root = await _supportDirectory();
     final directory = Directory(p.join(root.path, 'font_packs', pack.id));
     final loader = FontLoader(pack.family);
@@ -135,7 +163,11 @@ class FontPackService {
         var uri = Uri.parse(downloadFrom.base)
             .resolve(compressed ? '$path.gz' : path);
         try {
-          data = await _download(uri, face.bytes);
+          data = await _download(
+            uri,
+            face.bytes,
+            onProgress: total == 0 ? null : (n) => reportProgress(progress(n)),
+          );
         } catch (error) {
           if (downloadFrom != FontSource.github ||
               !(error is TimeoutException ||
@@ -146,7 +178,12 @@ class FontPackService {
             rethrow;
           }
           uri = Uri.parse(_githubContents).resolve('$path?ref=main');
-          data = await _download(uri, face.bytes, githubContents: true);
+          data = await _download(
+            uri,
+            face.bytes,
+            githubContents: true,
+            onProgress: total == 0 ? null : (n) => reportProgress(progress(n)),
+          );
         }
         final signature = switch (p.extension(face.name)) {
           '.otf' => 0x4F54544F,
@@ -171,6 +208,8 @@ class FontPackService {
           await staging.delete(recursive: true);
         }
       }
+      completed += face.bytes;
+      reportProgress(progress(0));
       loader.addFont(Future.value(ByteData.sublistView(data)));
     }
     await loader.load();
@@ -182,12 +221,19 @@ class FontPackService {
     Uri uri,
     int expected, {
     bool githubContents = false,
+    ValueChanged<int>? onProgress,
   }) async {
     final client = HttpClient()
       ..connectionTimeout = _timeout
       ..autoUncompress = false;
     try {
-      return await _receive(client, uri, expected, githubContents).timeout(
+      return await _receive(
+        client,
+        uri,
+        expected,
+        githubContents,
+        onProgress,
+      ).timeout(
         const Duration(minutes: 3),
       );
     } finally {
@@ -200,6 +246,7 @@ class FontPackService {
     Uri original,
     int expected,
     bool githubContents,
+    ValueChanged<int>? onProgress,
   ) async {
     var uri = original;
     for (var hop = 0;; hop++) {
@@ -214,7 +261,12 @@ class FontPackService {
       }
       final response = await request.close().timeout(_timeout);
       if (!response.isRedirect) {
-        return _readFont(response, expected, original.path.endsWith('.gz'));
+        return _readFont(
+          response,
+          expected,
+          original.path.endsWith('.gz'),
+          onProgress,
+        );
       }
 
       final locations = response.headers[HttpHeaders.locationHeader];
@@ -243,6 +295,7 @@ class FontPackService {
     HttpClientResponse response,
     int expected,
     bool compressed,
+    ValueChanged<int>? onProgress,
   ) async {
     final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
     final mediaType = response.headers.contentType?.mimeType;
@@ -258,6 +311,7 @@ class FontPackService {
     }
     final data = BytesBuilder(copy: false);
     var received = 0;
+    var decoded = 0;
     final wire = response.timeout(_timeout).map((chunk) {
       received += chunk.length;
       if (received > expected) {
@@ -271,6 +325,11 @@ class FontPackService {
         throw const FormatException('Font download exceeded expected size');
       }
       data.add(chunk);
+      // 压缩包按解压后的字体字节计，进度不会超过校验完成后的 100%。
+      decoded += chunk.length;
+      if (onProgress != null && decoded < expected && received != expected) {
+        onProgress(decoded.clamp(0, expected - 1));
+      }
     }
     if (data.length != expected) {
       throw const FormatException('Incomplete font download');

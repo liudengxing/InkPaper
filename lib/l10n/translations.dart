@@ -465,6 +465,19 @@ class Translations {
       'zh': '导入字体（TTF / OTF）',
       'en': 'Import font (TTF / OTF)',
     },
+    'fontSource': {'zh': '下载来源', 'en': 'Download source'},
+    'fontPacks': {'zh': '字体包', 'en': 'Font packs'},
+    'fontPackDownload': {'zh': '下载', 'en': 'Download'},
+    'fontPackReady': {
+      'zh': '已下载，可离线使用',
+      'en': 'Downloaded and available offline',
+    },
+    'fontDownloadInProgress': {'zh': '正在下载', 'en': 'Downloading'},
+    'fontDownloadFailed': {
+      'zh': '下载未完成。请检查网络，或切换下载来源后重试。',
+      'en':
+          'Download did not finish. Check your connection or switch the source and try again.',
+    },
     'importInterfaceFontFailed': {
       'zh': '无法导入字体。请选择小于 48 MiB 的有效 TTF 或 OTF 文件。',
       'en':

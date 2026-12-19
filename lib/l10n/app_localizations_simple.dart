@@ -270,6 +270,24 @@ class AppLocalizationsSimple {
       _t('selectNoteVisibility', fallback: '选择笔记状态');
   String get selectLanguage =>
       locale.languageCode == 'zh' ? '选择语言' : 'Select Language';
+  String get downloadFonts =>
+      locale.languageCode == 'zh' ? '下载字体' : 'Download fonts';
+  String get fontSource => _t('fontSource', fallback: '下载来源');
+  String get fontSourceHint =>
+      locale.languageCode == 'zh' ? '切换下载线路' : 'Choose a download server';
+  String get fontPacks => _t('fontPacks', fallback: '字体包');
+  String get fontPackDownload => _t('fontPackDownload', fallback: '下载');
+  String get fontPackReady => _t('fontPackReady', fallback: '已下载，可离线使用');
+  String get fontDownloadInProgress =>
+      _t('fontDownloadInProgress', fallback: '正在下载');
+  String get fontDownloadCloseWait => locale.languageCode == 'zh'
+      ? '下载完成后可关闭'
+      : 'Close when the download finishes';
+  String get fontDownloadFailed =>
+      _t('fontDownloadFailed', fallback: '下载未完成。请检查网络，或切换下载来源后重试。');
+  String get fontSourceSaveFailed => locale.languageCode == 'zh'
+      ? '未能保存下载来源偏好。'
+      : 'Could not save the font source preference.';
 
   String get privateDesc => _t('privateDesc', fallback: '仅自己可见');
   String get publicDesc => _t('publicDesc', fallback: '所有人可见');

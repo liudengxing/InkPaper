@@ -1300,6 +1300,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         textWidth;
   }
 
+  Widget _buildAskNotesAction(BuildContext context) {
+    final label = AppLocalizationsSimple.of(context)?.askNotes ?? '问笔记';
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: IconButton(
+        key: const ValueKey('home_ask_notes'),
+        style: IconButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          side: BorderSide.none,
+          disabledBackgroundColor: Colors.transparent,
+        ),
+        tooltip: label,
+        onPressed: () => context.pushNamed('noteChat'),
+        icon: Image.asset(
+          'assets/images/deepseek_logo.png',
+          width: 20,
+          height: 20,
+          fit: BoxFit.contain,
+          excludeFromSemantics: true,
+        ),
+      ),
+    );
+  }
+
   Widget _buildShortcutPill({
     required String label,
     required IconData icon,
@@ -2524,26 +2550,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         )
                       : const SizedBox.shrink(),
                 ),
-                // 问笔记：把全库笔记当资料，跟 AI 对话。
-                // 透明底的蓝色鲸鱼，和聊天页里的 AI 头像保持同一套视觉。
-                IconButton(
-                  icon: Container(
-                    padding: EdgeInsets.all(
-                      ResponsiveUtils.fontScaledSpacing(context, 8),
-                    ),
-                    // 官方 DeepSeek logo 资产（与设置页同一份），替换自绘鲸鱼剪影；
-                    // 资产自带留边，24px 实际鲸鱼宽度与旧 20px 自绘版相当
-                    child: Image.asset(
-                      'assets/images/deepseek_logo.png',
-                      width: 24,
-                      height: 24,
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                  tooltip:
-                      AppLocalizationsSimple.of(context)?.askNotes ?? '问笔记',
-                  onPressed: () => context.pushNamed('noteChat'),
-                ),
+                // 问笔记沿用官方鲸鱼标识；宽屏显示名称，窄屏保留 44 的触达面。
+                // 与设置页按钮同源，但不改变首页其它工具图标的原有节奏。
+                _buildAskNotesAction(context),
+                const SizedBox(width: 4),
                 // 搜索按钮
                 IconButton(
                   icon: Container(

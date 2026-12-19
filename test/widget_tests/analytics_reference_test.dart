@@ -11,6 +11,9 @@ class _Coordinator implements AnalyticsCoordinator {
   @override
   final bool buildEnabled;
 
+  @override
+  bool get isConsentLoaded => true;
+
   String? installId;
   int reads = 0;
   ConsentState consent = ConsentState.unknown;
@@ -20,6 +23,7 @@ class _Coordinator implements AnalyticsCoordinator {
   bool throwOnWithdrawal = false;
   int withdrawalAttempts = 0;
   int grantAttempts = 0;
+  int implicitDismissals = 0;
   @override
   final consentRevision = ValueNotifier<int>(0);
 
@@ -34,6 +38,10 @@ class _Coordinator implements AnalyticsCoordinator {
   @override
   Future<bool> isParticipationActive() async =>
       buildEnabled && !withdrawn && installId != null;
+
+  @override
+  Future<bool> isOptedInForDisplay({required ConsentState consent}) async =>
+      consent.allowsCollection;
 
   @override
   Future<AnalyticsExitReport> withdrawConsentDetailed() async {
@@ -63,6 +71,25 @@ class _Coordinator implements AnalyticsCoordinator {
   }
 
   @override
+  Future<void> dismissConsentPrompt() async {
+    implicitDismissals++;
+    consent = ConsentState(
+      status: consent.status,
+      version: consent.version,
+      consentedAt: consent.consentedAt,
+      declinedAt: consent.declinedAt ?? DateTime.utc(2026, 12, 19),
+      roundId: consent.roundId,
+      pendingCleanup: consent.pendingCleanup,
+      cleanupId: consent.cleanupId,
+      welcomeSeen: true,
+    );
+    if (buildEnabled) {
+      withdrawn = true;
+      consentRevision.value++;
+    }
+  }
+
+  @override
   Future<String?> currentInstallId() async {
     reads++;
     return buildEnabled ? installId : null;
@@ -84,12 +111,39 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('关闭统计的构建不显示编号或参与开关', (tester) async {
+  testWidgets('关闭统计的构建不读取编号，仍显示不收集数据的参与开关', (tester) async {
     final coordinator = _Coordinator(buildEnabled: false, installId: reference);
     await open(tester, coordinator);
     expect(find.text(reference), findsNothing);
-    expect(find.byType(Switch), findsNothing);
+    expect(find.text('加入用户体验计划'), findsOneWidget);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    expect(find.textContaining('不会收集或上报数据'), findsOneWidget);
+    expect(find.text('复制编号'), findsNothing);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(find.textContaining('不会收集或上报数据'), findsOneWidget);
+    expect(coordinator.grantAttempts, 0);
+    expect(coordinator.withdrawalAttempts, 1);
+    expect(coordinator.implicitDismissals, 0);
     expect(coordinator.reads, 0);
+  });
+
+  testWidgets('关闭统计时已有同意记录同样不读取编号却清楚显示退出结果', (tester) async {
+    final coordinator = _Coordinator(buildEnabled: false, installId: reference)
+      ..consent = const ConsentState(
+        status: ConsentStatus.accepted,
+        declinedAt: null,
+        welcomeSeen: true,
+      );
+    await open(tester, coordinator);
+    expect(find.text(reference), findsNothing);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(coordinator.reads, 0);
+    expect(coordinator.grantAttempts, 0);
   });
 
   testWidgets('主动点击才复制当前编号，旧编号不可复制', (tester) async {
@@ -207,5 +261,34 @@ void main() {
     expect(find.text('重试退出'), findsOneWidget);
     expect(find.byType(Switch), findsNothing);
     expect(find.text(reference), findsNothing);
+  });
+
+  testWidgets('关闭统计但已有同意轨迹时仍能关闭开关并退出', (tester) async {
+    final coordinator = _Coordinator(buildEnabled: false, installId: reference)
+      ..consent = const ConsentState(status: ConsentStatus.accepted);
+    await open(tester, coordinator);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(coordinator.withdrawalAttempts, 1);
+    expect(coordinator.grantAttempts, 0);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(find.text(reference), findsNothing);
+    expect(find.textContaining('不会收集或上报数据'), findsOneWidget);
+  });
+
+  testWidgets('关闭统计且退出写入失败时重试，不重新请求收集授权', (tester) async {
+    final coordinator = _Coordinator(buildEnabled: true, installId: reference)
+      ..consent = const ConsentState(status: ConsentStatus.accepted)
+      ..failWithdrawal = true;
+    await open(tester, coordinator);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('重试退出'), findsOneWidget);
+    expect(find.byType(Switch), findsNothing);
+    await tester.tap(find.text('重试退出'));
+    await tester.pumpAndSettle();
+    expect(find.text('重试退出'), findsOneWidget);
+    expect(coordinator.grantAttempts, 0);
   });
 }

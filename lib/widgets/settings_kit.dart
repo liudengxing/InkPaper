@@ -40,6 +40,14 @@ class SettingsMetrics {
   static const double doubleRowHeight = 68;
   static const double sectionGap = 26;
   static const double titleToFirstRow = 6;
+  static const double dialogMaxWidth = 440;
+  static const double dialogInset = 24;
+  static const double dialogPadding = 16;
+  static const double dialogRadius = 14;
+  static const double dialogHeaderHeight = 48;
+  static const double controlGap = 8;
+  static const double choicePreviewHeight = 88;
+  static const double textSubtitleSize = 12.5;
 
   /// 分割线左缩进，必须等于 行内边距 + 图标 + 间距。
   static const double dividerIndent = rowHorizontalPadding + iconSize + iconGap;
@@ -60,6 +68,11 @@ class SettingsPalette {
   static Color icon(BuildContext context) =>
       Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.78);
 
+  static Color surface(BuildContext context) =>
+      Theme.of(context).colorScheme.surface;
+
+  static const TextStyle rowTitle = TextStyle(fontSize: 15, height: 1.3);
+
   static Color subtitle(BuildContext context) =>
       Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55);
 
@@ -73,6 +86,266 @@ class SettingsPalette {
       Theme.of(context).brightness == Brightness.dark
           ? Theme.of(context).colorScheme.secondary
           : Theme.of(context).colorScheme.primary;
+
+  static Color onAccent(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFF0E1512)
+          : Colors.white;
+}
+
+/// 目录弹层。由设置页打开、需要沿用「纸本目录」语言时使用；
+/// 返回键和焦点行为交给 PopScope / Navigator，不在这里拦截。
+class SettingsDialog extends StatelessWidget {
+  const SettingsDialog({
+    required this.title,
+    this.children = const <Widget>[],
+    this.content,
+    this.leading,
+    super.key,
+  }) : assert(content != null || children.length > 0, 'Provide dialog content');
+
+  final String title;
+  final List<Widget> children;
+  final Widget? content;
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Dialog(
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.all(SettingsMetrics.dialogInset),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(SettingsMetrics.dialogRadius),
+        side: BorderSide(color: colors.onSurface.withValues(alpha: 0.08)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: SettingsMetrics.dialogMaxWidth,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(SettingsMetrics.dialogPadding),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: SettingsMetrics.dialogHeaderHeight,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            title,
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              height: 1.3,
+                              letterSpacing: 0.2,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (leading != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 0, 4),
+                        child: IconTheme.merge(
+                          data: IconThemeData(color: colors.onSurface),
+                          child: leading!,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              ...children,
+              if (content case final content?) content,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 目录弹层的选项行：整行可点，右侧用轮廓勾标明当前项。
+/// 用普通目录行而非带圆角底色的 ListTile，不把选择状态变成一块色卡。
+class SettingsChoiceRow extends StatelessWidget {
+  const SettingsChoiceRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+    this.leading,
+    this.preview,
+    this.busy = false,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+  final Widget? leading;
+  final Widget? preview;
+
+  /// 正在准备这个选项，避免重复触发；不锁定其他选项。
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final foreground = onTap == null
+        ? colors.onSurface.withValues(alpha: 0.38)
+        : colors.onSurface;
+    return Semantics(
+      key: ValueKey<String>('settings-choice-$label'),
+      container: true,
+      button: true,
+      selected: selected,
+      enabled: onTap != null,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: selected
+            ? colors.onSurface.withValues(alpha: 0.035)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+        child: InkWell(
+          onTap: onTap,
+          focusColor: SettingsPalette.accent(context).withValues(alpha: 0.1),
+          hoverColor: colors.onSurface.withValues(alpha: 0.03),
+          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: preview != null
+                  ? SettingsMetrics.choicePreviewHeight
+                  : SettingsMetrics.singleRowHeight,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: SettingsMetrics.rowHorizontalPadding,
+                vertical: 4,
+              ),
+              child: Row(
+                children: [
+                  if (leading != null) ...[
+                    IconTheme.merge(
+                      data: IconThemeData(
+                        color: selected
+                            ? SettingsPalette.accent(context)
+                            : SettingsPalette.icon(context),
+                      ),
+                      child: leading!,
+                    ),
+                    const SizedBox(width: SettingsMetrics.iconGap),
+                  ],
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontSize: 15.5,
+                            fontWeight:
+                                selected ? FontWeight.w600 : FontWeight.w500,
+                            height: 1.3,
+                            leadingDistribution: TextLeadingDistribution.even,
+                          ),
+                        ),
+                        if (preview case final preview?) ...[
+                          const SizedBox(height: 4),
+                          DefaultTextStyle.merge(
+                            style: TextStyle(
+                              color: foreground,
+                              fontFamily:
+                                  theme.textTheme.bodyMedium?.fontFamily,
+                            ),
+                            child: preview,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: SettingsMetrics.controlGap),
+                  SizedBox(
+                    width: SettingsMetrics.iconSize,
+                    height: SettingsMetrics.iconSize,
+                    child: busy
+                        ? const Center(child: SettingsRowSpinner())
+                        : selected
+                            ? SettingsIcon(
+                                SettingsGlyph.check,
+                                color: SettingsPalette.accent(context),
+                              )
+                            : null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 弹层的尾操作：取消在左、确认在右，两个动作等宽。
+class SettingsDialogActions extends StatelessWidget {
+  const SettingsDialogActions({
+    required this.cancelLabel,
+    required this.confirmLabel,
+    required this.onCancel,
+    required this.onConfirm,
+    super.key,
+    this.cancelGlyph,
+    this.confirmGlyph,
+  });
+
+  final String cancelLabel;
+  final String confirmLabel;
+  final VoidCallback? onCancel;
+  final VoidCallback? onConfirm;
+  final SettingsGlyph? cancelGlyph;
+  final SettingsGlyph? confirmGlyph;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Row(
+        children: [
+          Expanded(
+            child: SettingsSecondaryButton(
+              label: cancelLabel,
+              glyph: cancelGlyph,
+              onPressed: onCancel,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: SettingsPrimaryButton(
+              label: confirmLabel,
+              glyph: confirmGlyph,
+              onPressed: onConfirm,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 设置页外壳：背景、返回、标题、内容宽度、底部固定操作条。
@@ -261,7 +534,7 @@ class SettingsSection extends StatelessWidget {
               child: Text(
                 title,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: SettingsMetrics.textSubtitleSize,
                   fontWeight: FontWeight.w600,
                   letterSpacing: 0.75,
                   color: SettingsPalette.sectionTitle(context),
@@ -270,6 +543,76 @@ class SettingsSection extends StatelessWidget {
             ),
           ...rows,
         ],
+      ),
+    );
+  }
+}
+
+/// 页眉的紧凑动作入口；图标与文案沿菜单的圆角、线框和浅底样式。
+class SettingsActionButton extends StatelessWidget {
+  const SettingsActionButton({
+    required this.glyph,
+    required this.tooltip,
+    required this.onPressed,
+    super.key,
+    this.label,
+    this.leading,
+  });
+
+  final SettingsGlyph glyph;
+  final String tooltip;
+  final String? label;
+  final Widget? leading;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = SettingsPalette.accent(context);
+    final foreground = SettingsPalette.icon(context);
+    final hasLabel = label != null;
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: hasLabel ? null : tooltip,
+        excludeSemantics: hasLabel,
+        child: Material(
+          color: accent.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: hasLabel ? 12 : 11),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (leading != null)
+                      leading!
+                    else
+                      SettingsIcon(glyph, size: 20, color: foreground),
+                    if (hasLabel) ...[
+                      const SizedBox(width: 5),
+                      Text(
+                        label!,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          height: 1.3,
+                          color: foreground,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -699,6 +1042,7 @@ class SettingsField extends StatelessWidget {
 }
 
 /// 主操作按钮（底部固定条里用）。
+/// 主操作按钮：弹窗的「确认」以及带明确结果的主动作。
 class SettingsPrimaryButton extends StatelessWidget {
   const SettingsPrimaryButton({
     required this.label,
@@ -706,30 +1050,37 @@ class SettingsPrimaryButton extends StatelessWidget {
     super.key,
     this.busy = false,
     this.glyph,
+    this.color,
+    this.bordered = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final bool busy;
   final SettingsGlyph? glyph;
+  final Color? color;
+  final bool bordered;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final accent = SettingsPalette.accent(context);
-    final onAccent = theme.brightness == Brightness.dark
-        ? const Color(0xFF0E1512)
-        : Colors.white;
+    final onAccent = SettingsPalette.onAccent(context);
     final disabled = onPressed == null || busy;
-
     return SizedBox(
       height: 48,
       child: Material(
-        color: disabled ? accent.withValues(alpha: 0.35) : accent,
-        borderRadius: BorderRadius.circular(10),
+        color: (color ?? accent).withValues(alpha: disabled ? 0.35 : 1),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: bordered && color == null && !disabled
+              ? BorderSide(color: accent.withValues(alpha: 0.12))
+              : BorderSide.none,
+        ),
         child: InkWell(
           onTap: disabled ? null : onPressed,
-          borderRadius: BorderRadius.circular(10),
+          customBorder: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
           child: Center(
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -744,7 +1095,12 @@ class SettingsPrimaryButton extends StatelessWidget {
                     ),
                   )
                 else if (glyph != null)
-                  SettingsIcon(glyph!, size: 18, color: onAccent),
+                  SettingsIcon(
+                    glyph!,
+                    key: const ValueKey('settingsButtonGlyph'),
+                    size: 18,
+                    color: onAccent,
+                  ),
                 if (busy || glyph != null) const SizedBox(width: 8),
                 Text(
                   label,
@@ -764,7 +1120,6 @@ class SettingsPrimaryButton extends StatelessWidget {
   }
 }
 
-/// 次操作按钮：1px 描边，用在主按钮上方（测试连接、立即备份等）。
 class SettingsSecondaryButton extends StatelessWidget {
   const SettingsSecondaryButton({
     required this.label,
@@ -773,6 +1128,7 @@ class SettingsSecondaryButton extends StatelessWidget {
     this.busy = false,
     this.glyph,
     this.danger = false,
+    this.dense = false,
   });
 
   final String label;
@@ -780,6 +1136,9 @@ class SettingsSecondaryButton extends StatelessWidget {
   final bool busy;
   final SettingsGlyph? glyph;
   final bool danger;
+
+  /// 行内次操作：高 40，能和 20px 图标、两行文字共用同一组垂直中心。
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
@@ -793,7 +1152,7 @@ class SettingsSecondaryButton extends StatelessWidget {
     final disabled = onPressed == null || busy;
 
     return SizedBox(
-      height: 44,
+      height: dense ? 40 : 44,
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(10),
@@ -803,34 +1162,57 @@ class SettingsSecondaryButton extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
+              color: dense && !disabled
+                  ? colors.onSurface.withValues(alpha: 0.035)
+                  : null,
               border: Border.all(
-                color: colors.onSurface.withValues(alpha: 0.14),
+                color: disabled
+                    ? colors.onSurface.withValues(alpha: 0.06)
+                    : dense
+                        ? colors.onSurface.withValues(alpha: 0.16)
+                        : colors.onSurface.withValues(alpha: 0.14),
               ),
             ),
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (busy)
-                    SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: dense ? 8 : 16),
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (busy)
+                      SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: accent,
+                        ),
+                      )
+                    else if (glyph != null)
+                      SettingsIcon(
+                        glyph!,
+                        size: dense ? 16 : 17,
                         color: accent,
                       ),
-                    )
-                  else if (glyph != null)
-                    SettingsIcon(glyph!, size: 17, color: accent),
-                  if (busy || glyph != null) const SizedBox(width: 8),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      color: disabled ? accent.withValues(alpha: 0.38) : accent,
+                    if (busy || glyph != null)
+                      const SizedBox(width: SettingsMetrics.controlGap),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: dense ? 13.5 : 14.5,
+                          fontWeight: dense ? FontWeight.w500 : FontWeight.w400,
+                          height: 1.3,
+                          color: disabled
+                              ? accent.withValues(alpha: 0.38)
+                              : accent,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -856,6 +1238,55 @@ class SettingsRowSpinner extends StatelessWidget {
       child: CircularProgressIndicator(
         strokeWidth: 1.6,
         color: SettingsPalette.accent(context),
+      ),
+    );
+  }
+}
+
+/// 细圆头轨道，跟随页面的 accent，不随明亮/暗色主题另换颜色。
+/// 数值为空时转入不确定动画；朗读文字交给外层语义节点。
+class SettingsProgressBar extends StatelessWidget {
+  const SettingsProgressBar({
+    required this.value,
+    required this.color,
+    required this.trackColor,
+    this.width = double.infinity,
+    this.barHeight = 5,
+    super.key,
+  });
+
+  final double? value;
+  final Color color;
+  final Color trackColor;
+  final double width;
+  final double barHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: SizedBox(
+        width: width,
+        height: barHeight,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(barHeight / 2),
+          child: ColoredBox(
+            color: trackColor,
+            child: value == null
+                ? LinearProgressIndicator(
+                    minHeight: barHeight,
+                    color: color,
+                    backgroundColor: Colors.transparent,
+                  )
+                : Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FractionallySizedBox(
+                      widthFactor: value!.clamp(0.0, 1.0),
+                      heightFactor: 1,
+                      child: ColoredBox(color: color),
+                    ),
+                  ),
+          ),
+        ),
       ),
     );
   }

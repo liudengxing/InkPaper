@@ -16,8 +16,26 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
 import 'package:inkpaper/widgets/heatmap.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
+
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+Key _menuTitleKey(String path) => ValueKey<String>('sidebar-row-title-$path');
+
+/// 与设置目录行共用的图标映射。
+SettingsGlyph sidebarMenuGlyph(SidebarMenuItem item) => switch (item.id) {
+      'all_notes' => SettingsGlyph.grid,
+      'image_gallery' => SettingsGlyph.image,
+      'video_gallery' => SettingsGlyph.video,
+      'random_review' => SettingsGlyph.shuffle,
+      'random_walk' => SettingsGlyph.nodes,
+      'all_tags' => SettingsGlyph.tag,
+      'periodic_review' => SettingsGlyph.book,
+      'ai_insight' => SettingsGlyph.sparkle,
+      'settings' => SettingsGlyph.settings,
+      _ => SettingsGlyph.folder,
+    };
 
 /// 侧边栏每一行菜单共用的几何参数。
 ///
@@ -25,12 +43,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 结果图标比其它项右移 8dp、圆角只有一半、行间距还大 3dp。两处都从这里取，
 /// 不允许再各写一套 —— 加新菜单项时也一样，否则肉眼一看就是错位。
 const EdgeInsets _sidebarRowMargin = EdgeInsets.symmetric(horizontal: 8);
-const EdgeInsets _sidebarRowPadding = EdgeInsets.symmetric(
-  horizontal: 8,
-);
-const double _sidebarRowRadius = 10;
-const double _sidebarIconGap = 16;
-const double _sidebarRowHeight = 50;
+const double _sidebarRowRadius = SettingsMetrics.rowRadius;
 
 // 添加一个动画过渡效果组件
 class AnimatedMenuWidget extends StatefulWidget {
@@ -269,9 +282,11 @@ class _SidebarState extends State<Sidebar> {
         isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
     final itemColor = isSelected
         ? _selectedForeground(isDarkMode)
-        : (isDarkMode
-            ? AppTheme.darkTextPrimaryColor.withValues(alpha: 0.85)
-            : AppTheme.textPrimaryColor.withValues(alpha: 0.85));
+        : (SettingsPalette.icon(context));
+    final titleStyle = SettingsPalette.rowTitle.copyWith(
+      color: itemColor,
+      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+    );
 
     final radius = BorderRadius.circular(_sidebarRowRadius);
 
@@ -301,20 +316,18 @@ class _SidebarState extends State<Sidebar> {
         splashColor: accentColor.withValues(alpha: 0.1),
         highlightColor: Colors.transparent,
         child: Container(
-          height: _sidebarRowHeight,
-          padding: _sidebarRowPadding,
+          constraints:
+              const BoxConstraints(minHeight: SettingsMetrics.singleRowHeight),
+          padding: const EdgeInsets.symmetric(
+              horizontal: SettingsMetrics.rowHorizontalPadding),
           child: Row(
             children: [
               SettingsIcon(glyph, color: itemColor),
-              const SizedBox(width: _sidebarIconGap),
+              const SizedBox(width: SettingsMetrics.iconGap),
               Text(
                 title,
-                style: TextStyle(
-                  fontSize: 15.5,
-                  height: 1.3,
-                  color: itemColor,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                ),
+                key: _menuTitleKey(path),
+                style: titleStyle,
               ),
             ],
           ),
@@ -456,10 +469,8 @@ class _SidebarState extends State<Sidebar> {
     final showSelected = onHome && activeFilter == NoteMediaFilter.all;
     final itemColor = showSelected
         ? _selectedForeground(isDarkMode)
-        : (isDarkMode
-            ? AppTheme.darkTextPrimaryColor.withValues(alpha: 0.85)
-            : AppTheme.textPrimaryColor.withValues(alpha: 0.85));
-    final mutedColor = isDarkMode ? Colors.grey[500] : const Color(0xFF7A818C);
+        : (SettingsPalette.icon(context));
+    final mutedColor = SettingsPalette.chevron(context);
     final radius = BorderRadius.circular(_sidebarRowRadius);
 
     // 收起时父项右侧标出当前是哪一档，否则用户看不到「自己在有图片里」。
@@ -482,23 +493,25 @@ class _SidebarState extends State<Sidebar> {
               splashColor: accentColor.withValues(alpha: 0.1),
               highlightColor: Colors.transparent,
               child: Container(
-                height: _sidebarRowHeight,
-                padding: _sidebarRowPadding,
+                constraints: const BoxConstraints(
+                    minHeight: SettingsMetrics.singleRowHeight),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: SettingsMetrics.rowHorizontalPadding),
                 child: Row(
                   children: [
                     SettingsIcon(
                       _menuGlyph(menuItem),
                       color: itemColor,
                     ),
-                    const SizedBox(width: _sidebarIconGap),
+                    const SizedBox(width: SettingsMetrics.iconGap),
                     Text(
                       _getMenuItemTitle(context, menuItem),
                       style: TextStyle(
-                        fontSize: 15.5,
+                        fontSize: 15,
                         height: 1.3,
                         color: itemColor,
                         fontWeight:
-                            showSelected ? FontWeight.w600 : FontWeight.w500,
+                            showSelected ? FontWeight.w600 : FontWeight.w400,
                       ),
                     ),
                   ],
@@ -656,11 +669,12 @@ class _SidebarState extends State<Sidebar> {
     final isSelected = currentPath == menuItem.path ||
         currentPath.startsWith('${menuItem.path}/');
     final activeColor = _selectedForeground(isDarkMode);
-    final itemColor = isSelected
-        ? activeColor
-        : (isDarkMode
-            ? AppTheme.darkTextPrimaryColor.withValues(alpha: 0.85)
-            : AppTheme.textPrimaryColor.withValues(alpha: 0.85));
+    final itemColor =
+        isSelected ? activeColor : (SettingsPalette.icon(context));
+    final tagStyle = SettingsPalette.rowTitle.copyWith(
+      color: itemColor,
+      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+    );
 
     final tagCount = _cachedTagCount;
     // 和上面的普通菜单项共用同一套几何参数（见文件顶部常量）。
@@ -670,24 +684,22 @@ class _SidebarState extends State<Sidebar> {
         borderRadius: BorderRadius.circular(_sidebarRowRadius),
         onTap: () => setState(() => _tagsExpanded = !_tagsExpanded),
         child: Container(
-          height: _sidebarRowHeight,
-          padding: _sidebarRowPadding,
+          constraints:
+              const BoxConstraints(minHeight: SettingsMetrics.singleRowHeight),
+          padding: const EdgeInsets.symmetric(
+              horizontal: SettingsMetrics.rowHorizontalPadding),
           child: Row(
             children: [
               SettingsIcon(
                 _menuGlyph(menuItem),
                 color: itemColor,
               ),
-              const SizedBox(width: _sidebarIconGap),
+              const SizedBox(width: SettingsMetrics.iconGap),
               Expanded(
                 child: Text(
                   _getMenuItemTitle(context, menuItem),
-                  style: TextStyle(
-                    fontSize: 15.5,
-                    height: 1.3,
-                    color: itemColor,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                  ),
+                  key: _menuTitleKey(menuItem.path),
+                  style: tagStyle,
                 ),
               ),
               _buildHeaderTagCount(
@@ -702,7 +714,7 @@ class _SidebarState extends State<Sidebar> {
                     ? _localizedText(context, zh: '收起标签', en: 'Collapse tags')
                     : _localizedText(context, zh: '展开标签', en: 'Expand tags'),
                 child: Padding(
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(8),
                   child: SettingsIcon(
                     _tagsExpanded
                         ? SettingsGlyph.chevronDown
@@ -710,7 +722,7 @@ class _SidebarState extends State<Sidebar> {
                     size: 16,
                     color: isSelected
                         ? activeColor
-                        : (isDarkMode ? Colors.grey[500] : Colors.grey[500]),
+                        : SettingsPalette.chevron(context),
                   ),
                 ),
               ),
@@ -737,7 +749,7 @@ class _SidebarState extends State<Sidebar> {
         : Container(
             // 层级线对齐父行的图标列，子项文字才和父项文字落在同一条竖线上。
             margin: EdgeInsets.fromLTRB(
-              _sidebarRowMargin.left + _sidebarRowPadding.left,
+              _sidebarRowMargin.left + SettingsMetrics.rowHorizontalPadding,
               0,
               16,
               10,
@@ -794,23 +806,26 @@ class _SidebarState extends State<Sidebar> {
         : (isDarkMode
             ? AppTheme.darkTextPrimaryColor
             : AppTheme.textPrimaryColor);
-    final mutedColor = isDarkMode ? Colors.grey[500] : const Color(0xFF7A818C);
+    final mutedColor = SettingsPalette.chevron(context);
 
     return Padding(
-      padding:
-          EdgeInsets.only(left: 8 + depth * 14.0, right: 4, top: 1, bottom: 1),
+      padding: EdgeInsets.only(left: depth * 14.0, right: 4, top: 1, bottom: 1),
       child: Container(
-        height: 34,
-        padding: const EdgeInsets.only(left: 4, right: 8),
+        constraints: const BoxConstraints(
+          minHeight: SettingsMetrics.singleRowHeight,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: SettingsMetrics.rowHorizontalPadding,
+        ),
         decoration: BoxDecoration(
           color:
               isSelected ? _selectedRowColor(isDarkMode) : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
         ),
         child: Row(
           children: [
             SizedBox(
-              width: 22,
+              width: 28,
               child: hasChildren
                   ? Tooltip(
                       message: expanded
@@ -819,7 +834,9 @@ class _SidebarState extends State<Sidebar> {
                       child: Material(
                         color: Colors.transparent,
                         child: InkWell(
-                          borderRadius: BorderRadius.circular(6),
+                          borderRadius: BorderRadius.circular(
+                            SettingsMetrics.rowRadius,
+                          ),
                           onTap: () => _toggleTagPath(path),
                           child: SettingsIcon(
                             expanded
@@ -856,12 +873,13 @@ class _SidebarState extends State<Sidebar> {
                             ),
                     ),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: SettingsMetrics.iconGap - 8),
             Expanded(
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(7),
+                  borderRadius:
+                      BorderRadius.circular(SettingsMetrics.rowRadius),
                   onTap: () => _openTagDetail(context, path),
                   onLongPress: () => _showTagActions(context, path),
                   child: Tooltip(
@@ -874,7 +892,7 @@ class _SidebarState extends State<Sidebar> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 15,
                           height: 1.1,
                           letterSpacing: 0,
                           color: textColor,
@@ -892,7 +910,6 @@ class _SidebarState extends State<Sidebar> {
             _buildTagCountBadge(
               count: count,
               isDarkMode: isDarkMode,
-              isSelected: isSelected,
               compact: true,
             ),
           ],
@@ -906,7 +923,7 @@ class _SidebarState extends State<Sidebar> {
     bool isDarkMode, {
     required int hiddenCount,
   }) {
-    final color = isDarkMode ? Colors.grey[400]! : const Color(0xFF647084);
+    final color = SettingsPalette.subtitle(context);
     final label = hiddenCount > 0
         ? _localizedText(
             context,
@@ -920,7 +937,7 @@ class _SidebarState extends State<Sidebar> {
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
           onTap: () => _navigateWithSmoothTransition(
             context: context,
             path: '/tags',
@@ -992,38 +1009,14 @@ class _SidebarState extends State<Sidebar> {
   Widget _buildTagCountBadge({
     required int count,
     required bool isDarkMode,
-    required bool isSelected,
     bool compact = false,
   }) {
-    final bgColor = isSelected
-        ? _selectedForeground(isDarkMode)
-            .withValues(alpha: isDarkMode ? 0.24 : 0.12)
-        : (isDarkMode ? const Color(0xFF242936) : const Color(0xFFEEF1F5));
-    final textColor = isSelected
-        ? _selectedForeground(isDarkMode)
-        : (isDarkMode ? Colors.grey[400]! : const Color(0xFF7A818C));
-
-    return Container(
-      constraints: BoxConstraints(minWidth: compact ? 22 : 26),
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 6 : 7,
-        vertical: compact ? 1 : 2,
-      ),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        count > 999 ? '999+' : '$count',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: compact ? 11 : 12,
-          height: 1.15,
-          letterSpacing: 0,
-          color: textColor,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
+    // 计数跟随右侧值列，不加胶囊底和小按钮。层级由字重和选中行承担。
+    return _tagCountLabel(
+      count,
+      isDarkMode
+          ? Colors.grey.shade400
+          : const Color(0xFF7A818C).withValues(alpha: 0.8),
     );
   }
 
@@ -1032,31 +1025,15 @@ class _SidebarState extends State<Sidebar> {
     required int count,
     required Color selectedColor,
     required bool isSelected,
-  }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor = isSelected
-        ? selectedColor
-        : (isDark ? Colors.grey[500]! : const Color(0xFF7A818C));
-    final label = _localizedText(
-      context,
-      zh: '$count 个',
-      en: '$count',
-    );
+  }) =>
+      _tagCountLabel(count, SettingsPalette.value(context));
 
-    return Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.fade,
-      softWrap: false,
-      style: TextStyle(
-        fontSize: 12,
-        height: 1.1,
-        letterSpacing: 0,
-        color: textColor,
-        fontWeight: FontWeight.w600,
-      ),
-    );
-  }
+  Widget _tagCountLabel(int count, Color color) => Text(
+        count > 999 ? '999+' : '$count',
+        maxLines: 1,
+        style: TextStyle(
+            fontSize: 12, height: 1.25, letterSpacing: 0, color: color),
+      );
 
   List<_SidebarTagRow> _buildSidebarTagRows(
     List<Map<String, dynamic>> roots, {
@@ -1516,7 +1493,7 @@ class _SidebarState extends State<Sidebar> {
 
   Widget _buildPinnedTagsSection(BuildContext context, List<String> paths) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final mutedColor = isDarkMode ? Colors.grey[500] : const Color(0xFF7A818C);
+    final mutedColor = SettingsPalette.chevron(context);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
@@ -1579,7 +1556,7 @@ class _SidebarState extends State<Sidebar> {
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
                 onTap: () => _openTagDetail(context, path),
                 onLongPress: () => _showTagActions(context, path),
                 child: Align(
@@ -1606,28 +1583,7 @@ class _SidebarState extends State<Sidebar> {
 
   /// 侧边栏菜单项对应的自绘图标（与设置页同一套 1.5 线宽图标）。
   SettingsGlyph _menuGlyph(SidebarMenuItem item) {
-    switch (item.id) {
-      case 'all_notes':
-        return SettingsGlyph.grid;
-      case 'image_gallery':
-        return SettingsGlyph.image;
-      case 'video_gallery':
-        return SettingsGlyph.video;
-      case 'random_review':
-        return SettingsGlyph.shuffle;
-      case 'random_walk':
-        return SettingsGlyph.nodes;
-      case 'all_tags':
-        return SettingsGlyph.tag;
-      case 'periodic_review':
-        return SettingsGlyph.book;
-      case 'ai_insight':
-        return SettingsGlyph.sparkle;
-      case 'settings':
-        return SettingsGlyph.tune;
-      default:
-        return SettingsGlyph.folder;
-    }
+    return sidebarMenuGlyph(item);
   }
 
   // 获取菜单项的本地化标题

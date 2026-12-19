@@ -41,22 +41,35 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
   bool _copying = false;
   int _loadVersion = 0;
   bool _enabled = false;
+  bool _optedIn = false;
+  bool _preferOptedIn = false;
+  bool _optOutSaved = false;
   bool _busy = true;
   bool _loadFailed = false;
   ConsentState _consent = ConsentState.unknown;
 
   bool get _needsExitRetry =>
       (_unsavedWithdrawals[_coordinator] ?? false) ||
-      (!_loadFailed && _consent.isAccepted && !_enabled);
+      (_coordinator.buildEnabled &&
+          !_loadFailed &&
+          _consent.isAccepted &&
+          !_enabled);
 
   /// 还没作出选择的首次启动用户：欢迎页的开关「默认打开」。
   ///
   /// 尚未落盘任何授权时（unknown）开关按候选默认显示为开；用户在这里把它关掉
   /// 就是明确拒绝（after [ConsentState.hasDecided] 之后 [_enabled] 才是真值）。
   bool get _defaultOnForUndecided =>
-      !_busy && !_loadFailed && !_consent.hasDecided;
+      _coordinator.buildEnabled &&
+      !_busy &&
+      !_loadFailed &&
+      !_consent.hasDecided;
 
-  bool get _switchValue => _defaultOnForUndecided || _enabled;
+  bool get _switchValue => _coordinator.buildEnabled
+      ? _defaultOnForUndecided || _enabled
+      : (_busy && !_coordinator.isConsentLoaded) ||
+          _optedIn ||
+          (!_busy && !_loadFailed && _preferOptedIn);
 
   @override
   void initState() {
@@ -86,10 +99,15 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
     final revision = _coordinator.consentRevision.value;
     var consent = ConsentState.unknown;
     var enabled = false;
+    var optedIn = false;
     var loadFailed = false;
     try {
       consent = await _coordinator.consentState();
-      enabled = await _coordinator.isParticipationActive();
+      if (_coordinator.buildEnabled) {
+        enabled = await _coordinator.isParticipationActive();
+      }
+      optedIn =
+          enabled || (await _coordinator.isOptedInForDisplay(consent: consent));
     } on Object {
       loadFailed = true;
     }
@@ -111,6 +129,12 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
     setState(() {
       _consent = consent;
       _enabled = enabled;
+      _optedIn = _coordinator.buildEnabled
+          ? optedIn
+          : _optOutSaved
+              ? false
+              : optedIn;
+      _preferOptedIn = !_coordinator.buildEnabled && !_optOutSaved;
       _loadFailed = loadFailed;
       _reference = reference;
       _busy = false;
@@ -153,15 +177,41 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
   }
 
   Future<void> _toggle(bool next) async {
-    if (_busy || (next && (_needsExitRetry || _loadFailed))) {
+    if (_busy ||
+        (next &&
+            _coordinator.buildEnabled &&
+            (_needsExitRetry || _loadFailed))) {
       return;
     }
     final coordinator = _coordinator;
-    setState(() => _busy = true);
+    final persistOnly = !coordinator.buildEnabled;
+    setState(() {
+      _busy = true;
+      if (!next) _optOutSaved = false;
+    });
 
     String? message;
     try {
-      if (next) {
+      if (persistOnly) {
+        if (next) {
+          await coordinator.dismissConsentPrompt();
+        } else {
+          _optOutSaved = false;
+          final report = await coordinator.withdrawConsentDetailed();
+          if (!report.consentPersisted) {
+            message = '未能保存退出选择，请重试';
+          } else if (report.fullyComplete) {
+            _optOutSaved = true;
+          }
+        }
+        if (!mounted) return;
+        if (message != null) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(message)));
+        }
+        await _load();
+        return;
+      } else if (next) {
         final report = await coordinator.grantConsentDetailed();
         if (!report.granted) {
           message =
@@ -170,7 +220,6 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
                   : '未能确认参与状态，请稍后重试';
         }
       } else {
-        _unsavedWithdrawals[coordinator] = true;
         final report = await coordinator.withdrawConsentDetailed();
         _unsavedWithdrawals[coordinator] =
             report.consentPersisted ? null : true;
@@ -181,7 +230,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         }
       }
     } on Object {
-      if (!next) {
+      if (!next && !persistOnly) {
         _unsavedWithdrawals[coordinator] = true;
       }
       message = next ? '未能确认参与状态，请稍后重试' : '未能确认退出结果，请重试退出';
@@ -195,7 +244,9 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         SnackBar(content: Text(message)),
       );
     }
-    await _load();
+    if (mounted) {
+      await _load();
+    }
   }
 
   @override
@@ -214,7 +265,20 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
         CloseButton(onPressed: () => context.pop()),
       ],
       children: [
-        if (_coordinator.buildEnabled && _needsExitRetry)
+        if (_loadFailed)
+          SettingsSection(
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.warning,
+                title: '暂时无法读取参与状态',
+                trailing: TextButton(
+                  onPressed: _busy ? null : _refresh,
+                  child: const Text('重新读取'),
+                ),
+              ),
+            ],
+          )
+        else if (_needsExitRetry)
           SettingsSection(
             children: [
               SettingsRow(
@@ -228,20 +292,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
               ),
             ],
           )
-        else if (_coordinator.buildEnabled && _loadFailed)
-          SettingsSection(
-            children: [
-              SettingsRow(
-                glyph: SettingsGlyph.warning,
-                title: '暂时无法读取参与状态',
-                trailing: TextButton(
-                  onPressed: _busy ? null : _refresh,
-                  child: const Text('重新读取'),
-                ),
-              ),
-            ],
-          )
-        else if (_coordinator.buildEnabled)
+        else
           SettingsSection(
             title: '参与设置',
             children: [
@@ -393,6 +444,9 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
   }
 
   String _statusText() {
+    if (!_coordinator.buildEnabled) {
+      return _switchValue ? '当前版本仅展示计划说明，不会收集或上报数据。' : '当前版本仅保存参与选择，不会收集或上报数据。';
+    }
     if (_busy) {
       return '正在读取当前状态…';
     }

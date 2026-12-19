@@ -334,6 +334,9 @@ class AnalyticsConsentManager {
   /// 缓存未就绪时返回 null，调用方必须把它当成「不允许统计」。
   ConsentState? get cachedState => _cached;
 
+  /// 不访问磁盘或缓存；用于 UI 先展示未决默认值。
+  bool get hasLoaded => _cached != null;
+
   /// 当前是否**真正**允许统计系统工作。
   ///
   /// 两个条件同时满足（任务书 V1.1 §4.2）：

@@ -295,4 +295,43 @@ void main() {
       }),
     );
   });
+
+  testWidgets('问笔记只保留原图标与触达面，不加底框、不随宽度改版式', (tester) async {
+    final currentSize = ValueNotifier(const Size(1200, 1300));
+    addTearDown(currentSize.dispose);
+    final provider = _PillProvider();
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          home: ValueListenableBuilder<Size>(
+            valueListenable: currentSize,
+            builder: (context, size, child) => MediaQuery(
+              data: MediaQueryData(size: size),
+              child: child!,
+            ),
+            child: const HomeScreen(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final action = find.byKey(const ValueKey('home_ask_notes'));
+    expect(tester.getSize(action), const Size(48, 48));
+    expect(find.descendant(of: action, matching: find.byType(Image)),
+        findsOneWidget);
+    expect(
+        find.descendant(of: action, matching: find.text('问笔记')), findsNothing);
+    final button = tester.widget<IconButton>(action);
+    expect(button.style?.backgroundColor?.resolve({}), Colors.transparent);
+    expect(button.style?.side?.resolve({}), BorderSide.none);
+    expect(button.highlightColor, isNot(Colors.transparent));
+    expect(find.byTooltip('问笔记'), findsOneWidget);
+
+    currentSize.value = const Size(360, 800);
+    await tester.pump();
+    expect(find.byTooltip('问笔记'), findsOneWidget);
+    expect(tester.getSize(action), const Size(48, 48));
+    await _tearDown(tester);
+  });
 }

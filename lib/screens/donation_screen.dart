@@ -21,13 +21,14 @@ class DonationScreen extends StatefulWidget {
 
   static const String wechatQrAsset = 'assets/images/donation/wechat_qr.png';
   static const String alipayQrAsset = 'assets/images/donation/alipay_qr.png';
+  static const Color wechatColor = Color(0xFF07C160);
+  static const Color alipayColor = Color(0xFF1677FF);
 
   @override
   State<DonationScreen> createState() => _DonationScreenState();
 }
 
 class _DonationScreenState extends State<DonationScreen> {
-  static const Color _wechatGreen = Color(0xFF07C160);
   static const Color _inactiveTextColor = Color(0xFFA0A0A0);
   static const Color _inactiveTabColor = Color(0xFF262626);
   static const Color _qrCardColor = Color(0xFFF7F7F7);
@@ -78,6 +79,7 @@ class _DonationScreenState extends State<DonationScreen> {
               label: '微信',
               width: tabWidth,
               selected: _wechatSelected,
+              accent: DonationScreen.wechatColor,
               onTap: () => _selectChannel(true),
             ),
             const SizedBox(width: 12),
@@ -86,6 +88,7 @@ class _DonationScreenState extends State<DonationScreen> {
               label: '支付宝',
               width: tabWidth,
               selected: !_wechatSelected,
+              accent: DonationScreen.alipayColor,
               onTap: () => _selectChannel(false),
             ),
           ],
@@ -150,6 +153,9 @@ class _DonationScreenState extends State<DonationScreen> {
       label: busy ? '正在保存…' : '保存二维码',
       glyph: SettingsGlyph.download,
       busy: busy,
+      color: _wechatSelected
+          ? DonationScreen.wechatColor
+          : DonationScreen.alipayColor,
       onPressed: busy ? null : () => _saveQr(asset),
     );
   }
@@ -187,6 +193,7 @@ class _ChannelTab extends StatelessWidget {
     required this.label,
     required this.width,
     required this.selected,
+    required this.accent,
     required this.onTap,
     super.key,
   });
@@ -194,6 +201,7 @@ class _ChannelTab extends StatelessWidget {
   final String label;
   final double width;
   final bool selected;
+  final Color accent;
   final VoidCallback onTap;
 
   @override
@@ -202,9 +210,7 @@ class _ChannelTab extends StatelessWidget {
       button: true,
       selected: selected,
       child: Material(
-        color: selected
-            ? _DonationScreenState._wechatGreen
-            : _DonationScreenState._inactiveTabColor,
+        color: selected ? accent : _DonationScreenState._inactiveTabColor,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
         ),

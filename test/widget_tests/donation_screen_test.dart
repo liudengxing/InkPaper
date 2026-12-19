@@ -44,8 +44,9 @@ void main() {
           .ancestor(of: find.text('支付宝'), matching: find.byType(Material))
           .first,
     );
-    expect(wechatMaterial.color, const Color(0xFF07C160));
+    expect(wechatMaterial.color, DonationScreen.wechatColor);
     expect(alipayMaterialBefore.color, const Color(0xFF262626));
+    expect(_saveButtonMaterial(tester).color, DonationScreen.wechatColor);
 
     await tester.tap(alipayTab);
     await tester.pumpAndSettle();
@@ -56,7 +57,9 @@ void main() {
           .ancestor(of: find.text('支付宝'), matching: find.byType(Material))
           .first,
     );
-    expect(alipayMaterialAfter.color, const Color(0xFF07C160));
+    expect(alipayMaterialAfter.color, DonationScreen.alipayColor);
+    expect(wechatMaterialAfterSwitch(tester).color, const Color(0xFF262626));
+    expect(_saveButtonMaterial(tester).color, DonationScreen.alipayColor);
     expect(find.text('打开支付宝扫一扫'), findsOneWidget);
     expect(find.text(_thanks), findsOneWidget);
     expect(find.textContaining('音唯'), findsNothing);
@@ -120,3 +123,17 @@ void main() {
     expect(DonationScreen.alipayQrAsset, endsWith('alipay_qr.png'));
   });
 }
+
+Material _saveButtonMaterial(WidgetTester tester) => tester.widget<Material>(
+      find
+          .descendant(
+            of: find.byType(SettingsPrimaryButton),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+
+Material wechatMaterialAfterSwitch(WidgetTester tester) =>
+    tester.widget<Material>(
+      find.ancestor(of: find.text('微信'), matching: find.byType(Material)).first,
+    );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,7 @@ void main() {
   testWidgets('选择仅预览，确认后保存，跟随系统可正常提交', (tester) async {
     final provider = _PreferencesProvider();
     addTearDown(provider.dispose);
+    final unblockFonts = Completer<void>();
     await tester.pumpWidget(
       ChangeNotifierProvider<AppProvider>.value(
         value: provider,
@@ -82,7 +84,8 @@ void main() {
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
           ],
-          home: PreferencesScreen(prepareFont: (_) async {}),
+          home:
+              PreferencesScreen(prepareFont: (_) async => unblockFonts.future),
         ),
       ),
     );
@@ -99,26 +102,46 @@ void main() {
     }
 
     await tapText('笔记正文字体');
+    final fontDialog = find.byType(SettingsDialog);
     expect(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text('导入字体（TTF / OTF）'),
-      ),
+      find.descendant(of: fontDialog, matching: find.text('导入字体（TTF / OTF）')),
       findsOneWidget,
     );
-    await tapText('思源宋体 · 书页');
-    expect(provider.writes, 0);
-    await tapText('取消');
-    expect(provider.appConfig.noteBodyFont, NoteBodyFont.followInterface);
-
-    await tapText('笔记正文字体');
-    await tapText('思源黑体');
-    await tester.tap(find.byType(FilledButton));
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(FilledButton), findsNothing);
+    expect(
+      tester.getTopLeft(find.byType(SettingsDialogActions)),
+      isNot(Offset.zero),
+    );
+    await tester.ensureVisible(
+      find.byKey(const ValueKey<String>('settings-choice-思源黑体')),
+    );
     await tester.pumpAndSettle();
+    expect(provider.writes, 0);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('settings-choice-思源黑体')),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(provider.writes, 0, reason: '尚未准备完的字体选择不应保存');
+    // A selection may prepare a font in the background; until the user
+    // confirms it, that preparation must not commit the preference.
+    unblockFonts.complete();
+    // A pending font-preparation future must finish before the dialog can
+    // leave its waiting state. The explicit pump avoids pumpAndSettle's
+    // 600-frame timeout while the progress indicator is animating.
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(provider.writes, 0);
+    expect(provider.appConfig.noteBodyFont, NoteBodyFont.followInterface);
+    await tester.tap(
+      find.byType(SettingsPrimaryButton).last,
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+
     expect(provider.appConfig.noteBodyFont, NoteBodyFont.sourceHanSans);
+    expect(provider.writes, 1);
 
     await tapText('界面字体');
-    final dialog = find.byType(AlertDialog);
+    final dialog = find.byType(SettingsDialog);
     expect(
       find.descendant(of: dialog, matching: find.text('导入字体（TTF / OTF）')),
       findsOneWidget,
@@ -126,18 +149,126 @@ void main() {
     expect(find.text('楷体风格'), findsNothing);
     expect(find.text('站酷小薇'), findsNothing);
     await tapText('思源宋体 · 书页');
-    await tester.tap(find.byType(FilledButton));
+    await tester.scrollUntilVisible(
+      find.descendant(
+        of: dialog,
+        matching: find.byType(SettingsPrimaryButton),
+      ),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.byType(SettingsPrimaryButton).last);
     await tester.pumpAndSettle();
     expect(provider.appConfig.fontFamily, NoteBodyFont.sourceHanSerif.family);
     expect(provider.appConfig.noteBodyFont, NoteBodyFont.sourceHanSans);
+    expect(provider.writes, 2);
 
     await tapText('语言');
-    await tester.tap(find.widgetWithText(ListTile, '跟随系统').last);
+    final languageChoice = find.byKey(
+      const ValueKey<String>('settings-choice-跟随系统'),
+    );
+    await tester.ensureVisible(languageChoice);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(FilledButton));
+    await tester.tap(languageChoice);
+    await tester.pumpAndSettle();
+    final languageConfirm = find.byType(SettingsPrimaryButton).last;
+    await tester.ensureVisible(languageConfirm);
+    await tester.pumpAndSettle();
+    await tester.tap(languageConfirm);
     await tester.pumpAndSettle();
     expect(provider.appConfig.locale, AppConfig.LOCALE_SYSTEM);
     expect(provider.writes, 3);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('主题弹窗逐层沿用目录版式，选色与确认分离，取消不保存', (tester) async {
+    final provider = _PreferencesProvider();
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          supportedLocales: const [Locale('zh', 'CN')],
+          locale: const Locale('zh', 'CN'),
+          localizationsDelegates: const [
+            AppLocalizationsSimple.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: PreferencesScreen(prepareFont: (_) async {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> openTheme() async {
+      await tester.tap(find.text('主题'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openSettingsDisplay() async {
+      await tester.scrollUntilVisible(
+        find.text('随机回顾范围'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('随机回顾范围').last);
+      await tester.pumpAndSettle();
+    }
+
+    await openTheme();
+    expect(find.text('主题'), findsWidgets);
+    expect(find.byType(SettingsDialog), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(ListTile), findsNothing);
+    for (final option in ['跟随系统', '纸白', '幽谷']) {
+      final row = tester.getRect(
+        find.byKey(ValueKey<String>('settings-choice-$option')),
+      );
+      expect(row.height, greaterThanOrEqualTo(52));
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('settings-choice-跟随系统')),
+        matching: find.text('跟随系统设置'),
+      ),
+      findsOneWidget,
+    );
+    final cancel =
+        tester.getRect(find.widgetWithText(SettingsSecondaryButton, '取消'));
+    final confirm =
+        tester.getRect(find.widgetWithText(SettingsPrimaryButton, '确认'));
+    expect(cancel.width, confirm.width);
+    expect(cancel.height, 44);
+    expect(confirm.height, 48);
+    expect(cancel.right, lessThan(confirm.left));
+    expect(tester.getCenter(find.text('取消')).dx, cancel.center.dx);
+    expect(tester.getCenter(find.text('确认')).dx, confirm.center.dx);
+
+    await tester.tap(find.byKey(const ValueKey<String>('settings-choice-纸白')));
+    await tester.pumpAndSettle();
+    expect(provider.writes, 0);
+    expect(provider.appConfig.themeSelection, AppConfig.THEME_SYSTEM);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsDialog), findsNothing);
+    expect(provider.writes, 0);
+
+    await openTheme();
+    await tester.tap(find.byKey(const ValueKey<String>('settings-choice-幽谷')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认'));
+    await tester.pumpAndSettle();
+    expect(provider.appConfig.themeSelection, AppConfig.THEME_DARK);
+    expect(provider.writes, 1);
+
+    await openSettingsDisplay();
+    expect(find.byType(SettingsDialog), findsWidgets);
+    expect(find.text('随机回顾范围'), findsWidgets);
+    expect(find.byType(ListTile), findsNothing);
+    expect(find.byType(SettingsPrimaryButton), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

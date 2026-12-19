@@ -186,6 +186,55 @@ void main() {
     expect(await downloader().importFromFile(d, file), isNull);
   });
 
+  // 方案 §7.2「模型资源：更新回滚」：已装好一个模型后，再拿一个坏包去覆盖安装，
+  // 坏包应在触碰旧模型目录之前就返回 null，旧模型保持完好可用（不被删、不被破坏）。
+  test('更新回滚：已装好模型后再装坏包 → 返回 null，旧模型仍 verify 通过', () async {
+    final d = descriptor();
+    final dl = downloader();
+    // 先正常装好一版。
+    final file = File('${tmpRoot.path}/good.tar.bz2');
+    await file.writeAsBytes(payload);
+    expect(await dl.importFromFile(d, file), isNotNull);
+    final s = VoiceModelStore(supportDirectory: () async => tmpRoot);
+    expect(await s.verify(d), isTrue, reason: '旧模型应已装好');
+
+    // 再拿坏包（不是 tar.bz2）去覆盖安装 → 应失败。
+    final bad = File('${tmpRoot.path}/bad_overwrite.tar.bz2');
+    await bad.writeAsBytes(utf8.encode('garbage not an archive'));
+    expect(await dl.importFromFile(d, bad), isNull, reason: '坏包安装应失败');
+
+    // 旧模型必须还在、还能用（没被坏包删掉或破坏）。
+    expect(await s.isInstalled(d), isTrue, reason: '旧模型不应被坏包覆盖删掉');
+    expect(await s.verify(d), isTrue, reason: '旧模型校验仍应通过');
+    // 不应残留半成品 staging 目录。
+    final dir = await s.modelDir(d.modelId, d.revision);
+    expect(
+      Directory('${dir.path}.staging').existsSync(),
+      isFalse,
+      reason: '失败安装不应残留 staging',
+    );
+  });
+
+  // 方案 §7.2「模型资源：缺文件」：安装后若磁盘上的模型文件被删掉一个，
+  // verify 必须失败（不能把缺文件当成可用）。
+  test('缺文件：装好后删掉一个权重文件 → verify false', () async {
+    final d = descriptor();
+    final dl = downloader();
+    final file = File('${tmpRoot.path}/good.tar.bz2');
+    await file.writeAsBytes(payload);
+    final dir = await dl.importFromFile(d, file);
+    expect(dir, isNotNull);
+    final s = VoiceModelStore(supportDirectory: () async => tmpRoot);
+    expect(await s.verify(d), isTrue);
+
+    // 删掉一个被 manifest 记录的文件。
+    final weight = File('$dir/encoder.int8.onnx');
+    expect(weight.existsSync(), isTrue);
+    await weight.delete();
+
+    expect(await s.verify(d), isFalse, reason: '缺文件时 verify 必须失败');
+  });
+
   test('标准中文目录填了真实制品信息（size / sha256 / 来源）', () {
     const d = VoiceModelCatalog.standardZh;
     expect(d.sizeBytes, 132634597);

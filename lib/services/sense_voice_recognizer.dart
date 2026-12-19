@@ -154,21 +154,11 @@ class SileroVadSegmentDetector implements SpeechSegmentDetector {
       return;
     }
     // 攒够一个 windowSize 才喂 VAD（旧 API 要求正好一个窗）。
-    final buf = _pending.isEmpty
-        ? Float32List.fromList(samples)
-        : (Float32List(_pending.length + samples.length)
-          ..setAll(0, _pending)
-          ..setAll(_pending.length, samples));
-    var offset = 0;
-    while (buf.length - offset >= _windowSize) {
-      _vad.acceptWaveform(
-        Float32List.sublistView(buf, offset, offset + _windowSize),
-      );
-      offset += _windowSize;
+    final r = chunkIntoWindows(_pending, samples, _windowSize);
+    for (final w in r.$1) {
+      _vad.acceptWaveform(w);
     }
-    _pending = offset == buf.length
-        ? Float32List(0)
-        : Float32List.fromList(buf.sublist(offset));
+    _pending = r.$2;
   }
 
   @override
@@ -376,4 +366,33 @@ List<Float32List> splitLongSegment(Float32List samples, int maxSamples) {
     out.add(Float32List.sublistView(samples, i, end));
   }
   return out;
+}
+
+/// 把「上次剩下的 [pending] + 这次来的 [samples]」拼起来，按 [windowSize] 切成
+/// 正好一窗的整块，剩下的留待下次。
+///
+/// sherpa_onnx 2.0.4 的 VoiceActivityDetector.acceptWaveform **必须正好喂
+/// windowSize（512 = 32ms）个采样**（官方 sense-voice.dart 示例按 windowSize
+/// 逐窗 sublistView）。所以调用方不能把任意长的一块直接喂进去。
+/// 返回：(要喂的窗列表, 剩下的尾巴)。
+(List<Float32List>, Float32List) chunkIntoWindows(
+  Float32List pending,
+  Float32List samples,
+  int windowSize,
+) {
+  final buf = pending.isEmpty
+      ? Float32List.fromList(samples)
+      : (Float32List(pending.length + samples.length)
+        ..setAll(0, pending)
+        ..setAll(pending.length, samples));
+  final windows = <Float32List>[];
+  var offset = 0;
+  while (buf.length - offset >= windowSize) {
+    windows.add(Float32List.sublistView(buf, offset, offset + windowSize));
+    offset += windowSize;
+  }
+  final rest = offset == buf.length
+      ? Float32List(0)
+      : Float32List.fromList(buf.sublist(offset));
+  return (windows, rest);
 }

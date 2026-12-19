@@ -101,6 +101,42 @@ void main() {
     });
   });
 
+  group('chunkIntoWindows 攒窗缓冲（VAD acceptWaveform 必须正好 512 采样）', () {
+    test('一次来 3200（0.2s）→ 切成 6 个 512 窗 + 余 128', () {
+      final (windows, rest) = chunkIntoWindows(Float32List(0), _f32(3200), 512);
+      expect(windows.length, 6);
+      expect(windows.every((w) => w.length == 512), isTrue);
+      expect(rest.length, 128);
+    });
+
+    test('剩余 + 新来 → 拼起来继续凑满窗', () {
+      final (w1, r1) = chunkIntoWindows(Float32List(0), _f32(300), 512);
+      expect(w1, isEmpty);
+      expect(r1.length, 300);
+      final (w2, r2) = chunkIntoWindows(r1, _f32(300), 512);
+      expect(w2.length, 1);
+      expect(w2.first.length, 512);
+      expect(r2.length, 88);
+    });
+
+    test('正好满窗 → 余为空；不足一窗 → 不出窗', () {
+      final (w, r) = chunkIntoWindows(Float32List(0), _f32(512), 512);
+      expect(w.length, 1);
+      expect(r, isEmpty);
+      final (w2, r2) = chunkIntoWindows(Float32List(0), _f32(511), 512);
+      expect(w2, isEmpty);
+      expect(r2.length, 511);
+    });
+
+    test('拼起来的值对（先 pending 后 samples）', () {
+      final p = Float32List.fromList([1, 2]);
+      final s = Float32List.fromList([3, 4, 5, 6]);
+      final (w, r) = chunkIntoWindows(p, s, 4);
+      expect(w.first.toList(), [1, 2, 3, 4]);
+      expect(r.toList(), [5, 6]);
+    });
+  });
+
   group('SenseVoiceSpeechSession 分段 → 出字 → 末段收尾', () {
     test('VAD 吐出一段 → 解码 → isEndpoint = true，takeFinalAndReset 返回文字', () {
       final decoder = _FakeDecoder('第一段');

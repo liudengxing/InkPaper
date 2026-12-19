@@ -206,6 +206,14 @@ class Translations {
       'zh': '没有找到相关笔记',
       'en': 'No matching notes',
     },
+    'searchEmptyTitle': {
+      'zh': '搜索你的笔记',
+      'en': 'Search your notes',
+    },
+    'searchEmptyHint': {
+      'zh': '输入关键词或标签，找回写下过的想法',
+      'en': 'Enter a keyword or tag to find what you wrote',
+    },
     'searchFailedToLoad': {
       'zh': '加载搜索结果失败',
       'en': 'Failed to load search results',

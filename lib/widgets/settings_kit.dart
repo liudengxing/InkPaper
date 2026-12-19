@@ -487,11 +487,15 @@ class SettingsSection extends StatelessWidget {
     super.key,
     this.title,
     this.divided = true,
+    this.trailing,
   });
 
   /// 组标题；为 null 时只渲染行，不带标题（用于承接上一组的补充说明）。
   final String? title;
   final List<Widget> children;
+
+  /// 组标题右侧的短状态或次级动作；不传时不占位。
+  final Widget? trailing;
 
   /// false 时不插分割线 —— 表单字段组用这个：字段之间靠 16 的间距分隔，
   /// 再画线会显得像表格。
@@ -523,7 +527,7 @@ class SettingsSection extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (title != null)
+          if (title != null || trailing != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 4,
@@ -531,18 +535,251 @@ class SettingsSection extends StatelessWidget {
                 4,
                 SettingsMetrics.titleToFirstRow,
               ),
-              child: Text(
-                title,
-                style: TextStyle(
-                  fontSize: SettingsMetrics.textSubtitleSize,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.75,
-                  color: SettingsPalette.sectionTitle(context),
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title ?? '',
+                      style: TextStyle(
+                        fontSize: SettingsMetrics.textSubtitleSize,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: 0.75,
+                        color: SettingsPalette.sectionTitle(context),
+                      ),
+                    ),
+                  ),
+                  if (trailing != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: DefaultTextStyle.merge(
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: SettingsPalette.sectionTitle(context),
+                        ),
+                        child: trailing!,
+                      ),
+                    ),
+                ],
               ),
             ),
           ...rows,
         ],
+      ),
+    );
+  }
+}
+
+/// 纸本目录里的索引标签：不选中时只有一条发丝线，选中后加浅底、强调色
+/// 下划线和勾，既不像悬浮色卡，也能在换行的标签堆里一眼认出当前选择。
+/// 用于多选标签、紧凑枚举（时间范围等）；行式单选仍用 [SettingsChoiceRow]。
+class SettingsFilterChip extends StatelessWidget {
+  const SettingsFilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final accent = SettingsPalette.accent(context);
+    final foreground =
+        selected ? accent : colors.onSurface.withValues(alpha: 0.86);
+    final radius = BorderRadius.circular(3);
+
+    return Semantics(
+      key: ValueKey('settings-filter-$label'),
+      button: true,
+      selected: selected,
+      enabled: onTap != null,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? accent.withValues(alpha: 0.055) : Colors.transparent,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: selected
+                      ? accent.withValues(alpha: 0.72)
+                      : SettingsPalette.divider(context),
+                  width: selected ? 1.5 : 1,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (selected)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: SettingsIcon(
+                      SettingsGlyph.check,
+                      size: 13,
+                      color: accent,
+                    ),
+                  ),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.3,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: foreground,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 带完整外圈的纸本标签胶囊，用于需要成组出现的标签筛选。
+///
+/// [SettingsFilterChip] 的索引下划线用于时间档位等紧凑枚举；标签名字长短
+/// 不一、又常带数量，只有下划线时边界不够清楚。这里给每一枚标签一圈
+/// 胶囊轮廓：未选是浅描边，选中加深并填入强调色底和勾选。
+class SettingsOutlineChip extends StatelessWidget {
+  const SettingsOutlineChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final accent = SettingsPalette.accent(context);
+    final shape = StadiumBorder(
+      side: BorderSide(
+        color: selected ? accent : colors.onSurface.withValues(alpha: 0.17),
+        width: selected ? 1.25 : 1,
+      ),
+    );
+
+    return Semantics(
+      key: ValueKey('settings-outline-chip-$label'),
+      button: true,
+      selected: selected,
+      enabled: onTap != null,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: Colors.transparent,
+        child: Ink(
+          decoration: ShapeDecoration(
+            shape: shape,
+            color: selected
+                ? accent.withValues(alpha: 0.08)
+                : colors.onSurface.withValues(alpha: 0.028),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            customBorder: shape,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 7,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (selected)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: SettingsIcon(
+                          SettingsGlyph.check,
+                          size: 13,
+                          color: accent,
+                        ),
+                      ),
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.3,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w400,
+                        color: selected
+                            ? accent
+                            : colors.onSurface.withValues(alpha: 0.86),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 组标题右侧的轻量文字动作（清空选择等），保留 44 的触达高度但不带按钮底。
+class SettingsTextAction extends StatelessWidget {
+  const SettingsTextAction({
+    required this.label,
+    required this.onPressed,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = SettingsPalette.accent(context);
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(3),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Center(
+                widthFactor: 1,
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: onPressed == null
+                        ? accent.withValues(alpha: 0.38)
+                        : accent,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -593,7 +830,7 @@ class SettingsActionButton extends StatelessWidget {
                     if (leading != null)
                       leading!
                     else
-                      SettingsIcon(glyph, size: 20, color: foreground),
+                      SettingsIcon(glyph, color: foreground),
                     if (hasLabel) ...[
                       const SizedBox(width: 5),
                       Text(

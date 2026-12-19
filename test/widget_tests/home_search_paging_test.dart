@@ -9,6 +9,7 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/home_screen.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
+import 'package:inkpaper/widgets/search_notebook_illustration.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -234,6 +235,42 @@ void main() {
 
     expect(find.text('工作 唯一结果', findRichText: true), findsNothing);
     expect(provider.calls.length, callsBeforeClear);
+
+    await _tearDown(tester);
+  });
+
+  testWidgets('空输入搜索是搜索引导，不再显示“还没有笔记”', (tester) async {
+    final provider = _SearchProvider(
+      (query, afterCreatedAt, afterId, limit) async =>
+          _page(const <Note>[], hasMore: false),
+    );
+    addTearDown(provider.dispose);
+
+    await _pumpHome(tester, provider);
+    await tester.tap(find.byTooltip('搜索').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('搜索你的笔记'), findsOneWidget);
+    expect(find.text('输入关键词或标签，找回写下过的想法'), findsOneWidget);
+    expect(find.byType(SearchNotebookIllustration), findsOneWidget);
+    expect(find.text('还没有笔记'), findsNothing);
+    expect(find.byIcon(Icons.note_add_rounded), findsNothing);
+    expect(provider.calls, isEmpty);
+
+    await tester.enterText(find.byType(TextField).first, '工作');
+    await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
+
+    expect(find.text('没有找到相关笔记'), findsOneWidget);
+    expect(find.text('“工作”'), findsOneWidget);
+    expect(find.text('还没有笔记'), findsNothing);
+    expect(find.byType(SearchNotebookIllustration), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, '');
+    await tester.pump(const Duration(milliseconds: 300));
+    await _settle(tester);
+    expect(find.text('搜索你的笔记'), findsOneWidget);
+    expect(find.text('没有找到相关笔记'), findsNothing);
 
     await _tearDown(tester);
   });

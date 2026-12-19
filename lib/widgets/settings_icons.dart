@@ -92,6 +92,8 @@ enum SettingsGlyph {
   checkCircle,
   bell,
   serverPreferences,
+  menu,
+  search,
 }
 
 /// 24 × 24 网格上的路径数据。全部按「一笔画完」的方式拼接，`Path.parse` 直接吃。
@@ -353,6 +355,12 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
   // 铃铛：通知。
   SettingsGlyph.bell:
       'M6.6 16.4V11a5.4 5.4 0 0110.8 0v5.4l1.6 2H5zM10 19.4a2.2 2.2 0 004 0',
+
+  // 三条等长横线：页面导航菜单。比 drag 顺手的排序把手更对称。
+  SettingsGlyph.menu: 'M4 7h16M4 12h16M4 17h16',
+
+  // 放大镜：搜索。镜框圆由 _glyphCircles 提供，只留斜柄。
+  SettingsGlyph.search: 'M15.4 15.4L20.2 20.2',
 };
 
 /// 圆形 / 圆点单独用 [Path.addOval] 画。
@@ -433,6 +441,9 @@ const Map<SettingsGlyph, List<List<double>>> _glyphCircles =
     <double>[12, 19.4, 1.35],
     <double>[5.2, 15.7, 1.35],
     <double>[5.2, 9.1, 1.35],
+  ],
+  SettingsGlyph.search: <List<double>>[
+    <double>[10.8, 10.8, 6.3],
   ],
 };
 

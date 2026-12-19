@@ -149,9 +149,31 @@ enum VoiceModelInstallState {
 /// 「已下载但还没安装好」的落点：`<support>/voice_models/<modelId>/<revision>/`。
 class VoiceModelStore {
   VoiceModelStore({Future<Directory> Function()? supportDirectory})
-      : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
+      : _supportDirectory = supportDirectory ??
+            _debugSupportDirectory ??
+            getApplicationSupportDirectory;
+
+  /// 测试用：覆盖默认 support 目录（传 null 清除）。仅影响未显式传
+  /// supportDirectory 的实例，便于给内部 `VoiceModelStore()` 的页面做 widget 测试。
+  static Future<Directory> Function()? _debugSupportDirectory;
+
+  static void debugOverrideSupportDirectory(
+    Future<Directory> Function()? fn,
+  ) {
+    _debugSupportDirectory = fn;
+  }
 
   final Future<Directory> Function() _supportDirectory;
+
+  /// 测试用：覆盖 isInstalled 的判定（传 null 清除）。widget 测试里 fake-async
+  /// 区无法完成真实文件 I/O，用这个直接指定「哪些模型算已安装」。
+  static bool Function(VoiceModelDescriptor d)? _debugIsInstalled;
+
+  static void debugOverrideIsInstalled(
+    bool Function(VoiceModelDescriptor d)? fn,
+  ) {
+    _debugIsInstalled = fn;
+  }
 
   /// 模型私有目录（按 modelId/revision 隔离）。
   Future<Directory> modelDir(String modelId, String revision) async {
@@ -160,6 +182,10 @@ class VoiceModelStore {
   }
 
   Future<bool> isInstalled(VoiceModelDescriptor d) async {
+    final override = _debugIsInstalled;
+    if (override != null) {
+      return override(d);
+    }
     final dir = await modelDir(d.modelId, d.revision);
     if (!await dir.exists()) {
       return false;

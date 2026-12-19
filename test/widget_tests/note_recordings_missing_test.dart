@@ -167,4 +167,25 @@ void main() {
     expect(find.textContaining('录音文件不可用'), findsOneWidget);
     expect(find.byIcon(Icons.play_circle_fill), findsOneWidget);
   });
+
+  // B3「录两段→保存→两段都在」的 widget 层串接：repository 存两段（sort 0/1），
+  // NoteRecordingsSection 应把两段都渲染出来、都带播放按钮，顺序按 sort_order。
+  testWidgets('两段录音都保存 → 区块里两段都在且都可播', (tester) async {
+    await addInTest(tester, 'r1', withFile: true);
+    await addInTest(tester, 'r2', withFile: true, sort: 1);
+    await tester.pumpWidget(app());
+    await flush(tester);
+
+    // 两段都有播放按钮、都无缺失提示
+    expect(find.byIcon(Icons.play_circle_fill), findsNWidgets(2));
+    expect(find.textContaining('录音文件不可用'), findsNothing);
+    // 两段标题都在（「录音 1」「录音 2」）
+    expect(find.textContaining('录音 1'), findsOneWidget);
+    expect(find.textContaining('录音 2'), findsOneWidget);
+
+    // 数据层确认：两段都落库、sort_order 递增
+    final rows = await tester.runAsync(() => repo.listForNote('n1'));
+    expect(rows!.length, 2);
+    expect(rows.map((r) => r.sortOrder).toList(), [0, 1]);
+  });
 }

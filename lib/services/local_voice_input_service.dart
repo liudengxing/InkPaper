@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
+import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/services/recording_writer.dart';
 import 'package:inkpaper/services/sense_voice_recognizer.dart';
 import 'package:inkpaper/services/voice_input_controller.dart';
@@ -194,6 +195,17 @@ class LocalVoiceInputService {
         sampleRate: RecordingService.sampleRate,
       ),
     );
+  }
+
+  /// 构造一个「重新转写」器（方案 5.3）：复用已加载的引擎，把已保存的录音再走一遍。
+  ///
+  /// 返回 null = 当前没有可用模型（引擎加载失败）。
+  Future<RecordingTranscriber?> createTranscriber() async {
+    final engine = await ensureEngine();
+    if (engine == null) {
+      return null;
+    }
+    return RecordingTranscriber(engine: engine);
   }
 
   void dispose() {

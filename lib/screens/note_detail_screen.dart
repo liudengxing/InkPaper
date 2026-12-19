@@ -6,8 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
+import 'package:inkpaper/services/local_speech_recognizer.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/image_utils.dart';
 import 'package:inkpaper/utils/logger.dart';
@@ -57,6 +61,9 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
   /// 正文字数：只数看得见的字，图片/视频/链接的 Markdown 语法不算。
   int _wordCount = 0;
+
+  /// 重新转写复用的本地语音服务（引擎缓存，避免每次点都重新加载模型）。
+  LocalVoiceInputService? _localVoiceService;
 
   @override
   void initState() {
@@ -111,6 +118,64 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
     });
     if (removed) {
       unawaited(Navigator.of(context).maybePop());
+    }
+  }
+
+  /// 构造「重新转写」器（方案 5.3）：按当前所选模型加载引擎，复用已保存的录音。
+  RecordingTranscriber? _makeTranscriber() {
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    final voiceModelId = appProvider.appConfig.voiceModelId;
+    // 复用同一个 LocalVoiceInputService 实例（引擎缓存），避免每次点都重新加载模型。
+    final service = _localVoiceService ??=
+        LocalVoiceInputService(voiceModelId: voiceModelId);
+    // 引擎加载是异步的，这里返回一个「懒转写器」：真正转写时再 await 引擎。
+    return _LazyRecordingTranscriber(service);
+  }
+
+  /// 重新转写成功：把识别文字追加到正文末尾，并保存。
+  Future<void> _onRecordingRetranscribed(
+    NoteRecording recording,
+    String text,
+  ) async {
+    final note = _note;
+    if (note == null || !mounted) {
+      return;
+    }
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    final oldContent = note.content;
+    final newContent = oldContent.isEmpty
+        ? trimmed
+        : (oldContent.endsWith('\n')
+            ? '$oldContent$trimmed'
+            : '$oldContent\n$trimmed');
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    // 乐观更新
+    setState(() {
+      _setNote(
+        note.copyWith(
+          content: newContent,
+          updatedAt: DateTime.now(),
+          tags: tag_utils.extractTagsFromContent(newContent),
+          isSynced: false,
+        ),
+      );
+    });
+    final ok = await appProvider.updateNote(note, newContent);
+    if (!mounted) {
+      return;
+    }
+    if (ok) {
+      SnackBarUtils.showSuccess(context, '已把识别文字补进正文');
+      unawaited(_loadNote());
+    } else {
+      setState(() => _setNote(note));
+      SnackBarUtils.showError(
+        context,
+        AppLocalizationsSimple.of(context)?.updateFailed ?? '更新失败',
+      );
     }
   }
 
@@ -603,9 +668,13 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                         },
                       ),
 
-                      // 本笔记的录音（本地语音输入）：可试听、可单段删除
+                      // 本笔记的录音（本地语音输入）：可试听、可单段删除、可重新转写
                       if (_note != null)
-                        NoteRecordingsSection(noteId: _note!.id),
+                        NoteRecordingsSection(
+                          noteId: _note!.id,
+                          transcriberFactory: _makeTranscriber,
+                          onRetranscribed: _onRecordingRetranscribed,
+                        ),
                     ],
                   ),
                 ),
@@ -839,5 +908,35 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
             'Failed to generate summary, please try again later',
       );
     }
+  }
+}
+
+/// 「重新转写」的懒实现：真正转写时才异步加载引擎，避免构造时阻塞 UI。
+///
+/// [RecordingTranscriber] 需要一个已加载的引擎；这里把「拿引擎」推迟到
+/// [transcribeFile] 内部，失败返回 null（UI 提示「当前没有可用的语音模型」）。
+class _LazyRecordingTranscriber implements RecordingTranscriber {
+  _LazyRecordingTranscriber(this._service);
+
+  final LocalVoiceInputService _service;
+
+  @override
+  int get chunkBytes => 3200;
+
+  @override
+  LocalSpeechEngine get engine => throw UnsupportedError('懒转写器不暴露 engine');
+
+  @override
+  Future<String?> transcribeFile(String path) async {
+    final real = await _service.createTranscriber();
+    if (real == null) {
+      return null;
+    }
+    return real.transcribeFile(path);
+  }
+
+  @override
+  String transcribePcm16(Uint8List pcm) {
+    throw UnsupportedError('懒转写器请用 transcribeFile');
   }
 }

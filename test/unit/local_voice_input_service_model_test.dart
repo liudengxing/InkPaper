@@ -245,20 +245,22 @@ void main() {
       final bytes = utf8.encode('fake-sense-voice');
       await File('${dir.path}/model.int8.onnx').writeAsBytes(bytes);
       await File('${dir.path}/tokens.txt').writeAsBytes(bytes);
-      await File('${dir.path}/manifest.json').writeAsString(jsonEncode({
-        'files': [
-          {
-            'name': 'model.int8.onnx',
-            'bytes': bytes.length,
-            'sha256': sha256.convert(bytes).toString(),
-          },
-          {
-            'name': 'tokens.txt',
-            'bytes': bytes.length,
-            'sha256': sha256.convert(bytes).toString(),
-          },
-        ],
-      }));
+      await File('${dir.path}/manifest.json').writeAsString(
+        jsonEncode({
+          'files': [
+            {
+              'name': 'model.int8.onnx',
+              'bytes': bytes.length,
+              'sha256': sha256.convert(bytes).toString(),
+            },
+            {
+              'name': 'tokens.txt',
+              'bytes': bytes.length,
+              'sha256': sha256.convert(bytes).toString(),
+            },
+          ],
+        }),
+      );
     }
 
     test('选了多语言但没有 VAD 权重 → 回落到内置模型', () async {

@@ -145,7 +145,25 @@ class VoiceModelDownloader {
       return null;
     }
     final bytes = await part.readAsBytes();
+    return installArchiveBytes(d, bytes);
+  }
 
+  /// 从用户选中的本地 tar.bz2 文件导入（方案 3.5「本地文件导入」）。
+  ///
+  /// 和下载后安装走同一条校验/白名单链路。返回 model dir，失败 null。
+  Future<String?> importFromFile(VoiceModelDescriptor d, File file) async {
+    if (!await file.exists()) {
+      return null;
+    }
+    final bytes = await file.readAsBytes();
+    return installArchiveBytes(d, bytes);
+  }
+
+  /// 解包 + 校验 + 安装（下载与本地导入共用）。
+  Future<String?> installArchiveBytes(
+    VoiceModelDescriptor d,
+    List<int> bytes,
+  ) async {
     // tar.bz2 → tar 字节 → tar 条目。
     final Archive archive;
     try {

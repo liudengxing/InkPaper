@@ -167,6 +167,24 @@ void main() {
     );
   });
 
+  test('本地导入：从用户选中的 tar.bz2 文件安装 → verify true', () async {
+    final d = descriptor();
+    final file = File('${tmpRoot.path}/picked.tar.bz2');
+    await file.writeAsBytes(payload);
+    final dl = downloader();
+    final dir = await dl.importFromFile(d, file);
+    expect(dir, isNotNull);
+    final s = VoiceModelStore(supportDirectory: () async => tmpRoot);
+    expect(await s.verify(d), isTrue);
+  });
+
+  test('本地导入：不是 tar.bz2 的文件 → null', () async {
+    final d = descriptor();
+    final file = File('${tmpRoot.path}/bad.tar.bz2');
+    await file.writeAsBytes(utf8.encode('not an archive'));
+    expect(await downloader().importFromFile(d, file), isNull);
+  });
+
   test('标准中文目录填了真实制品信息（size / sha256 / 来源）', () {
     const d = VoiceModelCatalog.standardZh;
     expect(d.sizeBytes, 132634597);

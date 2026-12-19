@@ -162,7 +162,14 @@ class VoiceModelDownloader {
     if (!await file.exists()) {
       return null;
     }
-    final bytes = await file.readAsBytes();
+    final List<int> bytes;
+    try {
+      bytes = await file.readAsBytes();
+    } on Object catch (e) {
+      // 读不出来（被删/无权限/IO 错）：当作导入失败，别抛给上层。
+      debugPrint('VoiceModelDownloader: 读取导入文件失败 $e');
+      return null;
+    }
     return installArchiveBytes(d, bytes);
   }
 

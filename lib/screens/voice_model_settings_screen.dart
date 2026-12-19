@@ -309,7 +309,19 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     if (path == null) {
       return;
     }
-    final dir = await _downloader.importFromFile(d, File(path));
+    final String? dir;
+    try {
+      dir = await _downloader.importFromFile(d, File(path));
+    } on Object {
+      // 读文件/解包/写盘（含空间不足）出错：给提示，别让整页崩掉。
+      if (!mounted) {
+        return;
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_text('导入失败，请重试', 'Import failed, retry'))),
+      );
+      return;
+    }
     if (!mounted) {
       return;
     }

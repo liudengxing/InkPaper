@@ -217,6 +217,14 @@ void main() {
     expect(await downloader().importFromFile(d, file), isNull);
   });
 
+  test('本地导入：文件读不出来（用目录冒充文件）→ null 不抛', () async {
+    final d = descriptor();
+    // 用目录冒充「文件」：exists 为 true，但 readAsBytes 会抛。
+    final dir = Directory('${tmpRoot.path}/not_a_file.tar.bz2');
+    await dir.create(recursive: true);
+    expect(await downloader().importFromFile(d, File(dir.path)), isNull);
+  });
+
   // 方案 §7.2「模型资源：更新回滚」：已装好一个模型后，再拿一个坏包去覆盖安装，
   // 坏包应在触碰旧模型目录之前就返回 null，旧模型保持完好可用（不被删、不被破坏）。
   test('更新回滚：已装好模型后再装坏包 → 返回 null，旧模型仍 verify 通过', () async {

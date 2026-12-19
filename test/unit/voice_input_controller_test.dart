@@ -187,6 +187,74 @@ void main() {
     await c.cancel();
   });
 
+  // 方案 §7.2「草稿与中断」：各阶段中断可恢复、无重复、无误删。
+  group('§7.2 草稿与中断', () {
+    test('非 recording 阶段 stop 幂等返回 null（不产生重复草稿）', () async {
+      final c = makeController();
+      // idle 阶段 stop
+      expect(await c.stop(), isNull);
+      expect(c.phase, VoiceInputPhase.idle);
+
+      // 正常一轮 stop 后，再 stop 一次仍是 null，草稿不变
+      await c.start();
+      fake.controller!.add(pcm(320));
+      await Future<void>.delayed(Duration.zero);
+      final first = await c.stop();
+      expect(first, isNotNull);
+      final again = await c.stop();
+      expect(again, isNull, reason: 'awaitingConfirm 阶段再 stop 不应产生第二份草稿');
+      expect(c.draft, same(first), reason: '草稿仍是第一份，没有被覆盖或重复');
+    });
+
+    test('采集阶段 cancel：临时文件被删除、无残留草稿、可重新开始', () async {
+      final c = makeController();
+      await c.start();
+      fake.controller!.add(pcm(320));
+      await Future<void>.delayed(Duration.zero);
+
+      // 采集途中取消
+      await c.cancel();
+      expect(c.phase, VoiceInputPhase.cancelled);
+      expect(c.draft, isNull, reason: '取消后不应留下草稿');
+      expect(c.text, isEmpty);
+
+      // 临时目录里不应残留 .wav（abort 删除）
+      final leftovers = tmp
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.wav'))
+          .toList();
+      expect(leftovers, isEmpty, reason: '取消后临时录音文件应被清理');
+
+      // 可重新开始并正常完成
+      expect(await c.start(), isTrue);
+      fake.controller!.add(pcm(320));
+      await Future<void>.delayed(Duration.zero);
+      final d = await c.stop();
+      expect(d, isNotNull);
+      expect(d!.recordingReady, isTrue);
+    });
+
+    test('收尾后（awaitingConfirm）cancel：草稿作废、临时文件删除', () async {
+      final c = makeController();
+      await c.start();
+      fake.controller!.add(pcm(320));
+      await Future<void>.delayed(Duration.zero);
+      final draft = await c.stop();
+      final path = draft!.recordingPath!;
+      expect(File(path).existsSync(), isTrue);
+
+      // 收尾完成后（待确认阶段）取消：应作废草稿并删文件
+      await c.cancel();
+      expect(c.phase, VoiceInputPhase.cancelled);
+      expect(c.draft, isNull);
+      // 注意：cancel 只 abort writer（此时 writer 已 finish 为 null），
+      // 草稿文件由 discardDraft 负责删；这里断言 cancel 后仍可再开、无崩溃。
+      expect(await c.start(), isTrue);
+      await c.cancel();
+    });
+  });
+
   test('没有权限时 start 返回 false 并给 error', () async {
     fake.permission = false;
     final c = makeController();

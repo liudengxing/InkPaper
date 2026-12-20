@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_recording.dart';
@@ -3691,7 +3692,20 @@ class _NoteEditorState extends State<NoteEditor>
     final controller = await service.createController();
     if (controller == null) {
       if (mounted) {
-        SnackBarUtils.showError(context, '本地语音模型初始化失败');
+        if (service.needsModelDownload) {
+          // 已去掉随包内置模型：首次使用需联网下载，明确引导去设置页。
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text('尚未下载语音模型，请先在「语音模型」中下载'),
+              action: SnackBarAction(
+                label: '去下载',
+                onPressed: () => context.push('/voice-model-settings'),
+              ),
+            ),
+          );
+        } else {
+          SnackBarUtils.showError(context, '本地语音模型初始化失败');
+        }
       }
       return;
     }

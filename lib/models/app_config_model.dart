@@ -158,8 +158,8 @@ class AppConfig {
   final int widgetReviewRangeDays; // 随机回顾小组件回顾范围（天，0表示全部）
   final String speechRecognitionMode; // 已废弃：系统识别移除后只剩讯飞，保留仅为兼容旧配置
   final bool iflytekSpeechEnabled; // 语音输入总开关（讯飞在线）
-  final bool localSpeechEnabled; // 本地语音识别开关（内置模型）
-  /// 选中的本地识别模型（null = 内置轻量模型）。
+  final bool localSpeechEnabled; // 本地语音识别开关（模型需联网下载）
+  /// 选中的本地识别模型（null = 默认模型，即云端清单里的轻量模型）。
   /// 只存 modelId；没有装好或加载失败的回退在加载层处理（方案 2.2）。
   final String? voiceModelId;
   final String? iflytekAppId; // 讯飞 APPID
@@ -176,7 +176,7 @@ class AppConfig {
       (iflytekApiKey?.trim().isNotEmpty ?? false) &&
       (iflytekApiSecret?.trim().isNotEmpty ?? false);
 
-  /// 入口是否显示：讯飞可用，或者本地识别已开（内置模型随包，无需密钥）。
+  /// 入口是否显示：讯飞可用，或者本地识别已开（模型首次使用前需下载）。
   bool get speechInputEnabled =>
       iflytekSpeechInputEnabled || localSpeechEnabled;
 

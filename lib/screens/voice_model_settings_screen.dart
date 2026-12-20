@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/recording_service.dart';
+import 'package:inkpaper/services/voice_model_catalog_service.dart';
 import 'package:inkpaper/services/voice_model_downloader.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/services/voice_vad_store.dart';
@@ -12,19 +13,22 @@ import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
-/// C1 语音模型设置页：内置轻量模型（随包）与「标准中文」可选模型。
+/// 语音模型设置页：模型列表来自云端 catalog.json（[VoiceModelCatalogService]）。
 ///
 /// 方案 2.2：可下载/导入/切换/卸载；下载失败保留上次可用选择。
+/// 已去掉随包内置模型：首次使用需从云端下载（设置页引导）。
 class VoiceModelSettingsScreen extends StatefulWidget {
   const VoiceModelSettingsScreen({
     super.key,
     this.store,
     this.downloader,
+    this.catalogService,
   });
 
-  /// 测试用：注入 store / downloader（默认用真实实例）。
+  /// 测试用：注入 store / downloader / 清单服务（默认用真实实例）。
   final VoiceModelStore? store;
   final VoiceModelDownloader? downloader;
+  final VoiceModelCatalogService? catalogService;
 
   @override
   State<VoiceModelSettingsScreen> createState() =>
@@ -34,6 +38,12 @@ class VoiceModelSettingsScreen extends StatefulWidget {
 class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   late final _store = widget.store ?? VoiceModelStore();
   late final _downloader = widget.downloader ?? VoiceModelDownloader();
+  VoiceModelCatalogService? _ownedCatalogService;
+  late final VoiceModelCatalogService _catalog = widget.catalogService ??
+      (_ownedCatalogService = VoiceModelCatalogService());
+
+  /// 当前模型清单（先本地缓存 / 兜底，随后升级为云端最新）。
+  List<VoiceModelDescriptor> _models = const [];
   bool _loading = true;
   final Set<String> _installed = {};
 
@@ -44,12 +54,35 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _loadCatalog();
+  }
+
+  @override
+  void dispose() {
+    _ownedCatalogService?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCatalog() async {
+    // 1) 先展示本地可用清单（缓存 / 兜底），不阻塞在网络上，离线也能看列表。
+    final local = await _catalog.loadLocal();
+    if (!mounted) {
+      return;
+    }
+    _models = local;
+    await _refresh();
+    // 2) 后台向云端刷新：改云端 catalog.json 即可增删模型，无需发版。
+    final remote = await _catalog.fetchRemote();
+    if (!mounted || remote == null) {
+      return;
+    }
+    setState(() => _models = remote);
+    await _refresh();
   }
 
   Future<void> _refresh() async {
     final next = <String>{};
-    for (final d in VoiceModelCatalog.optional) {
+    for (final d in _models) {
       if (await _store.isInstalled(d)) {
         next.add(d.modelId);
       }
@@ -67,6 +100,22 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
 
   String _text(String zh, String en) =>
       Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+
+  VoiceModelDescriptor? _find(String? modelId) {
+    if (modelId == null) {
+      return null;
+    }
+    for (final d in _models) {
+      if (d.modelId == modelId) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  /// 当前默认模型 id（配置里没存时按它高亮）。
+  String? get _defaultModelId =>
+      VoiceModelCatalog.findDefault(_models)?.modelId;
 
   /// 模型卡的一句话特征：语言 + 实时/分段 + 下载量。
   String _modelTrait(VoiceModelDescriptor d) {
@@ -90,7 +139,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       return;
     }
     if (modelId != null) {
-      final d = VoiceModelCatalog.find(modelId);
+      final d = _find(modelId);
       if (d == null) {
         return;
       }
@@ -118,19 +167,49 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     }
   }
 
+  /// 多语言（分段出字）→ 切回实时模型：优先标准中文，其次默认模型。
+  Future<void> _switchBackToRealtime() async {
+    const standardId = VoiceModelCatalog.standardZhId;
+    if (_installed.contains(standardId) && _find(standardId) != null) {
+      await _select(standardId);
+      return;
+    }
+    final defaultId = VoiceModelCatalog.findDefault(_models)?.modelId;
+    if (defaultId != null &&
+        defaultId != VoiceModelCatalog.multiLangId &&
+        _installed.contains(defaultId)) {
+      await _select(null);
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _text('请先下载其他实时模型', 'Download another real-time model first'),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _uninstall(VoiceModelDescriptor d) async {
-    // 方案 2.2-5：删除当前可选模型前确认切回内置版。
+    // 方案 2.2-5：删除当前正在用的模型前确认。
     final provider0 = Provider.of<AppProvider>(context, listen: false);
-    if (provider0.appConfig.voiceModelId == d.modelId) {
+    final selected = provider0.appConfig.voiceModelId;
+    final usingThis = selected == d.modelId ||
+        (selected == null &&
+            d.modelId == VoiceModelCatalog.findDefault(_models)?.modelId);
+    if (usingThis) {
       final go = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: Text(_text('卸载「${d.label}」？', 'Uninstall ${d.label}?')),
           content: Text(
             _text(
-              '这是当前正在使用的模型。卸载后会切回内置轻量模型，已有录音仍可播放。',
-              'This is the model in use. Uninstalling switches back to the '
-                  'built-in model; existing recordings are unaffected.',
+              '这是当前正在使用的模型。卸载后需要重新下载才能继续使用本地语音输入，已有录音仍可播放。',
+              'This is the model in use. Uninstalling means you will need to '
+                  'download it again to use on-device voice input; existing '
+                  'recordings are unaffected.',
             ),
           ),
           actions: [
@@ -140,7 +219,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(_text('卸载并切回内置', 'Uninstall and switch back')),
+              child: Text(_text('卸载', 'Uninstall')),
             ),
           ],
         ),
@@ -153,7 +232,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     if (d.recognizerFamily == 'sense-voice') {
       // 共享资源按引用清理（方案 4.3）：还有别的已安装 sense-voice 模型就留着。
       final stillNeeded = <bool>[];
-      for (final other in VoiceModelCatalog.optional) {
+      for (final other in _models) {
         if (other.modelId != d.modelId &&
             other.recognizerFamily == 'sense-voice' &&
             await _store.isInstalled(other)) {
@@ -167,8 +246,9 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     if (!mounted) {
       return;
     }
-    final provider = Provider.of<AppProvider>(context, listen: false);
-    if (provider.appConfig.voiceModelId == d.modelId) {
+    if (usingThis) {
+      // 卸载后不再有随包内置模型兜底：切回默认模型（若被卸载的就是默认模型，
+      // 下次语音输入会提示前往本页重新下载）。
       await _select(null);
     }
     await _refresh();
@@ -193,7 +273,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
         content: Text(
           _text(
             '将下载约 $mb MiB 的模型文件，需要同样大小的可用存储空间。'
-                '下载会连接第三方站点（GitHub）。',
+                '下载会连接第三方站点（ModelScope / GitHub）。',
             'Will download about $mb MiB; the same amount of free '
                 'storage is needed. Downloads connect to a third-party site.',
           ),
@@ -364,6 +444,9 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   Widget build(BuildContext context) {
     final provider = Provider.of<AppProvider>(context);
     final selected = provider.appConfig.voiceModelId;
+    // 配置里没存（null）= 默认模型。
+    final effectiveSelected = selected ?? _defaultModelId;
+    final selectedDesc = _find(effectiveSelected);
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
     Widget check() =>
@@ -372,9 +455,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       title: _text('语音模型', 'Voice models'),
       children: [
         // C2（方案 2.2-2）：选多语言后明确显示「分段出字」，并提供切回实时中文入口。
-        if (selected != null &&
-            VoiceModelCatalog.find(selected)?.recognizerFamily ==
-                'sense-voice') ...[
+        if (selectedDesc?.recognizerFamily == 'sense-voice') ...[
           SettingsInfo(
             _text(
               '多语言模型按语音段转写：说完一段才出字（分段出字），不是实时出字。',
@@ -387,11 +468,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
               SettingsRow(
                 glyph: SettingsGlyph.mic,
                 title: _text('切回实时中文', 'Back to real-time Chinese'),
-                onTap: () => _select(
-                  _installed.contains(VoiceModelCatalog.standardZh.modelId)
-                      ? VoiceModelCatalog.standardZh.modelId
-                      : null,
-                ),
+                onTap: _switchBackToRealtime,
               ),
             ],
           ),
@@ -399,17 +476,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
         SettingsSection(
           title: _text('识别模型', 'Recognition model'),
           children: [
-            SettingsRow(
-              glyph: SettingsGlyph.mic,
-              title: _text('内置轻量模型', 'Built-in light model'),
-              subtitle: _text(
-                '随安装包内置 · 离线可用 · 中英粤',
-                'Bundled with the app · offline · zh/en/yue',
-              ),
-              trailing: selected == null ? check() : null,
-              onTap: () => _select(null),
-            ),
-            for (final d in VoiceModelCatalog.optional)
+            for (final d in _models)
               SettingsRow(
                 glyph: SettingsGlyph.cloud,
                 title: d.label,
@@ -419,7 +486,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                         'Downloading ${(_progress[d.modelId]! * 100).round()}%',
                       )
                     : '${_modelTrait(d)} · ${_installed.contains(d.modelId) ? _text('已安装', 'Installed') : _text('未安装', 'Not installed')}',
-                trailing: selected == d.modelId ? check() : null,
+                trailing: effectiveSelected == d.modelId ? check() : null,
                 onTap: _installed.contains(d.modelId)
                     ? () => _select(d.modelId)
                     : null,
@@ -437,7 +504,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
               ),
             ),
           ),
-        for (final d in VoiceModelCatalog.optional)
+        for (final d in _models)
           if (!_installed.contains(d.modelId))
             SettingsSection(
               children: [
@@ -462,7 +529,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                 ],
               ],
             ),
-        for (final d in VoiceModelCatalog.optional)
+        for (final d in _models)
           if (_installed.contains(d.modelId))
             SettingsSection(
               children: [
@@ -475,9 +542,11 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
             ),
         SettingsInfo(
           _text(
-            '可选模型需先下载或从本地文件导入后才能切换。下载会连接第三方站点。',
-            'Optional models must be downloaded or imported first. '
-                'Downloading connects to a third-party site.',
+            '模型列表与识别参数来自云端配置；模型需先下载或从本地文件导入后才能切换。'
+                '下载会连接第三方站点。',
+            'Model list and recognition parameters come from cloud config. '
+                'Models must be downloaded or imported first. Downloading '
+                'connects to a third-party site.',
           ),
         ),
       ],

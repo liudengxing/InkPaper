@@ -930,6 +930,9 @@ class _LazyRecordingTranscriber implements RecordingTranscriber {
   Future<String?> transcribeFile(String path) async {
     final real = await _service.createTranscriber();
     if (real == null) {
+      if (_service.needsModelDownload) {
+        throw const VoiceModelUnavailableException();
+      }
       return null;
     }
     return real.transcribeFile(path);

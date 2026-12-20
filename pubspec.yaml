@@ -197,8 +197,7 @@ flutter:
     - assets/images/donation/
     - assets/audio/
     - assets/cognitive_map/
-    # 内置本地语音识别模型（Xiaomi Zipformer Small 35M，chunk-32-left-128）
-    - assets/models/voice-chunk-32-left-128/
+    # 本地语音识别模型权重不再随包内置：首次使用需从云端下载（见 VoiceModelCatalogService）。
     - fonts/catalog.json
     - assets/fonts/SourceHanSerif-OFL.txt
     - assets/fonts/SourceHanSans-OFL.txt

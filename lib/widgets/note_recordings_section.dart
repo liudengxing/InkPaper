@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:inkpaper/models/note_recording.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/recording_playback_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
@@ -247,6 +248,14 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
     String? text;
     try {
       text = await transcriber.transcribeFile(file.path);
+    } on VoiceModelUnavailableException {
+      if (mounted) {
+        setState(() => _retranscribing.remove(r.recordingId));
+      }
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('当前没有可用的语音模型，请先在「语音模型」中下载')),
+      );
+      return;
     } on Object catch (e) {
       debugPrint('NoteRecordingsSection: 重新转写失败 $e');
       text = null;

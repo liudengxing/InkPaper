@@ -1,5 +1,8 @@
 // ============================================================
-// C1 可选模型接入装配层：LocalVoiceInputService 的模型选择与回落
+// C1 可选模型接入装配层：LocalVoiceInputService 的模型选择、回退与配置参数
+//
+// 模型权重不再随包内置：默认模型（轻量模型）也要求已下载安装；
+// 没装任何模型 → ensureEngine 返回 null + needsModelDownload = true。
 // ============================================================
 
 import 'dart:async';
@@ -9,9 +12,11 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
-import 'package:inkpaper/services/voice_model_asset_service.dart';
+import 'package:inkpaper/services/voice_model_catalog_service.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -104,28 +109,28 @@ class _ThrowingSessionEngine implements LocalSpeechEngine {
   void dispose() {}
 }
 
-/// 用最小的合法内置模型资产（1 个文件）构造可用的 VoiceModelAssetService。
-VoiceModelAssetService _assetService(Directory support) {
-  final bytes = utf8.encode('builtin');
-  final manifest = jsonEncode({
-    'modelId': 'builtin-test',
-    'revision': 'rev-1',
-    'files': [
-      {
-        'name': 'tokens.txt',
-        'bytes': bytes.length,
-        'sha256': sha256.convert(bytes).toString(),
-      },
-    ],
-  });
-  final manifestBytes = utf8.encode(manifest);
-  return VoiceModelAssetService(
-    supportDirectory: () async => support,
-    loadAsset: (path) async {
-      final data = path.endsWith('manifest.json') ? manifestBytes : bytes;
-      return ByteData.sublistView(Uint8List.fromList(data));
-    },
-  );
+/// 假云端清单服务：resolve 时直接把给定清单设为当前清单。
+class _FakeCatalogService extends VoiceModelCatalogService {
+  _FakeCatalogService(this.models)
+      : super(
+          client:
+              MockClient((_) async => http.Response('', HttpStatus.notFound)),
+        );
+
+  final List<VoiceModelDescriptor> models;
+  int resolveCalls = 0;
+
+  @override
+  Future<List<VoiceModelDescriptor>> resolve({
+    bool preferRemote = true,
+  }) async {
+    resolveCalls++;
+    VoiceModelCatalog.setActive(models);
+    return models;
+  }
+
+  @override
+  void dispose() {}
 }
 
 void main() {
@@ -135,241 +140,334 @@ void main() {
 
   setUp(() async {
     RecordPlatform.instance = _FakeRecordPlatform();
+    VoiceModelCatalog.setActive(null);
     tmpRoot = await Directory.systemTemp.createTemp('inkpaper_lvis_test_');
   });
 
   tearDown(() async {
+    VoiceModelCatalog.setActive(null);
     if (await tmpRoot.exists()) {
       await tmpRoot.delete(recursive: true);
     }
   });
 
-  Future<void> writeInstalledModel(Directory support) async {
-    const d = VoiceModelCatalog.standardZh;
+  /// 按 manifest 写一个「已下载安装」的模型目录（verify 可通过）。
+  Future<void> writeInstalledModel(
+    Directory support,
+    VoiceModelDescriptor d, {
+    Map<String, List<int>>? files,
+  }) async {
+    final entries = files ?? {'weight.onnx': utf8.encode('fake-${d.modelId}')};
     final dir = Directory(
       '${support.path}/voice_models/${d.modelId}/${d.revision}',
     );
     await dir.create(recursive: true);
-    final bytes = utf8.encode('fake');
-    await File('${dir.path}/encoder-xx.onnx').writeAsBytes(bytes);
-    await File('${dir.path}/manifest.json').writeAsString(
-      jsonEncode({
-        'files': [
-          {
-            'name': 'encoder-xx.onnx',
-            'bytes': bytes.length,
-            'sha256': sha256.convert(bytes).toString(),
-          },
-        ],
-      }),
-    );
+    final manifestFiles = <Map<String, dynamic>>[];
+    for (final e in entries.entries) {
+      await File('${dir.path}/${e.key}').writeAsBytes(e.value);
+      manifestFiles.add({
+        'name': e.key,
+        'bytes': e.value.length,
+        'sha256': sha256.convert(e.value).toString(),
+      });
+    }
+    await File('${dir.path}/manifest.json')
+        .writeAsString(jsonEncode({'files': manifestFiles}));
   }
 
-  test('未选模型 → 走内置资产释放，loader 收到内置目录', () async {
+  VoiceModelStore storeOf(Directory support) =>
+      VoiceModelStore(supportDirectory: () async => support);
+
+  /// 从云端 catalog.json 条目反序列化的多语言描述符（带自定义参数）。
+  VoiceModelDescriptor cloudMultiLang({Map<String, Object?>? params}) {
+    final base = VoiceModelCatalog.multiLang.toJson();
+    base['params'] = params ??
+        {
+          'numThreads': 3,
+          'language': 'yue',
+          'sampleRate': 16000,
+          'vadThreshold': 0.6,
+          'vadMinSilenceDuration': 0.4,
+          'vadMinSpeechDuration': 0.2,
+          'vadMaxSpeechDuration': 20.0,
+        };
+    return VoiceModelDescriptor.fromJson(base);
+  }
+
+  test('无任何模型（首启已去掉内置模型）→ ensureEngine null，needsModelDownload true', () async {
     final support = Directory('${tmpRoot.path}/support')..createSync();
-    String? seenDir;
     final svc = LocalVoiceInputService(
-      modelAssets: _assetService(support),
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-      engineLoader: (dir, files) {
-        seenDir = dir;
+      modelStore: storeOf(support),
+      engineLoader: (config) => _FakeEngine(),
+    );
+    expect(await svc.ensureEngine(), isNull);
+    expect(svc.needsModelDownload, isTrue);
+    expect(svc.resolvedModelId, isNull);
+    expect(svc.isEngineLoaded, isFalse);
+  });
+
+  test('默认模型（voiceModelId null）已安装 → 用默认轻量模型，参数来自配置', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    const d = VoiceModelCatalog.lightweight;
+    await writeInstalledModel(
+      support,
+      d,
+      files: {
+        'encoder-chunk-32-left-128.fp16.onnx': utf8.encode('enc'),
+        'decoder-chunk-32-left-128.onnx': utf8.encode('dec'),
+        'joiner-chunk-32-left-128.fp16.onnx': utf8.encode('joi'),
+        'tokens.txt': utf8.encode('tok'),
+      },
+    );
+    VoiceEngineConfig? seen;
+    final svc = LocalVoiceInputService(
+      modelStore: storeOf(support),
+      engineLoader: (config) {
+        seen = config;
         return _FakeEngine();
       },
     );
     expect(await svc.ensureEngine(), isA<_FakeEngine>());
-    expect(svc.resolvedModelId, isNull);
-    expect(seenDir, isNotNull);
+    expect(svc.needsModelDownload, isFalse);
+    expect(svc.resolvedModelId, d.modelId);
+    expect(seen, isNotNull);
+    expect(seen!.modelDir, contains(d.modelId));
+    expect(seen!.files, contains('tokens.txt'));
+    expect(seen!.recognizerFamily, 'zipformer-transducer');
+    // 参数来自描述符 params（不是识别器里写死）。
+    expect(seen!.numThreads, 2);
+    expect(seen!.sampleRate, 16000);
+    expect(seen!.language, '');
+    expect(seen!.isSenseVoice, isFalse);
   });
 
-  test('选了已安装的模型 → loader 拿到该模型目录与 manifest 文件名，resolvedModelId 正确', () async {
+  test('选中模型已安装 → loader 拿到该模型目录、manifest 文件名与配置参数', () async {
     final support = Directory('${tmpRoot.path}/support')..createSync();
-    await writeInstalledModel(support);
-    String? seenDir;
-    List<String>? seenFiles;
-    final svc = LocalVoiceInputService(
-      modelAssets: _assetService(support),
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-      voiceModelId: VoiceModelCatalog.standardZh.modelId,
-      engineLoader: (dir, files) {
-        seenDir = dir;
-        seenFiles = files;
-        return _FakeEngine();
-      },
-    );
-    expect(await svc.ensureEngine(), isA<_FakeEngine>());
-    expect(svc.resolvedModelId, VoiceModelCatalog.standardZh.modelId);
-    expect(seenDir, contains(VoiceModelCatalog.standardZh.modelId));
-    expect(seenFiles, ['encoder-xx.onnx']);
-  });
-
-  test('选了但没安装 → 回落到内置模型（resolvedModelId null）', () async {
-    final support = Directory('${tmpRoot.path}/support')..createSync();
-    final svc = LocalVoiceInputService(
-      modelAssets: _assetService(support),
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-      voiceModelId: VoiceModelCatalog.standardZh.modelId,
-      engineLoader: (dir, files) => _FakeEngine(),
-    );
-    expect(await svc.ensureEngine(), isA<_FakeEngine>());
-    expect(svc.resolvedModelId, isNull);
-  });
-
-  test('选了但模型文件被改坏（校验失败）→ 回落到内置模型', () async {
-    final support = Directory('${tmpRoot.path}/support')..createSync();
-    await writeInstalledModel(support);
     const d = VoiceModelCatalog.standardZh;
+    await writeInstalledModel(
+      support,
+      d,
+      files: {
+        'encoder-xx.onnx': utf8.encode('fake'),
+      },
+    );
+    VoiceEngineConfig? seen;
+    final svc = LocalVoiceInputService(
+      modelStore: storeOf(support),
+      voiceModelId: d.modelId,
+      engineLoader: (config) {
+        seen = config;
+        return _FakeEngine();
+      },
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(svc.resolvedModelId, d.modelId);
+    expect(seen!.modelDir, contains(d.modelId));
+    expect(seen!.files, ['encoder-xx.onnx']);
+    expect(seen!.numThreads, d.intParam('numThreads', 2));
+    expect(seen!.sampleRate, d.intParam('sampleRate', 16000));
+  });
+
+  test('选了但没安装、默认模型已安装 → 回退到默认模型', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    await writeInstalledModel(support, VoiceModelCatalog.lightweight);
+    final svc = LocalVoiceInputService(
+      modelStore: storeOf(support),
+      voiceModelId: VoiceModelCatalog.standardZh.modelId,
+      engineLoader: (config) => _FakeEngine(),
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(svc.resolvedModelId, VoiceModelCatalog.defaultModelId);
+    expect(svc.needsModelDownload, isFalse);
+  });
+
+  test('选了但没安装、默认模型也没装 → null + needsModelDownload true', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    final svc = LocalVoiceInputService(
+      modelStore: storeOf(support),
+      voiceModelId: VoiceModelCatalog.standardZh.modelId,
+      engineLoader: (config) => _FakeEngine(),
+    );
+    expect(await svc.ensureEngine(), isNull);
+    expect(svc.resolvedModelId, isNull);
+    expect(svc.needsModelDownload, isTrue);
+  });
+
+  test('选了但模型文件被改坏（校验失败）→ 回退到已安装的默认模型', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    const d = VoiceModelCatalog.standardZh;
+    await writeInstalledModel(
+      support,
+      d,
+      files: {
+        'encoder-xx.onnx': utf8.encode('fake'),
+      },
+    );
+    // 默认模型也装好，作为回退目标。
+    await writeInstalledModel(support, VoiceModelCatalog.lightweight);
     final f = File(
       '${support.path}/voice_models/${d.modelId}/${d.revision}/encoder-xx.onnx',
     );
     await f.writeAsBytes(utf8.encode('tampered'));
 
     final svc = LocalVoiceInputService(
-      modelAssets: _assetService(support),
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
+      modelStore: storeOf(support),
       voiceModelId: d.modelId,
-      engineLoader: (dir, files) => _FakeEngine(),
+      engineLoader: (config) => _FakeEngine(),
     );
     expect(await svc.ensureEngine(), isA<_FakeEngine>());
-    expect(svc.resolvedModelId, isNull);
+    expect(svc.resolvedModelId, VoiceModelCatalog.defaultModelId);
+  });
+
+  test('云端新增模型（当前清单里没有）→ 刷新清单后能加载，并使用云端 params', () async {
+    final support = Directory('${tmpRoot.path}/support')..createSync();
+    final cloud = VoiceModelDescriptor.fromJson({
+      ...VoiceModelCatalog.standardZh.toJson(),
+      'modelId': 'cloud-new-model',
+      'revision': '2026-12-01',
+      'label': '云端新模型',
+      'params': const {'numThreads': 4, 'sampleRate': 8000, 'language': 'zh'},
+    });
+    await writeInstalledModel(support, cloud);
+    final catalog = _FakeCatalogService([cloud]);
+    VoiceEngineConfig? seen;
+    final svc = LocalVoiceInputService(
+      modelStore: storeOf(support),
+      catalogService: catalog,
+      voiceModelId: 'cloud-new-model',
+      engineLoader: (config) {
+        seen = config;
+        return _FakeEngine();
+      },
+    );
+    expect(await svc.ensureEngine(), isA<_FakeEngine>());
+    expect(catalog.resolveCalls, 1);
+    expect(svc.resolvedModelId, 'cloud-new-model');
+    expect(seen!.numThreads, 4);
+    expect(seen!.sampleRate, 8000);
+    expect(seen!.language, 'zh');
   });
 
   test('probeModel：已安装的模型试加载通过 → 返回 null', () async {
     final support = Directory('${tmpRoot.path}/support')..createSync();
-    await writeInstalledModel(support);
-    final svc = LocalVoiceInputService(
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-    );
+    await writeInstalledModel(support, VoiceModelCatalog.standardZh);
+    final svc = LocalVoiceInputService(modelStore: storeOf(support));
     final why = await svc.probeModel(
       VoiceModelCatalog.standardZh,
-      engineLoader: (dir, files) => _FakeEngine(),
+      engineLoader: (config) => _FakeEngine(),
     );
     expect(why, isNull);
   });
 
   test('probeModel：没装 → 返回原因（不抛）', () async {
     final support = Directory('${tmpRoot.path}/support')..createSync();
-    final svc = LocalVoiceInputService(
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-    );
+    final svc = LocalVoiceInputService(modelStore: storeOf(support));
     expect(await svc.probeModel(VoiceModelCatalog.standardZh), isNotNull);
   });
 
   test('probeModel：加载抛错 → 返回原因', () async {
     final support = Directory('${tmpRoot.path}/support')..createSync();
-    await writeInstalledModel(support);
-    final svc = LocalVoiceInputService(
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-    );
+    await writeInstalledModel(support, VoiceModelCatalog.standardZh);
+    final svc = LocalVoiceInputService(modelStore: storeOf(support));
     final why = await svc.probeModel(
       VoiceModelCatalog.standardZh,
-      engineLoader: (dir, files) => throw StateError('bad model'),
+      engineLoader: (config) => throw StateError('bad model'),
     );
     expect(why, isNotNull);
   });
 
   test('probeModel：加载过但推理阶段抛错 → 短样本自检挡住，返回原因', () async {
     final support = Directory('${tmpRoot.path}/support')..createSync();
-    await writeInstalledModel(support);
-    final svc = LocalVoiceInputService(
-      modelStore: VoiceModelStore(supportDirectory: () async => support),
-    );
+    await writeInstalledModel(support, VoiceModelCatalog.standardZh);
+    final svc = LocalVoiceInputService(modelStore: storeOf(support));
     final why = await svc.probeModel(
       VoiceModelCatalog.standardZh,
-      engineLoader: (dir, files) => _ThrowingSessionEngine(),
+      engineLoader: (config) => _ThrowingSessionEngine(),
     );
     expect(why, isNotNull);
     expect(why, contains('自检失败'));
   });
 
   group('C2 多语言（SenseVoice）在装配层的分支', () {
-    Future<void> writeInstalledMultiLang(Directory support) async {
-      const d = VoiceModelCatalog.multiLang;
-      final dir =
-          Directory('${support.path}/voice_models/${d.modelId}/${d.revision}');
-      await dir.create(recursive: true);
-      final bytes = utf8.encode('fake-sense-voice');
-      await File('${dir.path}/model.int8.onnx').writeAsBytes(bytes);
-      await File('${dir.path}/tokens.txt').writeAsBytes(bytes);
-      await File('${dir.path}/manifest.json').writeAsString(
-        jsonEncode({
-          'files': [
-            {
-              'name': 'model.int8.onnx',
-              'bytes': bytes.length,
-              'sha256': sha256.convert(bytes).toString(),
-            },
-            {
-              'name': 'tokens.txt',
-              'bytes': bytes.length,
-              'sha256': sha256.convert(bytes).toString(),
-            },
-          ],
-        }),
-      );
-    }
-
-    test('选了多语言但没有 VAD 权重 → 回落到内置模型', () async {
+    test('选了多语言但没装、默认模型也没装 → null + needsModelDownload', () async {
       final support = Directory('${tmpRoot.path}/support')..createSync();
-      await writeInstalledMultiLang(support);
       final svc = LocalVoiceInputService(
-        modelAssets: _assetService(support),
-        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        modelStore: storeOf(support),
         voiceModelId: VoiceModelCatalog.multiLang.modelId,
         vadStore: _ReadyVadStore(null),
-        engineLoader: (dir, files) => _FakeEngine(),
+        engineLoader: (config) => _FakeEngine(),
       );
-      expect(await svc.ensureEngine(), isA<_FakeEngine>());
-      expect(svc.resolvedModelId, isNull);
+      expect(await svc.ensureEngine(), isNull);
+      expect(svc.needsModelDownload, isTrue);
     });
 
-    test('多语言 + 已安装 → engineLoader 拿到该目录，resolvedModelId 正确', () async {
+    test('多语言已装但缺 VAD、默认模型已装 → 回退到默认模型', () async {
       final support = Directory('${tmpRoot.path}/support')..createSync();
-      await writeInstalledMultiLang(support);
-      String? seenDir;
+      await writeInstalledModel(support, VoiceModelCatalog.multiLang);
+      await writeInstalledModel(support, VoiceModelCatalog.lightweight);
       final svc = LocalVoiceInputService(
-        modelAssets: _assetService(support),
-        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        modelStore: storeOf(support),
         voiceModelId: VoiceModelCatalog.multiLang.modelId,
         vadStore: _ReadyVadStore(null),
-        engineLoader: (dir, files) {
-          seenDir = dir;
-          return _FakeEngine();
-        },
+        engineLoader: (config) => _FakeEngine(),
       );
-      // 没有 VAD → 回落内置（engineLoader 的 seenDir 是内置目录，不含 multiLang）。
       expect(await svc.ensureEngine(), isA<_FakeEngine>());
-      expect(seenDir, isNot(contains(VoiceModelCatalog.multiLang.modelId)));
-      expect(svc.resolvedModelId, isNull);
+      expect(svc.resolvedModelId, VoiceModelCatalog.defaultModelId);
+    });
+
+    test('多语言已装但缺 VAD、默认模型也没装 → null + needsModelDownload', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledModel(support, VoiceModelCatalog.multiLang);
+      final svc = LocalVoiceInputService(
+        modelStore: storeOf(support),
+        voiceModelId: VoiceModelCatalog.multiLang.modelId,
+        vadStore: _ReadyVadStore(null),
+        engineLoader: (config) => _FakeEngine(),
+      );
+      expect(await svc.ensureEngine(), isNull);
+      expect(svc.needsModelDownload, isTrue);
     });
 
     test('probeModel：多语言 + 没有 VAD 权重 → 返回原因', () async {
       final support = Directory('${tmpRoot.path}/support')..createSync();
-      await writeInstalledMultiLang(support);
+      await writeInstalledModel(support, VoiceModelCatalog.multiLang);
       final svc = LocalVoiceInputService(
-        modelStore: VoiceModelStore(supportDirectory: () async => support),
+        modelStore: storeOf(support),
         vadStore: _ReadyVadStore(null),
       );
       final why = await svc.probeModel(VoiceModelCatalog.multiLang);
-      expect(why, isNotNull);
+      expect(why, contains('VAD'));
     });
 
-    test('多语言 + VAD 就绪 → engineLoader 拿到该目录，resolvedModelId 正确', () async {
+    test('多语言 + VAD 就绪 → 识别参数（language/numThreads/VAD）全部来自配置', () async {
       final support = Directory('${tmpRoot.path}/support')..createSync();
-      await writeInstalledMultiLang(support);
-      String? seenDir;
+      final cloud = cloudMultiLang();
+      VoiceModelCatalog.setActive([cloud]);
+      await writeInstalledModel(support, cloud);
+
+      VoiceEngineConfig? seen;
       final svc = LocalVoiceInputService(
-        modelAssets: _assetService(support),
-        modelStore: VoiceModelStore(supportDirectory: () async => support),
-        voiceModelId: VoiceModelCatalog.multiLang.modelId,
+        modelStore: storeOf(support),
+        voiceModelId: cloud.modelId,
         vadStore: _ReadyVadStore('${support.path}/silero_vad.onnx'),
-        engineLoader: (dir, files) {
-          seenDir = dir;
+        engineLoader: (config) {
+          seen = config;
           return _FakeEngine();
         },
       );
       expect(await svc.ensureEngine(), isA<_FakeEngine>());
-      expect(seenDir, contains(VoiceModelCatalog.multiLang.modelId));
-      expect(svc.resolvedModelId, VoiceModelCatalog.multiLang.modelId);
+      expect(svc.resolvedModelId, cloud.modelId);
+      expect(seen, isNotNull);
+      expect(seen!.modelDir, contains(cloud.modelId));
+      expect(seen!.isSenseVoice, isTrue);
+      expect(seen!.numThreads, 3);
+      expect(seen!.language, 'yue');
+      expect(seen!.sampleRate, 16000);
+      expect(seen!.vadModelPath, '${support.path}/silero_vad.onnx');
+      expect(seen!.vadThreshold, 0.6);
+      expect(seen!.vadMinSilenceDuration, 0.4);
+      expect(seen!.vadMinSpeechDuration, 0.2);
+      expect(seen!.vadMaxSpeechDuration, 20.0);
     });
   });
 }

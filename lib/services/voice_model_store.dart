@@ -7,10 +7,11 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
-/// 可选语音模型的目录条目（《本地语音识别与模型插件方案》4.4）。
+/// 语音模型的目录条目（《本地语音识别与模型插件方案》4.4）。
 ///
-/// 内置轻量模型走 VoiceModelAssetService（随包资产释放）；这里只描述
-/// 「按需下载或本地导入」的可选模型。`modelId` 与内置模型共用同一命名空间。
+/// 模型列表与识别参数由云端 `catalog.json` 下发（见 voice_model_catalog_service.dart），
+/// 编译期只保留一份兜底清单（[VoiceModelCatalog.optional]）；权重按需下载或从
+/// 本地文件导入。`modelId` 全局唯一。
 @immutable
 class VoiceModelDescriptor {
   const VoiceModelDescriptor({
@@ -25,7 +26,31 @@ class VoiceModelDescriptor {
     required this.sources,
     this.license = '',
     this.note = '',
+    this.params = const {},
   });
+
+  /// 从云端 catalog.json 的一个条目反序列化。
+  factory VoiceModelDescriptor.fromJson(Map<String, dynamic> json) {
+    final sourcesJson = (json['sources'] as List?) ?? const [];
+    final langsJson = (json['languages'] as List?) ?? const [];
+    return VoiceModelDescriptor(
+      modelId: json['modelId'] as String,
+      revision: json['revision'] as String,
+      label: json['label'] as String,
+      languages: langsJson.map((e) => e as String).toList(growable: false),
+      streaming: json['streaming'] as bool? ?? true,
+      sizeBytes: (json['sizeBytes'] as num).toInt(),
+      sha256: json['sha256'] as String,
+      recognizerFamily:
+          json['recognizerFamily'] as String? ?? 'zipformer-transducer',
+      sources: sourcesJson
+          .map((e) => VoiceModelSource.fromJson(e as Map<String, dynamic>))
+          .toList(growable: false),
+      license: json['license'] as String? ?? '',
+      note: json['note'] as String? ?? '',
+      params: (json['params'] as Map?)?.cast<String, Object?>() ?? const {},
+    );
+  }
 
   /// 稳定 ID（如 `zipformer-zh-int8-2025-06-30`）。
   final String modelId;
@@ -49,6 +74,63 @@ class VoiceModelDescriptor {
   final List<VoiceModelSource> sources;
   final String license;
   final String note;
+
+  /// 识别运行参数（云端配置驱动，不再硬编码）。
+  ///
+  /// 约定键（缺省时用识别器内置默认值）：
+  /// - `numThreads` (int)：推理线程数，默认 2；
+  /// - `language` (String)：SenseVoice 语言，'' = auto；
+  /// - `sampleRate` (int)：采样率，默认 16000；
+  /// - `vadThreshold` / `vadMinSilence` 等：VAD 参数（多语言）。
+  final Map<String, Object?> params;
+
+  /// 取整型参数（缺省返回 [fallback]）。
+  int intParam(String key, int fallback) {
+    final v = params[key];
+    if (v is int) {
+      return v;
+    }
+    if (v is num) {
+      return v.toInt();
+    }
+    if (v is String) {
+      return int.tryParse(v) ?? fallback;
+    }
+    return fallback;
+  }
+
+  /// 取字符串参数（缺省返回 [fallback]）。
+  String stringParam(String key, String fallback) {
+    final v = params[key];
+    return v is String ? v : fallback;
+  }
+
+  /// 取浮点参数（缺省返回 [fallback]）。
+  double doubleParam(String key, double fallback) {
+    final v = params[key];
+    if (v is num) {
+      return v.toDouble();
+    }
+    if (v is String) {
+      return double.tryParse(v) ?? fallback;
+    }
+    return fallback;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'modelId': modelId,
+        'revision': revision,
+        'label': label,
+        'languages': languages,
+        'streaming': streaming,
+        'sizeBytes': sizeBytes,
+        'sha256': sha256,
+        'recognizerFamily': recognizerFamily,
+        'sources': sources.map((s) => s.toJson()).toList(growable: false),
+        'license': license,
+        'note': note,
+        'params': params,
+      };
 }
 
 /// 一个下载源：固定 URL + 可选镜像说明。
@@ -60,16 +142,37 @@ class VoiceModelSource {
     required this.label,
   });
 
+  factory VoiceModelSource.fromJson(Map<String, dynamic> json) =>
+      VoiceModelSource(
+        id: json['id'] as String,
+        url: json['url'] as String,
+        label: json['label'] as String? ?? json['id'] as String,
+      );
+
   final String id;
   final String url;
   final String label;
+
+  Map<String, dynamic> toJson() => {'id': id, 'url': url, 'label': label};
 }
 
-/// 可选模型目录（内置可信清单的「可选」部分）。
+/// 语音模型目录：编译期兜底清单 + 运行期"当前清单"。
 ///
-/// 列「标准中文」与「多语言」（方案 2.1 表）。
+/// 运行期由 VoiceModelCatalogService 从云端 `catalog.json` 拉取并调用
+/// [setActive] 设为当前清单；拉取失败时保留兜底清单，保证首启无网时设置页仍
+/// 能展示可下载的模型（只是下载本身需要联网）。
 class VoiceModelCatalog {
   const VoiceModelCatalog._();
+
+  /// 默认模型 id（`voiceModelId == null` 时使用；以前是随包内置模型的角色）。
+  static const String defaultModelId = 'xiaomi-zipformer-small-35m';
+
+  /// 标准中文模型 id。
+  static const String standardZhId = 'zipformer-zh-int8-2025-06-30';
+
+  /// 多语言模型 id。
+  static const String multiLangId =
+      'sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 
   static const standardZh = VoiceModelDescriptor(
     modelId: 'zipformer-zh-int8-2025-06-30',
@@ -101,6 +204,7 @@ class VoiceModelCatalog {
     ],
     license: 'Apache-2.0',
     note: '首次下载或从本地文件导入后，可在「设置 → 语音输入」里切到标准中文。',
+    params: {'numThreads': 2, 'sampleRate': 16000},
   );
 
   /// 多语言（方案 2.1 / 3.1）：SenseVoiceSmall INT8 2024-07-17，按语音段转写。
@@ -134,19 +238,17 @@ class VoiceModelCatalog {
     ],
     license: 'Apache-2.0',
     note: '多语言按语音段转写（分段出字），不是实时出字；普通话、粤语、英语、日语、韩语。',
+    params: {'numThreads': 2, 'sampleRate': 16000, 'language': ''},
   );
 
-  /// 内置 Xiaomi Zipformer-Small 35M 的「可下载版」。
+  /// 轻量模型（原随包内置 Xiaomi Zipformer-Small 35M，现改为按需下载）。
   ///
-  /// 与随包内置版是**同一份模型权重**（chunk-32-left-128, fp16），只是改成从
-  /// 仓库下载。用途：未来若要精简安装包（去掉随包内置模型），可直接用这个
-  /// 描述符让用户按需下载内置模型；也可作为内置资产损坏时的兜底重装来源。
-  /// 文件名与内置版完全一致（encoder/decoder/joiner 用官方原始名 + tokens + vocab），
-  /// 因此下载安装后识别器可无缝加载。
-  static const builtinDownload = VoiceModelDescriptor(
-    modelId: 'xiaomi-zipformer-small-35m',
+  /// chunk-32-left-128, fp16 权重，文件名沿用官方原始名。默认模型
+  /// （`voiceModelId == null`）即它；首次使用前需联网下载。
+  static const lightweight = VoiceModelDescriptor(
+    modelId: defaultModelId,
     revision: 'chunk-32-left-128',
-    label: '内置轻量模型（可下载）',
+    label: '轻量模型',
     languages: ['zh', 'en', 'yue'],
     streaming: true,
     // 打包后 tar.bz2 大小：73,486,726 B（确定性打包，sha 稳定）。
@@ -164,27 +266,67 @@ class VoiceModelCatalog {
       ),
     ],
     license: 'Apache-2.0',
-    note: '与随包内置模型同一份权重；用于精简安装包后按需下载，或内置资产损坏时重装。',
+    note: '轻量实时模型（中英粤），首次使用前需下载。',
+    params: {'numThreads': 2, 'sampleRate': 16000},
   );
 
-  /// 可选的模型列表。
+  /// 编译期兜底清单（云端 `catalog.json` 与本地缓存都不可用时使用）。
   static const List<VoiceModelDescriptor> optional = [
+    lightweight,
     standardZh,
     multiLang,
-    builtinDownload,
   ];
 
-  static VoiceModelDescriptor? find(String? modelId) {
+  /// 运行期当前清单（云端拉取成功后由 [setActive] 替换）。
+  static List<VoiceModelDescriptor> _active = optional;
+
+  /// 当前生效的模型清单。
+  static List<VoiceModelDescriptor> get models => _active;
+
+  /// 设置运行期清单；传 null 或空列表恢复编译期兜底清单。
+  static void setActive(List<VoiceModelDescriptor>? models) {
+    _active = (models == null || models.isEmpty) ? optional : models;
+  }
+
+  /// 在指定清单里按 modelId 查找；未知 id 返回 null。
+  static VoiceModelDescriptor? findIn(
+    List<VoiceModelDescriptor> models,
+    String? modelId,
+  ) {
     if (modelId == null) {
       return null;
     }
-    for (final d in optional) {
+    for (final d in models) {
       if (d.modelId == modelId) {
         return d;
       }
     }
     return null;
   }
+
+  /// 在指定清单里找默认模型：优先 [defaultModelId]；云端若下掉了它，
+  /// 则退而取第一个流式模型，再不行取第一个。
+  static VoiceModelDescriptor? findDefault(
+    List<VoiceModelDescriptor> models,
+  ) {
+    final preferred = findIn(models, defaultModelId);
+    if (preferred != null) {
+      return preferred;
+    }
+    for (final d in models) {
+      if (d.streaming) {
+        return d;
+      }
+    }
+    return models.isEmpty ? null : models.first;
+  }
+
+  /// 当前清单里的默认模型。
+  static VoiceModelDescriptor? get defaultModel => findDefault(_active);
+
+  /// 在当前清单里按 modelId 查找。
+  static VoiceModelDescriptor? find(String? modelId) =>
+      findIn(_active, modelId);
 }
 
 /// 可选模型的安装状态（方案 4.4 的状态机）。

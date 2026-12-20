@@ -46,9 +46,10 @@ abstract class SpeechSegmentDetector {
 ///
 /// 模型目录内需有：`model.int8.onnx`、`tokens.txt`。
 class SherpaSenseVoiceDecoder implements SenseVoiceDecoder {
-  SherpaSenseVoiceDecoder._(this._recognizer);
+  SherpaSenseVoiceDecoder._(this._recognizer, this._sampleRate);
 
   final sherpa.OfflineRecognizer _recognizer;
+  final int _sampleRate;
 
   /// 按目录加载 SenseVoice 的 [sherpa.OfflineRecognizer]。
   ///
@@ -59,6 +60,7 @@ class SherpaSenseVoiceDecoder implements SenseVoiceDecoder {
     String language = '',
     bool useInverseTextNormalization = true,
     int numThreads = 2,
+    int sampleRate = 16000,
   }) {
     sherpa.initBindings();
     final recognizer = sherpa.OfflineRecognizer(
@@ -75,7 +77,7 @@ class SherpaSenseVoiceDecoder implements SenseVoiceDecoder {
         ),
       ),
     );
-    return SherpaSenseVoiceDecoder._(recognizer);
+    return SherpaSenseVoiceDecoder._(recognizer, sampleRate);
   }
 
   @override
@@ -85,7 +87,7 @@ class SherpaSenseVoiceDecoder implements SenseVoiceDecoder {
     }
     final stream = _recognizer.createStream();
     try {
-      stream.acceptWaveform(samples: samples, sampleRate: 16000);
+      stream.acceptWaveform(samples: samples, sampleRate: _sampleRate);
       _recognizer.decode(stream);
       return _recognizer.getResult(stream).text;
     } finally {
@@ -324,17 +326,28 @@ class SherpaSenseVoiceSpeechEngine implements LocalSpeechEngine {
     String language = '',
     bool useInverseTextNormalization = true,
     int numThreads = 2,
+    int sampleRate = 16000,
+    double vadThreshold = 0.5,
+    double vadMinSilenceDuration = 0.5,
+    double vadMinSpeechDuration = 0.25,
+    double vadMaxSpeechDuration = 30.0,
   }) {
     final decoder = SherpaSenseVoiceDecoder.load(
       modelDir: modelDir,
       language: language,
       useInverseTextNormalization: useInverseTextNormalization,
       numThreads: numThreads,
+      sampleRate: sampleRate,
     );
     return SherpaSenseVoiceSpeechEngine(
       decoder: decoder,
-      detectorFactory: () =>
-          SileroVadSegmentDetector.load(modelPath: vadModelPath),
+      detectorFactory: () => SileroVadSegmentDetector.load(
+        modelPath: vadModelPath,
+        threshold: vadThreshold,
+        minSilenceDuration: vadMinSilenceDuration,
+        minSpeechDuration: vadMinSpeechDuration,
+        maxSpeechDuration: vadMaxSpeechDuration,
+      ),
     );
   }
 

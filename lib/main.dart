@@ -27,6 +27,7 @@ import 'package:inkpaper/services/reminder_save_entrypoints.dart';
 import 'package:inkpaper/services/reminder_tap_entrypoints.dart';
 import 'package:inkpaper/services/reminder_tap_payload.dart';
 import 'package:inkpaper/services/startup_update_service.dart';
+import 'package:inkpaper/services/voice_model_catalog_service.dart';
 import 'package:inkpaper/services/weread_sync_service.dart';
 import 'package:inkpaper/state/app_lock_controller.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -505,6 +506,19 @@ Future<void> _initializeApp() async {
   // 功能开关的远程刷新同样挪到首帧之后：本地缓存已经在 init 时读过，
   // 这里只是尽量升级到最新配置，失败静默。
   unawaited(FeatureFlagService().refreshRemote());
+
+  // 语音模型云端清单（catalog）：首帧后恢复本地缓存（有缓存秒开、没有则静默
+  // 拉一次云端，超时/无网回退编译期兜底清单），让全应用都能拿到云端模型列表与参数。
+  unawaited(() async {
+    final catalog = VoiceModelCatalogService();
+    try {
+      await catalog.resolve(preferRemote: false);
+    } on Object catch (_) {
+      // 清单加载失败不阻塞任何功能：识别层会在真正用到时再兜底处理。
+    } finally {
+      catalog.dispose();
+    }
+  }());
 
   // 存量图片的缩略图后台补齐。延迟 3 秒再开跑：首屏这会儿正在解码图片，
   // 补缩略图不但帮不上忙，还会跟它抢 CPU 和内存带宽。

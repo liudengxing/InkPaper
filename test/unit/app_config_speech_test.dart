@@ -98,7 +98,7 @@ void main() {
   });
 
   group('AppConfig.voiceModelId（C1 可选模型选择）', () {
-    test('默认 null = 内置轻量模型', () {
+    test('默认 null = 默认轻量模型（按需云端下载）', () {
       expect(AppConfig().voiceModelId, isNull);
     });
 
@@ -108,7 +108,7 @@ void main() {
       expect(parsed.toJson()['voiceModelId'], 'zipformer-zh-int8');
     });
 
-    test('copyWith 可设、可清回内置（updateVoiceModelId: true）', () {
+    test('copyWith 可设、可清回默认（updateVoiceModelId: true）', () {
       final picked = AppConfig().copyWith(voiceModelId: 'zipformer-zh-int8');
       expect(picked.voiceModelId, 'zipformer-zh-int8');
       final cleared = picked.voiceModelId == 'zipformer-zh-int8' ? null : 'x';

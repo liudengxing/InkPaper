@@ -179,14 +179,16 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     });
   }
 
-  /// 语音模型入口的副标题：当前选的模型名（null = 内置轻量模型）。
+  /// 语音模型入口的副标题：当前选的模型名（null = 默认轻量模型）。
   String _voiceModelLabel() {
     final id =
         Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
-    if (id == null) {
-      return _text('内置轻量模型', 'Built-in light model');
+    final resolvedId = id ?? VoiceModelCatalog.defaultModelId;
+    final label = VoiceModelCatalog.find(resolvedId)?.label;
+    if (label != null) {
+      return label;
     }
-    return VoiceModelCatalog.find(id)?.label ?? id;
+    return id ?? _text('轻量模型', 'Lightweight model');
   }
 
   Widget _buildSpeechSettings(BuildContext context) => Column(
@@ -199,8 +201,9 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                 glyph: SettingsGlyph.mic,
                 title: _text('本地语音输入', 'On-device voice input'),
                 subtitle: _text(
-                  '使用随安装包内置的本地模型，离线可用，无需账号或密钥。',
-                  'Uses the built-in on-device model. Works offline; no account or key needed.',
+                  '使用本地语音模型，离线可用，无需账号或密钥。模型需先在「语音模型」中下载。',
+                  'Uses an on-device voice model. Works offline; no account or '
+                      'key needed. Download the model under Voice model first.',
                 ),
                 value: _localSpeechEnabled,
                 onChanged: (value) =>

@@ -37,9 +37,12 @@ abstract class LocalSpeechEngineSession {
 
 /// sherpa_onnx 的 [sherpa.OnlineRecognizer] 引擎实现。
 class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
-  SherpaOnlineSpeechEngine._(this._recognizer);
+  SherpaOnlineSpeechEngine._(this._recognizer, this._sampleRate);
 
   final sherpa.OnlineRecognizer _recognizer;
+
+  /// 输入音频采样率（来自模型配置 `params.sampleRate`，默认 16000）。
+  final int _sampleRate;
 
   /// 用模型目录构造。
   ///
@@ -53,6 +56,7 @@ class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
   static SherpaOnlineSpeechEngine load({
     required String modelDir,
     int numThreads = 2,
+    int sampleRate = 16000,
   }) {
     sherpa.initBindings();
     final recognizer = sherpa.OnlineRecognizer(
@@ -69,10 +73,10 @@ class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
         ),
       ),
     );
-    return SherpaOnlineSpeechEngine._(recognizer);
+    return SherpaOnlineSpeechEngine._(recognizer, sampleRate);
   }
 
-  /// 用模型目录 + manifest 的文件名清单构造（C1 可选模型：文件名与内置不同）。
+  /// 用模型目录 + manifest 的文件名清单构造（可选模型：文件名与内置不同）。
   ///
   /// [files] 里按内容约定：含 `encoder` 的 → encoder、含 `decoder` 的 →
   /// decoder、含 `joiner` 的 → joiner、`tokens.txt` → tokens。
@@ -80,6 +84,7 @@ class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
     required String modelDir,
     required List<String> files,
     int numThreads = 2,
+    int sampleRate = 16000,
   }) {
     String pick(String keyword) {
       for (final f in files) {
@@ -111,12 +116,12 @@ class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
         ),
       ),
     );
-    return SherpaOnlineSpeechEngine._(recognizer);
+    return SherpaOnlineSpeechEngine._(recognizer, sampleRate);
   }
 
   @override
   LocalSpeechEngineSession beginSession() =>
-      _SherpaOnlineSpeechEngineSession(_recognizer);
+      _SherpaOnlineSpeechEngineSession(_recognizer, _sampleRate);
 
   @override
   void dispose() {
@@ -125,11 +130,12 @@ class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
 }
 
 class _SherpaOnlineSpeechEngineSession implements LocalSpeechEngineSession {
-  _SherpaOnlineSpeechEngineSession(this._recognizer)
+  _SherpaOnlineSpeechEngineSession(this._recognizer, this._sampleRate)
       : _stream = _recognizer.createStream();
 
   final sherpa.OnlineRecognizer _recognizer;
   final sherpa.OnlineStream _stream;
+  final int _sampleRate;
 
   @override
   String get text => _recognizer.getResult(_stream).text;
@@ -141,7 +147,7 @@ class _SherpaOnlineSpeechEngineSession implements LocalSpeechEngineSession {
   void acceptPcm16(Uint8List data) {
     _stream.acceptWaveform(
       samples: pcm16ToFloat32(data),
-      sampleRate: 16000,
+      sampleRate: _sampleRate,
     );
     _drain();
   }
@@ -152,10 +158,10 @@ class _SherpaOnlineSpeechEngineSession implements LocalSpeechEngineSession {
     // （例如「三点半」→「三点」、「办公室」→「办公」）。补 0.5 秒尾部静音
     // 把最后一段 flush 出来，可把中文 CER 从 9.2% 降到 4.3%（见 tool/asr_bench）。
     // 真实录音里用户停口通常有自然静音，但停止瞬间仍可能截断，这里统一补齐。
-    const padSamples = 8000; // 0.5s @ 16kHz
+    final padSamples = (_sampleRate * 0.5).round(); // 0.5s
     _stream.acceptWaveform(
       samples: Float32List(padSamples),
-      sampleRate: 16000,
+      sampleRate: _sampleRate,
     );
     _drain();
     _stream.inputFinished();

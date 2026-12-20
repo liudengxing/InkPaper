@@ -23,7 +23,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/recording_transcriber.dart';
-import 'package:inkpaper/services/voice_model_asset_service.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:path/path.dart' as p;
 
 const _assetDir = 'assets/asr_bench';
@@ -39,13 +39,29 @@ void main() {
   test(
     '真实引擎逐条转写语料，输出识别结果 JSON',
     () async {
-      // 1) 释放内置模型到私有目录。
-      final assets = VoiceModelAssetService();
-      final modelDir = await assets.prepare();
-      expect(modelDir, isNotNull, reason: '内置模型应能释放');
+      // 1) 取已下载安装的默认轻量模型（模型权重不再随包内置，需先在应用内下载一次）。
+      final store = VoiceModelStore();
+      const descriptor = VoiceModelCatalog.lightweight;
+      final installedDir = await store.installedPath(descriptor);
+      expect(
+        installedDir,
+        isNotNull,
+        reason: '未找到已下载的轻量模型：请先在应用「设置 → 语音输入 → 语音模型」'
+            '里下载「轻量模型」再跑本对测',
+      );
+      expect(await store.verify(descriptor), isTrue, reason: '已安装模型校验失败');
 
-      // 2) 加载真实 sherpa-onnx 流式引擎。
-      final engine = SherpaOnlineSpeechEngine.load(modelDir: modelDir!.path);
+      // 2) 按模型目录加载真实 sherpa-onnx 流式引擎。
+      const modelFiles = [
+        'decoder-chunk-32-left-128.onnx',
+        'encoder-chunk-32-left-128.fp16.onnx',
+        'joiner-chunk-32-left-128.fp16.onnx',
+        'tokens.txt',
+      ];
+      final engine = SherpaOnlineSpeechEngine.loadWithFiles(
+        modelDir: installedDir!,
+        files: modelFiles,
+      );
       final transcriber = RecordingTranscriber(engine: engine);
 
       // 3) 读 manifest：优先设备路径，否则回落 asset。

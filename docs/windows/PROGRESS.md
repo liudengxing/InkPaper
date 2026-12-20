@@ -1,13 +1,15 @@
 # InkPaper Windows 桌面版开发进度（PROGRESS）
 
 > 分支：`feature/windows-desktop` ｜ Worktree：`F:\VibeCoding Project\InkPaper-Windows`
-> 原工作区：`F:\VibeCoding Project\InkPaper`（**本轮全程只读，未做任何修改**）。开始时为 `main@8a8d7cc` + 26 项未提交改动；收尾核对时发现原仓库状态被外部会话改变：`main` 前进到 `de20c1b`（新增 1 个提交 `feat(ui): polish note scope pickers and home filters`），工作区只剩 3 项未跟踪目录（`.dsh-acl-report/`、`_godot_save_probe/`、`config/`）。不是本轮操作；本分支基于 `8a8d7cc`，领先 `main` 5 个提交、落后 1 个提交，合并前需先 rebase/merge `main`。
+> 原工作区：`F:\VibeCoding Project\InkPaper`（**本轮全程只读，未做任何修改**）。开始时为 `main@8a8d7cc` + 26 项未提交改动；收尾核对时发现原仓库状态被外部会话改变：`main` 前进到 `de20c1b`（新增 1 个提交 `feat(ui): polish note scope pickers and home filters`），工作区只剩 3 项未跟踪目录（`.dsh-acl-report/`、`_godot_save_probe/`、`config/`）。不是本轮操作；本分支基于 `8a8d7cc`。纸本审美改造轮已将 `de20c1b` cherry-pick 为本分支的 `3a3b9a3`（内容相同、哈希不同），合并前仍建议与 `main` 做一次 rebase/merge 对齐历史。
 
 ## 当前阶段
 
 P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验证、Android Debug 构建回归、git 提交均已完成；Android Release 因缺少签名配置无法在本机产出（既有项目约束，已如实记录）。
 
 **二轮补强（2026-12-20 同日下午）**：对 Release 版做了真实 GUI 实机冒烟（逐页打开验证），修复冒烟中发现的 3 个真实缺陷并补回归测试；新增基于本机回环 HTTP 假 WebDAV 服务 + 真实 `WebDavService`/`dio`/`webdav_client` 的协议级集成测试；重新构建 Release、重打 ZIP、回填三份文档。详见下文「二轮补强」小节。
+
+**纸本审美改造（2026-12-20 傍晚）**：按 `docs/开发维护/UI设计规范.md`（纸本目录规范）与架构决策 002，把 Windows 桌面端三栏壳、导航、笔记列表、编辑区、格式工具栏、全部弹层与右键/更多/排序小菜单整体改造成纸本目录语言；同时把 `main` 上领先的 1 个提交 `de20c1b`（纸本菜单/弹层组件与首页筛选）cherry-pick 为 `3a3b9a3` 带入本分支。重新构建 Release、重打分发包并做新版 GUI 实机验收（发现并修复了编辑区悬停整块灰底的问题）。详见下文「纸本审美改造」小节。
 
 ## 阶段记录
 
@@ -51,6 +53,25 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
   2. 删除笔记后左侧标签树与「全部笔记 N 篇」不刷新：①删除是乐观更新——`notifyListeners` 先于落库，桌面壳清空选中态使编辑区被卸载，编辑区 `await deleteNote` 后的 `onDeleted` 回调不再触发；②标签重建若正等数据库，新请求被直接丢弃；③删除后总数是后台查出来的，改完不通知。修复：桌面壳在 `_onProviderChanged` 发现选中笔记进入 `pendingDeletedNoteIds` 时主动排 `_reloadTagIndex()`，并给 `_reloadTagIndex` 加 `_tagIndexReloadPending` 重入排队；`AppProvider._afterDeleteMaintenance` 更新总数后 `notifyListeners()`。回归：DESK-09（fake provider 模拟乐观删除 + 延迟返回）、PAGE-DESK-02。
   3. 搜索竞态：220ms 防抖窗口内换了关键词时，旧关键词迟到的结果会写入新结果。修复：`_onSearchChanged` 在 `query != _query` 分支立即 `_searchSeq++`。回归：DESK-10。
 
+### 纸本审美改造（2026-12-20）：Windows 桌面端整体迁入「纸本目录」规范
+
+- **规范与前置**：以 `F:\VibeCoding Project\InkPaper\docs\开发维护\UI设计规范.md`（纸本目录）与架构决策 002 为准；先把 `main` 领先的 1 个提交 `de20c1b`（纸本筛选/菜单组件与首页筛选打磨）`git cherry-pick -x` 为 `3a3b9a3`，带入新版 `settings_kit.dart`（`SettingsFilterChip` / `SettingsOutlineChip` / `SettingsTextAction` 等）、`settings_date_range_dialog.dart`、`search_notebook_illustration.dart` 及对应测试；无冲突。
+- **桌面端改造内容**（不改动版本号，仍为 `1.1.158+10261`）：
+  - 新增 `lib/screens/desktop/desktop_paper.dart`：`showDesktopPaperMenu` 纸本小菜单（圆角 12、浅描边、分组标题、线框图标、选中只变强调色并在末尾打勾、不铺整行底色）、`DesktopPaperIconButton`、`DesktopPaperMenuButton`、`DesktopTagPill`、`DesktopEmptyState`。
+  - `desktop_style.dart` 整体重写为纸本 token（发丝线、强调色/深色强调色、行标题/摘要/元信息文字样式、hover/selectedWash 等），三栏统一 `surface` 纸面 + 1px 发丝竖线分隔。
+  - `lib/widgets/settings_icons.dart` 新增 10 个线框图标：`more` / `chat` / `checklist` / `quote` / `list` / `codeBlock` / `rule` / `attachment` / `sort` / `openExternal`（仍用现有路径解析器支持的 `M/L/H/V/C/A/Z` 与圆点表）；桌面端全部改用 `SettingsGlyph`，不再使用 `Icons.*`。
+  - `desktop_nav_panel.dart`：导航选中态去掉整行圆角底色，改为行首 2px 强调色竖线 + 图标/文字变强调色；标签节标题与计数、WebDAV 同步卡、底部快捷入口全部线框图标化。
+  - `desktop_note_list.dart`：去掉圆角选中卡片，改为发丝分隔 + 行首 2px 强调竖线 + 极浅强调底；排序/刷新/新建图标按钮、搜索框、空态统一纸本。
+  - `desktop_editor_pane.dart`：保存状态改为线框小图标 + 文字；标签改描边胶囊；格式栏 H1/H2/B/I 保留文字按钮、其余全部线框图标（引用/无序列表/待办/行内代码/代码块/链接/分割线/图片/附件）；「添加标签 / 删除笔记 / 重命名标签 / 删除标签」弹层改用 `SettingsDialog` + `SettingsField`（新增 `autofocus` 可选参数）+ `SettingsPrimaryButton` / `SettingsSecondaryButton`；编辑区去掉灰底并在 focus 时保留强调色描边。
+  - `desktop_shell.dart`：右键笔记/标签菜单、分栏发丝线、空编辑器态统一纸本。
+  - `test/widget_tests/desktop_shell_test.dart`：删除确认按钮由 `find.widgetWithText(FilledButton, '删除')` 改为 `find.text('删除')`，保存按钮同理改为 `find.text('保存')`（适配纸本按钮）。
+- **验证**：
+  - `flutter analyze lib/screens/desktop lib/widgets/settings_icons.dart lib/widgets/settings_kit.dart`：**0 issue**；全量 `flutter analyze` 109 issues（0 error / 1 既有 warning `_withdrawConsent`）。
+  - 相关 widget 测试 5 个文件合跑 **34/34 通过**：`desktop_shell_test.dart`（10）+ `home_feed_options_test.dart` + `note_chat_scope_test.dart` + `random_review_ui_test.dart` + `home_search_paging_test.dart`。
+  - Release 重构建（`win_build_release_aesthetic2.log`，137.4s）后用真实 GUI 实机验收：空态首屏、新建草稿/保存、笔记列表与标签胶囊、排序小菜单（选中强调色 + 末尾勾）、编辑区更多操作菜单、笔记/标签右键菜单、删除确认弹层（取消）、添加标签弹层（成功新增 `#审美`）、重命名标签弹层（取消）、预览模式切换、重启后数据保留。均符合纸本规范、无崩溃。
+  - **实机发现并修复 1 个审美问题**：未聚焦时鼠标悬停在编辑区上会被主题 `InputDecoration` 叠一层整块浅灰底；给编辑器显式设置 `filled: false` + `hoverColor: Colors.transparent` 后复验悬停仍为白色纸面（保留聚焦时的强调色描边）。
+  - 验收后已关闭应用并清理测试数据目录 `%APPDATA%\com.didichou\InkPaper`；最终重打 ZIP（见 P7）。
+
 ### P4 WebDAV 安全双向同步（✅ 引擎完成 + 单测 + 本地回环 HTTP 协议级集成测试；真实第三方服务联调未做）
 
 - 新增 `lib/services/webdav_folder_sync.dart`：协议 v1，`sync/{manifest.json, notes/, devices/, assets/, trash/}`；本地 `sync/state.json`（设备 ID、基线、冲突日志）；首次同步前整库本地备份；指纹哈希；图片附件按内容寻址同步并改写 `file://` 引用；冲突保留双版本 + 冲突日志；删除墓碑 + `trash/` 归档 + 对端进「最近删除」；manifest 提交点 + 失败不推进基线；协议版本保护；同步后一致性检查。详见 `docs/sync/WEBDAV_SYNC_DESIGN.md`。
@@ -78,6 +99,7 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
   - 临时移走现有数据库再启动 Release：首次启动自动创建全新 `notes.db`（81920 字节，与 Debug 初始化结果一致），随后恢复原库。
   - 分发包首次构建：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 个条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`），解压到含中文与空格的独立目录 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功（进程存活、标题正确），随后清理临时目录。
 - **二轮补强重构建（含全部 3 个修复）**：`flutter build windows --release` 成功（143.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_fix3.log`，exit 0），`data\app.so` 19,579,784 字节（2026-12-20 11:39）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,631,329 字节（19.68 MB）、54 个条目、SHA256 `8A8A813DEFAB18DDB87DAAE8B7BCB98D1578084A1948941C33896FA34B541B82`**。实机用新构建复测：新建带标签笔记并保存 →「全部笔记 2 篇 / 标签 1」→ 编辑区更多操作删除并确认 → 3 秒内标签树变「还没有标签，在笔记里输入 #标签」、头部与侧栏计数变为「全部笔记 1 篇 / 1」；点「刷新列表」后列表底部不再出现常驻加载圈。验证后已关闭应用，并清理本次冒烟产生的测试数据目录 `%APPDATA%\com.didichou\InkPaper`（回到全新首启状态）。
+- **纸本审美改造重构建（最终交付包）**：`flutter build windows --release` 成功（137.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_aesthetic2.log`，exit 0），`data\app.so` 19,465,096 字节（2026-12-20 12:35），Release 目录 46 个文件、约 44.14 MB。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,578,446 字节（19.62 MB）、54 个条目、SHA256 `44B35C67C46F034EF3DBD11ADDD8C3B467357F9402B0A0C97E9BBCA49AE5F419`**（替换旧包；版本号仍为 1.1.158+10261，未升版）。
 
 ### Android 构建回归（Debug ✅ / Release ⛔ 缺签名）
 
@@ -94,7 +116,9 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 - `9f6326e` docs: 回填 Release 运行验证、Android 构建回归与最终测试结果
 - `d6e697e` docs: 记录原仓库状态的外部变化（本轮未触碰原工作区）
 - `412fe7b` fix(desktop): 修复刷新后列表常驻加载圈、删除后标签与总数不刷新、搜索竞态，并补桌面与 WebDAV HTTP 集成测试
-- 另有一条 docs 提交回填本轮二轮补强的实测与校验值（提交号见 `git log`；未 push、未合并）。
+- `055cf1d` docs: 回填二轮补强的实测与校验值（提交号见 `git log`；未 push、未合并）。
+- `3a3b9a3` feat(ui): polish note scope pickers and home filters（`git cherry-pick -x` 自 `main@de20c1b`，纸本筛选/菜单组件）
+- 纸本审美改造的桌面样式提交：`style(desktop): …`（提交号见 `git log`；未 push、未合并）。
 - 注：`docs/` 在原仓库 `.gitignore` 第 172 行被忽略，三份文档用 `git add -f` 纳入本分支版本管理；pre-commit 钩子（`.githooks/pre-commit`）跑 `dart format --set-exit-if-changed`，提交前需先对 `.dart` 文件执行 `dart format` 并 `git add`。
 
 ## 已完成任务
@@ -146,7 +170,8 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 | `test/unit/webdav_folder_sync_test.dart`（新增，内存 fake 服务） | ✅ 9/9 | 单独运行 |
 | `test/unit/webdav_http_integration_test.dart`（二轮新增，回环 HTTP 假 WebDAV + 真实 WebDavService） | ✅ 5/5 | 单独运行约 4–16s；HTTP-01~05 |
 | `test/unit/load_notes_from_local_paging_test.dart`（二轮新增，内存 sqflite） | ✅ 2/2 | PAGE-DESK-01 / 02 |
-| `test/widget_tests/desktop_shell_test.dart`（新增） | ✅ 10/10 | 二轮由 7 条扩至 10 条（DESK-08/09/10） |
+| `test/widget_tests/desktop_shell_test.dart`（新增） | ✅ 10/10 | 二轮由 7 条扩至 10 条（DESK-08/09/10）；纸本改造后仍 10/10 |
+| 纸本组件 5 文件合跑（`desktop_shell_test` + `home_feed_options_test` + `note_chat_scope_test` + `random_review_ui_test` + `home_search_paging_test`） | ✅ 34/34 | 纸本审美改造轮（2026-12-20 傍晚） |
 | 第 1 段 122 个文件 | 🟡 2461 通过 / 1 偶发失败 | 1 个失败单独重跑 24/24 通过；因既有文件挂起中断 |
 | 第 2 段 88 个文件 | ✅ 955 通过 | 排除已知挂起的既有文件 |
 | `test/widget_tests/home_shortcut_pills_test.dart` | ⏳ 挂起 | 既有文件，与本轮改动无关，未纳入统计 |

@@ -314,12 +314,12 @@ void main() {
     expect(_editorField, findsOneWidget);
     expect(tester.widget<TextField>(_editorField).controller?.text, '');
     // 草稿态有取消与保存按钮。
-    expect(find.widgetWithText(FilledButton, '保存'), findsOneWidget);
+    expect(find.text('保存'), findsOneWidget);
     expect(find.text('取消'), findsOneWidget);
 
     await tester.enterText(_editorField, '会议纪要\n- [ ] 跟进 #工作');
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
 
     expect(provider.notes.length, 2);
@@ -402,7 +402,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('删除这篇笔记？'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
     expect(provider.deleteCalls, 1);
     expect(provider.notes, isEmpty);
@@ -506,7 +506,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除笔记'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
 
     expect(provider.notes.map((n) => n.id), <String>['note-1']);

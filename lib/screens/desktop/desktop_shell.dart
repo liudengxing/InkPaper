@@ -10,6 +10,7 @@ import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_tree.dart';
@@ -18,6 +19,8 @@ import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// Windows / macOS / Linux 桌面端主壳：左侧导航 + 中间笔记列表 + 右侧编辑区。
@@ -194,7 +197,9 @@ class _DesktopShellState extends State<DesktopShell> {
         _activeTag = null;
       });
       SnackBarUtils.showSuccess(
-          context, '已创建笔记「${DesktopNoteText.titleOf(content)}」');
+        context,
+        '已创建笔记「${DesktopNoteText.titleOf(content)}」',
+      );
     } on Object catch (error) {
       if (mounted) {
         SnackBarUtils.showError(context, '创建笔记失败：$error');
@@ -310,8 +315,10 @@ class _DesktopShellState extends State<DesktopShell> {
         return notes.where((note) => note.isPinned).toList(growable: false);
       case DesktopSection.todo:
         return notes
-            .where((note) =>
-                (TodoParser.countTodos(note.content)['pending'] ?? 0) > 0)
+            .where(
+              (note) =>
+                  (TodoParser.countTodos(note.content)['pending'] ?? 0) > 0,
+            )
             .toList(growable: false);
       case DesktopSection.tag:
         final tag = _activeTag;
@@ -596,58 +603,35 @@ class _DesktopShellState extends State<DesktopShell> {
   // ── 右键菜单 ──────────────────────────────────────────────────────────────
 
   Future<void> _onNoteContextMenu(Note note, Offset globalPosition) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final position = RelativeRect.fromLTRB(
-      globalPosition.dx,
-      globalPosition.dy,
-      overlay.size.width - globalPosition.dx,
-      overlay.size.height - globalPosition.dy,
-    );
     final provider = context.read<AppProvider>();
-    final action = await showMenu<String>(
+    final action = await showDesktopPaperMenu<String>(
       context: context,
-      position: position,
-      items: [
-        const PopupMenuItem(
+      position: desktopMenuPositionAt(context, globalPosition),
+      entries: [
+        const DesktopPaperMenuHeader<String>('笔记'),
+        const DesktopPaperMenuDivider<String>(),
+        const DesktopPaperMenuItem(
           value: 'open',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.open_in_new_rounded, size: 18),
-            title: Text('打开'),
-          ),
+          label: '打开',
+          glyph: SettingsGlyph.openExternal,
         ),
-        PopupMenuItem(
+        DesktopPaperMenuItem(
           value: 'pin',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(
-              note.isPinned ? Icons.push_pin_outlined : Icons.push_pin_rounded,
-              size: 18,
-            ),
-            title: Text(note.isPinned ? '取消置顶' : '置顶'),
-          ),
+          label: note.isPinned ? '取消置顶' : '置顶',
+          glyph: SettingsGlyph.pin,
+          selected: note.isPinned,
         ),
-        const PopupMenuItem(
+        const DesktopPaperMenuItem(
           value: 'copy',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.copy_rounded, size: 18),
-            title: Text('复制 Markdown'),
-          ),
+          label: '复制 Markdown',
+          glyph: SettingsGlyph.copy,
         ),
-        const PopupMenuDivider(),
-        const PopupMenuItem(
+        const DesktopPaperMenuDivider<String>(),
+        const DesktopPaperMenuItem(
           value: 'delete',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.delete_outline_rounded, size: 18),
-            title: Text('删除'),
-          ),
+          label: '删除',
+          glyph: SettingsGlyph.trash,
+          destructive: true,
         ),
       ],
     );
@@ -681,44 +665,27 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Future<void> _onTagContextMenu(String tag, Offset globalPosition) async {
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final position = RelativeRect.fromLTRB(
-      globalPosition.dx,
-      globalPosition.dy,
-      overlay.size.width - globalPosition.dx,
-      overlay.size.height - globalPosition.dy,
-    );
-    final action = await showMenu<String>(
+    final action = await showDesktopPaperMenu<String>(
       context: context,
-      position: position,
-      items: const [
-        PopupMenuItem(
+      position: desktopMenuPositionAt(context, globalPosition),
+      entries: const [
+        DesktopPaperMenuHeader<String>('标签'),
+        DesktopPaperMenuDivider<String>(),
+        DesktopPaperMenuItem(
           value: 'rename',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.drive_file_rename_outline_rounded, size: 18),
-            title: Text('重命名标签'),
-          ),
+          label: '重命名标签',
+          glyph: SettingsGlyph.editNote,
         ),
-        PopupMenuItem(
+        DesktopPaperMenuItem(
           value: 'delete',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.label_off_outlined, size: 18),
-            title: Text('删除标签'),
-          ),
+          label: '删除标签',
+          glyph: SettingsGlyph.trash,
+          destructive: true,
         ),
-        PopupMenuItem(
+        DesktopPaperMenuItem(
           value: 'copy',
-          child: ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.copy_rounded, size: 18),
-            title: Text('复制标签名'),
-          ),
+          label: '复制标签名',
+          glyph: SettingsGlyph.copy,
         ),
       ],
     );
@@ -742,39 +709,24 @@ class _DesktopShellState extends State<DesktopShell> {
     final controller = TextEditingController(text: tag);
     final newName = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('重命名标签 #$tag'),
-        content: SizedBox(
-          width: 320,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: controller,
-                autofocus: true,
-                decoration: const InputDecoration(
-                  hintText: '新的标签名，多级用 / 分隔',
-                  isDense: true,
-                ),
-                onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                '会同步改写正文中的 #$tag（含子标签）为新名字。',
-                style: DesktopText.meta(dialogContext),
-              ),
-            ],
+      builder: (dialogContext) => SettingsDialog(
+        title: '重命名标签 #$tag',
+        children: [
+          SettingsField(
+            label: '新的标签名',
+            controller: controller,
+            autofocus: true,
+            hint: '多级用 / 分隔',
+            prefixGlyph: SettingsGlyph.tag,
+            helper: '会同步改写正文中的 #$tag（含子标签）为新名字。',
+            onFieldSubmitted: (value) => Navigator.of(dialogContext).pop(value),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-            child: const Text('重命名'),
+          SettingsDialogActions(
+            cancelLabel: '取消',
+            confirmLabel: '重命名',
+            confirmGlyph: SettingsGlyph.check,
+            onCancel: () => Navigator.of(dialogContext).pop(),
+            onConfirm: () => Navigator.of(dialogContext).pop(controller.text),
           ),
         ],
       ),
@@ -826,7 +778,9 @@ class _DesktopShellState extends State<DesktopShell> {
     await _reloadTagIndex();
     if (mounted) {
       SnackBarUtils.showSuccess(
-          context, '已把 #$tag 重命名为 #$target，更新 $updated 篇笔记');
+        context,
+        '已把 #$tag 重命名为 #$target，更新 $updated 篇笔记',
+      );
     }
   }
 
@@ -845,25 +799,50 @@ class _DesktopShellState extends State<DesktopShell> {
     }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('删除标签 #$tag？'),
-        content: Text(
-          '将从 $affected 篇笔记的正文中移除 #$tag（及其子标签）的记号，笔记本身不会被删除。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+      builder: (dialogContext) {
+        final danger = DesktopTokens.danger(dialogContext);
+        return SettingsDialog(
+          title: '删除标签 #$tag？',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              child: Text(
+                '将从 $affected 篇笔记的正文中移除 #$tag（及其子标签）的记号，笔记本身不会被删除。',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.6,
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.72),
+                ),
+              ),
             ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除标签'),
-          ),
-        ],
-      ),
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SettingsSecondaryButton(
+                      label: '取消',
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SettingsPrimaryButton(
+                      label: '删除标签',
+                      color: danger,
+                      glyph: SettingsGlyph.trash,
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) {
       return;
@@ -1141,9 +1120,8 @@ class _DesktopShellState extends State<DesktopShell> {
                 return Row(
                   children: [
                     nav,
-                    const VerticalDivider(width: 1),
+                    _paneHairline(context),
                     Expanded(child: editing ? editor : list),
-                    if (editing) const SizedBox.shrink(),
                   ],
                 );
               }
@@ -1151,9 +1129,9 @@ class _DesktopShellState extends State<DesktopShell> {
               return Row(
                 children: [
                   nav,
-                  const VerticalDivider(width: 1),
+                  _paneHairline(context),
                   list,
-                  const VerticalDivider(width: 1),
+                  _paneHairline(context),
                   Expanded(child: editor),
                 ],
               );
@@ -1180,39 +1158,25 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 }
 
-/// 没有选中笔记时的右侧空态：保持安静，只给一个轻量的新建入口。
+/// 三栏之间的发丝竖线：与纸本目录的分割线同色（onSurface 8.5%）。
+Widget _paneHairline(BuildContext context) =>
+    Container(width: 1, color: DesktopTokens.hairline(context));
+
+/// 没有选中笔记时的右侧空态：保持安静，只给一个线框图标和一行快捷键提示。
 class _DesktopEmptyEditor extends StatelessWidget {
   const _DesktopEmptyEditor();
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = Theme.of(context).colorScheme;
     final isDesktop = PlatformCapabilities.isDesktop;
     return ColoredBox(
-      color: scheme.surface,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.edit_note_rounded,
-              size: 44,
-              color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '选择一篇笔记开始阅读或编辑',
-              style: DesktopText.body(context).copyWith(
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              isDesktop ? 'Ctrl+N 新建笔记 · Ctrl+F 搜索 · F5 刷新' : '',
-              style: DesktopText.meta(context),
-            ),
-          ],
-        ),
+      color: colors.surface,
+      child: DesktopEmptyState(
+        glyph: SettingsGlyph.editNote,
+        iconSize: 40,
+        title: '选择一篇笔记开始阅读或编辑',
+        hint: isDesktop ? 'Ctrl+N 新建笔记 · Ctrl+F 搜索 · F5 刷新' : '',
       ),
     );
   }

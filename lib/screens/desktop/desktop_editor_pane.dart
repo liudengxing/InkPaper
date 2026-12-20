@@ -9,12 +9,15 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
 import 'package:inkpaper/widgets/memos_markdown_renderer.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -423,57 +426,55 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final tag = await showDialog<String>(
       context: context,
       builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('添加标签'),
-          content: SizedBox(
-            width: 320,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: '标签名，多级用 / 分隔，如 工作/项目',
-                    isDense: true,
+        return SettingsDialog(
+          title: '添加标签',
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: SettingsField(
+                label: '标签名',
+                controller: controller,
+                autofocus: true,
+                hint: '多级用 / 分隔，如 工作/项目',
+                prefixGlyph: SettingsGlyph.tag,
+                onFieldSubmitted: (value) =>
+                    Navigator.of(dialogContext).pop(value),
+              ),
+            ),
+            if (existing.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                child: Text(
+                  '已有标签',
+                  style: TextStyle(
+                    fontSize: 12,
+                    letterSpacing: 0.2,
+                    color: SettingsPalette.subtitle(dialogContext),
                   ),
-                  onSubmitted: (value) =>
-                      Navigator.of(dialogContext).pop(value),
                 ),
-                if (existing.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    '已有标签',
-                    style: DesktopText.meta(dialogContext),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final name in existing.take(18))
-                        ActionChip(
-                          label: Text('#$name',
-                              style: const TextStyle(fontSize: 12)),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              Navigator.of(dialogContext).pop(name),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(controller.text),
-              child: const Text('添加'),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final name in existing.take(18))
+                      SettingsOutlineChip(
+                        label: '#$name',
+                        selected: false,
+                        onTap: () => Navigator.of(dialogContext).pop(name),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            SettingsDialogActions(
+              cancelLabel: '取消',
+              confirmLabel: '添加',
+              confirmGlyph: SettingsGlyph.check,
+              onCancel: () => Navigator.of(dialogContext).pop(),
+              onConfirm: () => Navigator.of(dialogContext).pop(controller.text),
             ),
           ],
         );
@@ -555,25 +556,50 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除这篇笔记？'),
-        content: Text(
-          '「${DesktopNoteText.titleOf(note.content)}」会被移到最近删除，可在设置中的数据管理里恢复。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+      builder: (dialogContext) {
+        final danger = DesktopTokens.danger(dialogContext);
+        return SettingsDialog(
+          title: '删除这篇笔记？',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              child: Text(
+                '「${DesktopNoteText.titleOf(note.content)}」会被移到最近删除，可在设置中的数据管理里恢复。',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.6,
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.72),
+                ),
+              ),
             ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SettingsSecondaryButton(
+                      label: '取消',
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SettingsPrimaryButton(
+                      label: '删除',
+                      color: danger,
+                      glyph: SettingsGlyph.trash,
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
     if (confirmed != true || !mounted) {
       return;
@@ -607,9 +633,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         children: [
           _buildHeader(context, note),
           if (tags.isNotEmpty || !isDraft) _buildTagRow(context, tags),
-          const Divider(height: 1),
+          DesktopTokens.hairlineDivider(context),
           if (!_preview) _buildToolbar(context) else _buildPreviewHint(context),
-          if (!_preview) const Divider(height: 1),
+          DesktopTokens.hairlineDivider(context),
           Expanded(
             child: _preview
                 ? _buildPreview(context, note, text)
@@ -621,17 +647,17 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Widget _buildHeader(BuildContext context, Note? note) {
-    final scheme = Theme.of(context).colorScheme;
+    final accent = DesktopTokens.accent(context);
     final title = isDraft
         ? (_controller.text.trim().isEmpty
             ? '新建笔记'
             : DesktopNoteText.titleOf(_controller.text))
         : DesktopNoteText.titleOf(note!.content);
     final statusColor = _saving
-        ? scheme.onSurfaceVariant
+        ? SettingsPalette.subtitle(context)
         : _dirty
-            ? scheme.tertiary
-            : scheme.onSurfaceVariant;
+            ? accent
+            : SettingsPalette.subtitle(context);
     final statusText = _saving
         ? '保存中…'
         : _dirty
@@ -639,9 +665,14 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             : (_savedAt != null
                 ? '已保存 ${DesktopNoteText.formatTime(_savedAt!)}'
                 : '已保存');
+    final statusGlyph = _saving
+        ? SettingsGlyph.refresh
+        : _dirty
+            ? SettingsGlyph.editNote
+            : SettingsGlyph.checkCircle;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 14, 14, 8),
+      padding: const EdgeInsets.fromLTRB(22, 12, 12, 8),
       child: Row(
         children: [
           Expanded(
@@ -653,85 +684,84 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             ),
           ),
           const SizedBox(width: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  _saving
-                      ? Icons.sync_rounded
-                      : _dirty
-                          ? Icons.edit_outlined
-                          : Icons.cloud_done_outlined,
-                  size: 13,
+          // 保存状态：线框小图标 + 文字，直接落在纸面上，不再套圆角色块。
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SettingsIcon(statusGlyph, size: 14, color: statusColor),
+              const SizedBox(width: 5),
+              Text(
+                statusText,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.3,
                   color: statusColor,
                 ),
-                const SizedBox(width: 4),
-                Text(
-                  statusText,
-                  style: DesktopText.meta(context).copyWith(
-                    fontSize: 11.5,
-                    color: statusColor,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
           const SizedBox(width: 8),
           if (isDraft) ...[
-            TextButton(
-              onPressed: widget.onCancelDraft,
-              child: const Text('取消'),
+            _HeaderTextButton(
+              label: '取消',
+              onTap: widget.onCancelDraft,
             ),
-            FilledButton.icon(
-              onPressed: _saving ? null : () => unawaited(_save()),
-              icon: const Icon(Icons.check_rounded, size: 16),
-              label: const Text('保存'),
+            const SizedBox(width: 6),
+            _HeaderPrimaryButton(
+              label: '保存',
+              glyph: SettingsGlyph.check,
+              onTap: _saving ? null : () => unawaited(_save()),
             ),
           ] else ...[
-            Tooltip(
-              message: _preview ? '切换到编辑' : '预览渲染效果',
-              child: IconButton(
-                isSelected: _preview,
-                visualDensity: VisualDensity.compact,
-                onPressed: () => setState(() => _preview = !_preview),
-                icon: Icon(
-                  _preview ? Icons.edit_outlined : Icons.visibility_outlined,
-                  size: 19,
-                  color: _preview ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-              ),
+            DesktopPaperIconButton(
+              tooltip: _preview ? '切换到编辑' : '预览渲染效果',
+              glyph: _preview ? SettingsGlyph.editNote : SettingsGlyph.eye,
+              selected: _preview,
+              onTap: () => setState(() => _preview = !_preview),
             ),
-            Tooltip(
-              message: note!.isPinned ? '取消置顶' : '置顶笔记',
-              child: IconButton(
-                visualDensity: VisualDensity.compact,
-                onPressed: () async {
-                  final provider = context.read<AppProvider>();
-                  await flushSave();
-                  if (mounted) {
-                    await provider.togglePinStatus(note);
-                  }
-                },
-                icon: Icon(
-                  note.isPinned
-                      ? Icons.push_pin_rounded
-                      : Icons.push_pin_outlined,
-                  size: 19,
-                  color:
-                      note.isPinned ? scheme.primary : scheme.onSurfaceVariant,
-                ),
-              ),
+            const SizedBox(width: 2),
+            DesktopPaperIconButton(
+              tooltip: note!.isPinned ? '取消置顶' : '置顶笔记',
+              glyph: SettingsGlyph.pin,
+              selected: note.isPinned,
+              onTap: () async {
+                final provider = context.read<AppProvider>();
+                await flushSave();
+                if (mounted) {
+                  await provider.togglePinStatus(note);
+                }
+              },
             ),
-            PopupMenuButton<String>(
+            const SizedBox(width: 2),
+            DesktopPaperMenuButton<String>(
               tooltip: '更多操作',
-              icon: Icon(Icons.more_horiz_rounded,
-                  color: scheme.onSurfaceVariant),
+              glyph: SettingsGlyph.more,
+              entries: const [
+                DesktopPaperMenuHeader<String>('笔记操作'),
+                DesktopPaperMenuDivider<String>(),
+                DesktopPaperMenuItem(
+                  value: 'open',
+                  label: '在独立页面打开',
+                  glyph: SettingsGlyph.openExternal,
+                ),
+                DesktopPaperMenuItem(
+                  value: 'copy',
+                  label: '复制 Markdown',
+                  glyph: SettingsGlyph.copy,
+                ),
+                DesktopPaperMenuItem(
+                  value: 'history',
+                  label: '历史版本',
+                  glyph: SettingsGlyph.history,
+                ),
+                DesktopPaperMenuDivider<String>(),
+                DesktopPaperMenuItem(
+                  value: 'delete',
+                  label: '删除笔记',
+                  glyph: SettingsGlyph.trash,
+                  destructive: true,
+                ),
+              ],
               onSelected: (value) async {
                 switch (value) {
                   case 'open':
@@ -759,45 +789,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                     await _deleteNote();
                 }
               },
-              itemBuilder: (context) => const [
-                PopupMenuItem(
-                  value: 'open',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.open_in_new_rounded, size: 18),
-                    title: Text('在独立页面打开'),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'copy',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.copy_rounded, size: 18),
-                    title: Text('复制 Markdown'),
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'history',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.history_rounded, size: 18),
-                    title: Text('历史版本'),
-                  ),
-                ),
-                PopupMenuDivider(),
-                PopupMenuItem(
-                  value: 'delete',
-                  child: ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.delete_outline_rounded, size: 18),
-                    title: Text('删除笔记'),
-                  ),
-                ),
-              ],
             ),
           ],
         ],
@@ -806,44 +797,28 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Widget _buildTagRow(BuildContext context, List<String> tags) {
-    final scheme = Theme.of(context).colorScheme;
     final chars = DesktopNoteText.characterCount(_controller.text);
     final note = widget.note;
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
       child: Wrap(
-        spacing: 6,
+        spacing: 8,
         runSpacing: 6,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           for (final tag in tags)
-            InputChip(
-              label: Text('#$tag', style: const TextStyle(fontSize: 12)),
-              visualDensity: VisualDensity.compact,
-              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              onPressed: () => widget.onTagTap(tag),
-              onDeleted: () => _removeTag(tag),
-              deleteIcon: const Icon(Icons.close_rounded, size: 13),
-              deleteButtonTooltipMessage: '从笔记中移除该标签',
+            DesktopTagPill(
+              label: '#$tag',
+              onTap: () => widget.onTagTap(tag),
+              onRemove: () => _removeTag(tag),
             ),
-          ActionChip(
-            avatar: const Icon(Icons.add_rounded, size: 14),
-            label: const Text('标签', style: TextStyle(fontSize: 12)),
-            visualDensity: VisualDensity.compact,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            onPressed: _addTag,
-          ),
-          const SizedBox(width: 4),
+          _AddTagChip(onTap: _addTag),
+          const SizedBox(width: 2),
           Text(
             note == null
                 ? '$chars 字'
                 : '$chars 字 · 创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
-            style: DesktopText.meta(context).copyWith(
-              fontSize: 11.5,
-              color: scheme.onSurfaceVariant,
-            ),
+            style: DesktopText.rowMeta(context),
           ),
         ],
       ),
@@ -851,10 +826,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Widget _buildToolbar(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    Widget bar = SingleChildScrollView(
+    return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
       child: Row(
         children: [
           _ToolButton(
@@ -868,60 +842,65 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             onTap: () => _toggleLinePrefix('## '),
           ),
           _ToolButton(
-            icon: Icons.format_bold_rounded,
+            label: 'B',
+            labelStyle: const TextStyle(fontWeight: FontWeight.w800),
             tooltip: '加粗',
             onTap: () => _wrapSelection('**', '**', placeholder: '加粗文字'),
           ),
           _ToolButton(
-            icon: Icons.format_italic_rounded,
+            label: 'I',
+            labelStyle: const TextStyle(
+              fontStyle: FontStyle.italic,
+              fontWeight: FontWeight.w600,
+            ),
             tooltip: '斜体',
             onTap: () => _wrapSelection('*', '*', placeholder: '斜体文字'),
           ),
           _ToolDivider(),
           _ToolButton(
-            icon: Icons.format_quote_rounded,
+            glyph: SettingsGlyph.quote,
             tooltip: '引用',
             onTap: () => _toggleLinePrefix('> '),
           ),
           _ToolButton(
-            icon: Icons.format_list_bulleted_rounded,
+            glyph: SettingsGlyph.list,
             tooltip: '无序列表',
             onTap: () => _toggleLinePrefix('- '),
           ),
           _ToolButton(
-            icon: Icons.checklist_rounded,
+            glyph: SettingsGlyph.checklist,
             tooltip: '待办',
             onTap: () => _toggleLinePrefix('- [ ] '),
           ),
           _ToolDivider(),
           _ToolButton(
-            icon: Icons.code_rounded,
+            glyph: SettingsGlyph.code,
             tooltip: '行内代码',
             onTap: () => _wrapSelection('`', '`', placeholder: 'code'),
           ),
           _ToolButton(
-            icon: Icons.data_object_rounded,
+            glyph: SettingsGlyph.codeBlock,
             tooltip: '代码块',
             onTap: () => _insertBlockOnNewLine('```\n\n```'),
           ),
           _ToolButton(
-            icon: Icons.link_rounded,
+            glyph: SettingsGlyph.link,
             tooltip: '链接',
             onTap: _insertLink,
           ),
           _ToolButton(
-            icon: Icons.horizontal_rule_rounded,
+            glyph: SettingsGlyph.rule,
             tooltip: '分割线',
             onTap: () => _insertBlockOnNewLine('---'),
           ),
           _ToolDivider(),
           _ToolButton(
-            icon: Icons.image_outlined,
+            glyph: SettingsGlyph.image,
             tooltip: '插入图片',
             onTap: () => unawaited(_pickImages()),
           ),
           _ToolButton(
-            icon: Icons.attach_file_rounded,
+            glyph: SettingsGlyph.attachment,
             tooltip: '插入附件',
             onTap: () => unawaited(_pickAttachments()),
           ),
@@ -933,21 +912,17 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         ],
       ),
     );
-    if (scheme.brightness == Brightness.dark) {
-      bar = ColoredBox(color: scheme.surfaceContainerLow, child: bar);
-    }
-    return bar;
   }
 
   Widget _buildPreviewHint(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 8, 22, 6),
+      padding: const EdgeInsets.fromLTRB(22, 8, 22, 8),
       child: Row(
         children: [
-          Icon(
-            Icons.visibility_outlined,
+          SettingsIcon(
+            SettingsGlyph.eye,
             size: 14,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: DesktopTokens.icon(context),
           ),
           const SizedBox(width: 6),
           Text(
@@ -960,7 +935,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Widget _buildEditor(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 22),
       child: TextField(
@@ -974,10 +949,14 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         style: TextStyle(
           fontSize: 15,
           height: 1.75,
-          color: scheme.onSurface.withValues(alpha: 0.92),
+          color: colors.onSurface.withValues(alpha: 0.92),
         ),
-        cursorColor: scheme.primary,
+        cursorColor: DesktopTokens.accent(context),
         decoration: InputDecoration(
+          // 纸张底色直接沿用编辑区 surface：不铺灰底，也不让鼠标悬停时
+          // InputDecorator 叠一层整块浅灰。焦点态保留主题的强调色描边。
+          filled: false,
+          hoverColor: Colors.transparent,
           border: InputBorder.none,
           isCollapsed: false,
           contentPadding: const EdgeInsets.only(top: 16, bottom: 32),
@@ -985,7 +964,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
           hintStyle: TextStyle(
             fontSize: 15,
             height: 1.75,
-            color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+            color: colors.onSurface.withValues(alpha: 0.35),
           ),
         ),
       ),
@@ -994,11 +973,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
 
   Widget _buildPreview(BuildContext context, Note? note, String text) {
     if (text.trim().isEmpty) {
-      return Center(
-        child: Text(
-          '这篇笔记还没有内容',
-          style: DesktopText.meta(context),
-        ),
+      return const DesktopEmptyState(
+        glyph: SettingsGlyph.editNote,
+        title: '这篇笔记还没有内容',
       );
     }
     return Scrollbar(
@@ -1016,42 +993,201 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 }
 
+/// 编辑区头部的轻量文字动作（取消草稿等），无按钮底。
+class _HeaderTextButton extends StatelessWidget {
+  const _HeaderTextButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: DesktopTokens.hover(context),
+        borderRadius: BorderRadius.circular(8),
+        child: SizedBox(
+          height: 32,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  height: 1.3,
+                  color: onTap == null
+                      ? colors.onSurface.withValues(alpha: 0.38)
+                      : colors.onSurface.withValues(alpha: 0.82),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 编辑区头部的主操作（保存草稿）：沿用纸本主按钮的强调色与 10 圆角，
+/// 高度收紧到 32 以适配单行头部。
+class _HeaderPrimaryButton extends StatelessWidget {
+  const _HeaderPrimaryButton({
+    required this.label,
+    required this.onTap,
+    this.glyph,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final SettingsGlyph? glyph;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = DesktopTokens.accent(context);
+    final onAccent = DesktopTokens.onAccent(context);
+    final disabled = onTap == null;
+    final shape =
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
+    return Material(
+      color: accent.withValues(alpha: disabled ? 0.35 : 1),
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        hoverColor: onAccent.withValues(alpha: 0.08),
+        child: SizedBox(
+          height: 32,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (glyph != null) ...[
+                  SettingsIcon(glyph!, size: 15, color: onAccent),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                    color: onAccent,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 标签行尾的「+ 标签」胶囊，和标签胶囊同一套描边语言。
+class _AddTagChip extends StatelessWidget {
+  const _AddTagChip({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final shape = StadiumBorder(
+      side: BorderSide(color: colors.onSurface.withValues(alpha: 0.14)),
+    );
+    return Material(
+      color: Colors.transparent,
+      child: Ink(
+        decoration: ShapeDecoration(
+          shape: shape,
+          color: colors.onSurface.withValues(alpha: 0.02),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: shape,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 28),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SettingsIcon(
+                    SettingsGlyph.plus,
+                    size: 12,
+                    color: SettingsPalette.icon(context),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '标签',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.3,
+                      color: colors.onSurface.withValues(alpha: 0.86),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ToolButton extends StatelessWidget {
   const _ToolButton({
     required this.tooltip,
     required this.onTap,
-    this.icon,
+    this.glyph,
     this.label,
+    this.labelStyle,
   });
 
   final String tooltip;
   final VoidCallback onTap;
-  final IconData? icon;
+  final SettingsGlyph? glyph;
   final String? label;
+  final TextStyle? labelStyle;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final iconColor = SettingsPalette.icon(context);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
-      child: InkWell(
+      child: Material(
+        color: Colors.transparent,
         borderRadius: BorderRadius.circular(6),
-        onTap: onTap,
-        child: SizedBox(
-          width: 32,
-          height: 30,
-          child: Center(
-            child: icon != null
-                ? Icon(icon, size: 18, color: scheme.onSurfaceVariant)
-                : Text(
-                    label ?? '',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurfaceVariant,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          hoverColor: DesktopTokens.hover(context),
+          borderRadius: BorderRadius.circular(6),
+          child: SizedBox(
+            width: 32,
+            height: 30,
+            child: Center(
+              child: glyph != null
+                  ? SettingsIcon(glyph!, size: 18, color: iconColor)
+                  : Text(
+                      label ?? '',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: iconColor,
+                      ).merge(labelStyle),
                     ),
-                  ),
+            ),
           ),
         ),
       ),
@@ -1066,7 +1202,7 @@ class _ToolDivider extends StatelessWidget {
       width: 1,
       height: 16,
       margin: const EdgeInsets.symmetric(horizontal: 6),
-      color: Theme.of(context).dividerColor,
+      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12),
     );
   }
 }

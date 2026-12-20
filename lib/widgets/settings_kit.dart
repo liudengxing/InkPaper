@@ -1156,6 +1156,7 @@ class SettingsField extends StatelessWidget {
     this.validator,
     this.suffix,
     this.prefixGlyph,
+    this.autofocus = false,
     this.enabled = true,
     this.textInputAction,
     this.onChanged,
@@ -1167,6 +1168,7 @@ class SettingsField extends StatelessWidget {
   final String? hint;
   final String? helper;
   final bool obscure;
+  final bool autofocus;
   final TextInputType? keyboardType;
   final String? Function(String?)? validator;
   final Widget? suffix;
@@ -1213,6 +1215,7 @@ class SettingsField extends StatelessWidget {
             child: TextFormField(
               controller: controller,
               obscureText: obscure,
+              autofocus: autofocus,
               keyboardType: keyboardType,
               validator: validator,
               enabled: enabled,

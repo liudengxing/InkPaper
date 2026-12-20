@@ -36,8 +36,10 @@ InkPaper-Windows/
 │   │   └── （19 个文件小改，均为路径/平台适配，见 §2）
 │   └── routes/app_router.dart       forStartup(provider)：桌面直接返回应用路由，不经过 AnalyticsConsent 欢迎页
 ├── test/
-│   ├── unit/webdav_folder_sync_test.dart   ★新增 9 条
-│   └── widget_tests/desktop_shell_test.dart ★新增 7 条
+│   ├── unit/webdav_folder_sync_test.dart         ★新增 9 条（内存 fake 服务）
+│   ├── unit/webdav_http_integration_test.dart    ★新增 5 条（回环 HTTP 假 WebDAV + 真实 WebDavService）
+│   ├── unit/load_notes_from_local_paging_test.dart ★新增 2 条（分页收尾 / 删除后总数通知）
+│   └── widget_tests/desktop_shell_test.dart      ★新增 10 条
 └── docs/                            ★新增三份文档
 ```
 
@@ -75,7 +77,7 @@ InkPaper-Windows/
 - `lib/platform/platform_capabilities.dart`、`database_platform.dart`、`database_platform_io.dart`、`database_platform_stub.dart`、`app_storage.dart`
 - `lib/screens/desktop/desktop_style.dart`、`desktop_shell.dart`、`desktop_nav_panel.dart`、`desktop_note_list.dart`、`desktop_editor_pane.dart`、`desktop_note_text.dart`、`desktop_tag_tree.dart`、`desktop_tag_actions.dart`
 - `lib/services/webdav_folder_sync.dart`
-- `test/unit/webdav_folder_sync_test.dart`、`test/widget_tests/desktop_shell_test.dart`
+- `test/unit/webdav_folder_sync_test.dart`、`test/unit/webdav_http_integration_test.dart`、`test/unit/load_notes_from_local_paging_test.dart`、`test/widget_tests/desktop_shell_test.dart`
 - `docs/windows/PROGRESS.md`、`docs/windows/WINDOWS_DESKTOP_DELIVERY.md`、`docs/sync/WEBDAV_SYNC_DESIGN.md`
 
 修改（全部在 worktree 内，原工作区未动）：
@@ -84,7 +86,7 @@ InkPaper-Windows/
 | --- | --- |
 | `lib/main.dart` | 启动最早期 `initializePlatformDatabase()`；桌面分支直接 `AppRouter.forStartup(provider)` |
 | `lib/routes/app_router.dart` | `forStartup` 桌面直接进主界面；桌面路由指向 `DesktopShell` |
-| `lib/providers/app_provider.dart` | 新增 `syncWithWebDav()`（新引擎）；`_performWebDavBackup()` 桌面走双向同步；同步并发保护；WebDAV 结果字段兼容 |
+| `lib/providers/app_provider.dart` | 新增 `syncWithWebDav()`（新引擎）；`_performWebDavBackup()` 桌面走双向同步；同步并发保护；WebDAV 结果字段兼容；二轮修复：`loadNotesFromLocal(reset: true)` 整库读入后用 `applyInitialPageResult` 结束分页（`hasMoreData=false`），`_afterDeleteMaintenance` 更新总数后 `notifyListeners()` |
 | `lib/services/database_service.dart` | 数据库路径改由 `resolvePlatformDatabaseDirectory()` 提供（Android 走原 `getDatabasesPath()`） |
 | `lib/services/webdav_sync_engine.dart` | 兼容共享路径/平台能力判断的小调整（旧备份格式与逻辑不变） |
 | `lib/screens/webdav_settings_screen.dart` | 新增「双向同步」操作行与 `_syncNow()`、`_isSyncing` 防重入 |
@@ -137,15 +139,15 @@ InkPaper-Windows/
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
-| 笔记 创建/编辑/保存/读取/删除 | ✅ | Widget 测试（DESK-01/02/05）覆盖；共享业务逻辑 |
-| Markdown 编辑与显示工具 | 🟡 | 编辑区与格式工具已实现；渲染细节未逐项真机复验 |
-| 标签 创建/编辑/删除/多级/筛选 | ✅（筛选）/ 🟡（增删改） | 标签树筛选有 widget 测试（DESK-04）；重命名/删除走 `desktop_tag_actions.dart`，未在 GUI 逐项点验 |
-| 搜索（全文/结果/跳转/中文） | ✅（搜索过滤）/ 🟡 | Widget 测试 DESK-03 覆盖输入 220ms 防抖过滤；跳转与中文分词依赖共享搜索逻辑 |
+| 笔记 创建/编辑/保存/读取/删除 | ✅ | Widget 测试（DESK-01/02/05/09）覆盖；共享业务逻辑；二轮 Release 实机 GUI 冒烟验证新建/输入/保存/重启持久化/删除（含删除后标签树与计数自动刷新） |
+| Markdown 编辑与显示工具 | 🟡 | 编辑区、格式工具栏、标签 chip、字数/时间元信息在实机可见并保存；未逐项点击每个格式按钮 |
+| 标签 创建/编辑/删除/多级/筛选 | ✅（创建/筛选/删除后刷新）/ 🟡（重命名、删除单标签） | 标签树筛选有 widget 测试（DESK-04）；输入 `#标签` 即出现在左侧标签树、删除笔记后自动消失（DESK-09 + 实机）；重命名/删除走 `desktop_tag_actions.dart`，未在 GUI 逐项点验 |
+| 搜索（全文/结果/跳转/中文） | ✅（桌面搜索过滤与竞态保护）/ 🟡（跳转） | DESK-03 覆盖 220ms 防抖过滤，DESK-10 覆盖换关键词后旧结果不覆盖新结果；实机做过关键词搜索；跳转与中文分词依赖共享搜索逻辑 |
 | 待办 | 🟡 | 导航入口 + 共享业务逻辑；桌面待办视图未做专门真机交互验证 |
 | 提醒 | ⚠️ | Windows 无系统级通知（未接 `flutter_local_notifications` 的 Windows 实现）；提醒数据与到点状态走共享逻辑，达到「提醒数据与应用内状态正常」的最低要求 |
-| 回顾（随机漫步 / 随机回顾 / 相关笔记） | 🟡 | 入口在导航；共享逻辑；未真机逐项验证 |
-| 导入导出（JSON / ZIP / Obsidian / Flomo） | 🟡 | 解析/落库共享；桌面文件选择/保存已适配，但未在 Windows GUI 上实跑文件对话框 |
-| AI 功能（写作 / 自定义 Prompt / 六视角 / 问笔记） | 🟡 | 复用共享 HTTP 逻辑，无 Android 专属依赖；未配真实 API Key 在 Windows 上实跑 |
+| 回顾（随机漫步 / 随机回顾 / 相关笔记） | 🟡 | 二轮实机打开「随机漫步」页（卡片、展开、漫步小结、缩放）；共享逻辑；随机回顾/待办等其余入口未逐项真机验证 |
+| 导入导出（JSON / ZIP / Obsidian / Flomo） | 🟡 | 解析/落库共享；桌面文件选择/保存已适配；实机打开了设置「备份与导入」页并确认本地备份恢复 / Flomo / Memos / Obsidian 入口存在，未实跑文件对话框 |
+| AI 功能（写作 / 自定义 Prompt / 六视角 / 问笔记） | 🟡 | 复用共享 HTTP 逻辑，无 Android 专属依赖；实机打开了设置「AI 设置」与「问笔记」页（活动记录热力图 + 输入框 + 示例问题）；未配真实 API Key 实跑对话 |
 | 图片插入 / 附件 | ✅（编辑区按钮与预览逻辑）/ 🟡 | 附件路径查找与 `file://` 打开已适配；未做 GUI 逐项点验 |
 
 ### WebDAV 双向同步（P4）
@@ -171,11 +173,11 @@ InkPaper-Windows/
 ### 7.1 静态检查
 
 - 基线（worktree 创建时）：`flutter analyze` 60 issues（0 error / 1 warning `_withdrawConsent`）。
-- 当前：`flutter analyze` 全工程 **0 error**；1 条 warning（存量 `_withdrawConsent`，与基线同一处、本轮未改该文件）；117 条 info（lint 提示，无 error/warning 级别新增）。
+- 当前：`flutter analyze` 全工程 **0 error**；1 条 warning（存量 `_withdrawConsent`，与基线同一处、本轮未改该文件）；**118 条 info**（lint 提示，与二轮补强开始时一致，无新增 error/warning/info）。
 
 ### 7.2 自动化测试
 
-- 新增 `test/widget_tests/desktop_shell_test.dart`：**7/7 通过**
+- 新增 `test/widget_tests/desktop_shell_test.dart`：**10/10 通过**
   - DESK-01 1280×720 三栏布局，选中笔记进入编辑、900ms 防抖自动保存、状态显示「已保存」
   - DESK-02 Ctrl+N 新建草稿 → 保存生成新笔记
   - DESK-03 搜索 220ms 防抖过滤
@@ -183,7 +185,13 @@ InkPaper-Windows/
   - DESK-05 更多操作 → 删除笔记 → 确认
   - DESK-06 800×600 折叠两栏
   - DESK-07 1366×768 / 1920×1080 无溢出
+  - DESK-08 编辑区有焦点时 Ctrl+F 仍能把焦点移到搜索框
+  - DESK-09 删除笔记后左侧标签计数自动刷新（fake provider 按真实 Provider 行为实现乐观删除：先通知、隔一段时间再返回，复现编辑区被卸载导致 `onDeleted` 不触发）
+  - DESK-10 换关键词后旧搜索的迟到结果不会写进新结果
 - 新增 `test/unit/webdav_folder_sync_test.dart`：**9/9 通过**（用例见同步设计文档 §12）
+- 新增 `test/unit/webdav_http_integration_test.dart`：**5/5 通过**（HTTP-01~05，用例见同步设计文档 §12）
+- 新增 `test/unit/load_notes_from_local_paging_test.dart`：**2/2 通过**（PAGE-DESK-01 全量刷新后 `hasMoreData=false` 且不在加载中；PAGE-DESK-02 删除后总数变为 1 并通知监听者）
+- 二轮回归：desktop_shell + home_search_delete_refresh + mi01_local_runtime + load_notes_from_local_paging 共 22/22 通过；首批修复共享 `loadNotesFromLocal` 时另跑 8 个相关文件 58 条全部通过。
 - 原有测试：未删除、未屏蔽任何测试。全量 `flutter test` 分段运行结果见 `docs/windows/PROGRESS.md` 记录（含 1 个与本次改动无关的挂起文件 `home_shortcut_pills_test.dart` 说明）。
 
 ### 7.3 构建验证
@@ -198,7 +206,8 @@ InkPaper-Windows/
 - Release 运行验证：
   - ✅ 直接运行 `Release\inkpaper.exe`：进程存活，窗口标题「InkPaper 小纸笔记」。
   - ✅ 移走现有库后首次启动：自动创建全新的 `notes.db`（81920 字节），随后恢复原库。
-  - ✅ 分发包：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`）；解压到含中文与空格的独立路径 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功。
+  - ✅ 分发包首次构建：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`）；解压到含中文与空格的独立路径 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功。
+  - ✅ **二轮补强重构建（含 3 个修复）**：`flutter build windows --release` 成功（143.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_fix3.log`），`data\app.so` 19,579,784 字节（2026-12-20 11:39）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,631,329 字节（19.68 MB）、54 条目、SHA256 `8A8A813DEFAB18DDB87DAAE8B7BCB98D1578084A1948941C33896FA34B541B82`**（替换旧包）。
 - Android Debug：✅ `flutter build apk --debug` 成功（约 204s），产物 `build\app\outputs\flutter-apk\app-debug.apk`（184,924,298 字节），共享层改动未破坏 Android 编译。
 - Android Release：⛔ `flutter build apk --release` 失败于既有签名要求（`android/app/build.gradle` 第 26 行要求 `android/key.properties`，本机无此文件）；未绕过、未伪造签名，需在有发布签名配置的环境执行。
 
@@ -207,8 +216,13 @@ InkPaper-Windows/
 - ✅ Debug exe 启动、首屏打开、SQLite 初始化建库（`notes.db`）并读取笔记列表。
 - ✅ Windows Release：`inkpaper.exe` 直接运行存活（标题「InkPaper 小纸笔记」）；移走数据库后首次启动自动新建 `notes.db`（81920 字节）；分发 ZIP 解压到含中文与空格的独立目录后启动成功。
 - ✅ 桌面 UI 逻辑：widget 测试覆盖三栏、新建、防抖保存、搜索、标签筛选、删除、窗口尺寸（见 §7.2）。
-- ⏳ GUI 内的交互操作（输入正文、点按钮、对话框）因测试时 Windows 处于锁屏（LockApp）无法继续键盘输入，未逐项人工点验；逻辑层由 widget 测试与单元测试覆盖。
-- ⏳ Windows ↔ Android 真实 WebDAV 端到端联调未做。
+- ✅ **二轮补强：Release 版 `inkpaper.exe` 真实 GUI 冒烟**（自动化工具向真实窗口注入鼠标/键盘事件，Release 三栏壳）：
+  - 笔记：新建/输入中文/保存 → 重启应用后仍在；列表搜索；编辑区「更多操作」菜单（在独立页面打开、复制 Markdown、历史版本、删除笔记带确认框「删除这篇笔记？」）；列表右键菜单（打开/置顶/复制 Markdown/删除）；删除后列表、标签树（「还没有标签，在笔记里输入 #标签」）与计数（「全部笔记 N 篇」/侧栏数字）同步更新；点「刷新列表」后底部无常驻加载圈。三次修复均经新构建实机复测确认。
+  - 页面：随机漫步（卡片、展开、漫步小结、缩放、「这条路走到头了」）；问笔记（活动记录热力图抽屉、输入框、示例问题）；设置页分组（偏好设置、AI 设置、备份与导入、草稿箱、数据清理、实验室、意见反馈、帮助、关于、隐私政策）；备份与导入页（本地备份与恢复、WebDAV 同步、Flomo / Memos / Obsidian 导入）；WebDAV 同步配置页（启用开关展开服务器地址/用户名/密码/同步文件夹与「双向同步 / 立即测试 / 立即备份」）。
+  - 快捷键：单键 F5、Esc 实机生效；自动化注入工具的 Ctrl 组合键不可靠（在标准输入框中 Ctrl+A 未全选），Ctrl+F 移焦由 DESK-08 覆盖。
+  - 冒烟留下的测试数据已清理（删除 `%APPDATA%\com.didichou\InkPaper`，应用回到全新首启状态）。
+- ⏳ 仍未在 GUI 逐项点验：桌面待办视图、图片插入/附件打开、导入导出文件对话框、配真实 API Key 的 AI 对话；桌面未找到独立「最近删除」导航入口（提示文案称可在最近删除/设置恢复，设置「数据清理」子页未逐项打开确认）。
+- ⏳ Windows ↔ Android 真实 WebDAV 服务端到端联调未做（仅本机回环 HTTP 假 WebDAV 协议级集成测试，见 §7.2 与同步设计文档）。
 
 ## 8. 构建与运行方式
 
@@ -243,14 +257,15 @@ Release 目录：`build\windows\x64\runner\Release\`；分发包：`build\window
 7. **`obsidian_import_performance_test.dart` 极慢**（单文件约 6 分钟，1000 篇笔记），全量测试时注意超时设置。
 8. Windows 插件目录 `windows\flutter\ephemeral\.plugin_symlinks` 在无创建符号链接权限时会让构建崩溃，已改用 NTFS Junction；`flutter clean` 后需重建。
 9. MSVC 编译 `windows/runner/*.cpp` 不允许非 ASCII 注释（C4819 → C2220），Runner 源码保持纯 ASCII 注释。
-10. 桌面图片插入/附件、AI、导入导出对话框未在 GUI 中逐项人工点验。
+10. 桌面待办视图、图片插入/附件打开、AI 对话（需真实 Key）、导入导出文件对话框未在 GUI 逐项点验；桌面未找到独立「最近删除」入口。
 11. 全量测试中 `analytics_round_isolation_test.dart` 一条用例在并行运行下偶发失败，单独运行 24/24 通过（既有测试时序问题，本轮未改 analytics）。
+12. 桌面壳自动化注入的 Ctrl 组合键不可靠（工具限制），真机键盘快捷键只实测了单键 F5/Esc；Ctrl+F 由 widget 测试 DESK-08 覆盖。
 
 ## 10. 下一阶段建议
 
-1. 在 Windows 桌面实机完成一轮交互冒烟测试：新建/编辑/搜索/标签/待办/插入图片/导入导出/随机漫步/AI。
+1. 补齐剩余 GUI 冒烟项：桌面待办视图、图片插入/附件打开、导入导出文件对话框、真实 AI Key 对话；确认/补齐桌面「最近删除」入口。
 2. 用真实 WebDAV 服务做 Windows ↔ Android 双向同步端到端联调，并补 Android 端「自动同步」切换与新引擎的集成测试。
 3. 补冲突解决 UI 与远端 `trash/` 恢复入口。
-4. 在具备 Android SDK 的环境跑 `flutter build apk --debug/--release` 与现有 Android 测试回归。
+4. 在具备 Android 发布签名（`android/key.properties`）的环境跑 `flutter build apk --release`（Debug 已通过）。
 5. 排查 `home_shortcut_pills_test.dart` 挂起原因（既有问题）。
 6. 评估接入 Windows 系统通知（提醒到点）与桌面首启隐私确认页。

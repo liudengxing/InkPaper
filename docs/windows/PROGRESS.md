@@ -7,6 +7,8 @@
 
 P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验证、Android Debug 构建回归、git 提交均已完成；Android Release 因缺少签名配置无法在本机产出（既有项目约束，已如实记录）。
 
+**二轮补强（2026-12-20 同日下午）**：对 Release 版做了真实 GUI 实机冒烟（逐页打开验证），修复冒烟中发现的 3 个真实缺陷并补回归测试；新增基于本机回环 HTTP 假 WebDAV 服务 + 真实 `WebDavService`/`dio`/`webdav_client` 的协议级集成测试；重新构建 Release、重打 ZIP、回填三份文档。详见下文「二轮补强」小节。
+
 ## 阶段记录
 
 ### P0 架构分析与 Worktree（✅ 完成）
@@ -30,26 +32,37 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 - 快捷键 Ctrl/⌘+N、Ctrl/⌘+F、Ctrl/⌘+S、Ctrl+1~4、F5、Esc；更多操作菜单。
 - 编辑 900ms 防抖自动落库；搜索 220ms 防抖。
 - `test/widget_tests/desktop_shell_test.dart` 7 条全部通过（1280×720 三栏与保存、Ctrl+N 新建、搜索、标签筛选、删除、800×600 折叠、1366×768/1920×1080 无溢出）。
+- 二轮补强后增至 **10 条**：DESK-08（编辑区有焦点时 Ctrl+F 仍能移焦搜索框）、DESK-09（删除笔记后左侧标签计数自动刷新）、DESK-10（换关键词后旧搜索的迟到结果不覆盖新结果）。
 
-### P3 核心功能跨平台适配（🟡 静态排查完成，真机交互复验未做）
+### P3 核心功能跨平台适配（🟡 静态排查完成 + 二轮 Release 实机 GUI 冒烟）
 
 - 全 `lib/` 直接 `Platform.is*` 仅剩 14 处，全部位于适配点 / 桌面壳。
 - 通知 / 提醒：`initializeNotificationService()` 懒加载且整体 try/catch；Windows 无系统通知（平台限制），提醒数据与应用内状态走共享逻辑。
 - AppLock 原生 PBKDF2 失败回退 Dart isolate；桌面无生物识别退化为应用密码。
 - 文件选择：Flomo 桌面单文件；本地备份恢复桌面 `saveFile(bytes:)`；`file://` 打开走 `explorer`。
-- AI / 导入导出 / 回顾 / 待办：共享逻辑，未在 Windows GUI 逐项点验。
+- AI / 导入导出 / 回顾 / 待办：共享逻辑；二轮已在 Release 版逐页打开「随机漫步」「问笔记」「设置各分组」「备份与导入」「WebDAV 同步配置页」，未配置真实 AI Key 实跑对话，也未点开桌面待办视图与导入文件对话框。
 
-### P4 WebDAV 安全双向同步（✅ 引擎完成并单测通过；端到端联调未做）
+### 二轮补强（2026-12-20）：Release 实机 GUI 冒烟与缺陷修复
+
+- **GUI 实机冒烟（Release 版 `inkpaper.exe`，自动化注入真实鼠标/键盘事件）**：新建/输入/保存/重启后持久化/编辑搜索/「更多操作」菜单（在独立页面打开、复制 Markdown、历史版本、删除笔记带确认框）/列表右键菜单/删除、随机漫步页（卡片、展开、漫步小结）、设置页（偏好设置、AI 设置、备份与导入、草稿箱、数据清理、实验室、意见反馈、帮助、关于、隐私政策）、备份与导入页（本地备份与恢复、WebDAV 同步、Flomo/Memos/Obsidian 导入）、WebDAV 同步配置页（启用开关展开服务器地址/用户名/密码/同步文件夹与「双向同步/立即测试/立即备份」操作区）、问笔记页（活动记录热力图 + 输入框 + 示例问题）。均能打开并交互，无崩溃。
+- 快捷键：单键 `F5`（刷新并保存）、`Esc`（清空搜索）在实机生效；自动化工具的 `Ctrl+组合键` 注入不可靠（实测在标准输入框中 `Ctrl+A` 未全选），不能据此判定应用快捷键失效，Ctrl+F 移焦由 widget 测试 DESK-08 覆盖。
+- **实机发现并修复的 3 个真实缺陷**（均已加回归测试、重新构建后实机复测通过）：
+  1. 刷新/全量重载后列表底部常驻加载圈：`AppProvider.loadNotesFromLocal(reset: true)` 把分页状态重置为 `hasMoreData: true`，整库已读入却不结束分页。修复：读取后改用 `applyInitialPageResult(loadedCount: notes.length, totalCount: notes.length)` 收尾，`hasMoreData=false / noMore`。回归：`test/unit/load_notes_from_local_paging_test.dart` PAGE-DESK-01。
+  2. 删除笔记后左侧标签树与「全部笔记 N 篇」不刷新：①删除是乐观更新——`notifyListeners` 先于落库，桌面壳清空选中态使编辑区被卸载，编辑区 `await deleteNote` 后的 `onDeleted` 回调不再触发；②标签重建若正等数据库，新请求被直接丢弃；③删除后总数是后台查出来的，改完不通知。修复：桌面壳在 `_onProviderChanged` 发现选中笔记进入 `pendingDeletedNoteIds` 时主动排 `_reloadTagIndex()`，并给 `_reloadTagIndex` 加 `_tagIndexReloadPending` 重入排队；`AppProvider._afterDeleteMaintenance` 更新总数后 `notifyListeners()`。回归：DESK-09（fake provider 模拟乐观删除 + 延迟返回）、PAGE-DESK-02。
+  3. 搜索竞态：220ms 防抖窗口内换了关键词时，旧关键词迟到的结果会写入新结果。修复：`_onSearchChanged` 在 `query != _query` 分支立即 `_searchSeq++`。回归：DESK-10。
+
+### P4 WebDAV 安全双向同步（✅ 引擎完成 + 单测 + 本地回环 HTTP 协议级集成测试；真实第三方服务联调未做）
 
 - 新增 `lib/services/webdav_folder_sync.dart`：协议 v1，`sync/{manifest.json, notes/, devices/, assets/, trash/}`；本地 `sync/state.json`（设备 ID、基线、冲突日志）；首次同步前整库本地备份；指纹哈希；图片附件按内容寻址同步并改写 `file://` 引用；冲突保留双版本 + 冲突日志；删除墓碑 + `trash/` 归档 + 对端进「最近删除」；manifest 提交点 + 失败不推进基线；协议版本保护；同步后一致性检查。详见 `docs/sync/WEBDAV_SYNC_DESIGN.md`。
 - 集成：`AppProvider.syncWithWebDav()`；`_performWebDavBackup()` 桌面走双向同步；设置页新增「双向同步」操作行；桌面壳同步卡片。
 - `test/unit/webdav_folder_sync_test.dart` 9 条全部通过。
-- 未做：真实 WebDAV 双端端到端；冲突解决 UI；Android 自动备份切换。
+- 二轮补强新增 `test/unit/webdav_http_integration_test.dart`（5 条，HTTP-01~05 全部通过）：进程内回环 `HttpServer` 实现最小 WebDAV（OPTIONS/PROPFIND/MKCOL/PUT/GET/HEAD/DELETE/COPY/MOVE + Basic 401 握手），经真实 `WebDavService` → `dio`/`webdav_client` 跑通真实 HTTP 往返、并发冲突双版本、图片附件流式上传、删除传播与墓碑、认证握手；不使用 `_FakeWebDavService` 替身。详见 `docs/sync/WEBDAV_SYNC_DESIGN.md`。
+- 未做：真实第三方 WebDAV 服务双端联调；冲突解决 UI；远端 trash 恢复 UI；Android 自动备份切换。
 
 ### P6 自动化测试（✅ 完成）
 
-- `flutter analyze`：**0 error**；1 条 warning（存量 `_withdrawConsent`，原仓库基线即存在，本轮未改该文件）；117 条 info（lint 提示；格式经 `dart format` 与仓库格式工具对齐）。
-- 新增测试：`desktop_shell_test.dart` 7/7 通过；`webdav_folder_sync_test.dart` 9/9 通过。
+- `flutter analyze`：**0 error**；1 条 warning（存量 `_withdrawConsent`，原仓库基线即存在，本轮未改该文件）；**118 条 info**（与二轮补强开始时基线一致，含既有 lint；二轮改动文件未新增 error/warning/info）。
+- 新增测试（二轮补强后）：`desktop_shell_test.dart` 10/10；`load_notes_from_local_paging_test.dart` 2/2；`webdav_http_integration_test.dart` 5/5；`webdav_folder_sync_test.dart` 9/9。二轮涉及删除/分页/搜索相关回归（desktop_shell、home_search_delete_refresh、mi01_local_runtime、load_notes_from_local_paging）22/22 通过；首次修复共享 Provider `loadNotesFromLocal` 分页收尾时另跑 mi01/mi05/reference_rebuild_paging/feed_refresh_window/home_sort_switch/notes_pagination_helper/webdav_folder_sync/home_search_delete_refresh 共 58 条全部通过。
 - 全量 `flutter test` 分段执行（210 个测试文件中 209 个已跑完，1 个既有文件挂起）：
   - 第 1 段（原全量命令）：跑到 `+2461 -1` 时因 `test/widget_tests/home_shortcut_pills_test.dart` 挂起（既有文件，单独重跑也挂起不退出，已终止进程）。
   - 唯一失败 `test/unit/analytics/analytics_round_isolation_test.dart` 用例「旧后台清理解除 cancel 后保留新轮身份、队列和已上报日期」在全量并行下偶发失败，单独重跑该文件 24/24 全部通过（与本轮改动无关，本轮未改 analytics）。
@@ -63,7 +76,8 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 - 运行验证：
   - 直接运行 Release 目录 `inkpaper.exe`：进程保持运行，窗口标题「InkPaper 小纸笔记」。
   - 临时移走现有数据库再启动 Release：首次启动自动创建全新 `notes.db`（81920 字节，与 Debug 初始化结果一致），随后恢复原库。
-  - 打包分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 个条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`），解压到含中文与空格的独立目录 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功（进程存活、标题正确），随后清理临时目录。
+  - 分发包首次构建：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 个条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`），解压到含中文与空格的独立目录 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功（进程存活、标题正确），随后清理临时目录。
+- **二轮补强重构建（含全部 3 个修复）**：`flutter build windows --release` 成功（143.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_fix3.log`，exit 0），`data\app.so` 19,579,784 字节（2026-12-20 11:39）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,631,329 字节（19.68 MB）、54 个条目、SHA256 `8A8A813DEFAB18DDB87DAAE8B7BCB98D1578084A1948941C33896FA34B541B82`**。实机用新构建复测：新建带标签笔记并保存 →「全部笔记 2 篇 / 标签 1」→ 编辑区更多操作删除并确认 → 3 秒内标签树变「还没有标签，在笔记里输入 #标签」、头部与侧栏计数变为「全部笔记 1 篇 / 1」；点「刷新列表」后列表底部不再出现常驻加载圈。验证后已关闭应用，并清理本次冒烟产生的测试数据目录 `%APPDATA%\com.didichou\InkPaper`（回到全新首启状态）。
 
 ### Android 构建回归（Debug ✅ / Release ⛔ 缺签名）
 
@@ -77,7 +91,11 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 - `22397f6` feat(platform): 新增平台能力抽象、SQLite FFI 与桌面路径适配
 - `e94a488` feat(desktop): 三栏桌面 UI 与 WebDAV 文件级双向同步
 - `ea21424` test+docs: 桌面 UI 与 WebDAV 同步测试及交付文档
-- 注：`docs/` 在原仓库 `.gitignore` 第 172 行被忽略，三份文档用 `git add -f` 纳入本分支版本管理。
+- `9f6326e` docs: 回填 Release 运行验证、Android 构建回归与最终测试结果
+- `d6e697e` docs: 记录原仓库状态的外部变化（本轮未触碰原工作区）
+- `412fe7b` fix(desktop): 修复刷新后列表常驻加载圈、删除后标签与总数不刷新、搜索竞态，并补桌面与 WebDAV HTTP 集成测试
+- 另有一条 docs 提交回填本轮二轮补强的实测与校验值（提交号见 `git log`；未 push、未合并）。
+- 注：`docs/` 在原仓库 `.gitignore` 第 172 行被忽略，三份文档用 `git add -f` 纳入本分支版本管理；pre-commit 钩子（`.githooks/pre-commit`）跑 `dart format --set-exit-if-changed`，提交前需先对 `.dart` 文件执行 `dart format` 并 `git add`。
 
 ## 已完成任务
 
@@ -86,7 +104,7 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 
 ## 正在执行任务
 
-- 无（本轮高优先级工作已完成；剩余项见「下一步工作」）。
+- 无（主交付与二轮补强均已完成；剩余项见「下一步工作」）。
 
 ## 最新测试结果
 
@@ -99,13 +117,14 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 3. Windows 无系统级提醒通知；桌面首启跳过 AnalyticsConsent 欢迎页。
 4. WebDAV 同步未做真实服务端到端；无冲突解决 UI。
 5. Android Debug 已通过；Android Release 因本机缺少 `android/key.properties` 签名配置无法产出（既有项目约束）。
-6. GUI 交互因锁屏未能逐项人工点验。
+6. 二轮补强已完成 Release 版真实 GUI 冒烟；仍未在实机逐项点验：桌面待办视图、图片插入/附件打开、导入导出文件对话框、配真实 AI Key 的对话。
 7. `windows\flutter\ephemeral\.plugin_symlinks` 需 Junction；`flutter clean` 后要重建；Runner 源码注释禁止非 ASCII。
+8. 桌面侧未找到独立的「最近删除」导航入口（删除确认框与 SnackBar 提示可在「最近删除」/设置中恢复；设置页「数据清理」子页未在二轮冒烟中逐项确认其恢复入口）。
 
 ## 下一步工作
 
-1. 在 Windows 桌面实机做一轮 GUI 交互冒烟（新建/编辑/搜索/标签/待办/图片/导入导出/AI/提醒降级）。
-2. 真实 WebDAV 双端联调；冲突解决 UI；Android 自动备份切换与集成测试。
+1. 剩余 GUI 冒烟项：桌面待办视图、图片插入/附件打开、导入导出文件对话框、配真实 API Key 的 AI 对话；顺带确认/补齐桌面「最近删除」入口。
+2. 真实第三方 WebDAV 服务双端联调（目前只到本机回环假 WebDAV 的真实 HTTP 协议层）；冲突解决 UI；远端 trash 恢复 UI；Android 自动备份切换与集成测试。
 3. 在具备 Android 发布签名（`android/key.properties`）的环境执行 `flutter build apk --release`。
 4. 排查既有 `home_shortcut_pills_test.dart` 挂起；评估 Windows 系统通知与桌面首启隐私确认页。
 
@@ -124,8 +143,10 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 
 | 测试文件 | 结果 | 备注 |
 | --- | --- | --- |
-| `test/unit/webdav_folder_sync_test.dart`（新增） | ✅ 9/9 | 单独运行 |
-| `test/widget_tests/desktop_shell_test.dart`（新增） | ✅ 7/7 | 单独运行 |
+| `test/unit/webdav_folder_sync_test.dart`（新增，内存 fake 服务） | ✅ 9/9 | 单独运行 |
+| `test/unit/webdav_http_integration_test.dart`（二轮新增，回环 HTTP 假 WebDAV + 真实 WebDavService） | ✅ 5/5 | 单独运行约 4–16s；HTTP-01~05 |
+| `test/unit/load_notes_from_local_paging_test.dart`（二轮新增，内存 sqflite） | ✅ 2/2 | PAGE-DESK-01 / 02 |
+| `test/widget_tests/desktop_shell_test.dart`（新增） | ✅ 10/10 | 二轮由 7 条扩至 10 条（DESK-08/09/10） |
 | 第 1 段 122 个文件 | 🟡 2461 通过 / 1 偶发失败 | 1 个失败单独重跑 24/24 通过；因既有文件挂起中断 |
 | 第 2 段 88 个文件 | ✅ 955 通过 | 排除已知挂起的既有文件 |
 | `test/widget_tests/home_shortcut_pills_test.dart` | ⏳ 挂起 | 既有文件，与本轮改动无关，未纳入统计 |

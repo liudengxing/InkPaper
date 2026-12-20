@@ -200,7 +200,7 @@
 | 图片 / 附件同步（内容寻址） | ✅ 已完成并验证 | SYNC-06（单测覆盖上传、下载、改写、去重） |
 | 安全上传 / 下载 / 提交点 | ✅ 已完成并验证 | SYNC-07（坏文件隔离）、SYNC-08（协议版本拒绝）、SYNC-09（上传失败重试） |
 | 手动同步入口（桌面 + 设置页） | ✅ 已完成 | 桌面壳 `_syncNow()`；`webdav_settings_screen.dart`「双向同步」行 |
-| 桌面端启动 / 定时自动同步 | ✅ 已完成（代码路径） | `_performWebDavBackup()` 桌面分支走 `syncWithWebDav()`；**未在真实 WebDAV 服务上做端到端实跑** |
+| 桌面端启动 / 定时自动同步 | ✅ 已完成（代码路径） | `_performWebDavBackup()` 桌面分支走 `syncWithWebDav()`；真实 HTTP 协议层由本机回环假 WebDAV 集成测试覆盖（HTTP-01~05）；**未连接真实第三方 WebDAV 服务做端到端实跑** |
 | Android 端接入双向同步 | ⚠️ 设置页已有「双向同步」入口 | 自动备份仍走旧行为；Android 与 Windows 之间的真实 WebDAV 端到端联调**未做**（本轮无可用 WebDAV 测试账号/服务） |
 | 冲突解决 UI（对比 / 合并 / 选择保留） | ⏳ 下一阶段 | 当前已有冲突副本 + 冲突日志；无图形化对比合并界面 |
 | 远端 `trash/` 恢复 UI | ⏳ 下一阶段 | 归档文件已在远端，需手工下载或用 WebDAV 客户端还原 |
@@ -218,11 +218,23 @@
 - SYNC-08 远端协议版本更高时拒绝写入，本地与远端保持原样。
 - SYNC-09 单条上传失败：计错误、基线不推进、manifest 不包含新内容，重试后恢复。
 
-说明：单测用内存版 `_FakeWebDavService`（与旧 `webdav_roundtrip_test.dart` 同构）+ 两套内存 SQLite 库模拟两台设备；HTTP 协议层由现有 `webdav_payload_test.dart` 与真实客户端覆盖，本轮**未连接真实 WebDAV 服务**做端到端联调。
+说明：单测用内存版 `_FakeWebDavService`（与旧 `webdav_roundtrip_test.dart` 同构）+ 两套内存 SQLite 库模拟两台设备；HTTP 协议层由现有 `webdav_payload_test.dart` 与真实客户端覆盖。
+
+### 真实 HTTP 链路集成测试（`test/unit/webdav_http_integration_test.dart`，5/5 通过）
+
+为补上「引擎只跑过内存 fake 服务、没走真实 HTTP」的缺口，二轮新增进程内回环 `HttpServer`（绑定 `127.0.0.1:0`，覆盖 `HttpOverrides.global` 使测试里的真实网络请求不被 `flutter_test` 默认 Mock 拦截）实现最小 WebDAV 服务端；客户端侧全部是生产代码：`WebDavFolderSyncEngine` → `WebDavService` → `dio` / `webdav_client 1.2.2`。假服务支持 Basic 401 握手（`WWW-Authenticate: Basic`）、OPTIONS、PROPFIND（Depth 1 的 207 multistatus XML，首条为目录自身以适配 `skipSelf`）、MKCOL（201/405/409）、PUT（201/204/409）、GET/HEAD、DELETE（204/404）、COPY/MOVE（`Destination` 头），并统计各方法调用次数与未授权请求数。两台虚拟设备各自拥有独立的临时目录与内存 SQLite 库，连接同一假服务根地址 `http://127.0.0.1:<port>/`、账号 alice（凭据正确与错误两套）。
+
+- HTTP-01 首次同步与幂等：A 上传 → B 下载 → A 再取回；断言请求覆盖 OPTIONS/MKCOL/PROPFIND/PUT/GET，MKCOL 建出 `/InkPaper/`、`/InkPaper/sync/` 及其 `notes/`、`devices/`、`trash/`、`assets/` 子目录，服务端落盘的 manifest 是 gzip（`1f 8b`）、解压后 protocol/notes/devices 结构正确，静默同步不重复 PUT 笔记文件。
+- HTTP-02 并发冲突：两端离线改同一篇 → A 先上传；B 同步时经 HTTP 下载 A 版、计 1 次冲突并把 A 版另存为含「同步冲突副本」的独立笔记（原笔记保留 B 版），`readSyncConflictLog` 记录 `both_edited/noteId/conflictCopyId`；A 再同步后两端均持有 B 版与冲突副本；B 再次同步无新增上传/下载/冲突。
+- HTTP-03 图片附件：`uploadFileFromPath` 走流式 PUT，原始 PNG 字节落到对端 `assets/sync_<sha1 前 24 位>.png`，对端下载后落盘到本机 `images/` 并改写正文中的 `file://` 引用。
+- HTTP-04 删除传播：DELETE 活动文件、`trash/` 归档存在、manifest 墓碑字段（`deleted/deletedAt/hash`）正确，对端进「最近删除」且可恢复。
+- HTTP-05 认证握手：首次 PROPFIND 返回 401 后客户端自动以 Basic 重试并通过 `testConnection`；探测文件被 PUT 后 DELETE 清理；错误密码返回 false。
+
+局限：这是协议级集成测试，服务端是测试内自写的简化 WebDAV，不能替代对坚果云 / Nextcloud 等真实服务（分块上传、中文路径编码、重定向、自签证书等差异）的联调；真实第三方服务双端联调仍未做。
 
 ## 13. 下一阶段计划
 
-1. 用真实 WebDAV（坚果云 / Nextcloud / 自建）做 Windows ↔ Android 双端端到端联调：首次同步、双向修改、离线冲突、删除恢复、带图笔记。
+1. 用真实 WebDAV（坚果云 / Nextcloud / 自建）做 Windows ↔ Android 双端端到端联调：首次同步、双向修改、离线冲突、删除恢复、带图笔记（本机回环假服务的真实 HTTP 链路已由 `webdav_http_integration_test.dart` 覆盖，见 §12）。
 2. 冲突解决界面：列出冲突日志，允许用户对比两版并选择保留 / 合并。
 3. 远端 `trash/` 的图形化恢复入口。
 4. 同步状态展示：上次同步时间、冲突数、待重试条目的持久化提示。

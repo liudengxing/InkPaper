@@ -16,6 +16,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/voice_model_catalog_service.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/services/voice_vad_store.dart';
@@ -469,7 +470,54 @@ void main() {
       expect(seen!.vadMinSpeechDuration, 0.2);
       expect(seen!.vadMaxSpeechDuration, 20.0);
     });
+
+    test('解析模型抛异常 → ensureEngine 不向外抛出，返回 null 并记录 lastError', () async {
+      final svc = LocalVoiceInputService(
+        modelStore: _ThrowingStore(),
+        engineLoader: (config) => _FakeEngine(),
+      );
+      expect(await svc.ensureEngine(), isNull);
+      expect(svc.lastError, contains('模型解析失败'));
+    });
+
+    test('引擎加载抛异常 → ensureEngine 返回 null 并记录 lastError', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledModel(support, VoiceModelCatalog.lightweight);
+      final svc = LocalVoiceInputService(
+        modelStore: storeOf(support),
+        engineLoader: (config) => throw StateError('boom'),
+      );
+      expect(await svc.ensureEngine(), isNull);
+      expect(svc.lastError, contains('引擎加载失败'));
+      expect(svc.lastError, contains('boom'));
+    });
+
+    test('录音目录不可用 → createController 返回 null 并记录 lastError', () async {
+      final support = Directory('${tmpRoot.path}/support')..createSync();
+      await writeInstalledModel(support, VoiceModelCatalog.lightweight);
+      final svc = LocalVoiceInputService(
+        modelStore: storeOf(support),
+        storage: _ThrowingStorage(),
+        engineLoader: (config) => _FakeEngine(),
+      );
+      expect(await svc.createController(), isNull);
+      expect(svc.lastError, contains('录音目录不可用'));
+    });
   });
+}
+
+class _ThrowingStore extends VoiceModelStore {
+  @override
+  Future<String?> installedPath(VoiceModelDescriptor d) async {
+    throw StateError('io failure');
+  }
+}
+
+class _ThrowingStorage extends RecordingStorageService {
+  @override
+  Future<String> recordingsDirPath() async {
+    throw StateError('disk full');
+  }
 }
 
 /// 测试用：假装共享 VAD 权重已就绪（null = 未就绪）。

@@ -24,7 +24,6 @@ void main() {
     'lib/services/voice_perf_metrics.dart',
     'lib/services/voice_vad_store.dart',
     'lib/services/voice_model_store.dart',
-    'lib/services/voice_model_asset_service.dart',
     'lib/services/recording_service.dart',
     'lib/services/recording_writer.dart',
   ];

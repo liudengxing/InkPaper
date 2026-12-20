@@ -121,6 +121,11 @@ class LocalVoiceInputService {
   /// true = UI 应引导用户去「设置 → 语音输入 → 语音模型」下载。
   bool get needsModelDownload => _needsModelDownload;
 
+  /// 最近一次失败的具体原因（给 UI 提示 / 排查用）；成功加载后清空。
+  String? _lastError;
+
+  String? get lastError => _lastError;
+
   /// 查描述符：当前清单查不到时刷新一次清单（缓存优先）再查。
   Future<VoiceModelDescriptor?> _lookupDescriptor(String modelId) async {
     final found = VoiceModelCatalog.find(modelId);
@@ -208,7 +213,16 @@ class LocalVoiceInputService {
     if (_engine != null) {
       return _engine;
     }
-    final resolved = await _resolveModel();
+    _lastError = null;
+    ({VoiceModelDescriptor descriptor, String path})? resolved;
+    try {
+      resolved = await _resolveModel();
+    } on Object catch (e) {
+      // 解析模型（读目录/校验文件）也可能抛 I/O 异常：不能让异常穿透到 UI 静默失败。
+      debugPrint('LocalVoiceInputService: 解析模型失败 $e');
+      _lastError = '模型解析失败：$e';
+      return null;
+    }
     if (resolved == null) {
       return null;
     }
@@ -226,6 +240,7 @@ class LocalVoiceInputService {
           );
           if (fallback == null) {
             _needsModelDownload = true;
+            _lastError = '多语言模型缺少 Silero VAD 权重';
             return null;
           }
           descriptor = fallback.descriptor;
@@ -243,6 +258,7 @@ class LocalVoiceInputService {
       return engine;
     } on Object catch (e) {
       debugPrint('LocalVoiceInputService: 引擎加载失败 $e');
+      _lastError = '引擎加载失败：$e';
       return null;
     }
   }
@@ -334,15 +350,21 @@ class LocalVoiceInputService {
     if (engine == null) {
       return null;
     }
-    final dirPath = await _storage.recordingsDirPath();
-    return VoiceInputController(
-      recordingService: _recordingService,
-      recognition: LocalRecognitionController(engine: engine),
-      writerFactory: (sessionId) => RecordingWriter(
-        file: File('$dirPath/$sessionId.wav'),
-        sampleRate: RecordingService.sampleRate,
-      ),
-    );
+    try {
+      final dirPath = await _storage.recordingsDirPath();
+      return VoiceInputController(
+        recordingService: _recordingService,
+        recognition: LocalRecognitionController(engine: engine),
+        writerFactory: (sessionId) => RecordingWriter(
+          file: File('$dirPath/$sessionId.wav'),
+          sampleRate: RecordingService.sampleRate,
+        ),
+      );
+    } on Object catch (e) {
+      debugPrint('LocalVoiceInputService: 录音目录不可用 $e');
+      _lastError = '录音目录不可用：$e';
+      return null;
+    }
   }
 
   /// 构造一个「重新转写」器（方案 5.3）：复用已加载的引擎，把已保存的录音再走一遍。

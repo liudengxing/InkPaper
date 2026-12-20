@@ -186,6 +186,8 @@ class _NoteEditorState extends State<NoteEditor>
   LocalVoiceInputService? _localVoiceService;
   VoiceInputController? _voiceInputController;
   bool _isLocalSpeechListening = false;
+  String? _localVoiceModelId;
+  int _localSpeechStartToken = 0;
 
   /// 本次编辑里已确认、待随笔记保存的录音草稿。
   final List<VoiceInputDraft> _pendingRecordings = [];
@@ -673,6 +675,9 @@ class _NoteEditorState extends State<NoteEditor>
       unawaited(_voiceInputController!.cancel());
       _voiceInputController = null;
     }
+    _localVoiceService?.dispose();
+    _localVoiceService = null;
+    _localVoiceModelId = null;
 
     _textController.dispose();
     _lineCountNotifier.dispose();
@@ -3672,26 +3677,49 @@ class _NoteEditorState extends State<NoteEditor>
   Future<void> _startLocalSpeechRecognition() async {
     final voiceModelId =
         Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
-    final hasPermission = await _speechService.checkPermission();
-    if (!hasPermission) {
-      final granted = await _speechService.requestPermission();
-      if (!granted) {
-        if (mounted) {
-          SnackBarUtils.showError(
-            context,
-            AppLocalizationsSimple.of(context)?.microphonePermissionRequired ??
-                '需要麦克风权限才能使用语音识别',
+    try {
+      final hasPermission = await _speechService.checkPermission();
+      if (!hasPermission) {
+        final granted = await _speechService.requestPermission();
+        if (!granted) {
+          if (mounted) {
+            SnackBarUtils.showError(
+              context,
+              AppLocalizationsSimple.of(context)
+                      ?.microphonePermissionRequired ??
+                  '需要麦克风权限才能使用语音识别',
+            );
+          }
+          return;
+        }
+      }
+
+      if (!mounted) {
+        return;
+      }
+      // 先切到「正在聆听」UI（麦克风高亮 + 底部识别条），模型加载期间也有反馈；
+      // 与讯飞在线识别共用 _isSpeechListening，保证两套入口的界面表现一致。
+      final token = ++_localSpeechStartToken;
+      setState(() {
+        _partialSpeechText = '';
+        _isLocalSpeechListening = true;
+        _isSpeechListening = true;
+      });
+
+      final service = _resolveLocalVoiceService(voiceModelId);
+      final controller = await service.createController();
+      if (!mounted || token != _localSpeechStartToken) {
+        if (controller != null) {
+          unawaited(
+            controller.cancel().catchError((Object e) {
+              debugPrint('NoteEditor: 取消本地语音失败 $e');
+            }),
           );
         }
         return;
       }
-    }
-
-    final service = _localVoiceService ??=
-        LocalVoiceInputService(voiceModelId: voiceModelId);
-    final controller = await service.createController();
-    if (controller == null) {
-      if (mounted) {
+      if (controller == null) {
+        _resetLocalSpeechUi();
         if (service.needsModelDownload) {
           // 已去掉随包内置模型：首次使用需联网下载，明确引导去设置页。
           ScaffoldMessenger.of(context).showSnackBar(
@@ -3704,27 +3732,64 @@ class _NoteEditorState extends State<NoteEditor>
             ),
           );
         } else {
-          SnackBarUtils.showError(context, '本地语音模型初始化失败');
+          final detail = service.lastError;
+          SnackBarUtils.showError(
+            context,
+            detail == null || detail.isEmpty
+                ? '本地语音模型初始化失败'
+                : '本地语音模型初始化失败：$detail',
+          );
         }
+        return;
       }
-      return;
-    }
-    _voiceInputController = controller;
-    controller.addListener(_onLocalVoiceChanged);
+      _voiceInputController = controller;
+      controller.addListener(_onLocalVoiceChanged);
 
-    setState(() {
-      _partialSpeechText = '';
-      _isLocalSpeechListening = true;
-    });
-
-    final ok = await controller.start();
-    if (!ok) {
-      _isLocalSpeechListening = false;
-      controller.removeListener(_onLocalVoiceChanged);
-      if (mounted) {
+      final ok = await controller.start();
+      if (!mounted || token != _localSpeechStartToken) {
+        return;
+      }
+      if (!ok) {
+        controller.removeListener(_onLocalVoiceChanged);
+        _voiceInputController = null;
+        _resetLocalSpeechUi();
         SnackBarUtils.showError(context, controller.error ?? '无法开始录音');
       }
+    } on Object catch (e) {
+      debugPrint('NoteEditor: 本地语音启动异常 $e');
+      _resetLocalSpeechUi();
+      if (mounted) {
+        SnackBarUtils.showError(context, '本地语音启动失败：$e');
+      }
     }
+  }
+
+  /// 取当前可用的本地语音服务；用户在设置页换了模型后重建，避免继续用旧模型 id。
+  LocalVoiceInputService _resolveLocalVoiceService(String? voiceModelId) {
+    final existing = _localVoiceService;
+    if (existing != null && _localVoiceModelId == voiceModelId) {
+      return existing;
+    }
+    existing?.dispose();
+    _localVoiceModelId = voiceModelId;
+    final service = LocalVoiceInputService(voiceModelId: voiceModelId);
+    _localVoiceService = service;
+    return service;
+  }
+
+  /// 本地语音启动失败/被取消时把界面恢复到未聆听状态。
+  void _resetLocalSpeechUi() {
+    _localSpeechStartToken++;
+    _speechAnimationController.stop();
+    _speechAnimationController.reset();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isLocalSpeechListening = false;
+      _isSpeechListening = false;
+      _partialSpeechText = '';
+    });
   }
 
   void _onLocalVoiceChanged() {
@@ -3734,6 +3799,7 @@ class _NoteEditorState extends State<NoteEditor>
     }
     if (c.phase == VoiceInputPhase.recording) {
       setState(() {
+        _isSpeechListening = true;
         _partialSpeechText = c.text;
       });
       if (c.soundLevel > 0.1) {
@@ -3749,16 +3815,31 @@ class _NoteEditorState extends State<NoteEditor>
   }
 
   Future<void> _stopLocalSpeechRecognition() async {
+    _localSpeechStartToken++;
     final controller = _voiceInputController;
     if (controller == null) {
+      _resetLocalSpeechUi();
       return;
     }
     controller.removeListener(_onLocalVoiceChanged);
-    setState(() => _isLocalSpeechListening = false);
     _speechAnimationController.stop();
     _speechAnimationController.reset();
+    if (mounted) {
+      setState(() {
+        _isLocalSpeechListening = false;
+        _isSpeechListening = false;
+      });
+    }
 
-    final draft = await controller.stop();
+    VoiceInputDraft? draft;
+    try {
+      draft = await controller.stop();
+    } on Object catch (e) {
+      debugPrint('NoteEditor: 停止本地语音失败 $e');
+      if (mounted) {
+        SnackBarUtils.showError(context, '语音识别结果保存失败：$e');
+      }
+    }
     _voiceInputController = null;
     if (!mounted) {
       return;

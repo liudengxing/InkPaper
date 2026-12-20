@@ -131,6 +131,9 @@ class VoiceInputController extends ChangeNotifier {
 
   bool _started = false;
 
+  /// 启动过程中被取消：等启动的异步步骤落地后立即释放麦克风，不进入录音态。
+  bool _cancelRequested = false;
+
   /// 启动一次语音输入。成功返回 true。
   Future<bool> start() async {
     if (_started) {
@@ -138,6 +141,7 @@ class VoiceInputController extends ChangeNotifier {
       return false;
     }
     _started = true;
+    _cancelRequested = false;
 
     _error = null;
     _committedText = '';
@@ -152,6 +156,21 @@ class VoiceInputController extends ChangeNotifier {
     notifyListeners();
 
     final session = await _recording.start();
+    if (_cancelRequested) {
+      // 启动期间用户已取消：把可能已经拿到的麦克风立刻关掉。
+      if (session != null) {
+        try {
+          await _recording.stop();
+        } on Object catch (e) {
+          debugPrint('VoiceInputController: 取消启动时停止录音失败 $e');
+        }
+      }
+      _error = '已取消';
+      _phase = VoiceInputPhase.cancelled;
+      _started = false;
+      notifyListeners();
+      return false;
+    }
     if (session == null) {
       _error = _recording.lastError ?? '无法开始录音';
       _phase = VoiceInputPhase.idle;
@@ -176,6 +195,18 @@ class VoiceInputController extends ChangeNotifier {
       _writer = writer;
       _recordingPath = writer.file.path;
       final opened = await writer.open();
+      if (_cancelRequested) {
+        try {
+          await _recording.stop();
+        } on Object catch (_) {}
+        await writer.abort();
+        _writer = null;
+        _error = '已取消';
+        _phase = VoiceInputPhase.cancelled;
+        _started = false;
+        notifyListeners();
+        return false;
+      }
       if (!opened) {
         _recordingError = '录音文件无法创建';
       }
@@ -232,16 +263,28 @@ class VoiceInputController extends ChangeNotifier {
 
   /// 停止录音并收尾。返回草稿（待确认）。
   Future<VoiceInputDraft?> stop() async {
+    if (_phase == VoiceInputPhase.starting) {
+      // 还在启动阶段：让 start() 落地后自行收尾释放麦克风。
+      _cancelRequested = true;
+      return null;
+    }
     if (_phase != VoiceInputPhase.recording) {
       return null;
     }
     _phase = VoiceInputPhase.finishing;
     notifyListeners();
 
-    await _recording.stop();
-    await _chunkSub?.cancel();
+    try {
+      await _recording.stop().timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => 0,
+          );
+    } on Object catch (e) {
+      debugPrint('VoiceInputController: 停止录音失败 $e');
+    }
+    await _cancelSubscription(_chunkSub);
     _chunkSub = null;
-    await _levelSub?.cancel();
+    await _cancelSubscription(_levelSub);
     _levelSub = null;
     _timer?.cancel();
     _timer = null;
@@ -249,13 +292,19 @@ class VoiceInputController extends ChangeNotifier {
     // 识别收尾：inputFinished → 取最后文字。
     final rec = _recognition;
     if (rec != null) {
-      rec.end();
-      await _recognitionSub?.cancel();
+      try {
+        rec.end();
+      } on Object catch (e) {
+        debugPrint('VoiceInputController: 识别收尾失败 $e');
+      }
+      await _cancelSubscription(_recognitionSub);
       _recognitionSub = null;
     }
 
     // 写入收尾：先把队列里的写做完，再 finish 回填 WAV 长度。
-    await _writeQueue;
+    try {
+      await _writeQueue.timeout(const Duration(seconds: 5));
+    } on Object catch (_) {}
     final w = _writer;
     _writer = null;
     if (w != null) {
@@ -288,20 +337,31 @@ class VoiceInputController extends ChangeNotifier {
 
   /// 取消：作废会话、释放麦克风、删临时文件。
   Future<void> cancel() async {
+    _cancelRequested = true;
     _timer?.cancel();
     _timer = null;
-    await _chunkSub?.cancel();
+    await _cancelSubscription(_chunkSub);
     _chunkSub = null;
-    await _levelSub?.cancel();
+    await _cancelSubscription(_levelSub);
     _levelSub = null;
-    await _recognitionSub?.cancel();
+    await _cancelSubscription(_recognitionSub);
     _recognitionSub = null;
 
-    if (_phase == VoiceInputPhase.recording) {
-      await _recording.cancel();
+    try {
+      // 无论处于 starting 还是 recording，都确保麦克风被释放（无会话时是 no-op）。
+      await _recording.cancel().timeout(
+            const Duration(seconds: 5),
+            onTimeout: () => 0,
+          );
+    } on Object catch (e) {
+      debugPrint('VoiceInputController: 取消录音失败 $e');
     }
-    await _writeQueue;
-    await _writer?.abort();
+    try {
+      await _writeQueue.timeout(const Duration(seconds: 5));
+    } on Object catch (_) {}
+    try {
+      await _writer?.abort();
+    } on Object catch (_) {}
     _writer = null;
 
     _phase = VoiceInputPhase.cancelled;
@@ -310,6 +370,17 @@ class VoiceInputController extends ChangeNotifier {
     _partialText = '';
     _committedText = '';
     notifyListeners();
+  }
+
+  Future<void> _cancelSubscription(StreamSubscription<Object?>? sub) async {
+    if (sub == null) {
+      return;
+    }
+    try {
+      await sub.cancel().timeout(const Duration(seconds: 2));
+    } on Object catch (e) {
+      debugPrint('VoiceInputController: 取消订阅失败 $e');
+    }
   }
 
   /// 确认后重置到空闲（调用方拿到 draft 后插入正文）。

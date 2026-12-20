@@ -131,6 +131,12 @@ class RecordingService {
         lastError = '没有麦克风权限';
         return null;
       }
+      // 上次异常收尾可能留下录音器仍在录制：先清掉，避免 "already recording"。
+      try {
+        if (await _recorder.isRecording()) {
+          await _recorder.stop();
+        }
+      } on Object catch (_) {}
 
       final stream = await _recorder.startStream(
         const RecordConfig(
@@ -185,8 +191,12 @@ class RecordingService {
     _sessionClock.stop();
     await _disposeStream();
     try {
-      if (await _recorder.isRecording()) {
-        await _recorder.stop();
+      final recording = await _recorder.isRecording().timeout(
+            const Duration(seconds: 2),
+            onTimeout: () => true,
+          );
+      if (recording) {
+        await _recorder.stop().timeout(const Duration(seconds: 3));
       }
     } on Object catch (e) {
       debugPrint('RecordingService: 停止失败 $e');
@@ -215,7 +225,15 @@ class RecordingService {
   Future<void> _disposeStream() async {
     final sub = _subscription;
     _subscription = null;
-    await sub?.cancel();
+    if (sub == null) {
+      return;
+    }
+    try {
+      // 某些机型/插件版本上事件通道 cancel 可能迟迟不返回，不能卡死停止流程。
+      await sub.cancel().timeout(const Duration(seconds: 2));
+    } on Object catch (e) {
+      debugPrint('RecordingService: 取消采集订阅失败 $e');
+    }
   }
 
   void _onAudio(Uint8List data, RecordingSession session) {

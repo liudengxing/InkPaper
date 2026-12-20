@@ -20,6 +20,9 @@ class _FakeRecordPlatform extends RecordPlatform
   StreamController<Uint8List>? controller;
   bool permission = true;
 
+  /// 非 null 时 startStream 会卡在这里，用来模拟「录音还在启动中」。
+  Completer<void>? startGate;
+
   @override
   Future<void> create(String recorderId) async {}
 
@@ -28,6 +31,10 @@ class _FakeRecordPlatform extends RecordPlatform
     String recorderId,
     RecordConfig config,
   ) async {
+    final gate = startGate;
+    if (gate != null) {
+      await gate.future;
+    }
     controller = StreamController<Uint8List>.broadcast();
     return controller!.stream;
   }
@@ -261,6 +268,46 @@ void main() {
     expect(await c.start(), isFalse);
     expect(c.error, isNotNull);
     expect(c.phase, VoiceInputPhase.idle);
+  });
+
+  test('启动中点击停止：不进入录音态、释放麦克风，可立刻重新开始', () async {
+    final gate = Completer<void>();
+    fake.startGate = gate;
+    final c = makeController();
+    final startFuture = c.start();
+    await Future<void>.delayed(Duration.zero);
+    expect(c.phase, VoiceInputPhase.starting);
+
+    // 启动还没完成就点停止（以前会在这里静默 no-op，之后麦克风一直被占着）。
+    expect(await c.stop(), isNull);
+    expect(c.phase, VoiceInputPhase.starting);
+
+    gate.complete();
+    expect(await startFuture, isFalse);
+    expect(c.phase, VoiceInputPhase.cancelled);
+    expect(c.error, '已取消');
+
+    // 麦克风必须已释放：紧接着重新开始要成功，不能报「录音已在进行中」。
+    fake.startGate = null;
+    expect(await c.start(), isTrue);
+    expect(c.phase, VoiceInputPhase.recording);
+    await c.cancel();
+  });
+
+  test('启动中直接 cancel：同样收掉启动流程，不残留会话', () async {
+    final gate = Completer<void>();
+    fake.startGate = gate;
+    final c = makeController();
+    final startFuture = c.start();
+    await Future<void>.delayed(Duration.zero);
+    await c.cancel();
+    gate.complete();
+    expect(await startFuture, isFalse);
+    expect(c.phase, VoiceInputPhase.cancelled);
+
+    fake.startGate = null;
+    expect(await c.start(), isTrue);
+    await c.cancel();
   });
 
   test('discardDraft 删除临时录音文件', () async {

@@ -189,6 +189,19 @@ class _NoteEditorState extends State<NoteEditor>
   String? _localVoiceModelId;
   int _localSpeechStartToken = 0;
 
+  /// 正在加载模型/申请权限/启动录音（还没真正开始录）。
+  bool _isLocalSpeechPreparing = false;
+
+  /// 已点停止，正在等识别收尾与写盘。
+  bool _isLocalSpeechFinishing = false;
+
+  /// 最近 7 次采集到的音量电平（0..1），驱动底部声波响应条。
+  final List<double> _localWaveLevels = List<double>.filled(7, 0);
+
+  /// 语音相关 UI 是否处于激活态（准备/聆听/收尾任一段都算）。
+  bool get _isSpeechUiActive =>
+      _isSpeechListening || _isLocalSpeechPreparing || _isLocalSpeechFinishing;
+
   /// 本次编辑里已确认、待随笔记保存的录音草稿。
   final List<VoiceInputDraft> _pendingRecordings = [];
 
@@ -1637,7 +1650,7 @@ class _NoteEditorState extends State<NoteEditor>
                                     ),
 
                                   // 实时识别文本提示 - 大厂级别的炫酷动效
-                                  if (_isSpeechListening)
+                                  if (_isSpeechUiActive)
                                     Positioned(
                                       bottom: 8,
                                       left: 16,
@@ -1715,19 +1728,21 @@ class _NoteEditorState extends State<NoteEditor>
                                                       children: [
                                                         // 状态文字
                                                         Text(
-                                                          _partialSpeechText
-                                                                  .isEmpty
-                                                              ? (AppLocalizationsSimple
-                                                                          .of(
-                                                                    context,
-                                                                  )
-                                                                      ?.voiceListening ??
-                                                                  '正在聆听...')
-                                                              : (AppLocalizationsSimple
-                                                                      .of(
-                                                                    context,
-                                                                  )?.voiceRecognizing ??
-                                                                  '识别中'),
+                                                          _isLocalSpeechPreparing
+                                                              ? '正在准备语音听写…'
+                                                              : _isLocalSpeechFinishing
+                                                                  ? '正在整理识别结果…'
+                                                                  : _partialSpeechText
+                                                                          .isEmpty
+                                                                      ? (AppLocalizationsSimple
+                                                                              .of(
+                                                                            context,
+                                                                          )?.voiceListening ??
+                                                                          '正在聆听...')
+                                                                      : (AppLocalizationsSimple.of(
+                                                                            context,
+                                                                          )?.voiceRecognizing ??
+                                                                          '识别中'),
                                                           style: TextStyle(
                                                             color: iconColor,
                                                             fontSize: 12,
@@ -1784,10 +1799,15 @@ class _NoteEditorState extends State<NoteEditor>
                                                       ),
                                                     ),
                                                     child: Text(
-                                                      AppLocalizationsSimple.of(
-                                                            context,
-                                                          )?.clickToStop ??
-                                                          '点击停止',
+                                                      _isLocalSpeechPreparing
+                                                          ? '点击取消'
+                                                          : _isLocalSpeechFinishing
+                                                              ? '请稍候'
+                                                              : (AppLocalizationsSimple
+                                                                      .of(
+                                                                    context,
+                                                                  )?.clickToStop ??
+                                                                  '点击停止'),
                                                       style: TextStyle(
                                                         color: iconColor,
                                                         fontSize: 11,
@@ -3580,7 +3600,12 @@ class _NoteEditorState extends State<NoteEditor>
   Future<void> _toggleSpeechRecognition() async {
     // 防止重复点击
     if (_isProcessing) {
-      debugPrint('NoteEditor: 操作进行中，忽略重复点击');
+      // 模型准备期间点击不再静默丢弃：直接取消本次准备。
+      if (_useLocalSpeech && _isLocalSpeechPreparing) {
+        _cancelLocalSpeechPreparing();
+      } else {
+        debugPrint('NoteEditor: 操作进行中，忽略重复点击');
+      }
       return;
     }
 
@@ -3662,9 +3687,14 @@ class _NoteEditorState extends State<NoteEditor>
 
   /// 本地语音输入的开始/停止切换：同一时刻只有一个 VoiceInputController。
   Future<void> _toggleLocalSpeechRecognition() async {
+    if (_isLocalSpeechFinishing) {
+      return;
+    }
     _speechToggleStartedAt = DateTime.now();
     try {
-      if (_isLocalSpeechListening) {
+      if (_isLocalSpeechPreparing) {
+        _cancelLocalSpeechPreparing();
+      } else if (_isLocalSpeechListening) {
         await _stopLocalSpeechRecognition();
       } else {
         await _startLocalSpeechRecognition();
@@ -3697,24 +3727,26 @@ class _NoteEditorState extends State<NoteEditor>
       if (!mounted) {
         return;
       }
-      // 先切到「正在聆听」UI（麦克风高亮 + 底部识别条），模型加载期间也有反馈；
-      // 与讯飞在线识别共用 _isSpeechListening，保证两套入口的界面表现一致。
+      // 先进入「准备中」状态（独立于真正聆听），加载模型/启动录音期间就有明确反馈，
+      // 且随时可再点一次取消，不会被防抖静默吞掉。
       final token = ++_localSpeechStartToken;
       setState(() {
         _partialSpeechText = '';
-        _isLocalSpeechListening = true;
-        _isSpeechListening = true;
+        _isLocalSpeechPreparing = true;
+        _isLocalSpeechFinishing = false;
+        _isLocalSpeechListening = false;
+        _isSpeechListening = false;
+        _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
       });
+      if (!_speechAnimationController.isAnimating) {
+        _speechAnimationController.repeat();
+      }
 
       final service = _resolveLocalVoiceService(voiceModelId);
       final controller = await service.createController();
       if (!mounted || token != _localSpeechStartToken) {
         if (controller != null) {
-          unawaited(
-            controller.cancel().catchError((Object e) {
-              debugPrint('NoteEditor: 取消本地语音失败 $e');
-            }),
-          );
+          _cancelControllerQuietly(controller);
         }
         return;
       }
@@ -3747,6 +3779,9 @@ class _NoteEditorState extends State<NoteEditor>
 
       final ok = await controller.start();
       if (!mounted || token != _localSpeechStartToken) {
+        // 启动期间被取消：无论录音是否已真正开始，都立刻收掉。
+        controller.removeListener(_onLocalVoiceChanged);
+        _cancelControllerQuietly(controller);
         return;
       }
       if (!ok) {
@@ -3754,9 +3789,21 @@ class _NoteEditorState extends State<NoteEditor>
         _voiceInputController = null;
         _resetLocalSpeechUi();
         SnackBarUtils.showError(context, controller.error ?? '无法开始录音');
+        return;
       }
+      setState(() {
+        _isLocalSpeechPreparing = false;
+        _isLocalSpeechListening = true;
+        _isSpeechListening = true;
+      });
     } on Object catch (e) {
       debugPrint('NoteEditor: 本地语音启动异常 $e');
+      final pending = _voiceInputController;
+      _voiceInputController = null;
+      if (pending != null) {
+        pending.removeListener(_onLocalVoiceChanged);
+        _cancelControllerQuietly(pending);
+      }
       _resetLocalSpeechUi();
       if (mounted) {
         SnackBarUtils.showError(context, '本地语音启动失败：$e');
@@ -3777,7 +3824,37 @@ class _NoteEditorState extends State<NoteEditor>
     return service;
   }
 
-  /// 本地语音启动失败/被取消时把界面恢复到未聆听状态。
+  void _cancelControllerQuietly(VoiceInputController controller) {
+    unawaited(
+      controller.cancel().catchError((Object e) {
+        debugPrint('NoteEditor: 取消本地语音失败 $e');
+      }),
+    );
+  }
+
+  /// 模型加载 / 启动录音期间取消：作废 token，让等待中的启动流程自行收尾。
+  void _cancelLocalSpeechPreparing() {
+    _localSpeechStartToken++;
+    final controller = _voiceInputController;
+    _voiceInputController = null;
+    if (controller != null) {
+      controller.removeListener(_onLocalVoiceChanged);
+      _cancelControllerQuietly(controller);
+    }
+    _resetLocalSpeechUi();
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('已取消语音输入'),
+            duration: Duration(milliseconds: 900),
+          ),
+        );
+    }
+  }
+
+  /// 本地语音启动失败/被取消/停止完成时把界面恢复到未聆听状态。
   void _resetLocalSpeechUi() {
     _localSpeechStartToken++;
     _speechAnimationController.stop();
@@ -3787,8 +3864,11 @@ class _NoteEditorState extends State<NoteEditor>
     }
     setState(() {
       _isLocalSpeechListening = false;
+      _isLocalSpeechPreparing = false;
+      _isLocalSpeechFinishing = false;
       _isSpeechListening = false;
       _partialSpeechText = '';
+      _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
     });
   }
 
@@ -3801,22 +3881,18 @@ class _NoteEditorState extends State<NoteEditor>
       setState(() {
         _isSpeechListening = true;
         _partialSpeechText = c.text;
-      });
-      if (c.soundLevel > 0.1) {
-        _speechHeardAnySound = true;
-        if (!_speechAnimationController.isAnimating) {
-          _speechAnimationController.repeat();
+        if (_localWaveLevels.isNotEmpty) {
+          _localWaveLevels.removeAt(0);
+          _localWaveLevels.add(c.soundLevel.clamp(0.0, 1.0));
         }
-      } else if (_speechAnimationController.isAnimating) {
-        _speechAnimationController.stop();
-        _speechAnimationController.reset();
-      }
+      });
     }
   }
 
   Future<void> _stopLocalSpeechRecognition() async {
     _localSpeechStartToken++;
     final controller = _voiceInputController;
+    _voiceInputController = null;
     if (controller == null) {
       _resetLocalSpeechUi();
       return;
@@ -3828,29 +3904,42 @@ class _NoteEditorState extends State<NoteEditor>
       setState(() {
         _isLocalSpeechListening = false;
         _isSpeechListening = false;
+        _isLocalSpeechPreparing = false;
+        _isLocalSpeechFinishing = true;
       });
     }
 
     VoiceInputDraft? draft;
     try {
-      draft = await controller.stop();
+      draft = await controller.stop().timeout(const Duration(seconds: 8));
     } on Object catch (e) {
       debugPrint('NoteEditor: 停止本地语音失败 $e');
+      _cancelControllerQuietly(controller);
       if (mounted) {
-        SnackBarUtils.showError(context, '语音识别结果保存失败：$e');
+        SnackBarUtils.showError(context, '停止录音超时，已取消本次识别');
       }
     }
-    _voiceInputController = null;
     if (!mounted) {
       return;
     }
-    if (draft != null && draft.text.trim().isNotEmpty) {
+    final hasText = draft != null && draft.text.trim().isNotEmpty;
+    if (hasText) {
       _insertText(draft.text.trim());
     }
     if (draft != null && draft.recordingReady) {
       _pendingRecordings.add(draft);
     }
-    setState(() => _partialSpeechText = '');
+    setState(() {
+      _isLocalSpeechFinishing = false;
+      _isLocalSpeechListening = false;
+      _isLocalSpeechPreparing = false;
+      _isSpeechListening = false;
+      _partialSpeechText = '';
+      _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
+    });
+    if (!hasText && draft != null) {
+      SnackBarUtils.showInfo(context, '已停止录音，未识别到文字');
+    }
   }
 
   /// 保存成功后，把本次编辑里已确认的录音写进 `note_recordings` 关联表。
@@ -3959,32 +4048,26 @@ class _NoteEditorState extends State<NoteEditor>
   Widget _buildSoundWaveAnimation(Color color) => Row(
         mainAxisSize: MainAxisSize.min,
         children: List.generate(
-          3, // 简化为3个条（更优雅）
-          (index) => AnimatedBuilder(
-            animation: _speechAnimationController,
-            builder: (context, child) {
-              // 🎯 简化波形计算：每个条延迟不同相位
-              final phase = index * 0.33;
-              final value = math.sin(
-                (_speechAnimationController.value * 2 * math.pi) +
-                    (phase * 2 * math.pi),
-              );
-
-              // 🎯 基础高度 + 动画幅度（8-20像素，更温和）
-              const baseHeight = 12.0;
-              final animatedHeight = baseHeight + (value.abs() * 8);
-
-              return Container(
-                width: 3,
-                height: animatedHeight,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(1.5),
-                ),
-              );
-            },
-          ),
+          _localWaveLevels.length,
+          (index) {
+            final listening = _isLocalSpeechListening;
+            final level = listening
+                ? _localWaveLevels[index]
+                : (_isSpeechUiActive ? 0.12 : 0.0);
+            // 声波条跟随真实采集音量起伏（开方让小声也能看出变化），静音时保留基线。
+            final height = (5 + math.sqrt(level) * 26).clamp(5.0, 32.0);
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOut,
+              width: 3,
+              height: height,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: listening ? 0.9 : 0.5),
+                borderRadius: BorderRadius.circular(1.5),
+              ),
+            );
+          },
         ),
       );
 
@@ -3997,11 +4080,11 @@ class _NoteEditorState extends State<NoteEditor>
           width: 36,
           height: 36,
           decoration: BoxDecoration(
-            color: _isSpeechListening
+            color: _isSpeechUiActive
                 ? iconColor.withValues(alpha: 0.15)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(18),
-            border: _isSpeechListening
+            border: _isSpeechUiActive
                 ? Border.all(
                     color: iconColor.withValues(alpha: 0.3),
                     width: 1.5,
@@ -4012,7 +4095,7 @@ class _NoteEditorState extends State<NoteEditor>
             alignment: Alignment.center,
             children: [
               // 录音动画波纹效果
-              if (_isSpeechListening)
+              if (_isSpeechUiActive)
                 AnimatedBuilder(
                   animation: _speechAnimationController,
                   builder: (context, child) {
@@ -4033,9 +4116,9 @@ class _NoteEditorState extends State<NoteEditor>
 
               // 麦克风图标
               Icon(
-                _isSpeechListening ? Icons.mic : Icons.mic_none,
+                _isSpeechUiActive ? Icons.mic : Icons.mic_none,
                 size: 20,
-                color: _isSpeechListening ? iconColor : secondaryTextColor,
+                color: _isSpeechUiActive ? iconColor : secondaryTextColor,
               ),
             ],
           ),

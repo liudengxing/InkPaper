@@ -2,6 +2,8 @@
 // 本地语音入口：点麦克风必须有可见反馈（不能异常静默无反应）
 // ============================================================
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -100,5 +102,45 @@ void main() {
     // 收尾：清掉淡出 Toast 与自动聚焦的延迟计时器。
     await tester.pump(const Duration(seconds: 3));
     await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('模型准备中显示「正在准备语音听写」并可点击取消', (tester) async {
+    final gate = Completer<void>();
+    const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+    TestWidgetsFlutterBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pathChannel, (call) async {
+      if (call.method == 'getApplicationSupportDirectory') {
+        await gate.future;
+        return '/tmp/inkpaper_nonexistent_support';
+      }
+      return null;
+    });
+
+    final lock = await _unlockedController();
+    await tester.pumpWidget(_app(lock));
+    await tester.pump();
+
+    await tester.tap(find.byIcon(Icons.mic_none));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(find.text('正在准备语音听写…'), findsOneWidget);
+    expect(find.text('点击取消'), findsOneWidget);
+
+    // 准备阶段再点一次：立刻取消并有可见反馈，不会静默忽略。
+    await tester.tap(find.text('正在准备语音听写…'));
+    await tester.pump();
+    expect(find.text('已取消语音输入'), findsOneWidget);
+    expect(find.byIcon(Icons.mic_none), findsOneWidget);
+
+    gate.complete();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
   });
 }

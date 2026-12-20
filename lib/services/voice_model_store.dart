@@ -136,8 +136,43 @@ class VoiceModelCatalog {
     note: '多语言按语音段转写（分段出字），不是实时出字；普通话、粤语、英语、日语、韩语。',
   );
 
+  /// 内置 Xiaomi Zipformer-Small 35M 的「可下载版」。
+  ///
+  /// 与随包内置版是**同一份模型权重**（chunk-32-left-128, fp16），只是改成从
+  /// 仓库下载。用途：未来若要精简安装包（去掉随包内置模型），可直接用这个
+  /// 描述符让用户按需下载内置模型；也可作为内置资产损坏时的兜底重装来源。
+  /// 文件名与内置版完全一致（encoder/decoder/joiner 用官方原始名 + tokens + vocab），
+  /// 因此下载安装后识别器可无缝加载。
+  static const builtinDownload = VoiceModelDescriptor(
+    modelId: 'xiaomi-zipformer-small-35m',
+    revision: 'chunk-32-left-128',
+    label: '内置轻量模型（可下载）',
+    languages: ['zh', 'en', 'yue'],
+    streaming: true,
+    // 打包后 tar.bz2 大小：73,486,726 B（确定性打包，sha 稳定）。
+    sizeBytes: 73486726,
+    sha256: 'a3bddb2062d54bd4a32208e9255e6bcc8c568884b943b02b915a6eb32be4a209',
+    recognizerFamily: 'zipformer-transducer',
+    sources: [
+      // 国内镜像（首选）：InkPaper 在 ModelScope 的公开镜像仓库，下载免登录。
+      VoiceModelSource(
+        id: 'modelscope',
+        url:
+            'https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/'
+            'xiaomi-zipformer-small-35m-chunk-32-left-128.tar.bz2',
+        label: 'ModelScope 国内镜像',
+      ),
+    ],
+    license: 'Apache-2.0',
+    note: '与随包内置模型同一份权重；用于精简安装包后按需下载，或内置资产损坏时重装。',
+  );
+
   /// 可选的模型列表。
-  static const List<VoiceModelDescriptor> optional = [standardZh, multiLang];
+  static const List<VoiceModelDescriptor> optional = [
+    standardZh,
+    multiLang,
+    builtinDownload,
+  ];
 
   static VoiceModelDescriptor? find(String? modelId) {
     if (modelId == null) {

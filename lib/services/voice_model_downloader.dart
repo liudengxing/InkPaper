@@ -33,6 +33,8 @@ class VoiceModelDownloader {
   /// decoder.onnx、joiner.int8.onnx、tokens.txt，外加 README.md 许可说明）。
   ///
   /// C2 多语言 SenseVoice 包：model.int8.onnx + tokens.txt（+ LICENSE）。
+  /// 内置 Xiaomi Zipformer-Small 包（可下载版）：encoder/decoder/joiner 用官方
+  /// chunk-32-left-128 原始文件名 + tokens.txt + vocab。
   /// 示例音频 test_wavs、export-onnx.py 等非运行必需资源一律不进。
   static const Set<String> runtimeFiles = {
     'encoder.int8.onnx',
@@ -42,6 +44,11 @@ class VoiceModelDownloader {
     'README.md',
     'model.int8.onnx',
     'LICENSE',
+    // 内置 Xiaomi Zipformer-Small 35M（chunk-32-left-128）原始文件名。
+    'encoder-chunk-32-left-128.fp16.onnx',
+    'decoder-chunk-32-left-128.onnx',
+    'joiner-chunk-32-left-128.fp16.onnx',
+    'zh-en-yue-11661.vocab',
   };
 
   Future<Directory> _tempRoot() async {

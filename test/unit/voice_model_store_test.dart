@@ -73,6 +73,23 @@ void main() {
       expect(VoiceModelCatalog.find('nope'), isNull);
       expect(VoiceModelCatalog.find(null), isNull);
     });
+
+    test('内置模型可下载版：与内置同权重，ModelScope 源，含真实 size/sha', () {
+      const d = VoiceModelCatalog.builtinDownload;
+      expect(d.modelId, 'xiaomi-zipformer-small-35m');
+      expect(d.revision, 'chunk-32-left-128');
+      expect(d.recognizerFamily, 'zipformer-transducer');
+      expect(d.streaming, isTrue);
+      expect(d.languages, containsAll(['zh', 'en', 'yue']));
+      expect(d.sizeBytes, 73486726);
+      expect(d.sha256, hasLength(64));
+      expect(d.sources, isNotEmpty);
+      expect(d.sources.first.id, 'modelscope');
+      expect(d.sources.first.url, contains('xiaomi-zipformer-small-35m'));
+      // 在可选列表里，可被 find 命中。
+      expect(VoiceModelCatalog.optional, contains(d));
+      expect(VoiceModelCatalog.find(d.modelId), same(d));
+    });
   });
 
   group('VoiceModelStore', () {

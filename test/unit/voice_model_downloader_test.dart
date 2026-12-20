@@ -416,20 +416,22 @@ void main() {
     await bad.close(force: true);
   });
 
-  // 目录里两个可选模型都应把 ModelScope 放首选、GitHub 作备选。
-  test('两个可选模型的源顺序：ModelScope 首选、GitHub 备选', () {
+  // 目录里所有可选模型都应把 ModelScope 放首选；标准中文/多语言还应有 GitHub 备选。
+  test('可选模型的源顺序：ModelScope 首选、标准中文/多语言有 GitHub 备选', () {
     for (final d in VoiceModelCatalog.optional) {
-      expect(
-        d.sources.length,
-        greaterThanOrEqualTo(2),
-        reason: '${d.modelId} 应有国内镜像+国外备选两个源',
-      );
+      expect(d.sources, isNotEmpty, reason: '${d.modelId} 应有下载源');
       expect(
         d.sources.first.id,
         'modelscope',
         reason: '${d.modelId} 首选应为 ModelScope',
       );
       expect(d.sources.first.url, contains('modelscope.cn'));
+    }
+    // 标准中文 / 多语言：应有 GitHub 备选。
+    for (final d in [
+      VoiceModelCatalog.standardZh,
+      VoiceModelCatalog.multiLang,
+    ]) {
       expect(
         d.sources.any((s) => s.id == 'github'),
         isTrue,

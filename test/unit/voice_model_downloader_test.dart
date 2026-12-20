@@ -307,4 +307,134 @@ void main() {
     await server404.close(force: true);
     expect(ok, isFalse);
   });
+
+  // 多源回退：第一个源（国内镜像）404，自动换第二个源（GitHub 备选）下载成功。
+  test('多源回退：首选源 404 → 自动切备选源下载成功', () async {
+    final bad = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    bad.listen((req) async {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    final d = VoiceModelDescriptor(
+      modelId: 'zipformer-zh-int8-2025-06-30',
+      revision: '2025-06-30',
+      label: '标准中文',
+      languages: const ['zh'],
+      streaming: true,
+      sizeBytes: payload.length,
+      sha256: sha256.convert(payload).toString(),
+      recognizerFamily: 'zipformer-transducer',
+      sources: [
+        VoiceModelSource(
+          id: 'modelscope',
+          url: 'http://${bad.address.address}:${bad.port}/m.tar.bz2',
+          label: '镜像(坏)',
+        ),
+        VoiceModelSource(
+          id: 'github',
+          url: 'http://${server.address.address}:${server.port}/m.tar.bz2',
+          label: 'GitHub(好)',
+        ),
+      ],
+    );
+    final dl = downloader();
+    final ok = await dl.download(d);
+    await bad.close(force: true);
+    expect(ok, isTrue, reason: '首选源失败应自动回退到备选源');
+    expect(
+      await File('${tmpRoot.path}/voice_model_${d.modelId}.part').length(),
+      payload.length,
+    );
+  });
+
+  // 多源回退：首选源返回坏包（sha 不符），也应换备选源。
+  test('多源回退：首选源坏包(sha 不符) → 切备选源下载成功', () async {
+    final bad = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    bad.listen((req) async {
+      req.response.add(List<int>.filled(payload.length, 9)); // 内容错
+      await req.response.close();
+    });
+    final d = VoiceModelDescriptor(
+      modelId: 'zipformer-zh-int8-2025-06-30',
+      revision: '2025-06-30',
+      label: '标准中文',
+      languages: const ['zh'],
+      streaming: true,
+      sizeBytes: payload.length,
+      sha256: sha256.convert(payload).toString(),
+      recognizerFamily: 'zipformer-transducer',
+      sources: [
+        VoiceModelSource(
+          id: 'modelscope',
+          url: 'http://${bad.address.address}:${bad.port}/m.tar.bz2',
+          label: '镜像(坏包)',
+        ),
+        VoiceModelSource(
+          id: 'github',
+          url: 'http://${server.address.address}:${server.port}/m.tar.bz2',
+          label: 'GitHub(好)',
+        ),
+      ],
+    );
+    final dl = downloader();
+    final ok = await dl.download(d);
+    await bad.close(force: true);
+    expect(ok, isTrue, reason: '首选源坏包应自动回退到备选源');
+  });
+
+  // 所有源都失败 → 抛 HttpException。
+  test('多源全部失败 → 抛 HttpException', () async {
+    final bad = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    bad.listen((req) async {
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+    final d = VoiceModelDescriptor(
+      modelId: 'zipformer-zh-int8-2025-06-30',
+      revision: '2025-06-30',
+      label: '标准中文',
+      languages: const ['zh'],
+      streaming: true,
+      sizeBytes: payload.length,
+      sha256: sha256.convert(payload).toString(),
+      recognizerFamily: 'zipformer-transducer',
+      sources: [
+        VoiceModelSource(
+          id: 'modelscope',
+          url: 'http://${bad.address.address}:${bad.port}/m.tar.bz2',
+          label: '镜像(坏)',
+        ),
+        VoiceModelSource(
+          id: 'github',
+          url: 'http://${bad.address.address}:${bad.port}/m2.tar.bz2',
+          label: 'GitHub(坏)',
+        ),
+      ],
+    );
+    final dl = downloader();
+    await expectLater(dl.download(d), throwsA(isA<HttpException>()));
+    await bad.close(force: true);
+  });
+
+  // 目录里两个可选模型都应把 ModelScope 放首选、GitHub 作备选。
+  test('两个可选模型的源顺序：ModelScope 首选、GitHub 备选', () {
+    for (final d in VoiceModelCatalog.optional) {
+      expect(
+        d.sources.length,
+        greaterThanOrEqualTo(2),
+        reason: '${d.modelId} 应有国内镜像+国外备选两个源',
+      );
+      expect(
+        d.sources.first.id,
+        'modelscope',
+        reason: '${d.modelId} 首选应为 ModelScope',
+      );
+      expect(d.sources.first.url, contains('modelscope.cn'));
+      expect(
+        d.sources.any((s) => s.id == 'github'),
+        isTrue,
+        reason: '${d.modelId} 应有 GitHub 备选',
+      );
+    }
+  });
 }

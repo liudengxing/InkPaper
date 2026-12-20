@@ -58,25 +58,82 @@ class VoiceModelDownloader {
     return File(p.join(root.path, 'voice_model_${d.modelId}.part'));
   }
 
-  /// 下载：带 Range 续传。
+  /// 下载：带 Range 续传，多源自动回退。
   ///
-  /// 返回 true = 完整下载完且整包 SHA-256 通过；false = 校验失败或源不支持续传
-  /// 后需重来（调用方重新调 download 即可）。抛 [HttpException] 表示网络错误。
+  /// 按 [VoiceModelDescriptor.sources] 顺序依次尝试（国内镜像 ModelScope 优先、
+  /// GitHub 备选）。某个源网络错误或校验失败时自动换下一个源；全部失败才抛
+  /// [HttpException]。
+  ///
+  /// 返回 true = 完整下载完且整包 SHA-256 通过；false = 用户取消或所有源校验失败
+  /// （调用方重新调 download 即可）。抛 [HttpException] 表示所有源都网络错误。
   Future<bool> download(
     VoiceModelDescriptor d, {
     void Function(int received, int total)? onProgress,
     Future<bool> Function()? shouldCancel,
   }) async {
-    final source = d.sources.firstWhere(
-      (s) => s.url.isNotEmpty,
-      orElse: () => throw StateError('模型 ${d.modelId} 没有可用的下载源'),
-    );
+    final sources = d.sources.where((s) => s.url.isNotEmpty).toList();
+    if (sources.isEmpty) {
+      throw StateError('模型 ${d.modelId} 没有可用的下载源');
+    }
+
     final part = await _partFile(d);
     await part.parent.create(recursive: true);
 
+    // 残片比成品还大，肯定坏了：先清掉。
+    if (await part.exists() && await part.length() > d.sizeBytes) {
+      await part.delete();
+    }
+    // 已下满且校验通过：直接返回，不用再下。
+    if (await part.exists() &&
+        await part.length() == d.sizeBytes &&
+        await _checkSha256(part, d)) {
+      return true;
+    }
+
+    Object? lastError;
+    for (final source in sources) {
+      try {
+        final ok = await _downloadFromSource(
+          d,
+          source,
+          part,
+          onProgress: onProgress,
+          shouldCancel: shouldCancel,
+        );
+        if (ok) {
+          return true;
+        }
+        // 用户取消：不再换源。
+        if (shouldCancel != null && await shouldCancel()) {
+          return false;
+        }
+        // 校验失败：删残片，换下一个源。
+        if (await part.exists()) {
+          await part.delete();
+        }
+      } on Object catch (e) {
+        lastError = e;
+        debugPrint('模型 ${d.modelId} 从 ${source.id} 下载失败：$e，尝试下一个源');
+        // 网络错误：保留残片（支持续传），换下一个源。
+      }
+    }
+
+    if (lastError != null) {
+      throw HttpException('所有下载源均失败：$lastError');
+    }
+    return false;
+  }
+
+  /// 从单个源下载到 [part]（带 Range 续传）。返回 true = 下满且校验通过。
+  Future<bool> _downloadFromSource(
+    VoiceModelDescriptor d,
+    VoiceModelSource source,
+    File part, {
+    void Function(int received, int total)? onProgress,
+    Future<bool> Function()? shouldCancel,
+  }) async {
     var existing = await part.exists() ? await part.length() : 0;
     if (existing > d.sizeBytes) {
-      // 残片比成品还大，肯定坏了：重来。
       await part.delete();
       existing = 0;
     }

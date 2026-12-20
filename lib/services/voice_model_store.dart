@@ -82,6 +82,15 @@ class VoiceModelCatalog {
     sha256: '5a2832047ea1f97dd0dc595b816c230c4bafad65cfc0341fa57517cadc50afd0',
     recognizerFamily: 'zipformer-transducer',
     sources: [
+      // 国内镜像（首选）：InkPaper 在 ModelScope 的公开镜像仓库，下载免登录。
+      VoiceModelSource(
+        id: 'modelscope',
+        url:
+            'https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/'
+            'sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30.tar.bz2',
+        label: 'ModelScope 国内镜像',
+      ),
+      // 国外备选：GitHub Releases。
       VoiceModelSource(
         id: 'github',
         url:
@@ -106,6 +115,15 @@ class VoiceModelCatalog {
     sha256: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
     recognizerFamily: 'sense-voice',
     sources: [
+      // 国内镜像（首选）：InkPaper 在 ModelScope 的公开镜像仓库，下载免登录。
+      VoiceModelSource(
+        id: 'modelscope',
+        url:
+            'https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/'
+            'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2',
+        label: 'ModelScope 国内镜像',
+      ),
+      // 国外备选：GitHub Releases。
       VoiceModelSource(
         id: 'github',
         url:

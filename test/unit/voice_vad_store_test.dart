@@ -23,7 +23,12 @@ void main() {
         d.sha256,
         '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
       );
-      expect(d.sources.single.url, contains('int8-2024-07-17.tar.bz2'));
+      // 现在有两个源：ModelScope 首选 + GitHub 备选，都指向同一 tar.bz2。
+      expect(d.sources.length, greaterThanOrEqualTo(2));
+      expect(d.sources.first.id, 'modelscope');
+      for (final s in d.sources) {
+        expect(s.url, contains('int8-2024-07-17.tar.bz2'));
+      }
     });
 
     test('optional 含标准中文 + 多语言；find 能命中 multiLang', () {

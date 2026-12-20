@@ -16,6 +16,7 @@
 | 来源 | https://huggingface.co/pkufool/zipformer-small-streaming |
 | 校验 | 每文件 SHA-256 见 `assets/models/voice-chunk-32-left-128/manifest.json` |
 | 版权 | 模型权重版权归原作者（pkufool / Xiaomi 相关团队）所有，按 Apache-2.0 再分发 |
+| 可下载版 | 同一份权重也打包为 `xiaomi-zipformer-small-35m-chunk-32-left-128.tar.bz2`（73,486,726 B，SHA-256 `a3bddb20…4a209`）上传 ModelScope `starstorm/inkpaper-asr-models`，供精简安装包后按需下载或内置损坏重装 |
 
 ## 二、可选下载模型（按需获取）
 

@@ -148,6 +148,16 @@ class _SherpaOnlineSpeechEngineSession implements LocalSpeechEngineSession {
 
   @override
   void inputFinished() {
+    // §7.1 对测发现：流式 transducer 在「音频戛然而止」时会丢最后一个词
+    // （例如「三点半」→「三点」、「办公室」→「办公」）。补 0.5 秒尾部静音
+    // 把最后一段 flush 出来，可把中文 CER 从 9.2% 降到 4.3%（见 tool/asr_bench）。
+    // 真实录音里用户停口通常有自然静音，但停止瞬间仍可能截断，这里统一补齐。
+    const padSamples = 8000; // 0.5s @ 16kHz
+    _stream.acceptWaveform(
+      samples: Float32List(padSamples),
+      sampleRate: 16000,
+    );
+    _drain();
     _stream.inputFinished();
     _drain();
   }

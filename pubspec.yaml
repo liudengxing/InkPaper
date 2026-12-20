@@ -145,6 +145,9 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  # §7.1 模型对测：在真机/模拟器上跑真实 sherpa-onnx 引擎（integration_test/asr_bench_test.dart）
+  integration_test:
+    sdk: flutter
   flutter_lints: ^3.0.0
   
   # 测试相关依赖

@@ -173,3 +173,8 @@ _backup/
 
 # 语音模型 smoke 测试临时产物（模型/APK/截图，不入库）
 /staging/
+
+# §7.1 模型对测语料（edge-tts 生成，体积大，不入库；用 tool/asr_bench/gen_corpus.py 重新生成）
+tool/asr_bench/corpus/*.wav
+
+tool/asr_bench/corpus_qwen/*.wav

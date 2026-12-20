@@ -1,0 +1,82 @@
+[
+  {
+    "file": "q_date.wav",
+    "reference": "会议定在二零二五年十二月二十日下午三点半。",
+    "lang": "zh",
+    "category": "日期",
+    "hypothesis": "会议定在二零二五年十二月二十日下午三点半",
+    "decodeMs": 2743,
+    "audioMs": 4240,
+    "rtf": 0.647
+  },
+  {
+    "file": "q_money.wav",
+    "reference": "这个项目预算是八十七万五千元。",
+    "lang": "zh",
+    "category": "金额",
+    "hypothesis": "这个项目预算是八十七万五千元",
+    "decodeMs": 372,
+    "audioMs": 3280,
+    "rtf": 0.113
+  },
+  {
+    "file": "q_num.wav",
+    "reference": "温度保持在三十六点五度左右。",
+    "lang": "zh",
+    "category": "数字",
+    "hypothesis": "温度保持在三十六点五度左右",
+    "decodeMs": 223,
+    "audioMs": 2480,
+    "rtf": 0.09
+  },
+  {
+    "file": "q_tech.wav",
+    "reference": "这段代码用了 WebSocket 做实时通信。",
+    "lang": "zh",
+    "category": "技术名词",
+    "hypothesis": "这段代码用了Web socket做实时通信",
+    "decodeMs": 341,
+    "audioMs": 3680,
+    "rtf": 0.093
+  },
+  {
+    "file": "q_pause.wav",
+    "reference": "嗯，这个方案，我觉得，嗯，还需要再改改。",
+    "lang": "zh",
+    "category": "停顿",
+    "hypothesis": "嗯，这个方案我觉得嗯还需要再改改",
+    "decodeMs": 379,
+    "audioMs": 4400,
+    "rtf": 0.086
+  },
+  {
+    "file": "q_short.wav",
+    "reference": "收到，谢谢。",
+    "lang": "zh",
+    "category": "短词",
+    "hypothesis": "收到，谢谢",
+    "decodeMs": 651,
+    "audioMs": 1600,
+    "rtf": 0.407
+  },
+  {
+    "file": "q_long.wav",
+    "reference": "今天下午我要去超市买点水果和蔬菜，顺便把快递取回来，晚上再给妈妈打个电话。",
+    "lang": "zh",
+    "category": "长句",
+    "hypothesis": "今天下午，我要去超市买点水果和蔬菜，顺便把快递取回来，晚上再给妈妈打个电话",
+    "decodeMs": 920,
+    "audioMs": 7120,
+    "rtf": 0.129
+  },
+  {
+    "file": "q_mix.wav",
+    "reference": "把 API 的 timeout 改成三十秒。",
+    "lang": "zh",
+    "category": "中英混合",
+    "hypothesis": "把API的探bot改成三十秒",
+    "decodeMs": 331,
+    "audioMs": 3040,
+    "rtf": 0.109
+  }
+]

@@ -11,6 +11,7 @@ import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/desktop_settings_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_tree.dart';
@@ -939,6 +940,63 @@ class _DesktopShellState extends State<DesktopShell> {
     context.pushNamed(routeName);
   }
 
+  /// 桌面端设置入口：从窗口左缘抽出纸本目录面板，不离开三栏壳。
+  /// 选中条目或按 Esc / 点击遮罩后收起；选中条目再进入对应子页。
+  Future<void> _openSettingsDrawer() async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    final routeName = await showGeneralDialog<String>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭设置',
+      barrierColor: Colors.black.withValues(alpha: 0.30),
+      pageBuilder: (dialogContext, _, __) {
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final panelWidth = constraints.maxWidth < 460
+                ? constraints.maxWidth * 0.9
+                : DesktopSettingsPanel.panelWidth;
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: panelWidth,
+                height: constraints.maxHeight,
+                child: DesktopSettingsPanel(
+                  onClose: () => Navigator.of(dialogContext).pop(),
+                  onSelectRoute: (name) =>
+                      Navigator.of(dialogContext).pop(name),
+                ),
+              ),
+            );
+          },
+        );
+      },
+      transitionBuilder: (context, animation, secondaryAnimation, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+          reverseCurve: Curves.easeInCubic,
+        );
+        final width = MediaQuery.sizeOf(context).width;
+        final panelWidth =
+            width < 460 ? width * 0.9 : DesktopSettingsPanel.panelWidth;
+        return Transform.translate(
+          offset: Offset(-(1 - curved.value) * panelWidth, 0),
+          child: child,
+        );
+      },
+    );
+    if (!mounted) {
+      return;
+    }
+    _shellFocusNode.requestFocus();
+    if (routeName != null) {
+      _openRoute(routeName);
+    }
+  }
+
   // ── 键盘快捷键 ────────────────────────────────────────────────────────────
 
   Map<ShortcutActivator, VoidCallback> _shortcuts() {
@@ -1059,6 +1117,7 @@ class _DesktopShellState extends State<DesktopShell> {
                 onTagContextMenu: (tag, position) =>
                     unawaited(_onTagContextMenu(tag, position)),
                 onOpenRoute: _openRoute,
+                onOpenSettings: () => unawaited(_openSettingsDrawer()),
                 onSyncNow: () => unawaited(_syncNow()),
                 onOpenWebDav: () => _openRoute('webdavSettings'),
               );

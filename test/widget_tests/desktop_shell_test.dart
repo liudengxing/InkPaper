@@ -10,6 +10,7 @@ import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
+import 'package:inkpaper/screens/desktop/desktop_settings_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_shell.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
@@ -552,5 +553,46 @@ void main() {
       find.byKey(const ValueKey('desktop-note-tile-note-old')),
       findsNothing,
     );
+  });
+
+  testWidgets('DESK-11 设置从左侧抽出纸本目录面板，关闭后回到三栏壳', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '第一篇笔记 #工作'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    expect(
+      find.byKey(const Key('desktop-settings-panel')),
+      findsNothing,
+      reason: '设置面板初始不应出现',
+    );
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    final panel = find.byKey(const Key('desktop-settings-panel'));
+    expect(panel, findsOneWidget);
+    expect(find.text('偏好设置'), findsOneWidget);
+    expect(find.text('备份与导入'), findsOneWidget);
+    expect(find.text('实验室'), findsOneWidget);
+    expect(find.text('关于'), findsOneWidget);
+    final rect = tester.getRect(panel);
+    expect(rect.left, 0, reason: '设置面板应贴着窗口左缘抽出');
+    expect(rect.width, DesktopSettingsPanel.panelWidth);
+    expect(rect.height, 720);
+
+    await tester.tap(find.byTooltip('关闭设置'));
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(_searchField, findsOneWidget, reason: '关闭后仍留在三栏壳');
+
+    // 再次打开后按 Esc 也能收起。
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(panel, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
   });
 }

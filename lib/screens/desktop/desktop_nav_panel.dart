@@ -32,6 +32,7 @@ class DesktopNavPanel extends StatelessWidget {
     required this.onToggleTagExpanded,
     required this.onTagContextMenu,
     required this.onOpenRoute,
+    required this.onOpenSettings,
     required this.onSyncNow,
     required this.onOpenWebDav,
     super.key,
@@ -52,6 +53,9 @@ class DesktopNavPanel extends StatelessWidget {
   final ValueChanged<String> onToggleTagExpanded;
   final void Function(String tag, Offset globalPosition) onTagContextMenu;
   final void Function(String routeName) onOpenRoute;
+
+  /// 打开左侧设置抽屉（桌面端设置入口不再是整页路由）。
+  final VoidCallback onOpenSettings;
   final VoidCallback onSyncNow;
   final VoidCallback onOpenWebDav;
 
@@ -183,7 +187,7 @@ class DesktopNavPanel extends StatelessWidget {
                     label: '设置',
                     collapsed: collapsed,
                     tooltip: '设置',
-                    onTap: () => onOpenRoute('settings'),
+                    onTap: onOpenSettings,
                   ),
                 ],
               ),

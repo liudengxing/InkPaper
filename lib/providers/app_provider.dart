@@ -998,9 +998,18 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     try {
       // 🔥 修复：完整加载所有笔记（用于刷新场景，如导入后）
       // 这是刷新操作，需要显示最新的完整数据
-      _setPagingState(paging.initialNotesPaginationState());
       _notesStore.notes =
           _excludePendingDeletedNotes(await _databaseService.getNotes());
+      // 整库已经全部读进 `notes`，分页就此收尾：如果仍按初始值留下
+      // `hasMoreData=true`，桌面端列表底部会一直挂着「加载更多」转圈，
+      // 手机端下一次滚动也会从 OFFSET 50 再续一页重复数据。
+      _setPagingState(
+        paging.applyInitialPageResult(
+          state: paging.initialNotesPaginationState(),
+          loadedCount: _notesStore.notes.length,
+          totalCount: _notesStore.notes.length,
+        ),
+      );
 
       // 更新总数统计
       _setTotalNotesCount(_notesStore.notes.length);
@@ -2208,6 +2217,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<void> _afterDeleteMaintenance(String id) async {
     try {
       _setTotalNotesCount(await _databaseService.getNotesCount());
+      // 总数是在乐观删除通知之后才查出来的，这里再通知一次，「全部笔记 N
+      // 篇」和侧栏计数才会跟着减，不会停在删除前的值。
+      notifyListeners();
     } on Object catch (e) {
       debugPrint('AppProvider: 删除后更新总数失败: $e');
     }

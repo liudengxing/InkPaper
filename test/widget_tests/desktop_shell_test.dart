@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
@@ -34,6 +37,10 @@ class _DesktopProvider extends AppProvider {
   final List<String> savedContents = <String>[];
   int deleteCalls = 0;
 
+  /// 模拟真实 `AppProvider`：删除是「乐观更新」——先记进待删除集合并
+  /// `notifyListeners`，过一会儿（等界面重建、编辑区卸载）才落库返回。
+  final Set<String> _pendingDeleted = <String>{};
+
   @override
   bool get isInitialized => true;
 
@@ -47,13 +54,16 @@ class _DesktopProvider extends AppProvider {
   int get totalNotesCount => _items.length;
 
   @override
-  List<Note> get notes => List<Note>.unmodifiable(_items);
+  List<Note> get notes => List<Note>.unmodifiable(
+        _items.where((n) => !_pendingDeleted.contains(n.id)),
+      );
 
   @override
   SortOrder get sortOrder => _sortOrder;
 
   @override
-  Set<String> get pendingDeletedNoteIds => const <String>{};
+  Set<String> get pendingDeletedNoteIds =>
+      Set<String>.unmodifiable(_pendingDeleted);
 
   @override
   WebDavConfig get webDavConfig => const WebDavConfig(
@@ -91,7 +101,9 @@ class _DesktopProvider extends AppProvider {
   }
 
   @override
-  Future<List<Note>> getAllVisibleNotes() async => List<Note>.of(_items);
+  Future<List<Note>> getAllVisibleNotes() async => List<Note>.of(
+        _items.where((n) => !_pendingDeleted.contains(n.id)),
+      );
 
   @override
   Future<Note> createNote(
@@ -158,8 +170,12 @@ class _DesktopProvider extends AppProvider {
   @override
   Future<bool> deleteNote(String id, {bool showSnackBar = false}) async {
     deleteCalls++;
+    _pendingDeleted.add(id);
     _items.removeWhere((n) => n.id == id);
     notifyListeners();
+    // 等一帧重建跑完（真实实现是在等一次 SQLite 写入）：期间编辑区会因
+    // 选中态被清空而卸载，它 await 之后的 `onDeleted` 回调不会触发。
+    await Future<void>.delayed(const Duration(milliseconds: 20));
     return true;
   }
 
@@ -172,9 +188,38 @@ class _DesktopProvider extends AppProvider {
   }) async {
     final q = query.toLowerCase();
     final hits = _items
+        .where((n) => !_pendingDeleted.contains(n.id))
         .where((n) => n.content.toLowerCase().contains(q))
         .toList(growable: false);
     return NoteSearchPage(notes: hits, hasMore: false);
+  }
+}
+
+/// 搜索可以被测试卡住：发「旧词」时返回一个未完成的 Future，模拟旧查询
+/// 还在飞的时候用户已经改了关键词。
+class _GatedSearchProvider extends _DesktopProvider {
+  _GatedSearchProvider(super.notes);
+
+  final Completer<NoteSearchPage> stalePage = Completer<NoteSearchPage>();
+  String? gatedQuery;
+
+  @override
+  Future<NoteSearchPage> searchNotesPage(
+    String query, {
+    String? afterCreatedAt,
+    String? afterId,
+    int limit = AppProvider.searchPageSize,
+  }) {
+    if (query == '旧词') {
+      gatedQuery = query;
+      return stalePage.future;
+    }
+    return super.searchNotesPage(
+      query,
+      afterCreatedAt: afterCreatedAt,
+      afterId: afterId,
+      limit: limit,
+    );
   }
 }
 
@@ -415,5 +460,97 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 1));
     }
+  });
+
+  testWidgets('DESK-08 编辑区有焦点时 Ctrl+F 仍能把焦点移到搜索框', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '快捷键检查 #测试'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    await tester.tap(find.textContaining('快捷键检查').first);
+    await tester.pumpAndSettle();
+    await tester.tap(_editorField);
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_editorField).focusNode?.hasFocus ?? true,
+      isTrue,
+      reason: '先确认焦点在编辑区',
+    );
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextField>(_searchField).focusNode?.hasFocus,
+      isTrue,
+      reason: 'Ctrl+F 应把焦点移到搜索框',
+    );
+  });
+
+  testWidgets('DESK-09 删除笔记后左侧标签计数自动刷新，不用手动点刷新', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '读书记录 #读书'),
+      _note('note-2', '晚饭记录 #生活'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    expect(find.text('生活'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('desktop-note-tile-note-2')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除笔记'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+
+    expect(provider.notes.map((n) => n.id), <String>['note-1']);
+    expect(find.text('生活'), findsNothing, reason: '删光后标签树不应再挂着「生活」');
+    expect(find.text('读书'), findsOneWidget);
+  });
+
+  testWidgets('DESK-10 换关键词后旧搜索的迟到结果不会写进新结果', (tester) async {
+    final provider = _GatedSearchProvider([
+      _note('note-old', '旧词命中笔记'),
+      _note('note-new', '新词命中笔记'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    await tester.enterText(_searchField, '旧词');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(provider.gatedQuery, '旧词', reason: '旧关键词的查询已发出并卡在半路');
+
+    await tester.enterText(_searchField, '新词');
+    await tester.pump(const Duration(milliseconds: 50));
+    provider.stalePage.complete(
+      NoteSearchPage(
+        notes: [provider.getNoteById('note-old')!],
+        hasMore: false,
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(
+      find.byKey(const ValueKey('desktop-note-tile-note-old')),
+      findsNothing,
+      reason: '旧关键词的迟到结果应被丢弃',
+    );
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('desktop-note-tile-note-new')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('desktop-note-tile-note-old')),
+      findsNothing,
+    );
   });
 }

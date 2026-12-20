@@ -82,6 +82,7 @@ class _DesktopShellState extends State<DesktopShell> {
   Map<String, int> _tagCounts = const {};
   int _tagIndexRevision = -1;
   bool _tagIndexLoading = false;
+  bool _tagIndexReloadPending = false;
   final Set<String> _expandedTags = {};
 
   // 同步
@@ -218,6 +219,11 @@ class _DesktopShellState extends State<DesktopShell> {
         _selectedNoteId = null;
         _cachedSelectedNote = null;
       });
+      // 删除是乐观更新：这一步 `notifyListeners` 先于落库（`notesRevision`
+      // 还没 bump），编辑区已随选中态清空而卸载，它 await 完删除后的
+      // `onDeleted` 回调来不及触发（State 已 dispose）。所以在这里主动排
+      // 一次标签重建，左侧标签计数才不会停在删除前的旧值。
+      unawaited(_reloadTagIndex());
     }
   }
 
@@ -236,6 +242,10 @@ class _DesktopShellState extends State<DesktopShell> {
 
   Future<void> _reloadTagIndex() async {
     if (_tagIndexLoading) {
+      // 上一轮重建还在等数据库时又来了新请求（例如删除的乐观通知紧跟在
+      // 保存之后）：记下来，等这一轮收尾后用最新数据再跑一次。直接
+      // return 会把这次请求丢掉，界面就停在旧标签上。
+      _tagIndexReloadPending = true;
       return;
     }
     final provider = _provider ?? context.read<AppProvider>();
@@ -275,6 +285,12 @@ class _DesktopShellState extends State<DesktopShell> {
       Log.custom('DesktopShell').warning('刷新标签索引失败: $error');
     } finally {
       _tagIndexLoading = false;
+      if (_tagIndexReloadPending) {
+        _tagIndexReloadPending = false;
+        if (mounted) {
+          unawaited(_reloadTagIndex());
+        }
+      }
     }
   }
 
@@ -414,6 +430,11 @@ class _DesktopShellState extends State<DesktopShell> {
         _cachedSelectedNote = null;
       }
     });
+    // 删除是「软删除 + 延迟落库」：`_afterDeleteMaintenance` 只改总数、不
+    // notify，`notesRevision` 也要等提交删除时才 bump，`_onProviderChanged`
+    // 不会自己再排一次标签重建。这里主动重算一次，左侧标签计数才不会停在
+    // 旧值上（待删除的笔记已被 `getAllVisibleNotes` 排除）。
+    await _reloadTagIndex();
   }
 
   Future<void> _selectSection(DesktopSection section) async {
@@ -487,6 +508,9 @@ class _DesktopShellState extends State<DesktopShell> {
     if (query != _query) {
       setState(() {
         _query = query;
+        // 旧关键词还在飞的查询结果必须作废；只靠 `_runSearch` 自增序号的话，
+        // 防抖窗口里返回的旧结果会被当成新关键词的结果写进列表。
+        _searchSeq++;
         _searchLoading = true;
       });
     }

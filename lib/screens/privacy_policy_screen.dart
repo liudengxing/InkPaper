@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/analytics/analytics_consent.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/utils/support_email.dart';
@@ -262,7 +262,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
       title: '隐私政策',
       showBack: false,
       actions: [
-        CloseButton(onPressed: () => context.pop()),
+        CloseButton(onPressed: () => closeSettingsDestination(context)),
       ],
       children: [
         if (_loadFailed)
@@ -432,7 +432,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
               glyph: SettingsGlyph.editNote,
               title: '意见反馈',
               subtitle: '问题和建议直达',
-              onTap: () => context.push('/feedback'),
+              onTap: () => pushSettingsDestination(context, '/feedback'),
             ),
           ],
         ),

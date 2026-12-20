@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/utils/support_email.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -20,7 +20,7 @@ class UserAgreementScreen extends StatelessWidget {
       title: '用户协议',
       showBack: false,
       actions: [
-        CloseButton(onPressed: () => context.pop()),
+        CloseButton(onPressed: () => closeSettingsDestination(context)),
       ],
       children: [
         const SettingsInfo(

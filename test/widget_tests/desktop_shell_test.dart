@@ -8,11 +8,13 @@ import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/about_screen.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
-import 'package:inkpaper/screens/desktop/desktop_settings_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_shell.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/preferences_screen.dart';
+import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
 import 'package:provider/provider.dart';
 
@@ -555,44 +557,81 @@ void main() {
     );
   });
 
-  testWidgets('DESK-11 设置从左侧抽出纸本目录面板，关闭后回到三栏壳', (tester) async {
-    final provider = _DesktopProvider([
-      _note('note-1', '第一篇笔记 #工作'),
-    ]);
+  testWidgets('DESK-11 设置进入左侧常驻目录 + 右侧内容页工作区，二级页在右侧栈内打开', (
+    tester,
+  ) async {
+    final provider = _DesktopProvider([_note('note-1', '第一篇笔记 #工作')]);
     addTearDown(provider.dispose);
     await _pumpShell(tester, provider, width: 1280, height: 720);
 
     expect(
-      find.byKey(const Key('desktop-settings-panel')),
+      find.byKey(const Key('desktop-settings-page')),
       findsNothing,
-      reason: '设置面板初始不应出现',
+      reason: '设置工作区初始不应出现',
     );
 
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
 
-    final panel = find.byKey(const Key('desktop-settings-panel'));
-    expect(panel, findsOneWidget);
-    expect(find.text('偏好设置'), findsOneWidget);
-    expect(find.text('备份与导入'), findsOneWidget);
-    expect(find.text('实验室'), findsOneWidget);
-    expect(find.text('关于'), findsOneWidget);
-    final rect = tester.getRect(panel);
-    expect(rect.left, 0, reason: '设置面板应贴着窗口左缘抽出');
-    expect(rect.width, DesktopSettingsPanel.panelWidth);
-    expect(rect.height, 720);
+    expect(find.byKey(const Key('desktop-settings-page')), findsOneWidget);
+    expect(find.byKey(const Key('desktop-settings-rail')), findsOneWidget);
+    expect(find.byKey(const Key('desktop-settings-content')), findsOneWidget);
+    expect(find.byType(PreferencesScreen), findsOneWidget);
+    expect(
+      find.byKey(const Key('desktop-settings-back')),
+      findsNothing,
+      reason: '根页不应出现返回箭头',
+    );
 
-    await tester.tap(find.byTooltip('关闭设置'));
+    // 左侧目录切换一级页：关于。
+    await tester.tap(
+      find.byKey(const ValueKey('desktop-settings-rail-/settings/about')),
+    );
     await tester.pumpAndSettle();
-    expect(panel, findsNothing);
-    expect(_searchField, findsOneWidget, reason: '关闭后仍留在三栏壳');
+    expect(find.byType(AboutScreen), findsOneWidget);
+    expect(find.byType(PreferencesScreen), findsNothing);
 
-    // 再次打开后按 Esc 也能收起。
-    await tester.tap(find.text('设置'));
+    // 回到偏好设置，再打开二级页：侧边栏定制。
+    await tester.tap(
+      find.byKey(const ValueKey('desktop-settings-rail-/preferences')),
+    );
     await tester.pumpAndSettle();
-    expect(panel, findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(find.byType(PreferencesScreen), findsOneWidget);
+    final contentScrollable = find
+        .descendant(
+          of: find.byKey(const Key('desktop-settings-content')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('侧边栏'),
+      220,
+      scrollable: contentScrollable,
+    );
+    await tester.tap(find.text('侧边栏'));
     await tester.pumpAndSettle();
-    expect(panel, findsNothing);
+    expect(find.byType(SidebarCustomizationScreen), findsOneWidget);
+    expect(
+      find.byKey(const Key('desktop-settings-back')),
+      findsOneWidget,
+      reason: '二级页应出现桌面页头返回箭头',
+    );
+    expect(
+      find.byKey(const Key('desktop-settings-rail')),
+      findsOneWidget,
+      reason: '二级页仍保留左侧目录',
+    );
+
+    await tester.tap(find.byKey(const Key('desktop-settings-back')));
+    await tester.pumpAndSettle();
+    expect(find.byType(SidebarCustomizationScreen), findsNothing);
+    expect(find.byType(PreferencesScreen), findsOneWidget);
+    expect(find.byKey(const Key('desktop-settings-back')), findsNothing);
+
+    // 左上「返回笔记」退出设置工作区，回到三栏壳。
+    await tester.tap(find.byTooltip('返回笔记'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('desktop-settings-page')), findsNothing);
+    expect(_searchField, findsOneWidget, reason: '退出后回到三栏壳');
   });
 }

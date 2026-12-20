@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
@@ -24,14 +24,17 @@ class ImportExportMainScreen extends StatelessWidget {
               glyph: SettingsGlyph.backup,
               title: l10n?.localBackupRestore ?? '本地备份与恢复',
               subtitle: l10n?.localBackupDescription ?? '备份数据到本地文件，或从本地文件恢复数据',
-              onTap: () => context.push('/settings/local-backup-restore'),
+              onTap: () => pushSettingsDestination(
+                context,
+                '/settings/local-backup-restore',
+              ),
             ),
             // WebDAV 备份与恢复
             SettingsRow(
               glyph: SettingsGlyph.cloud,
               title: l10n?.webdavSync ?? 'WebDAV 备份与恢复',
               subtitle: '通过 WebDAV 服务（如坚果云）在多台设备间备份与恢复数据',
-              onTap: () => context.push('/webdav-settings'),
+              onTap: () => pushSettingsDestination(context, '/webdav-settings'),
             ),
           ],
         ),
@@ -44,7 +47,8 @@ class ImportExportMainScreen extends StatelessWidget {
               title: l10n?.flomoImport ?? 'Flomo 笔记导入',
               subtitle:
                   l10n?.flomoImportDescription ?? '从 Flomo 导出的 HTML 文件导入笔记',
-              onTap: () => context.push('/settings/flomo-import'),
+              onTap: () =>
+                  pushSettingsDestination(context, '/settings/flomo-import'),
             ),
             // 从 Memos 导入
             SettingsRow(
@@ -52,7 +56,8 @@ class ImportExportMainScreen extends StatelessWidget {
               title: l10n?.memosImport ?? '从 Memos 导入',
               subtitle: l10n?.memosImportDescription ??
                   '填写服务器地址和访问令牌，把 Memos 里的笔记读到本机',
-              onTap: () => context.push('/settings/memos-import'),
+              onTap: () =>
+                  pushSettingsDestination(context, '/settings/memos-import'),
             ),
             // 从 Obsidian 导入
             SettingsRow(
@@ -60,7 +65,8 @@ class ImportExportMainScreen extends StatelessWidget {
               title: l10n?.obsidianImport ?? '从 Obsidian 导入',
               subtitle: l10n?.obsidianImportDescription ??
                   '读取 Obsidian vault 里的 Markdown 和图片，导入为本地笔记',
-              onTap: () => context.push('/settings/obsidian-import'),
+              onTap: () =>
+                  pushSettingsDestination(context, '/settings/obsidian-import'),
             ),
           ],
         ),

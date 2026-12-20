@@ -74,6 +74,14 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
   - **设置抽屉二次改造实机验收**（Release `win_build_release_settings_drawer.log`，129.2s）：点左栏「设置」→ 面板自左缘滑出（宽 376，纯白纸面 + 右侧发丝线 + 30% 遮罩，标题「设置」+ 关闭 ×，分组与行沿用 `SettingsRow` 纸本样式）；点「偏好设置」→ 抽屉收起并进入 `PreferencesScreen` 纸本页；点「返回」回到三栏壳且抽屉保持收起；重新点「设置」→ 列表可滚动，点「关于」→ 正常进入关于页。测试数据目录已再次清理。
   - 验收后已关闭应用并清理测试数据目录 `%APPDATA%\com.didichou\InkPaper`；最终重打 ZIP（见 P7）。
 
+### 桌面设置工作区（2026-12-20 下午）：设置二级页统一收进左侧常驻目录
+
+- 用户反馈：设置里的二级页面（偏好设置、关于等）仍会整页跳成旧的移动端样式。本轮把设置改为 Windows 标准的应用内工作区，不再使用上一轮的滑出抽屉 `DesktopSettingsPanel`。
+- **左侧常驻目录 + 右侧内容栈**：新增 `DesktopSettingsPage`（左侧 272 宽纸本目录、窄窗口 220；顶部「返回笔记」退出按钮 + 分组目录；当前项行首 2px 强调竖线，与三栏导航一致），右侧是带独立 `Navigator` 的内容区。点左目录任一项只切换右侧根页；子页内部再进入二级设置（偏好设置 → 侧边栏/首页标签屏蔽、备份与导入 → 本地备份/恢复/WebDAV/各导入、实验室 → 微信读书/Notion/安全设置、关于 → 意见反馈/赞助/隐私政策、数据清理 → 最近删除等）通过 `pushSettingsDestination` 推进到右侧内容栈，左目录保持常驻，旧的手动整页 `context.push` 全部替换。
+- **纸本嵌入态骨架**：新增 `SettingsDesktopScope`、`settings_navigation.dart`、`desktop_settings_destinations.dart`；`SettingsScaffold` 位于设置工作区时走 `_buildDesktopEmbedded`——不生成 Scaffold/AppBar，改为左对齐 22/w600 桌面页头（仅右侧栈可返回时在标题前显示返回箭头）、内容最大宽 920、保留 `padding`/`scrollable`/`bottomBar` 语义；`DesktopShell` 用 `_settingsOpen` 在设置工作区与三栏壳间切换，进入前先 flush 编辑器，退出后焦点还给壳。
+- **保存/关闭/弹层适配**：AI 设置与 WebDAV 设置保存成功后在桌面嵌入态留在当前页（移动端仍返回）；隐私政策/用户协议/意见反馈关闭统一走 `closeSettingsDestination`；Notion 同步进度对话框改为 `rootNavigator: true` 关闭（避免误关右侧内容栈页面）；草稿箱与本地备份的底部弹层改为根导航弹出，保证覆盖整窗。
+- **测试与验收**：`desktop_shell_test.dart` 的 DESK-11 重写为设置工作区测试（点设置 → 左目录+右内容、右侧偏好设置根页无返回箭头；切左目录「关于」→ `AboutScreen`；回偏好设置点「侧边栏」→ 右侧栈内 `SidebarCustomizationScreen` 且出现返回箭头、左目录常驻；点返回回根页且箭头消失；点「返回笔记」退出回三栏壳），11/11 通过；相关 5 文件合跑 **35/35**。Release 构建（152s，日志 `win_build_release_settings_workspace.log`，exit 0）后真实 GUI 验收：设置工作区左目录常驻、右侧偏好设置/草稿箱/备份与导入/关于左对齐显示正常；偏好设置→侧边栏、备份与导入→本地备份与恢复均在右侧内容栈打开并显示返回箭头，返回后左目录仍常驻；左上「返回笔记」退出回三栏壳。验收后已关闭应用并清理测试数据目录。
+
 ### P4 WebDAV 安全双向同步（✅ 引擎完成 + 单测 + 本地回环 HTTP 协议级集成测试；真实第三方服务联调未做）
 
 - 新增 `lib/services/webdav_folder_sync.dart`：协议 v1，`sync/{manifest.json, notes/, devices/, assets/, trash/}`；本地 `sync/state.json`（设备 ID、基线、冲突日志）；首次同步前整库本地备份；指纹哈希；图片附件按内容寻址同步并改写 `file://` 引用；冲突保留双版本 + 冲突日志；删除墓碑 + `trash/` 归档 + 对端进「最近删除」；manifest 提交点 + 失败不推进基线；协议版本保护；同步后一致性检查。详见 `docs/sync/WEBDAV_SYNC_DESIGN.md`。
@@ -102,6 +110,7 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
   - 分发包首次构建：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 个条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`），解压到含中文与空格的独立目录 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功（进程存活、标题正确），随后清理临时目录。
 - **二轮补强重构建（含全部 3 个修复）**：`flutter build windows --release` 成功（143.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_fix3.log`，exit 0），`data\app.so` 19,579,784 字节（2026-12-20 11:39）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,631,329 字节（19.68 MB）、54 个条目、SHA256 `8A8A813DEFAB18DDB87DAAE8B7BCB98D1578084A1948941C33896FA34B541B82`**。实机用新构建复测：新建带标签笔记并保存 →「全部笔记 2 篇 / 标签 1」→ 编辑区更多操作删除并确认 → 3 秒内标签树变「还没有标签，在笔记里输入 #标签」、头部与侧栏计数变为「全部笔记 1 篇 / 1」；点「刷新列表」后列表底部不再出现常驻加载圈。验证后已关闭应用，并清理本次冒烟产生的测试数据目录 `%APPDATA%\com.didichou\InkPaper`（回到全新首启状态）。
 - **纸本审美改造重构建（最终交付包）**：`flutter build windows --release` 成功（129.2s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_settings_drawer.log`，exit 0），`data\app.so` 19,481,480 字节（2026-12-20 12:48），Release 目录 46 个文件、约 44.15 MB。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,579,736 字节（19.63 MB）、54 个条目、SHA256 `DE6F9D9F6B2F12CC02279019CBB771060DAA47CBB5032649F8A31C6A6C3AF630`**（替换旧包；版本号仍为 1.1.158+10261，未升版；含左侧抽出设置面板）。此前一次含纸本改造的首包为 137.4s / app.so 19,465,096 字节 / ZIP 20,578,446 字节 / SHA256 `44B35C67C46F034EF3DBD11ADDD8C3B467357F9402B0A0C97E9BBCA49AE5F419`（不含设置面板）。
+- **设置工作区重构建（最终交付包）**：`flutter build windows --release` 成功（152.0s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_settings_workspace.log`，exit 0），`data\app.so` 19,481,480 字节（2026-12-20 13:20），Release 目录 46 个文件、46,297,609 字节（约 44.15 MB）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,591,308 字节（19.64 MB）、54 个条目、SHA256 `C5D8AC2C4164BC4564C3956AF776E0A84CBA7FC670F3E29145A1558A0556CA5E`**（替换旧包；版本号仍为 1.1.158+10261，未升版；设置改为左侧常驻目录 + 右侧内容栈工作区，移除旧滑出面板）。
 
 ### Android 构建回归（Debug ✅ / Release ⛔ 缺签名）
 
@@ -173,8 +182,8 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 | `test/unit/webdav_folder_sync_test.dart`（新增，内存 fake 服务） | ✅ 9/9 | 单独运行 |
 | `test/unit/webdav_http_integration_test.dart`（二轮新增，回环 HTTP 假 WebDAV + 真实 WebDavService） | ✅ 5/5 | 单独运行约 4–16s；HTTP-01~05 |
 | `test/unit/load_notes_from_local_paging_test.dart`（二轮新增，内存 sqflite） | ✅ 2/2 | PAGE-DESK-01 / 02 |
-| `test/widget_tests/desktop_shell_test.dart`（新增） | ✅ 11/11 | 二轮由 7 条扩至 10 条（DESK-08/09/10）；纸本改造后新增 DESK-11（设置抽屉）共 11 条全过 |
-| 纸本组件 5 文件合跑（`desktop_shell_test` + `home_feed_options_test` + `note_chat_scope_test` + `random_review_ui_test` + `home_search_paging_test`） | ✅ 35/35 | 纸本审美改造轮 + 设置抽屉轮（2026-12-20 傍晚） |
+| `test/widget_tests/desktop_shell_test.dart`（新增） | ✅ 11/11 | 二轮由 7 条扩至 10 条（DESK-08/09/10）；纸本改造后新增 DESK-11（设置抽屉）；设置工作区轮将 DESK-11 重写为左侧常驻目录 + 右侧内容栈测试，11 条全过 |
+| 纸本组件 5 文件合跑（`desktop_shell_test` + `home_feed_options_test` + `note_chat_scope_test` + `random_review_ui_test` + `home_search_paging_test`） | ✅ 35/35 | 纸本审美改造轮 + 设置抽屉轮 + 设置工作区轮（2026-12-20 下午） |
 | 第 1 段 122 个文件 | 🟡 2461 通过 / 1 偶发失败 | 1 个失败单独重跑 24/24 通过；因既有文件挂起中断 |
 | 第 2 段 88 个文件 | ✅ 955 通过 | 排除已知挂起的既有文件 |
 | `test/widget_tests/home_shortcut_pills_test.dart` | ⏳ 挂起 | 既有文件，与本轮改动无关，未纳入统计 |

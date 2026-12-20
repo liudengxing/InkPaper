@@ -3,13 +3,12 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/imported_interface_font.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/font_download_screen.dart';
-import 'package:inkpaper/screens/sidebar_customization_screen.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/font_pack_service.dart';
 import 'package:inkpaper/services/interface_font_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -205,10 +204,9 @@ class PreferencesScreen extends StatelessWidget {
               glyph: SettingsGlyph.sidebar,
               title: l10n?.sidebarCustomization ?? '侧边栏',
               subtitle: l10n?.adjustMenuDisplay ?? '调整菜单显示与排序',
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => const SidebarCustomizationScreen(),
-                ),
+              onTap: () => pushSettingsDestination(
+                context,
+                '/preferences/sidebar-customization',
               ),
             ),
           ],
@@ -225,7 +223,10 @@ class PreferencesScreen extends StatelessWidget {
               value: isEnglish
                   ? (hiddenCount == 0 ? 'None' : '$hiddenCount')
                   : (hiddenCount == 0 ? '未设置' : '$hiddenCount 个'),
-              onTap: () => context.push('/preferences/home-tag-filter'),
+              onTap: () => pushSettingsDestination(
+                context,
+                '/preferences/home-tag-filter',
+              ),
             ),
           ],
         ),

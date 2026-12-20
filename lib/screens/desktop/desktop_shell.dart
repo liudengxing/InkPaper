@@ -11,7 +11,7 @@ import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
-import 'package:inkpaper/screens/desktop/desktop_settings_panel.dart';
+import 'package:inkpaper/screens/desktop/desktop_settings_page.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_tree.dart';
@@ -91,6 +91,10 @@ class _DesktopShellState extends State<DesktopShell> {
 
   // 同步
   bool _syncing = false;
+
+  // 设置工作区（Windows 风格：左目录 + 右内容栈，替换三栏笔记壳的 body）
+  bool _settingsOpen = false;
+  String _settingsLocation = '/preferences';
 
   // 快捷动作令牌去重
   String? _handledActionToken;
@@ -940,61 +944,29 @@ class _DesktopShellState extends State<DesktopShell> {
     context.pushNamed(routeName);
   }
 
-  /// 桌面端设置入口：从窗口左缘抽出纸本目录面板，不离开三栏壳。
-  /// 选中条目或按 Esc / 点击遮罩后收起；选中条目再进入对应子页。
-  Future<void> _openSettingsDrawer() async {
-    await _flushEditor();
+  /// 进入桌面设置工作区：左侧纸本目录常驻、右侧显示对应设置页。
+  /// [location] 是左目录某项的 location（默认偏好设置；同步卡片传入 WebDAV）。
+  void _openSettings(String location) {
+    unawaited(_flushEditor());
     if (!mounted) {
       return;
     }
-    final routeName = await showGeneralDialog<String>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '关闭设置',
-      barrierColor: Colors.black.withValues(alpha: 0.30),
-      pageBuilder: (dialogContext, _, __) {
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final panelWidth = constraints.maxWidth < 460
-                ? constraints.maxWidth * 0.9
-                : DesktopSettingsPanel.panelWidth;
-            return Align(
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: panelWidth,
-                height: constraints.maxHeight,
-                child: DesktopSettingsPanel(
-                  onClose: () => Navigator.of(dialogContext).pop(),
-                  onSelectRoute: (name) =>
-                      Navigator.of(dialogContext).pop(name),
-                ),
-              ),
-            );
-          },
-        );
-      },
-      transitionBuilder: (context, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        final width = MediaQuery.sizeOf(context).width;
-        final panelWidth =
-            width < 460 ? width * 0.9 : DesktopSettingsPanel.panelWidth;
-        return Transform.translate(
-          offset: Offset(-(1 - curved.value) * panelWidth, 0),
-          child: child,
-        );
-      },
-    );
-    if (!mounted) {
+    setState(() {
+      _settingsLocation = location;
+      _settingsOpen = true;
+    });
+  }
+
+  void _closeSettings() {
+    if (!_settingsOpen) {
       return;
     }
-    _shellFocusNode.requestFocus();
-    if (routeName != null) {
-      _openRoute(routeName);
-    }
+    setState(() => _settingsOpen = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _shellFocusNode.requestFocus();
+      }
+    });
   }
 
   // ── 键盘快捷键 ────────────────────────────────────────────────────────────
@@ -1078,124 +1050,136 @@ class _DesktopShellState extends State<DesktopShell> {
     final lastWebDavResult = provider.lastWebDavResult;
 
     return CallbackShortcuts(
-      bindings: _shortcuts(),
+      bindings: _settingsOpen
+          ? const <ShortcutActivator, VoidCallback>{}
+          : _shortcuts(),
       child: Focus(
         focusNode: _shellFocusNode,
         autofocus: true,
         child: Scaffold(
           backgroundColor: Theme.of(context).colorScheme.surface,
-          body: LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final compact = width < DesktopTokens.compactBreakpoint;
-              final collapsed = width < DesktopTokens.navCollapseBreakpoint;
-              final listWidth = compact
-                  ? 260.0
-                  : (collapsed ? 270.0 : DesktopTokens.listWidth);
+          body: _settingsOpen
+              ? DesktopSettingsPage(
+                  initialLocation: _settingsLocation,
+                  onExit: _closeSettings,
+                )
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    final compact = width < DesktopTokens.compactBreakpoint;
+                    final collapsed =
+                        width < DesktopTokens.navCollapseBreakpoint;
+                    final listWidth = compact
+                        ? 260.0
+                        : (collapsed ? 270.0 : DesktopTokens.listWidth);
 
-              final nav = DesktopNavPanel(
-                section: _section,
-                activeTag: _activeTag,
-                collapsed: collapsed,
-                totalNotes: provider.totalNotesCount,
-                tagTree: tagTree,
-                expandedTags: _expandedTags,
-                webDavConfig: webDavConfig,
-                lastWebDavResult: lastWebDavResult,
-                webDavSyncing: _syncing,
-                onNewNote: () => unawaited(_startNewNote()),
-                onSelectSection: (section) =>
-                    unawaited(_selectSection(section)),
-                onSelectTag: (tag) => unawaited(_selectTag(tag)),
-                onToggleTagExpanded: (path) {
-                  setState(() {
-                    if (!_expandedTags.remove(path)) {
-                      _expandedTags.add(path);
+                    final nav = DesktopNavPanel(
+                      section: _section,
+                      activeTag: _activeTag,
+                      collapsed: collapsed,
+                      totalNotes: provider.totalNotesCount,
+                      tagTree: tagTree,
+                      expandedTags: _expandedTags,
+                      webDavConfig: webDavConfig,
+                      lastWebDavResult: lastWebDavResult,
+                      webDavSyncing: _syncing,
+                      onNewNote: () => unawaited(_startNewNote()),
+                      onSelectSection: (section) =>
+                          unawaited(_selectSection(section)),
+                      onSelectTag: (tag) => unawaited(_selectTag(tag)),
+                      onToggleTagExpanded: (path) {
+                        setState(() {
+                          if (!_expandedTags.remove(path)) {
+                            _expandedTags.add(path);
+                          }
+                        });
+                      },
+                      onTagContextMenu: (tag, position) =>
+                          unawaited(_onTagContextMenu(tag, position)),
+                      onOpenRoute: _openRoute,
+                      onOpenSettings: () => _openSettings('/preferences'),
+                      onSyncNow: () => unawaited(_syncNow()),
+                      onOpenWebDav: () => _openSettings('/webdav-settings'),
+                    );
+
+                    final list = SizedBox(
+                      width: listWidth,
+                      child: DesktopNoteList(
+                        title: isSearchMode ? '搜索' : _sectionTitle(),
+                        totalCount: isSearchMode
+                            ? _searchResults.length
+                            : (_section == DesktopSection.all
+                                ? provider.totalNotesCount
+                                : visible.length),
+                        notes: visible,
+                        selectedNoteId: _creatingDraft ? null : _selectedNoteId,
+                        searchController: _searchController,
+                        searchFocusNode: _searchFocusNode,
+                        onSearchChanged: _onSearchChanged,
+                        onClearSearch: _onClearSearch,
+                        onSelect: (note) => unawaited(_selectNote(note)),
+                        onContextMenu: (note, position) =>
+                            unawaited(_onNoteContextMenu(note, position)),
+                        onNewNote: () => unawaited(_startNewNote()),
+                        onLoadMore: _loadMore,
+                        onRefresh: () => unawaited(_refresh()),
+                        sortOrder: provider.sortOrder,
+                        onSortChanged: (order) {
+                          unawaited(provider.setSortOrder(order));
+                        },
+                        loading:
+                            isSearchMode ? _searchLoading : provider.isLoading,
+                        hasMore: isSearchMode
+                            ? _searchHasMore
+                            : provider.hasMoreData,
+                        searching: _searchLoading,
+                        isSearchMode: isSearchMode,
+                        emptyTitle: isSearchMode
+                            ? '没有找到匹配「${_query.trim()}」的笔记'
+                            : _emptyTitleForSection(),
+                        emptyHint: isSearchMode
+                            ? '换个关键词试试，支持标题、正文与 #标签 的全文搜索'
+                            : '点击「新建笔记」或按 Ctrl+N 开始记录',
+                      ),
+                    );
+
+                    final showDraft = _creatingDraft;
+                    final editor = showDraft || selectedNote != null
+                        ? DesktopEditorPane(
+                            key: _editorKey,
+                            note: showDraft ? null : selectedNote,
+                            draftContent: _draftSeed,
+                            autoFocus: showDraft || _selectedNoteId == null,
+                            onCreated: _onDraftCreated,
+                            onDeleted: (note) =>
+                                unawaited(_onNoteDeleted(note)),
+                            onCancelDraft: _cancelDraft,
+                            onTagTap: (tag) => unawaited(_selectTag(tag)),
+                          )
+                        : const _DesktopEmptyEditor();
+
+                    if (compact) {
+                      final editing = showDraft || selectedNote != null;
+                      return Row(
+                        children: [
+                          nav,
+                          _paneHairline(context),
+                          Expanded(child: editing ? editor : list),
+                        ],
+                      );
                     }
-                  });
-                },
-                onTagContextMenu: (tag, position) =>
-                    unawaited(_onTagContextMenu(tag, position)),
-                onOpenRoute: _openRoute,
-                onOpenSettings: () => unawaited(_openSettingsDrawer()),
-                onSyncNow: () => unawaited(_syncNow()),
-                onOpenWebDav: () => _openRoute('webdavSettings'),
-              );
 
-              final list = SizedBox(
-                width: listWidth,
-                child: DesktopNoteList(
-                  title: isSearchMode ? '搜索' : _sectionTitle(),
-                  totalCount: isSearchMode
-                      ? _searchResults.length
-                      : (_section == DesktopSection.all
-                          ? provider.totalNotesCount
-                          : visible.length),
-                  notes: visible,
-                  selectedNoteId: _creatingDraft ? null : _selectedNoteId,
-                  searchController: _searchController,
-                  searchFocusNode: _searchFocusNode,
-                  onSearchChanged: _onSearchChanged,
-                  onClearSearch: _onClearSearch,
-                  onSelect: (note) => unawaited(_selectNote(note)),
-                  onContextMenu: (note, position) =>
-                      unawaited(_onNoteContextMenu(note, position)),
-                  onNewNote: () => unawaited(_startNewNote()),
-                  onLoadMore: _loadMore,
-                  onRefresh: () => unawaited(_refresh()),
-                  sortOrder: provider.sortOrder,
-                  onSortChanged: (order) {
-                    unawaited(provider.setSortOrder(order));
+                    return Row(
+                      children: [
+                        nav,
+                        _paneHairline(context),
+                        list,
+                        _paneHairline(context),
+                        Expanded(child: editor),
+                      ],
+                    );
                   },
-                  loading: isSearchMode ? _searchLoading : provider.isLoading,
-                  hasMore: isSearchMode ? _searchHasMore : provider.hasMoreData,
-                  searching: _searchLoading,
-                  isSearchMode: isSearchMode,
-                  emptyTitle: isSearchMode
-                      ? '没有找到匹配「${_query.trim()}」的笔记'
-                      : _emptyTitleForSection(),
-                  emptyHint: isSearchMode
-                      ? '换个关键词试试，支持标题、正文与 #标签 的全文搜索'
-                      : '点击「新建笔记」或按 Ctrl+N 开始记录',
                 ),
-              );
-
-              final showDraft = _creatingDraft;
-              final editor = showDraft || selectedNote != null
-                  ? DesktopEditorPane(
-                      key: _editorKey,
-                      note: showDraft ? null : selectedNote,
-                      draftContent: _draftSeed,
-                      autoFocus: showDraft || _selectedNoteId == null,
-                      onCreated: _onDraftCreated,
-                      onDeleted: (note) => unawaited(_onNoteDeleted(note)),
-                      onCancelDraft: _cancelDraft,
-                      onTagTap: (tag) => unawaited(_selectTag(tag)),
-                    )
-                  : const _DesktopEmptyEditor();
-
-              if (compact) {
-                final editing = showDraft || selectedNote != null;
-                return Row(
-                  children: [
-                    nav,
-                    _paneHairline(context),
-                    Expanded(child: editing ? editor : list),
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  nav,
-                  _paneHairline(context),
-                  list,
-                  _paneHairline(context),
-                  Expanded(child: editor),
-                ],
-              );
-            },
-          ),
         ),
       ),
     );

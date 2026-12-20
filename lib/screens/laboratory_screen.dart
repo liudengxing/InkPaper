@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
@@ -41,14 +42,18 @@ class LaboratoryScreen extends StatelessWidget {
               title: l10n?.wereadSync ?? '微信读书笔记同步',
               subtitle:
                   l10n?.wereadSyncDescription ?? '把微信读书的划线与想法增量导入本地，一条划线一条笔记',
-              onTap: () => context.push('/settings/weread-sync'),
+              onTap: () =>
+                  pushSettingsDestination(context, '/settings/weread-sync'),
             ),
             SettingsRow(
               glyph: SettingsGlyph.refresh,
               title: l10n?.notionSync ?? 'Notion 同步',
               subtitle:
                   l10n?.notionSyncDescription ?? '将笔记同步到 Notion，支持双向同步和自动同步',
-              onTap: () => context.push('/settings/notion-settings'),
+              onTap: () => pushSettingsDestination(
+                context,
+                '/settings/notion-settings',
+              ),
             ),
           ],
         ),
@@ -60,7 +65,8 @@ class LaboratoryScreen extends StatelessWidget {
               glyph: SettingsGlyph.lock,
               title: l10n?.appLock ?? '启动锁',
               subtitle: l10n?.appLockEntrySubtitle ?? '密码、图案或指纹',
-              onTap: () => context.push('/settings/security'),
+              onTap: () =>
+                  pushSettingsDestination(context, '/settings/security'),
             ),
           ],
         ),

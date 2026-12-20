@@ -7,6 +7,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -746,8 +747,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           context,
           l10n?.webdavConfigSaved ?? 'WebDAV config saved',
         );
-        // 使用 GoRouter 的 pop 方法，避免导航历史为空的错误
-        context.pop();
+        // 桌面设置工作区里保存后留在当前页；移动端仍返回上一页。
+        if (!isEmbeddedInDesktopSettings(context)) {
+          context.pop();
+        }
       }
     } on Object catch (e) {
       if (mounted) {

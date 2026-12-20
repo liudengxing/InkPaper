@@ -26,7 +26,7 @@ InkPaper-Windows/
 │   │   ├── desktop_style.dart       DesktopTokens（尺寸/断点）、颜色、文字样式（纸本 token）
 │   │   ├── desktop_paper.dart       ★纸本改造新增：纸本小菜单（showDesktopPaperMenu）、图标按钮、标签胶囊、空态
 │   │   ├── desktop_settings_panel.dart ★纸本改造新增：从左缘抽出的设置目录面板（与设置首页同分组/行走纸本样式）
-│   │   ├── desktop_shell.dart       三栏壳：导航 + 列表 + 编辑区、快捷键、同步状态条、设置抽屉入口
+│   │   ├── desktop_shell.dart       三栏壳：导航 + 列表 + 编辑区、快捷键、同步状态条、设置工作区入口
 │   │   ├── desktop_nav_panel.dart   左侧导航（全部/最近/收藏/标签树/待办/随机漫步/设置 + 同步卡片）
 │   │   ├── desktop_note_list.dart   中间列表（标题/摘要/标签/时间/搜索结果/排序/多选删除）
 │   │   ├── desktop_editor_pane.dart 右侧编辑器（标题、正文、格式工具、插入图片/附件、保存状态、元信息）
@@ -180,7 +180,7 @@ InkPaper-Windows/
 ### 7.1 静态检查
 
 - 基线（worktree 创建时）：`flutter analyze` 60 issues（0 error / 1 warning `_withdrawConsent`）。
-- 当前（纸本审美改造后）：`flutter analyze` 全工程 **0 error**；1 条 warning（存量 `_withdrawConsent`，与基线同一处）；**108 条 info**（共 109 issues）。桌面改动范围 `flutter analyze lib/screens/desktop lib/widgets/settings_icons.dart lib/widgets/settings_kit.dart`：**0 issue**。
+- 当前（纸本审美改造 + 设置工作区后）：`flutter analyze` 全工程 **0 error**；1 条 warning（存量 `_withdrawConsent`，与基线同一处）；**107 条 info**（共 108 issues）。桌面改动范围（`lib/screens/desktop`、`settings_kit.dart`、`settings_desktop_scope.dart`、`settings_navigation.dart` 及本轮改动的设置页）**0 error / 0 warning**（仅少量既有 info）。
 
 ### 7.2 自动化测试
 
@@ -200,6 +200,7 @@ InkPaper-Windows/
 - 新增 `test/unit/load_notes_from_local_paging_test.dart`：**2/2 通过**（PAGE-DESK-01 全量刷新后 `hasMoreData=false` 且不在加载中；PAGE-DESK-02 删除后总数变为 1 并通知监听者）
 - 二轮回归：desktop_shell + home_search_delete_refresh + mi01_local_runtime + load_notes_from_local_paging 共 22/22 通过；首批修复共享 `loadNotesFromLocal` 时另跑 8 个相关文件 58 条全部通过。
 - 纸本审美改造回归：`desktop_shell_test` + `home_feed_options_test` + `note_chat_scope_test` + `random_review_ui_test` + `home_search_paging_test` 5 个文件合跑 **35/35 通过**（其中 `desktop_shell_test` **11/11**，含新增 DESK-11 设置抽屉：左缘抽出、宽 376、关闭按钮收起回到三栏壳、Esc 收起）；`home_feed_options_test` 与 `random_review_ui_test` 来自 cherry-pick 的 `3a3b9a3`。
+- 设置工作区回归（2026-12-20 下午）：DESK-11 重写为「设置进入左侧常驻目录 + 右侧内容页工作区，二级页在右侧栈内打开」，5 文件合跑仍 **35/35 通过**（`desktop_shell_test` 11/11）。
 - 原有测试：未删除、未屏蔽任何测试。全量 `flutter test` 分段运行结果见 `docs/windows/PROGRESS.md` 记录（含 1 个与本次改动无关的挂起文件 `home_shortcut_pills_test.dart` 说明）。
 
 ### 7.3 构建验证
@@ -216,7 +217,8 @@ InkPaper-Windows/
   - ✅ 移走现有库后首次启动：自动创建全新的 `notes.db`（81920 字节），随后恢复原库。
   - ✅ 分发包首次构建：`build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`（19.67 MB，53 条目，SHA256 `C48D004F2236EB089756BFE08BCAC5E6DF53551C3273D46AE5D8BDA75EFD6BB8`）；解压到含中文与空格的独立路径 `%TEMP%\InkPaper 独立验证\小纸笔记` 后启动成功。
   - ✅ **二轮补强重构建（含 3 个修复）**：`flutter build windows --release` 成功（143.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_fix3.log`），`data\app.so` 19,579,784 字节（2026-12-20 11:39）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,631,329 字节（19.68 MB）、54 条目、SHA256 `8A8A813DEFAB18DDB87DAAE8B7BCB98D1578084A1948941C33896FA34B541B82`**（替换旧包）。
-  - ✅ **纸本审美改造重构建（最终交付包，含设置抽屉）**：`flutter build windows --release` 成功（129.2s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_settings_drawer.log`），`data\app.so` 19,481,480 字节（2026-12-20 12:48），Release 目录 46 个文件、约 44.15 MB。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,579,736 字节（19.63 MB）、54 条目、SHA256 `DE6F9D9F6B2F12CC02279019CBB771060DAA47CBB5032649F8A31C6A6C3AF630`**（替换旧包；版本号仍为 `1.1.158+10261`）。
+  - ✅ **纸本审美改造重构建（含设置抽屉）**：`flutter build windows --release` 成功（129.2s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_settings_drawer.log`），`data\app.so` 19,481,480 字节（2026-12-20 12:48），Release 目录 46 个文件、约 44.15 MB。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,579,736 字节（19.63 MB）、54 条目、SHA256 `DE6F9D9F6B2F12CC02279019CBB771060DAA47CBB5032649F8A31C6A6C3AF630`**（替换旧包；版本号仍为 `1.1.158+10261`）。
+  - ✅ **设置工作区重构建（最终交付包）**：`flutter build windows --release` 成功（152.0s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_settings_workspace.log`），`data\app.so` 19,481,480 字节（2026-12-20 13:20），Release 目录 46 个文件、46,297,609 字节（约 44.15 MB）。重打分发包 `build\windows\x64\runner\InkPaper-1.1.158-windows-x64.zip`：**20,591,308 字节（19.64 MB）、54 条目、SHA256 `C5D8AC2C4164BC4564C3956AF776E0A84CBA7FC670F3E29145A1558A0556CA5E`**（替换旧包；版本号仍为 `1.1.158+10261`；设置为左侧常驻目录 + 右侧内容栈工作区）。
   - 前一次纸本改造首包（不含设置抽屉）：137.4s，日志 `F:\VibeCoding_Setup_BuildTools\win_build_release_aesthetic2.log`，`data\app.so` 19,465,096 字节（2026-12-20 12:35），ZIP 20,578,446 字节（19.62 MB）、54 条目、SHA256 `44B35C67C46F034EF3DBD11ADDD8C3B467357F9402B0A0C97E9BBCA49AE5F419`。
 - Android Debug：✅ `flutter build apk --debug` 成功（约 204s），产物 `build\app\outputs\flutter-apk\app-debug.apk`（184,924,298 字节），共享层改动未破坏 Android 编译。
 - Android Release：⛔ `flutter build apk --release` 失败于既有签名要求（`android/app/build.gradle` 第 26 行要求 `android/key.properties`，本机无此文件）；未绕过、未伪造签名，需在有发布签名配置的环境执行。
@@ -241,6 +243,11 @@ InkPaper-Windows/
   - 首启点左栏底部「设置」：面板自窗口左缘滑出（宽 376、纯 `surface` 纸面、右侧 1px 发丝线、30% 遮罩；标题「设置」+ 右上关闭 ×；分组标题「通用 / 数据管理 / 高级设置 / 产品体验 / 支持」与 `SettingsRow` 行、`SettingsGlyph` 线框图标、尾部箭头），内容与移动端设置首页一致但保持纸本桌面形态。
   - 点「偏好设置」：抽屉收起并进入 `PreferencesScreen`（纸本子页）；点左上「返回」回到三栏壳，抽屉保持收起；再次点「设置」，列表可滚动（11 项 + 页脚），点「关于」正常进入关于页。
   - 自动化覆盖：DESK-11 验证面板左缘贴合、宽度 376、高度铺满、关闭按钮与 Esc 均可收起、关闭后仍为三栏壳。实机验收后已关闭应用并清理测试数据目录。
+- ✅ **设置工作区（左侧常驻目录 + 右侧内容栈）实机验收（2026-12-20 下午，Release `win_build_release_settings_workspace.log`）**：
+  - 点左栏「设置」：直接进入应用内设置工作区（不再弹抽屉）——左侧 272 宽纸本目录常驻（顶部返回箭头 +「设置」标题、通用/数据管理/高级设置/产品体验/支持五组目录，当前项行首 2px 强调竖线 + 强调色文字/图标），右侧内容区显示偏好设置根页（左对齐 22px 桌面页头「偏好设置」，无返回箭头）。
+  - 偏好设置 →「侧边栏」：右侧内容栈打开「自定义侧边栏」，桌面页头前出现返回箭头，左侧目录保持常驻；点返回箭头回到偏好设置根页且箭头消失。
+  - 左目录切换「草稿箱」「备份与导入」「关于」：右侧根页即时切换（草稿箱空态、备份与导入分组列表、关于页左对齐内容），不再整页跳到移动端页面；备份与导入 →「本地备份与恢复」同样在右侧内容栈打开（TabBar + 导出/导入/维护），点返回回到备份与导入。
+  - 左上「返回笔记」退出设置工作区，回到三栏笔记壳；测试数据目录已清理。
 - ⏳ 仍未在 GUI 逐项点验：桌面待办视图、图片插入/附件打开、导入导出文件对话框、配真实 API Key 的 AI 对话；桌面未找到独立「最近删除」导航入口（提示文案称可在最近删除/设置恢复，设置「数据清理」子页未逐项打开确认）。
 - ⏳ Windows ↔ Android 真实 WebDAV 服务端到端联调未做（仅本机回环 HTTP 假 WebDAV 协议级集成测试，见 §7.2 与同步设计文档）。
 

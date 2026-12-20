@@ -1,9 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/services/update_check_diagnostics.dart';
 import 'package:inkpaper/services/update_check_service.dart';
@@ -162,13 +162,14 @@ class AboutScreen extends StatelessWidget {
                   glyph: SettingsGlyph.editNote,
                   title: l10n?.feedback ?? '意见反馈',
                   subtitle: '问题和建议直达',
-                  onTap: () => context.push('/feedback'),
+                  onTap: () => pushSettingsDestination(context, '/feedback'),
                 ),
                 SettingsRow(
                   glyph: SettingsGlyph.heart,
                   title: '赞助捐赠',
                   subtitle: '支持 InkPaper 持续开发',
-                  onTap: () => context.push('/settings/donate'),
+                  onTap: () =>
+                      pushSettingsDestination(context, '/settings/donate'),
                 ),
                 // 隐私政策入口（V1.1 新增）：用户体验改善计划的告知页会链接到
                 // 这里。放在「关于」里而不是新建页面，是为了不改变现有导航结构。
@@ -176,7 +177,8 @@ class AboutScreen extends StatelessWidget {
                   glyph: SettingsGlyph.shield,
                   title: '隐私政策',
                   subtitle: '了解我们收集什么、如何使用',
-                  onTap: () => context.push('/settings/privacy'),
+                  onTap: () =>
+                      pushSettingsDestination(context, '/settings/privacy'),
                 ),
               ],
             ),

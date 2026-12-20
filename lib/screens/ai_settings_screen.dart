@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/ai_insight_engine.dart';
 import 'package:inkpaper/services/deepseek_api_service.dart';
 import 'package:inkpaper/services/iflytek_speech_service.dart';
@@ -1312,7 +1313,10 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         context,
         AppLocalizationsSimple.of(context)?.saveConfiguration ?? 'AI配置已保存',
       );
-      Navigator.of(context).pop();
+      // 桌面设置工作区里保存后留在当前页；移动端仍返回上一页。
+      if (!isEmbeddedInDesktopSettings(context)) {
+        Navigator.of(context).pop();
+      }
     }
   }
 }

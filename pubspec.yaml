@@ -37,7 +37,7 @@ dependencies:
   # 国际化
   
   # HTTP请求
-  http: ^1.2.2
+  http: ^1.7.0
   
   # WebDAV 同步
   webdav_client: ^1.2.2

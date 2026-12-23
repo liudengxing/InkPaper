@@ -105,4 +105,36 @@ void main() {
     expect(provider.appConfig.aiModel, 'test-model');
     expect(provider.appConfig.customContinuationPrompt, '保留原文的语气');
   });
+
+  testWidgets('hides bottom Save button when AI assistant is disabled',
+      (tester) async {
+    final provider = _SettingsProvider()..appConfig = AppConfig();
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AppProvider>.value(
+        value: provider,
+        child: const MaterialApp(
+          locale: Locale('zh', 'CN'),
+          supportedLocales: [Locale('zh', 'CN')],
+          localizationsDelegates: [
+            AppLocalizationsSimple.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          home: AiSettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('保存'), findsNothing);
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+
+    expect(provider.appConfig.aiEnabled, isTrue);
+    expect(find.byTooltip('保存'), findsOneWidget);
+  });
 }

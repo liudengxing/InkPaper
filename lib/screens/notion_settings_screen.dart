@@ -212,6 +212,41 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
     }
   }
 
+  Future<void> _setDatabaseId(String? value) async {
+    setState(() {
+      _selectedDatabaseId = value;
+    });
+    if (value == null) {
+      return;
+    }
+    try {
+      await _syncService.setDatabaseId(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
+  Future<void> _setSyncDirection(String value) async {
+    setState(() => _syncDirection = value);
+    try {
+      await _syncService.setSyncDirection(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
   Future<void> _saveSettings({bool showSuccessMessage = true}) async {
     final l10n = AppLocalizationsSimple.of(context);
 
@@ -428,34 +463,21 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
           ),
           tooltip: l10n?.commonQuestions ?? '常见问题',
         ),
-        TextButton(
-          onPressed: _saveSettings,
-          child: Text(
-            l10n?.notionSave ?? '保存',
-            style: TextStyle(
-              color: accent,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
+        if (_isEnabled)
+          TextButton(
+            onPressed: _saveSettings,
+            child: Text(
+              l10n?.notionSave ?? '保存',
+              style: TextStyle(
+                color: accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
-        ),
       ],
       children: [
         SettingsSection(
-          title: l10n?.notionHowToGetToken ?? '如何获取 Notion 访问令牌？',
-          divided: false,
-          children: [
-            SettingsInfo(
-              l10n?.notionTokenInstructions ??
-                  '1. 访问 https://www.notion.so/my-integrations\n'
-                      '2. 点击"New integration"创建集成\n'
-                      '3. 复制"Internal Integration Token"\n'
-                      '4. 在 Notion 中分享数据库给该集成',
-            ),
-          ],
-        ),
-        SettingsSection(
-          title: '连接',
           children: [
             SettingsSwitchRow(
               glyph: SettingsGlyph.refresh,
@@ -464,176 +486,193 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               value: _isEnabled,
               onChanged: (value) => unawaited(_setEnabled(value)),
             ),
-            SettingsField(
-              label: l10n?.notionAccessToken ?? '访问令牌',
-              controller: _tokenController,
-              obscure: true,
-              hint: l10n?.notionTokenHint ?? '输入 Notion Integration Token',
-              prefixGlyph: SettingsGlyph.key,
-            ),
-            SettingsRow(
-              glyph: SettingsGlyph.link,
-              title: l10n?.notionTest ?? '测试',
-              subtitle: '验证访问令牌能否访问 Notion',
-              onTap: _isTesting ? null : _testConnection,
-              trailing: _isTesting
-                  ? const SettingsRowSpinner()
-                  : SettingsIcon(
-                      SettingsGlyph.chevronRight,
-                      size: SettingsMetrics.chevronSize,
-                      color: SettingsPalette.chevron(context),
-                    ),
-            ),
           ],
         ),
-        SettingsSection(
-          children: [
-            SettingsRow(
-              glyph: SettingsGlyph.book,
-              title: l10n?.notionSelectDatabase ?? '选择数据库',
-              showChevron: false,
-              trailing: SizedBox(
-                width: 170,
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedDatabaseId,
-                    isExpanded: true,
-                    isDense: true,
-                    alignment: Alignment.centerRight,
-                    borderRadius: BorderRadius.circular(10),
-                    icon: SettingsIcon(
-                      SettingsGlyph.arrowDown,
-                      size: 15,
-                      color: SettingsPalette.chevron(context),
-                    ),
-                    hint: Text(
-                      l10n?.notionSelectDatabaseHint ?? '选择一个 Notion 数据库',
-                      overflow: TextOverflow.ellipsis,
+        if (_isEnabled) ...[
+          SettingsSection(
+            title: l10n?.notionHowToGetToken ?? '如何获取 Notion 访问令牌？',
+            divided: false,
+            children: [
+              SettingsInfo(
+                l10n?.notionTokenInstructions ??
+                    '1. 访问 https://www.notion.so/my-integrations\n'
+                        '2. 点击"New integration"创建集成\n'
+                        '3. 复制"Internal Integration Token"\n'
+                        '4. 在 Notion 中分享数据库给该集成',
+              ),
+            ],
+          ),
+          SettingsSection(
+            title: '连接',
+            children: [
+              SettingsField(
+                label: l10n?.notionAccessToken ?? '访问令牌',
+                controller: _tokenController,
+                obscure: true,
+                hint: l10n?.notionTokenHint ?? '输入 Notion Integration Token',
+                prefixGlyph: SettingsGlyph.key,
+              ),
+              SettingsRow(
+                glyph: SettingsGlyph.link,
+                title: l10n?.notionTest ?? '测试',
+                subtitle: '验证访问令牌能否访问 Notion',
+                onTap: _isTesting ? null : _testConnection,
+                trailing: _isTesting
+                    ? const SettingsRowSpinner()
+                    : SettingsIcon(
+                        SettingsGlyph.chevronRight,
+                        size: SettingsMetrics.chevronSize,
+                        color: SettingsPalette.chevron(context),
+                      ),
+              ),
+            ],
+          ),
+          SettingsSection(
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.book,
+                title: l10n?.notionSelectDatabase ?? '选择数据库',
+                showChevron: false,
+                trailing: SizedBox(
+                  width: 170,
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _selectedDatabaseId,
+                      isExpanded: true,
+                      isDense: true,
+                      alignment: Alignment.centerRight,
+                      borderRadius: BorderRadius.circular(10),
+                      icon: SettingsIcon(
+                        SettingsGlyph.arrowDown,
+                        size: 15,
+                        color: SettingsPalette.chevron(context),
+                      ),
+                      hint: Text(
+                        l10n?.notionSelectDatabaseHint ?? '选择一个 Notion 数据库',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: SettingsPalette.value(context),
+                        ),
+                      ),
                       style: TextStyle(
                         fontSize: 13.5,
                         color: SettingsPalette.value(context),
+                        fontFamily: theme.textTheme.bodyMedium?.fontFamily,
                       ),
-                    ),
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: SettingsPalette.value(context),
-                      fontFamily: theme.textTheme.bodyMedium?.fontFamily,
-                    ),
-                    items: _databases
-                        .map(
-                          (db) => DropdownMenuItem(
-                            value: db.id,
-                            child: Text(
-                              db.title,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: textColor,
+                      items: _databases
+                          .map(
+                            (db) => DropdownMenuItem(
+                              value: db.id,
+                              child: Text(
+                                db.title,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: textColor,
+                                ),
                               ),
                             ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      setState(() {
-                        _selectedDatabaseId = value;
-                      });
-                    },
+                          )
+                          .toList(),
+                      onChanged: (value) => unawaited(_setDatabaseId(value)),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-        SettingsSection(
-          title: l10n?.notionSyncDirection ?? '同步方向',
-          children: [
-            RadioGroup<String>(
-              groupValue: _syncDirection,
-              onChanged: (value) {
-                if (value == null) {
-                  return;
-                }
-                setState(() => _syncDirection = value);
-              },
-              child: Column(
-                children: [
-                  _buildDirectionRow(
-                    glyph: SettingsGlyph.arrowUp,
-                    title: l10n?.notionSyncToNotion ?? '仅同步到 Notion',
-                    subtitle: l10n?.notionSyncToNotionDesc ?? '本地笔记 → Notion',
-                    value: 'to_notion',
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: SettingsMetrics.dividerIndent,
-                    ),
-                    child: Container(
-                      height: 1,
-                      color: SettingsPalette.divider(context),
-                    ),
-                  ),
-                  _buildDirectionRow(
-                    glyph: SettingsGlyph.arrowDown,
-                    title: l10n?.notionSyncFromNotion ?? '仅从 Notion 同步',
-                    subtitle: l10n?.notionSyncFromNotionDesc ?? 'Notion → 本地笔记',
-                    value: 'from_notion',
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: SettingsMetrics.dividerIndent,
-                    ),
-                    child: Container(
-                      height: 1,
-                      color: SettingsPalette.divider(context),
-                    ),
-                  ),
-                  _buildDirectionRow(
-                    glyph: SettingsGlyph.shuffle,
-                    title: l10n?.notionSyncBoth ?? '双向同步',
-                    subtitle: l10n?.notionSyncBothDesc ?? '本地笔记 ↔ Notion',
-                    value: 'both',
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        _buildFieldMappingSection(),
-        SettingsSection(
-          children: [
-            SettingsSwitchRow(
-              glyph: SettingsGlyph.refresh,
-              title: l10n?.notionAutoSync ?? '自动同步',
-              subtitle: l10n?.notionAutoSyncWhen ?? '创建或修改笔记时自动同步',
-              value: _isAutoSync,
-              onChanged: (value) => unawaited(_setAutoSync(value)),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
-          child: SettingsPrimaryButton(
-            label: l10n?.notionSyncNowButton ?? '立即同步',
-            glyph: SettingsGlyph.download,
-            busy: _isSyncing,
-            onPressed: _isSyncing ? null : _syncNow,
+            ],
           ),
-        ),
-        if (_lastSyncTime != null)
+          SettingsSection(
+            title: l10n?.notionSyncDirection ?? '同步方向',
+            children: [
+              RadioGroup<String>(
+                groupValue: _syncDirection,
+                onChanged: (value) {
+                  if (value == null) {
+                    return;
+                  }
+                  unawaited(_setSyncDirection(value));
+                },
+                child: Column(
+                  children: [
+                    _buildDirectionRow(
+                      glyph: SettingsGlyph.arrowUp,
+                      title: l10n?.notionSyncToNotion ?? '仅同步到 Notion',
+                      subtitle: l10n?.notionSyncToNotionDesc ?? '本地笔记 → Notion',
+                      value: 'to_notion',
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        left: SettingsMetrics.dividerIndent,
+                      ),
+                      child: Container(
+                        height: 1,
+                        color: SettingsPalette.divider(context),
+                      ),
+                    ),
+                    _buildDirectionRow(
+                      glyph: SettingsGlyph.arrowDown,
+                      title: l10n?.notionSyncFromNotion ?? '仅从 Notion 同步',
+                      subtitle:
+                          l10n?.notionSyncFromNotionDesc ?? 'Notion → 本地笔记',
+                      value: 'from_notion',
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        left: SettingsMetrics.dividerIndent,
+                      ),
+                      child: Container(
+                        height: 1,
+                        color: SettingsPalette.divider(context),
+                      ),
+                    ),
+                    _buildDirectionRow(
+                      glyph: SettingsGlyph.shuffle,
+                      title: l10n?.notionSyncBoth ?? '双向同步',
+                      subtitle: l10n?.notionSyncBothDesc ?? '本地笔记 ↔ Notion',
+                      value: 'both',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          _buildFieldMappingSection(),
+          SettingsSection(
+            children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.refresh,
+                title: l10n?.notionAutoSync ?? '自动同步',
+                subtitle: l10n?.notionAutoSyncWhen ?? '创建或修改笔记时自动同步',
+                value: _isAutoSync,
+                onChanged: (value) => unawaited(_setAutoSync(value)),
+              ),
+            ],
+          ),
           Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Center(
-              child: Text(
-                l10n?.notionLastSyncTime(_formatDateTime(_lastSyncTime!)) ??
-                    '最后同步: ${_formatDateTime(_lastSyncTime!)}',
-                style: TextStyle(
-                  color: SettingsPalette.subtitle(context),
-                  fontSize: 12,
+            padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
+            child: SettingsPrimaryButton(
+              label: l10n?.notionSyncNowButton ?? '立即同步',
+              glyph: SettingsGlyph.download,
+              busy: _isSyncing,
+              onPressed: _isSyncing ? null : _syncNow,
+            ),
+          ),
+          if (_lastSyncTime != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Center(
+                child: Text(
+                  l10n?.notionLastSyncTime(_formatDateTime(_lastSyncTime!)) ??
+                      '最后同步: ${_formatDateTime(_lastSyncTime!)}',
+                  style: TextStyle(
+                    color: SettingsPalette.subtitle(context),
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ),
-          ),
+        ],
       ],
     );
   }

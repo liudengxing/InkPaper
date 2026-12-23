@@ -148,11 +148,13 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             ),
           ),
         ],
-        bottomBar: SettingsPrimaryButton(
-          label: l10n?.save ?? '保存并同步',
-          glyph: SettingsGlyph.check,
-          onPressed: _saveConfig,
-        ),
+        bottomBar: _enabled
+            ? SettingsPrimaryButton(
+                label: l10n?.save ?? '保存并同步',
+                glyph: SettingsGlyph.check,
+                onPressed: _saveConfig,
+              )
+            : null,
         children: [
           SettingsSection(
             children: [

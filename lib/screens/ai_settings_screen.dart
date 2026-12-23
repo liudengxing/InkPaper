@@ -99,14 +99,16 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
           ),
         ),
       ],
-      bottomBar: Tooltip(
-        message: saveLabel,
-        child: SettingsPrimaryButton(
-          label: saveLabel,
-          glyph: SettingsGlyph.check,
-          onPressed: () => _saveSettings(appProvider),
-        ),
-      ),
+      bottomBar: appConfig.aiEnabled
+          ? Tooltip(
+              message: saveLabel,
+              child: SettingsPrimaryButton(
+                label: saveLabel,
+                glyph: SettingsGlyph.check,
+                onPressed: () => _saveSettings(appProvider),
+              ),
+            )
+          : null,
       children: [
         SettingsSection(
           title: l10n.aiFeatures,

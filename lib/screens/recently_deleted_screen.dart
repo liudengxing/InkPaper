@@ -134,25 +134,13 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
     required String content,
     required String confirmText,
   }) =>
-      showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(title),
-          content: Text(content),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(AppLocalizationsSimple.of(context)?.cancel ?? '取消'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-              ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(confirmText),
-            ),
-          ],
-        ),
+      showSettingsConfirmDialog(
+        context,
+        title: title,
+        message: content,
+        cancelLabel: AppLocalizationsSimple.of(context)?.cancel ?? '取消',
+        confirmLabel: confirmText,
+        destructive: true,
       );
 
   @override

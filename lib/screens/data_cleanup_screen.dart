@@ -560,25 +560,13 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
 
   // 确认对话框
   Future<bool?> _showConfirmDialog(String title, String message) =>
-      showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(title),
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(AppLocalizationsSimple.of(context)?.cancel ?? '取消'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-              ),
-              child: Text(AppLocalizationsSimple.of(context)?.confirm ?? '确认'),
-            ),
-          ],
-        ),
+      showSettingsConfirmDialog(
+        context,
+        title: title,
+        message: message,
+        confirmLabel: AppLocalizationsSimple.of(context)?.confirm ?? '确认',
+        cancelLabel: AppLocalizationsSimple.of(context)?.cancel ?? '取消',
+        destructive: true,
       );
 
   // 成功提示 (已升级为SnackBarUtils)

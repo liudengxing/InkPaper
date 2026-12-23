@@ -199,25 +199,14 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
   }
 
   Future<void> _resetSyncState() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('重置同步记录？'),
-        content: const Text(
-          '只会清空「哪本书同步到哪」的进度，已经导入的笔记不会被删除。'
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: '重置同步记录？',
+      message: '只会清空「哪本书同步到哪」的进度，已经导入的笔记不会被删除。'
           '下一次同步会重新比对一遍（已存在的笔记不会重复导入）。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('重置'),
-          ),
-        ],
-      ),
+      cancelLabel: '取消',
+      confirmLabel: '重置',
+      destructive: true,
     );
     if (confirmed != true) {
       return;

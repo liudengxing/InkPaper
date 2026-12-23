@@ -15,6 +15,7 @@ import 'package:inkpaper/utils/image_utils.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:video_player/video_player.dart';
 
@@ -1683,7 +1684,11 @@ class _PhotoPageState extends State<_PhotoPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.error_outline, size: 60, color: Colors.red[300]),
+            Icon(
+              Icons.error_outline,
+              size: 60,
+              color: SettingsPalette.danger(context),
+            ),
             const SizedBox(height: 16),
             Text(
               message,

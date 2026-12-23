@@ -674,7 +674,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                 bottomRight: Radius.circular(16),
               ),
               border: isError
-                  ? Border.all(color: Colors.orange.withValues(alpha: 0.4))
+                  ? Border.all(
+                      color: SettingsPalette.danger(context)
+                          .withValues(alpha: 0.4),
+                    )
                   : null,
             ),
             child: Column(
@@ -685,7 +688,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                   style: TextStyle(
                     fontSize: 14,
                     height: 1.65,
-                    color: isError ? Colors.orange[800] : Colors.white,
+                    color: isError
+                        ? SettingsPalette.danger(context)
+                        : Colors.white,
                   ),
                 ),
                 if (!isError)

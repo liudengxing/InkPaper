@@ -29,6 +29,7 @@ import 'package:inkpaper/widgets/note_more_options_menu.dart';
 import 'package:inkpaper/widgets/note_preview_text.dart';
 import 'package:inkpaper/widgets/note_recordings_section.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -229,7 +230,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                   ),
                 ],
               ),
-              backgroundColor: Colors.orange,
+              backgroundColor: SettingsPalette.danger(context),
               behavior: SnackBarBehavior.floating,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
@@ -253,7 +254,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
                 ),
               ],
             ),
-            backgroundColor: Colors.red,
+            backgroundColor: SettingsPalette.danger(context),
             behavior: SnackBarBehavior.floating,
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),

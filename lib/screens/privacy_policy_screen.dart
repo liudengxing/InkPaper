@@ -129,11 +129,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
     setState(() {
       _consent = consent;
       _enabled = enabled;
-      _optedIn = _coordinator.buildEnabled
-          ? optedIn
-          : _optOutSaved
-              ? false
-              : optedIn;
+      _optedIn = _coordinator.buildEnabled ? optedIn : !_optOutSaved && optedIn;
       _preferOptedIn = !_coordinator.buildEnabled && !_optOutSaved;
       _loadFailed = loadFailed;
       _reference = reference;
@@ -187,13 +183,16 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
     final persistOnly = !coordinator.buildEnabled;
     setState(() {
       _busy = true;
-      if (!next) _optOutSaved = false;
+      if (!next) {
+        _optOutSaved = false;
+      }
     });
 
     String? message;
     try {
       if (persistOnly) {
         if (next) {
+          _optOutSaved = false;
           await coordinator.dismissConsentPrompt();
         } else {
           _optOutSaved = false;
@@ -204,7 +203,9 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
             _optOutSaved = true;
           }
         }
-        if (!mounted) return;
+        if (!mounted) {
+          return;
+        }
         if (message != null) {
           ScaffoldMessenger.of(context)
               .showSnackBar(SnackBar(content: Text(message)));
@@ -262,7 +263,7 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
       title: '隐私政策',
       showBack: false,
       actions: [
-        CloseButton(onPressed: () => context.pop()),
+        AppBarNavButton.close(context, onPressed: () => context.pop()),
       ],
       children: [
         if (_loadFailed)

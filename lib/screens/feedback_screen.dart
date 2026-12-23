@@ -271,66 +271,58 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
 
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: colors.surface,
-        surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
-        ),
-        title: Row(
-          children: [
-            SettingsIcon(
-              SettingsGlyph.checkCircle,
-              color: accent,
-              size: 22,
-            ),
-            const SizedBox(width: 8),
-            const Text('反馈已收到', style: TextStyle(fontSize: 17)),
-          ],
+      builder: (dialogContext) => SettingsDialog(
+        title: '反馈已收到',
+        leading: SettingsIcon(
+          SettingsGlyph.checkCircle,
+          color: accent,
+          size: 22,
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              '感谢你的反馈，我们会认真阅读。',
-              style: TextStyle(
-                fontSize: 14,
-                height: 1.6,
-                color: secondary,
-              ),
-            ),
-            if (feedbackId != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                '编号：${feedbackId.substring(0, feedbackId.length > 8 ? 8 : feedbackId.length)}…',
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+              child: Text(
+                '感谢你的反馈，我们会认真阅读。',
                 style: TextStyle(
-                  fontSize: 12,
-                  color: tertiary,
+                  fontSize: 14,
+                  height: 1.6,
+                  color: secondary,
                 ),
               ),
-            ],
+            ),
+            if (feedbackId != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
+                child: Text(
+                  '编号：${feedbackId.substring(0, feedbackId.length > 8 ? 8 : feedbackId.length)}…',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: tertiary,
+                  ),
+                ),
+              ),
+            SettingsPrimaryButton(
+              label: '好的',
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+                // 提交完成后回到上一页，避免用户对着空表单再点一次。
+                // 用 `canPop()` 先判断：本页也可能作为首屏被直接打开（例如测试
+                // 环境、或将来嵌入别的导航容器），那种情况下没有可返回的栈，
+                // 直接 pop 会抛异常。
+                if (!mounted) {
+                  return;
+                }
+                final router = GoRouter.maybeOf(context);
+                if (router != null && router.canPop()) {
+                  context.pop();
+                }
+              },
+            ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(dialogContext).pop();
-              // 提交完成后回到上一页，避免用户对着空表单再点一次。
-              // 用 `canPop()` 先判断：本页也可能作为首屏被直接打开（例如测试
-              // 环境、或将来嵌入别的导航容器），那种情况下没有可返回的栈，
-              // 直接 pop 会抛异常。
-              if (!mounted) {
-                return;
-              }
-              final router = GoRouter.maybeOf(context);
-              if (router != null && router.canPop()) {
-                context.pop();
-              }
-            },
-            child: const Text('好的'),
-          ),
-        ],
       ),
     );
   }

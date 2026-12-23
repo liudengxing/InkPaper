@@ -850,43 +850,48 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-        title: Text(
-          _text('连接失败', 'Connection failed'),
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final row in rows) ...[
-                Text(
-                  row.$1,
-                  style: TextStyle(fontSize: 12, color: labelColor),
+      builder: (dialogContext) => SettingsDialog(
+        title: _text('连接失败', 'Connection failed'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.5,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final row in rows) ...[
+                      Text(
+                        row.$1,
+                        style: TextStyle(fontSize: 12, color: labelColor),
+                      ),
+                      const SizedBox(height: 2),
+                      SelectableText(
+                        row.$2,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 2),
-                SelectableText(
-                  row.$2,
-                  style:
-                      TextStyle(fontSize: 13, height: 1.45, color: textColor),
-                ),
-                const SizedBox(height: 12),
-              ],
-            ],
-          ),
+              ),
+            ),
+            SettingsPrimaryButton(
+              label: _text('知道了', 'OK'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(_text('知道了', 'OK')),
-          ),
-        ],
       ),
     );
   }
@@ -894,70 +899,81 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   void _showFAQDialog() {
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_text('AI 配置说明', 'AI setup')),
-        scrollable: true,
+      builder: (dialogContext) => SettingsDialog(
+        title: _text('AI 配置说明', 'AI setup'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildFAQItem(
-              context,
-              question: '🔑 API 密钥从哪里来？',
-              answer: '请到对应 AI 服务商控制台创建 API Key。\n\n'
-                  '常见兼容 OpenAI 格式的服务商包括：\n'
-                  '• DeepSeek：platform.deepseek.com\n'
-                  '• 智谱 GLM：open.bigmodel.cn\n'
-                  '• 通义千问：dashscope.aliyun.com\n'
-                  '• Moonshot：platform.moonshot.cn\n'
-                  '• OpenAI：platform.openai.com\n\n'
-                  '具体模型名和可用 API 地址以服务商当前文档为准。',
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.55,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildFAQItem(
+                      context,
+                      question: '🔑 API 密钥从哪里来？',
+                      answer: '请到对应 AI 服务商控制台创建 API Key。\n\n'
+                          '常见兼容 OpenAI 格式的服务商包括：\n'
+                          '• DeepSeek：platform.deepseek.com\n'
+                          '• 智谱 GLM：open.bigmodel.cn\n'
+                          '• 通义千问：dashscope.aliyun.com\n'
+                          '• Moonshot：platform.moonshot.cn\n'
+                          '• OpenAI：platform.openai.com\n\n'
+                          '具体模型名和可用 API 地址以服务商当前文档为准。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '🧩 模型名称怎么填？',
+                      answer:
+                          '模型名称直接填写服务商文档中的 model 字段，例如 deepseek-flash、gpt-4o、qwen-plus。\n\n'
+                          '“示例”按钮只负责快速填入常见模型和 API 地址，不限制你输入新模型。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '❌ 连接失败？',
+                      answer: '1. 检查 API 地址格式（需 https://）\n'
+                          '2. 确认 API 密钥完整复制无误\n'
+                          '3. 确认模型名和服务商当前文档一致\n'
+                          '4. 检查账户额度、网络和服务商可用状态\n\n'
+                          '可以先用“测试 API 连接”验证当前输入框内容。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '🔧 高级功能',
+                      answer: '• 模型输入框：支持任意兼容 OpenAI 格式的模型名\n'
+                          '• 聚合服务：可配置兼容 OpenAI 格式的中转服务\n'
+                          '• 自定义提示词：个性化 AI 输出风格\n'
+                          '• API 地址可自定义（代理/自建服务）',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '🔒 安全说明',
+                      answer: 'API 密钥在本机加密保存，请求时用于向你配置的 AI 服务验证身份。\n'
+                          'AI 功能仅在你主动点击时调用，不会自动运行。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '配置原则',
+                      answer: '1. 优先按服务商官方文档填写 API 地址和模型名\n'
+                          '2. 保存前先测试连接，避免保存不可用配置\n'
+                          '3. 自定义模式可填写服务商提供的新模型名',
+                    ),
+                  ],
+                ),
+              ),
             ),
-            _buildFAQItem(
-              context,
-              question: '🧩 模型名称怎么填？',
-              answer:
-                  '模型名称直接填写服务商文档中的 model 字段，例如 deepseek-flash、gpt-4o、qwen-plus。\n\n'
-                  '“示例”按钮只负责快速填入常见模型和 API 地址，不限制你输入新模型。',
-            ),
-            _buildFAQItem(
-              context,
-              question: '❌ 连接失败？',
-              answer: '1. 检查 API 地址格式（需 https://）\n'
-                  '2. 确认 API 密钥完整复制无误\n'
-                  '3. 确认模型名和服务商当前文档一致\n'
-                  '4. 检查账户额度、网络和服务商可用状态\n\n'
-                  '可以先用“测试 API 连接”验证当前输入框内容。',
-            ),
-            _buildFAQItem(
-              context,
-              question: '🔧 高级功能',
-              answer: '• 模型输入框：支持任意兼容 OpenAI 格式的模型名\n'
-                  '• 聚合服务：可配置兼容 OpenAI 格式的中转服务\n'
-                  '• 自定义提示词：个性化 AI 输出风格\n'
-                  '• API 地址可自定义（代理/自建服务）',
-            ),
-            _buildFAQItem(
-              context,
-              question: '🔒 安全说明',
-              answer: 'API 密钥在本机加密保存，请求时用于向你配置的 AI 服务验证身份。\n'
-                  'AI 功能仅在你主动点击时调用，不会自动运行。',
-            ),
-            _buildFAQItem(
-              context,
-              question: '配置原则',
-              answer: '1. 优先按服务商官方文档填写 API 地址和模型名\n'
-                  '2. 保存前先测试连接，避免保存不可用配置\n'
-                  '3. 自定义模式可填写服务商提供的新模型名',
+            SettingsPrimaryButton(
+              label: _text('关闭', 'Close'),
+              onPressed: () => Navigator.pop(dialogContext),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(_text('关闭', 'Close')),
-          ),
-        ],
       ),
     );
   }

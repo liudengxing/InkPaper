@@ -386,7 +386,7 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
                       color: delta.startsWith('+')
                           ? accent
                           : (delta.startsWith('-')
-                              ? Colors.orange
+                              ? SettingsPalette.danger(context)
                               : secondaryColor),
                     ),
                   ),
@@ -522,7 +522,10 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
             const SizedBox(height: 12),
             Text(
               'AI 调用失败，已降级为本地统计：${result.remoteError}',
-              style: TextStyle(fontSize: 11, color: Colors.orange[700]),
+              style: TextStyle(
+                fontSize: 11,
+                color: SettingsPalette.danger(context),
+              ),
             ),
           ],
           const SizedBox(height: 16),
@@ -614,7 +617,10 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
       padding: const EdgeInsets.only(bottom: 12),
       child: Text(
         message,
-        style: TextStyle(fontSize: 13, color: Colors.orange[700]),
+        style: TextStyle(
+          fontSize: 13,
+          color: SettingsPalette.danger(context),
+        ),
       ),
     );
   }

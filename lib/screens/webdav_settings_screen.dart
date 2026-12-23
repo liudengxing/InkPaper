@@ -1201,7 +1201,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             ElevatedButton(
               onPressed: () => Navigator.of(context).pop(true),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.orange,
+                backgroundColor: SettingsPalette.danger(context),
               ),
               child: Text(
                 l10n?.confirmRestore ?? '确认恢复',
@@ -1384,7 +1384,8 @@ class _ProgressDialogState extends State<_ProgressDialog> {
         ? AppTheme.darkTextSecondaryColor
         : AppTheme.textSecondaryColor;
     final hasError = _error != null;
-    final statusColor = hasError ? Colors.red : primaryColor;
+    final statusColor =
+        hasError ? SettingsPalette.danger(context) : primaryColor;
 
     return PopScope(
       canPop: hasError,

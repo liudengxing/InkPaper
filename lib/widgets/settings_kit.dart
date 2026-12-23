@@ -250,6 +250,18 @@ Future<bool?> showSettingsConfirmDialog(
 
 /// 目录弹层。由设置页打开、需要沿用「纸本目录」语言时使用；
 /// 返回键和焦点行为交给 PopScope / Navigator，不在这里拦截。
+class _SettingsDialogFirstChild extends InheritedWidget {
+  const _SettingsDialogFirstChild({required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SettingsDialogFirstChild>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(covariant _SettingsDialogFirstChild oldWidget) =>
+      false;
+}
+
 class SettingsDialog extends StatelessWidget {
   const SettingsDialog({
     required this.title,
@@ -287,10 +299,9 @@ class SettingsDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: SettingsMetrics.dialogHeaderHeight,
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
                       child: Semantics(
@@ -324,7 +335,10 @@ class SettingsDialog extends StatelessWidget {
                   ],
                 ),
               ),
-              ...children,
+              if (children.isNotEmpty) ...[
+                _SettingsDialogFirstChild(child: children.first),
+                ...children.sublist(1),
+              ],
               if (content case final content?) content,
             ],
           ),
@@ -676,8 +690,13 @@ class SettingsSection extends StatelessWidget {
     }
 
     final title = this.title;
+    final topGap = (title == null &&
+            trailing == null &&
+            _SettingsDialogFirstChild.of(context))
+        ? 0.0
+        : SettingsMetrics.sectionGap;
     return Padding(
-      padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
+      padding: EdgeInsets.only(top: topGap),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -968,7 +987,7 @@ class SettingsActionButton extends StatelessWidget {
         label: hasLabel ? null : tooltip,
         excludeSemantics: hasLabel,
         child: Material(
-          color: accent.withValues(alpha: 0.08),
+          color: hasLabel ? accent.withValues(alpha: 0.08) : Colors.transparent,
           borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

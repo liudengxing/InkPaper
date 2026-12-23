@@ -7,7 +7,6 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/reminder_notification_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -275,7 +274,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
       background: Container(
         margin: const EdgeInsets.symmetric(vertical: 6),
         decoration: BoxDecoration(
-          color: Colors.red.shade400,
+          color: SettingsPalette.danger(context),
           borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
         ),
         alignment: Alignment.centerRight,
@@ -557,71 +556,16 @@ class _NotificationsScreenState extends State<NotificationsScreen>
       return;
     }
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-        return AlertDialog(
-          backgroundColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: Text(
-            AppLocalizationsSimple.of(context)?.clearReadNotifications ??
-                '清除已读通知',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              color: isDarkMode
-                  ? AppTheme.darkTextPrimaryColor
-                  : AppTheme.textPrimaryColor,
-            ),
-          ),
-          content: Text(
-            AppLocalizationsSimple.of(context)
-                    ?.confirmClearReadNotifications(readCount) ??
-                '确定要清除 $readCount 条已读通知吗？此操作不可恢复。',
-            style: TextStyle(
-              fontSize: 14,
-              color: isDarkMode
-                  ? AppTheme.darkTextSecondaryColor
-                  : AppTheme.textSecondaryColor,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () {
-                HapticFeedback.selectionClick();
-                Navigator.pop(context, false);
-              },
-              child: Text(
-                '取消',
-                style: TextStyle(
-                  fontSize: 16,
-                  color: isDarkMode
-                      ? AppTheme.primaryLightColor
-                      : AppTheme.primaryColor,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            TextButton(
-              onPressed: () {
-                HapticFeedback.mediumImpact();
-                Navigator.pop(context, true);
-              },
-              child: Text(
-                '确定',
-                style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.red.shade400,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        );
-      },
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: AppLocalizationsSimple.of(context)?.clearReadNotifications ??
+          '清除已读通知',
+      message: AppLocalizationsSimple.of(context)
+              ?.confirmClearReadNotifications(readCount) ??
+          '确定要清除 $readCount 条已读通知吗？此操作不可恢复。',
+      cancelLabel: '取消',
+      confirmLabel: '确定',
+      destructive: true,
     );
 
     if (confirmed != true) {

@@ -289,27 +289,15 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
     if (report == null || report.isEmpty) {
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('删除未引用附件'),
-        content: Text(
-          '将删除 ${report.fileNames.length} 个没有被任何笔记引用的图片文件，'
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: '删除未引用附件',
+      message: '将删除 ${report.fileNames.length} 个没有被任何笔记引用的图片文件，'
           '释放约 ${report.totalMB.toStringAsFixed(1)} MB。\n\n'
           '这个操作不可撤销。如果还没做「附件本地化」，请先做完再清理。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      cancelLabel: '取消',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (confirmed != true || !mounted) {
       return;
@@ -362,27 +350,15 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   }
 
   Future<void> _confirmAndMergeDuplicates() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('合并重复笔记'),
-        content: Text(
-          '将删除 $_duplicateRemovable 条重复副本，每组保留创建时间最早的那条，'
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: '合并重复笔记',
+      message: '将删除 $_duplicateRemovable 条重复副本，每组保留创建时间最早的那条，'
           '标签 / 置顶 / 引用取并集，时间沿用保留条。\n\n'
           '这个操作不可撤销，建议先导出一份备份。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确定合并'),
-          ),
-        ],
-      ),
+      cancelLabel: '取消',
+      confirmLabel: '确定合并',
+      destructive: true,
     );
     if (confirmed != true || !mounted) {
       return;
@@ -1455,21 +1431,13 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
 
   // 显示导入成功对话框
   void _showImportSuccessDialog(int count) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title:
-            Text(AppLocalizationsSimple.of(context)?.importSuccess ?? '导入成功'),
-        content: Text(
+    showSettingsConfirmDialog(
+      context,
+      title: AppLocalizationsSimple.of(context)?.importSuccess ?? '导入成功',
+      message:
           '${AppLocalizationsSimple.of(context)?.dataImported ?? '成功导入'} $count ${AppLocalizationsSimple.of(context)?.itemsNote ?? '条笔记'}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppLocalizationsSimple.of(context)?.confirm ?? '确定'),
-          ),
-        ],
-      ),
+      confirmLabel: AppLocalizationsSimple.of(context)?.confirm ?? '确定',
+      showCancel: false,
     );
   }
 
@@ -1711,31 +1679,13 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   }
 
   // 显示保存失败对话框
-  Future<bool?> _showSaveFailedDialog() async => showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(
-            AppLocalizationsSimple.of(context)?.localSaveFailedTitle ??
-                '本地保存失败',
-          ),
-          content: Text(
-            AppLocalizationsSimple.of(context)?.localSaveFailedMessage ??
-                '无法将文件保存到本地存储。是否改用分享方式，您可以通过分享选择保存位置？',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(AppLocalizationsSimple.of(context)?.cancel ?? '取消'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryColor,
-              ),
-              child:
-                  Text(AppLocalizationsSimple.of(context)?.shareSave ?? '分享保存'),
-            ),
-          ],
-        ),
+  Future<bool?> _showSaveFailedDialog() => showSettingsConfirmDialog(
+        context,
+        title: AppLocalizationsSimple.of(context)?.localSaveFailedTitle ??
+            '本地保存失败',
+        message: AppLocalizationsSimple.of(context)?.localSaveFailedMessage ??
+            '无法将文件保存到本地存储。是否改用分享方式，您可以通过分享选择保存位置？',
+        cancelLabel: AppLocalizationsSimple.of(context)?.cancel ?? '取消',
+        confirmLabel: AppLocalizationsSimple.of(context)?.shareSave ?? '分享保存',
       );
 }

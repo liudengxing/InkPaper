@@ -1656,24 +1656,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       return;
     }
     service.launchPromptShown = true;
-    final download = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('下载原来选用的字体'),
-        content: Text(
+    final download = await showSettingsConfirmDialog(
+      context,
+      title: '下载原来选用的字体',
+      message:
           '${missing.map((pack) => pack.label).join('、')}现在需要单独下载。应用暂时使用系统字体。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('稍后'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('去下载'),
-          ),
-        ],
-      ),
+      cancelLabel: '稍后',
+      confirmLabel: '去下载',
     );
     if (mounted && (download ?? false)) {
       await showFontDownloads(

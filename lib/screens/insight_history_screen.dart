@@ -284,22 +284,13 @@ class _InsightReportScreenState extends State<InsightReportScreen> {
   }
 
   Future<void> _delete() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除这份洞察？'),
-        content: const Text('删除后无法恢复。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: '删除这份洞察？',
+      message: '删除后无法恢复。',
+      cancelLabel: '取消',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (confirmed != true) {
       return;

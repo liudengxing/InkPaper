@@ -923,72 +923,73 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
   ) {
     final l10n = AppLocalizationsSimple.of(context);
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Row(
+      builder: (context) => SettingsDialog(
+        title: l10n?.notionHelpTitle ?? '常见问题',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(Icons.help_outline, color: iconColor),
-            const SizedBox(width: 8),
-            Text(l10n?.notionHelpTitle ?? '常见问题'),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildFAQItem(
+                      l10n?.notionFaqSyncFailTitle ?? '❓ 同步失败怎么办？',
+                      l10n?.notionFaqSyncFailContent ??
+                          '1. 检查字段映射是否完整（标题必须映射）\n2. 确认已在 Notion 中分享数据库给集成\n3. 查看控制台日志了解具体错误\n4. 尝试完全重启应用',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqSelectTagTitle ?? '❓ 标签属性是单选怎么办？',
+                      l10n?.notionFaqSelectTagContent ??
+                          '如果你的 Notion 数据库中标签属性是"单选"类型：\n• 只会同步第一个标签\n• 建议在 Notion 中改为"多选"类型',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqSystemTimeTitle ?? '❓ 创建时间/更新时间无法写入？',
+                      l10n?.notionFaqSystemTimeContent ??
+                          '如果映射到系统属性（created_time、last_edited_time）：\n• 这些是只读属性，由 Notion 自动管理\n• 建议映射到普通的"日期"类型属性',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqGlobalKeyTitle ?? '❓ GlobalKey 错误怎么办？',
+                      l10n?.notionFaqGlobalKeyContent ??
+                          '这是 Flutter 热重载的已知问题：\n• 完全停止应用（按 q）\n• 重新运行 flutter run',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqViewLogsTitle ?? '❓ 如何查看详细日志？',
+                      l10n?.notionFaqViewLogsContent ??
+                          '在终端中查看以下标记的日志：\n• 📊 数据库信息\n• 🔍 字段映射\n• 📤 同步过程\n• ✅/❌ 成功/失败',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SettingsPrimaryButton(
+              label: l10n?.notionHelpKnowIt ?? '知道了',
+              onPressed: () => Navigator.pop(context),
+            ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildFAQItem(
-                l10n?.notionFaqSyncFailTitle ?? '❓ 同步失败怎么办？',
-                l10n?.notionFaqSyncFailContent ??
-                    '1. 检查字段映射是否完整（标题必须映射）\n2. 确认已在 Notion 中分享数据库给集成\n3. 查看控制台日志了解具体错误\n4. 尝试完全重启应用',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqSelectTagTitle ?? '❓ 标签属性是单选怎么办？',
-                l10n?.notionFaqSelectTagContent ??
-                    '如果你的 Notion 数据库中标签属性是"单选"类型：\n• 只会同步第一个标签\n• 建议在 Notion 中改为"多选"类型',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqSystemTimeTitle ?? '❓ 创建时间/更新时间无法写入？',
-                l10n?.notionFaqSystemTimeContent ??
-                    '如果映射到系统属性（created_time、last_edited_time）：\n• 这些是只读属性，由 Notion 自动管理\n• 建议映射到普通的"日期"类型属性',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqGlobalKeyTitle ?? '❓ GlobalKey 错误怎么办？',
-                l10n?.notionFaqGlobalKeyContent ??
-                    '这是 Flutter 热重载的已知问题：\n• 完全停止应用（按 q）\n• 重新运行 flutter run',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqViewLogsTitle ?? '❓ 如何查看详细日志？',
-                l10n?.notionFaqViewLogsContent ??
-                    '在终端中查看以下标记的日志：\n• 📊 数据库信息\n• 🔍 字段映射\n• 📤 同步过程\n• ✅/❌ 成功/失败',
-                textColor,
-                secondaryTextColor,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              l10n?.notionHelpKnowIt ?? '知道了',
-              style: TextStyle(color: iconColor),
-            ),
-          ),
-        ],
       ),
     );
   }

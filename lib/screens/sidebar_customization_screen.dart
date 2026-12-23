@@ -65,7 +65,7 @@ class _SidebarCustomizationScreenState
           ),
           duration: const Duration(seconds: 2),
           behavior: SnackBarBehavior.floating,
-          backgroundColor: Colors.orange,
+          backgroundColor: SettingsPalette.danger(context),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
@@ -201,64 +201,14 @@ class _SidebarCustomizationScreenState
 
   /// 显示恢复默认确认对话框
   Future<void> _showResetConfirmDialog(bool isDarkMode) async {
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: isDarkMode ? const Color(0xFF1C1C1E) : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-        title: Text(
-          AppLocalizationsSimple.of(context)?.restoreDefaultSettings ??
-              '恢复默认设置',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: isDarkMode ? Colors.white : Colors.black87,
-          ),
-        ),
-        content: Text(
-          AppLocalizationsSimple.of(context)?.confirmResetSidebar ??
-              '确定要恢复侧边栏的默认设置吗？\n\n这将重置所有菜单项的显示状态和排序。',
-          style: TextStyle(
-            fontSize: 15,
-            height: 1.5,
-            color: isDarkMode ? Colors.grey[300] : Colors.grey[700],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(
-              '取消',
-              style: TextStyle(
-                fontSize: 16,
-                color: isDarkMode ? Colors.grey[400] : Colors.grey[600],
-              ),
-            ),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            style: TextButton.styleFrom(
-              backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.1),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Text(
-                '恢复默认',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.primaryColor,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
+    final result = await showSettingsConfirmDialog(
+      context,
+      title: AppLocalizationsSimple.of(context)?.restoreDefaultSettings ??
+          '恢复默认设置',
+      message: AppLocalizationsSimple.of(context)?.confirmResetSidebar ??
+          '确定要恢复侧边栏的默认设置吗？\n\n这将重置所有菜单项的显示状态和排序。',
+      cancelLabel: '取消',
+      confirmLabel: '恢复默认',
     );
 
     if ((result ?? false) && mounted) {
@@ -519,7 +469,7 @@ class _SidebarCustomizationScreenState
                       ),
                       duration: const Duration(seconds: 2),
                       behavior: SnackBarBehavior.floating,
-                      backgroundColor: Colors.orange,
+                      backgroundColor: SettingsPalette.danger(context),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),

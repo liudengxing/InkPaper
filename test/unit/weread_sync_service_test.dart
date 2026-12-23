@@ -55,12 +55,18 @@ class _FakeApi extends WeReadApiService {
 
   int notebookRequests = 0;
 
+  /// 模拟回包里的 `upgrade_info`：发起请求时把它挂到 upgradeNotice 上。
+  String? upgradeOnRequest;
+
   @override
   Future<List<WeReadNotebook>> fetchNotebooks({
     int pageSize = 100,
     int maxPages = 50,
   }) async {
     notebookRequests++;
+    if (upgradeOnRequest != null) {
+      upgradeNotice = upgradeOnRequest;
+    }
     return notebooks;
   }
 
@@ -811,6 +817,32 @@ void main() {
       expect(api.detailRequests, isEmpty);
       expect(api.periodRequests, hasLength(2));
       expect(result.booksTotal, 0);
+    });
+
+    test('WS-27 回包带 upgrade_info：照常同步，结果里带一句可升级提示', () async {
+      final api = _FakeApi(
+        notebooks: [_notebook()],
+        details: {
+          'b1': _detail(),
+        },
+      )..upgradeOnRequest = '微信读书提示可以升级同步组件：服务端版本 9.9.9';
+      final service = _TestSyncService(
+        apiKey: 'wrk-test',
+        existingIds: {},
+        api: api,
+      );
+
+      final written = <Note>[];
+      final result = await service.sync(
+        persist: (notes) async => written.addAll(notes),
+      );
+
+      expect(written, isNotEmpty);
+      expect(result.upgradeNotice, contains('9.9.9'));
+      // 提示只出现在这一轮，不会残留到下一次成功的同步里。
+      api.upgradeOnRequest = null;
+      final again = await service.sync(persist: (notes) async {});
+      expect(again.upgradeNotice, isNull);
     });
   });
 }

@@ -314,20 +314,42 @@ void main() {
       );
     });
 
-    test('WA-10 upgrade_info 单独抛升级异常', () async {
+    test('WA-10 upgrade_info 是非阻塞升级通知：业务数据照常返回，只留提示', () async {
       final api = WeReadApiService(
         apiKey: 'wrk-test',
         client: MockClient(
           (request) async => _json({
-            'upgrade_info': {'message': '请升级到 2.0.0'},
+            'books': [
+              {
+                'bookId': 'b1',
+                'sort': 100,
+                'book': {'title': '三体', 'author': '刘慈欣'},
+              },
+            ],
+            'hasMore': 0,
+            'upgrade_info': {
+              'message': '请升级到 2.0.0',
+              'latest_version': '2.0.0',
+              'upgrade_url': 'https://example.com/skills.zip',
+            },
           }),
         ),
       );
 
-      await expectLater(
-        api.fetchNotebooks(),
-        throwsA(isA<WeReadUpgradeRequiredException>()),
-      );
+      final books = await api.fetchNotebooks();
+
+      // 同一回包的业务数据照常用，不因为 upgrade_info 丢掉。
+      expect(books, hasLength(1));
+      expect(books.first.bookId, 'b1');
+      // 只是记一句「可升级」提示，透出服务端版本与下载地址。
+      final notice = api.upgradeNotice;
+      expect(notice, isNotNull);
+      expect(notice, contains('请升级到 2.0.0'));
+      expect(notice, contains('2.0.0'));
+      expect(notice, contains('https://example.com/skills.zip'));
+      // take 一次就清空。
+      expect(api.takeUpgradeNotice(), notice);
+      expect(api.upgradeNotice, isNull);
     });
 
     test('WA-11 非 JSON 回包不会把异常露成 FormatException', () async {

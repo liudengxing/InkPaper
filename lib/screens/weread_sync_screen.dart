@@ -47,6 +47,9 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
   WeReadSyncProgress? _progress;
   String? _syncError;
 
+  /// 服务端回包捎的升级提示（非阻塞）：同步照常跑完，只是提醒后续可升级。
+  String? _upgradeNotice;
+
   @override
   void initState() {
     super.initState();
@@ -151,6 +154,7 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
     setState(() {
       _syncing = true;
       _syncError = null;
+      _upgradeNotice = null;
       _progress = const WeReadSyncProgress(booksDone: 0, booksTotal: 0);
     });
 
@@ -171,6 +175,9 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
       }
       final failureHint =
           result.failures.isEmpty ? '' : '，${result.failures.length} 本失败';
+      if (result.upgradeNotice != null) {
+        setState(() => _upgradeNotice = result.upgradeNotice);
+      }
       _showMessage('${result.summary}$failureHint');
     } on WeReadApiException catch (error) {
       if (mounted) {
@@ -419,6 +426,7 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
                       padding: const EdgeInsets.only(top: 2),
                       child: SettingsInfo(_syncError!, danger: true),
                     ),
+                  if (_upgradeNotice != null) SettingsInfo(_upgradeNotice!),
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
                     child: SettingsPrimaryButton(

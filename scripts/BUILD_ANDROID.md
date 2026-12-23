@@ -42,8 +42,8 @@
 CI 的 Gitee 镜像只同步代码、tag 和 Release 本体（SKIP_ASSET_UPLOAD=1），不带 APK 附件。Release 页会先出现、用户已能看到，但上面没有本版 APK——发版人在 CI 成功后要立刻补齐，别等 GitHub 下载：
 
 - **直接用本地包**：刚跑过的 python scripts/build_android.py release --release-date <当天> --analytics true 产出的 build/packages/<版本>/<时间>-release-<短 sha>/ 里就是正式包（manifest.json 的 dirty 必须是 false）。跨零点的日期要显式传 --release-date。
-- **夸克网盘（主渠道）**：upload 到「软件分享 / inkPaper 笔记」，再把上一版移进「历史版本」。
-- **Gitee**：python scripts/gitee_release.py --tag v1.1.x --dist build/release-<号> --assets InkPaper-v1.1.x-android.apk（复用 CI 已建的 Release）。
+- **夸克网盘（主渠道，完整双架构包）**：upload 到「软件分享 / inkPaper 笔记」，再把上一版移进「历史版本」。
+- **Gitee（只传 `arm64-v8a` 单架构包）**：Gitee Release 单文件上限 100 MB；自 `v1.1.159` 引入本地离线语音库后双架构完整包超限，因此用相同 commit、签名、`--release-date` 与 `--analytics true` 另打 `arm64-v8a` 单架构包 `InkPaper-vX.Y.Z-android-arm64.apk` 后上传：`python scripts/gitee_release.py --tag vX.Y.Z --dist build/release-<号> --assets InkPaper-vX.Y.Z-android-arm64.apk`（复用 CI 已建的 Release）。夸克网盘与 GitHub Releases 继续提供完整双架构包，GitHub 同时提供 AAB。
 - **验证**：匿名下载核对字节数和 SHA-256 与本地包一致；公开分享页能看到新文件名。
 - Gitee 旧版按「保留最新五版」清理；只删 Gitee Release，不动 git tag。
 

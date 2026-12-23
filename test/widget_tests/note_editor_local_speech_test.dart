@@ -127,10 +127,10 @@ void main() {
     });
     await tester.pump();
     expect(find.text('正在准备语音听写…'), findsOneWidget);
-    expect(find.text('点击取消'), findsOneWidget);
+    expect(find.text('取消'), findsOneWidget);
 
-    // 准备阶段再点一次：立刻取消并有可见反馈，不会静默忽略。
-    await tester.tap(find.text('正在准备语音听写…'));
+    // 准备阶段点取消：立刻取消并有可见反馈，不会静默忽略。
+    await tester.tap(find.text('取消'));
     await tester.pump();
     expect(find.text('已取消语音输入'), findsOneWidget);
     expect(find.byIcon(Icons.mic_none), findsOneWidget);

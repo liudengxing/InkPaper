@@ -195,12 +195,20 @@ class _NoteEditorState extends State<NoteEditor>
   /// 已点停止，正在等识别收尾与写盘。
   bool _isLocalSpeechFinishing = false;
 
-  /// 最近 7 次采集到的音量电平（0..1），驱动底部声波响应条。
+  /// 最近 5 次采集到的音量电平（0..1），驱动底部极简声波条。
   final List<double> _localWaveLevels = List<double>.filled(
-    7,
+    5,
     0,
     growable: true,
   );
+
+  /// 实时转写原地出字的锚点与长度（记录在正文光标处实时更新的片段）。
+  int? _liveDictationStart;
+  int _liveDictationLength = 0;
+
+  /// 语音录制计时器与已录制秒数。
+  Timer? _voiceElapsedTimer;
+  int _voiceElapsedSeconds = 0;
 
   /// 语音相关 UI 是否处于激活态（准备/聆听/收尾任一段都算）。
   bool get _isSpeechUiActive =>
@@ -681,6 +689,8 @@ class _NoteEditorState extends State<NoteEditor>
 
     // 🔥 确保停止语音识别，释放麦克风资源
     _speechWatchdog?.cancel();
+    _voiceElapsedTimer?.cancel();
+    _voiceElapsedTimer = null;
     if (_isSpeechListening) {
       _speechService.stopListening();
       _speechAnimationController.stop();
@@ -1652,184 +1662,19 @@ class _NoteEditorState extends State<NoteEditor>
                                         secondaryTextColor,
                                       ),
                                     ),
-
-                                  // 实时识别文本提示 - 大厂级别的炫酷动效
-                                  if (_isSpeechUiActive)
-                                    Positioned(
-                                      bottom: 8,
-                                      left: 16,
-                                      right: 56,
-                                      child: GestureDetector(
-                                        onTap:
-                                            _toggleSpeechRecognition, // 点击整个识别框停止
-                                        behavior:
-                                            HitTestBehavior.opaque, // 确保整个区域可点击
-                                        child: AnimatedContainer(
-                                          duration: const Duration(
-                                            milliseconds: 200,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 16,
-                                            vertical: 16,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: _partialSpeechText.isEmpty
-                                                  ? [
-                                                      iconColor.withValues(
-                                                        alpha: 0.05,
-                                                      ),
-                                                      iconColor.withValues(
-                                                        alpha: 0.1,
-                                                      ),
-                                                    ]
-                                                  : [
-                                                      iconColor.withValues(
-                                                        alpha: 0.12,
-                                                      ),
-                                                      iconColor.withValues(
-                                                        alpha: 0.18,
-                                                      ),
-                                                    ],
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                            ),
-                                            borderRadius:
-                                                BorderRadius.circular(16),
-                                            border: Border.all(
-                                              color: iconColor.withValues(
-                                                alpha: 0.4,
-                                              ),
-                                              width: 1.5,
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: iconColor.withValues(
-                                                  alpha: 0.25,
-                                                ),
-                                                blurRadius: 12,
-                                                offset: const Offset(0, 4),
-                                              ),
-                                            ],
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  // 音波动画
-                                                  _buildSoundWaveAnimation(
-                                                    iconColor,
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        // 状态文字
-                                                        Text(
-                                                          _isLocalSpeechPreparing
-                                                              ? '正在准备语音听写…'
-                                                              : _isLocalSpeechFinishing
-                                                                  ? '正在整理识别结果…'
-                                                                  : _partialSpeechText
-                                                                          .isEmpty
-                                                                      ? (AppLocalizationsSimple
-                                                                              .of(
-                                                                            context,
-                                                                          )?.voiceListening ??
-                                                                          '正在聆听...')
-                                                                      : (AppLocalizationsSimple.of(
-                                                                            context,
-                                                                          )?.voiceRecognizing ??
-                                                                          '识别中'),
-                                                          style: TextStyle(
-                                                            color: iconColor,
-                                                            fontSize: 12,
-                                                            fontWeight:
-                                                                FontWeight.w500,
-                                                          ),
-                                                        ),
-                                                        if (_partialSpeechText
-                                                            .isNotEmpty) ...[
-                                                          const SizedBox(
-                                                            height: 8,
-                                                          ),
-                                                          // 识别文字 - 带打字机效果
-                                                          AnimatedDefaultTextStyle(
-                                                            duration:
-                                                                const Duration(
-                                                              milliseconds: 150,
-                                                            ),
-                                                            style: TextStyle(
-                                                              color: textColor,
-                                                              fontSize: 16,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w600,
-                                                              height: 1.4,
-                                                            ),
-                                                            child: Text(
-                                                              _partialSpeechText,
-                                                              maxLines: 3,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  // 点击停止提示
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color:
-                                                          iconColor.withValues(
-                                                        alpha: 0.15,
-                                                      ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        8,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      _isLocalSpeechPreparing
-                                                          ? '点击取消'
-                                                          : _isLocalSpeechFinishing
-                                                              ? '请稍候'
-                                                              : (AppLocalizationsSimple
-                                                                      .of(
-                                                                    context,
-                                                                  )?.clickToStop ??
-                                                                  '点击停止'),
-                                                      style: TextStyle(
-                                                        color: iconColor,
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w500,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
                                 ],
                               ),
                             ),
+
+                            // 极简实时转写控制条（置于工具栏上方，不遮挡正文；转写文字直接在光标处实时浮现）
+                            if (_isSpeechUiActive)
+                              _buildVoiceDictationBar(
+                                isDarkMode: isDarkMode,
+                                iconColor: iconColor,
+                                textColor: textColor,
+                                secondaryTextColor: secondaryTextColor,
+                                dividerColor: dividerColor,
+                              ),
 
                             // 图片预览区域：九宫格（长按拖动排序）；全屏下
                             // 默认一行，上滑展开，可展开时给外层套上滑/下滑手势
@@ -3483,9 +3328,8 @@ class _NoteEditorState extends State<NoteEditor>
     }
     final recognized =
         text.trim().isNotEmpty ? text.trim() : _partialSpeechText.trim();
-    if (recognized.isNotEmpty) {
-      _insertText(recognized);
-    }
+    _commitLiveDictationText(recognized);
+    _stopVoiceElapsedTimer();
     _speechAnimationController.stop();
     _speechAnimationController.reset();
     setState(() {
@@ -3506,6 +3350,8 @@ class _NoteEditorState extends State<NoteEditor>
       return;
     }
     debugPrint('NoteEditor: 语音识别出错 - $message');
+    _discardLiveDictationText();
+    _stopVoiceElapsedTimer();
     _speechAnimationController.stop();
     _speechAnimationController.reset();
     setState(() {
@@ -3526,7 +3372,8 @@ class _NoteEditorState extends State<NoteEditor>
         if (text.isNotEmpty && mounted) {
           // 有结果说明识别链路是通的，看门狗可以撤了
           _speechWatchdog?.cancel();
-          // 🎯 实时显示识别文本（像微信一样）
+          // 原地实时更新正文光标处的转写片段
+          _updateLiveDictationText(text);
           setState(() {
             _partialSpeechText = text;
           });
@@ -3625,13 +3472,12 @@ class _NoteEditorState extends State<NoteEditor>
       if (_isSpeechListening) {
         debugPrint('NoteEditor: 停止语音识别');
         _speechWatchdog?.cancel();
-        // 停止语音识别 - 将当前识别的文本插入
+        // 停止语音识别 - 将当前识别的文本定稿落入正文
         final recognizedText = _partialSpeechText.trim().isNotEmpty
             ? _partialSpeechText.trim()
             : _speechService.lastRecognizedText.trim();
-        if (recognizedText.isNotEmpty) {
-          _insertText(recognizedText);
-        }
+        _commitLiveDictationText(recognizedText);
+        _stopVoiceElapsedTimer();
 
         // 🎯 先复位界面，再去等平台释放麦克风：
         // 平台调用即使卡住，用户也不会再看到"正在聆听"一直挂在屏幕上
@@ -3671,7 +3517,8 @@ class _NoteEditorState extends State<NoteEditor>
           }
         }
 
-        // 清空之前的识别结果
+        // 清空之前的识别结果并记录光标锚点
+        _beginLiveDictationAnchor();
         setState(() {
           _partialSpeechText = '';
           _isSpeechListening = true;
@@ -3800,6 +3647,7 @@ class _NoteEditorState extends State<NoteEditor>
         SnackBarUtils.showError(context, controller.error ?? '无法开始录音');
         return;
       }
+      _beginLiveDictationAnchor();
       setState(() {
         _isLocalSpeechPreparing = false;
         _isLocalSpeechListening = true;
@@ -3863,9 +3711,146 @@ class _NoteEditorState extends State<NoteEditor>
     }
   }
 
+  void _beginLiveDictationAnchor() {
+    final text = _textController.text;
+    final selection = _textController.selection;
+    final start = selection.isValid
+        ? math.min(selection.start, selection.end).clamp(0, text.length)
+        : text.length;
+    final end = selection.isValid
+        ? math.max(selection.start, selection.end).clamp(start, text.length)
+        : start;
+    if (end > start) {
+      final replaced = text.replaceRange(start, end, '');
+      _textController.value = TextEditingValue(
+        text: replaced,
+        selection: TextSelection.collapsed(offset: start),
+      );
+    }
+    _liveDictationStart = start;
+    _liveDictationLength = 0;
+    _textController.setLiveDictationRange(null);
+
+    _voiceElapsedTimer?.cancel();
+    _voiceElapsedSeconds = 0;
+    _voiceElapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _voiceElapsedSeconds++;
+      });
+    });
+  }
+
+  void _stopVoiceElapsedTimer() {
+    _voiceElapsedTimer?.cancel();
+    _voiceElapsedTimer = null;
+    _voiceElapsedSeconds = 0;
+  }
+
+  void _updateLiveDictationText(String nextText) {
+    final text = _textController.text;
+    final start = (_liveDictationStart ?? text.length).clamp(0, text.length);
+    final end = (start + _liveDictationLength).clamp(start, text.length);
+    if (text.substring(start, end) == nextText && _liveDictationStart != null) {
+      return;
+    }
+    _liveDictationStart = start;
+    _liveDictationLength = nextText.length;
+    final updated = text.replaceRange(start, end, nextText);
+    _textController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + nextText.length),
+    );
+    _textController.setLiveDictationRange(
+      nextText.isEmpty
+          ? null
+          : TextRange(start: start, end: start + nextText.length),
+    );
+  }
+
+  void _commitLiveDictationText(String finalText) {
+    final trimmed = finalText.trim();
+    final startAnchor = _liveDictationStart;
+    if (startAnchor != null) {
+      final text = _textController.text;
+      final start = startAnchor.clamp(0, text.length);
+      final end = (start + _liveDictationLength).clamp(start, text.length);
+      final updated = text.replaceRange(start, end, trimmed);
+      _textController.value = TextEditingValue(
+        text: updated,
+        selection: TextSelection.collapsed(offset: start + trimmed.length),
+      );
+    } else if (trimmed.isNotEmpty) {
+      _insertText(trimmed);
+    }
+    _liveDictationStart = null;
+    _liveDictationLength = 0;
+    _textController.setLiveDictationRange(null);
+  }
+
+  void _discardLiveDictationText() {
+    final startAnchor = _liveDictationStart;
+    if (startAnchor != null && _liveDictationLength > 0) {
+      final text = _textController.text;
+      final start = startAnchor.clamp(0, text.length);
+      final end = (start + _liveDictationLength).clamp(start, text.length);
+      final updated = text.replaceRange(start, end, '');
+      _textController.value = TextEditingValue(
+        text: updated,
+        selection: TextSelection.collapsed(offset: start),
+      );
+    }
+    _liveDictationStart = null;
+    _liveDictationLength = 0;
+    _textController.setLiveDictationRange(null);
+  }
+
+  /// 取消当前语音听写：丢弃本次临时转写文字与未确认录音。
+  void _cancelSpeechSession() {
+    if (_isLocalSpeechPreparing) {
+      _cancelLocalSpeechPreparing();
+      return;
+    }
+    if (_useLocalSpeech) {
+      _localSpeechStartToken++;
+      final controller = _voiceInputController;
+      _voiceInputController = null;
+      if (controller != null) {
+        controller.removeListener(_onLocalVoiceChanged);
+        _cancelControllerQuietly(controller);
+      }
+      _discardLiveDictationText();
+      _resetLocalSpeechUi();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('已取消语音输入'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+      }
+      return;
+    }
+    _speechWatchdog?.cancel();
+    _discardLiveDictationText();
+    _stopVoiceElapsedTimer();
+    _speechAnimationController.stop();
+    _speechAnimationController.reset();
+    setState(() {
+      _isSpeechListening = false;
+      _partialSpeechText = '';
+    });
+    unawaited(_speechService.stopListening());
+  }
+
   /// 本地语音启动失败/被取消/停止完成时把界面恢复到未聆听状态。
   void _resetLocalSpeechUi() {
     _localSpeechStartToken++;
+    _stopVoiceElapsedTimer();
     _speechAnimationController.stop();
     _speechAnimationController.reset();
     if (!mounted) {
@@ -3887,6 +3872,9 @@ class _NoteEditorState extends State<NoteEditor>
       return;
     }
     if (c.phase == VoiceInputPhase.recording) {
+      if (c.text != _partialSpeechText) {
+        _updateLiveDictationText(c.text);
+      }
       setState(() {
         _isSpeechListening = true;
         _partialSpeechText = c.text;
@@ -3907,6 +3895,7 @@ class _NoteEditorState extends State<NoteEditor>
       return;
     }
     controller.removeListener(_onLocalVoiceChanged);
+    _stopVoiceElapsedTimer();
     _speechAnimationController.stop();
     _speechAnimationController.reset();
     if (mounted) {
@@ -3931,9 +3920,14 @@ class _NoteEditorState extends State<NoteEditor>
     if (!mounted) {
       return;
     }
-    final hasText = draft != null && draft.text.trim().isNotEmpty;
+    final finalText = draft?.text.trim() ?? '';
+    final hasText = finalText.isNotEmpty;
     if (hasText) {
-      _insertText(draft.text.trim());
+      _commitLiveDictationText(finalText);
+    } else if (_partialSpeechText.trim().isNotEmpty) {
+      _commitLiveDictationText(_partialSpeechText);
+    } else {
+      _discardLiveDictationText();
     }
     if (draft != null && draft.recordingReady) {
       _pendingRecordings.add(draft);
@@ -4053,7 +4047,130 @@ class _NoteEditorState extends State<NoteEditor>
     );
   }
 
-  // 🎯 简化音波动画 - 大厂风格（Siri/微信）
+  String _formatVoiceElapsed(int totalSeconds) {
+    final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  /// 极简实时转写控制条：纸面质感细条，位于工具栏上方，不遮挡正文。
+  Widget _buildVoiceDictationBar({
+    required bool isDarkMode,
+    required Color iconColor,
+    required Color textColor,
+    required Color secondaryTextColor,
+    required Color dividerColor,
+  }) {
+    final isPreparing = _isLocalSpeechPreparing;
+    final isFinishing = _isLocalSpeechFinishing;
+    final isBusy = isPreparing || isFinishing;
+    final surfaceColor =
+        isDarkMode ? const Color(0xFF1F2326) : const Color(0xFFF6F7F8);
+    final statusLabel = isPreparing
+        ? '正在准备语音听写…'
+        : isFinishing
+            ? '正在整理识别结果…'
+            : '实时转写';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: dividerColor.withValues(alpha: isDarkMode ? 0.35 : 0.55),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        children: [
+          if (isBusy)
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.8,
+                color: iconColor,
+              ),
+            )
+          else
+            _buildSoundWaveAnimation(iconColor),
+          const SizedBox(width: 10),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: isPreparing ? _cancelLocalSpeechPreparing : null,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      statusLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: textColor.withValues(alpha: 0.85),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (!isBusy) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      _formatVoiceElapsed(_voiceElapsedSeconds),
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (!isFinishing)
+            TextButton(
+              onPressed: _cancelSpeechSession,
+              style: TextButton.styleFrom(
+                foregroundColor: secondaryTextColor,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                '取消',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+            ),
+          if (!isBusy) ...[
+            const SizedBox(width: 4),
+            FilledButton(
+              onPressed: _toggleSpeechRecognition,
+              style: FilledButton.styleFrom(
+                backgroundColor: iconColor,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                elevation: 0,
+              ),
+              child: const Text(
+                '完成',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // 极简紧凑声波条（5 根竖条，随真实音量微幅起伏）
   Widget _buildSoundWaveAnimation(Color color) => Row(
         mainAxisSize: MainAxisSize.min,
         children: List.generate(
@@ -4062,17 +4179,16 @@ class _NoteEditorState extends State<NoteEditor>
             final listening = _isLocalSpeechListening;
             final level = listening
                 ? _localWaveLevels[index]
-                : (_isSpeechUiActive ? 0.12 : 0.0);
-            // 声波条跟随真实采集音量起伏（开方让小声也能看出变化），静音时保留基线。
-            final height = (5 + math.sqrt(level) * 26).clamp(5.0, 32.0);
+                : (_isSpeechUiActive ? 0.15 : 0.0);
+            final height = (4 + math.sqrt(level) * 14).clamp(4.0, 18.0);
             return AnimatedContainer(
-              duration: const Duration(milliseconds: 120),
+              duration: const Duration(milliseconds: 110),
               curve: Curves.easeOut,
-              width: 3,
+              width: 2.5,
               height: height,
-              margin: const EdgeInsets.symmetric(horizontal: 2),
+              margin: const EdgeInsets.symmetric(horizontal: 1.5),
               decoration: BoxDecoration(
-                color: color.withValues(alpha: listening ? 0.9 : 0.5),
+                color: color.withValues(alpha: listening ? 0.88 : 0.5),
                 borderRadius: BorderRadius.circular(1.5),
               ),
             );

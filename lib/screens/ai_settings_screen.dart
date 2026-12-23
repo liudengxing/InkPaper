@@ -190,8 +190,14 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                       'key needed. Download the model under Voice model first.',
                 ),
                 value: _localSpeechEnabled,
-                onChanged: (value) =>
-                    setState(() => _localSpeechEnabled = value),
+                onChanged: (value) async {
+                  setState(() => _localSpeechEnabled = value);
+                  final provider =
+                      Provider.of<AppProvider>(context, listen: false);
+                  await provider.updateConfig(
+                    provider.appConfig.copyWith(localSpeechEnabled: value),
+                  );
+                },
               ),
             ],
           ),

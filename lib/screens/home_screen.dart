@@ -21,6 +21,7 @@ import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/recording_transcriber.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/responsive_utils.dart';
@@ -39,6 +40,7 @@ import 'package:inkpaper/widgets/slide_out_row.dart';
 import 'package:inkpaper/widgets/voice_note_recorder_sheet.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const bool _screenshotMode = bool.fromEnvironment('INKPAPER_SCREENSHOT_MODE');
 
@@ -2903,9 +2905,57 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   /// - 左：加号 → 直接进入新建笔记
   /// - 中：点击进入编辑（占位文案提示）
   /// - 右：语音入口（仅在设置里开启语音并配好讯飞密钥后出现）
+  static const String _voiceModelHintShownKey = 'voice_note_model_hint_shown';
+
+  /// 首次点击录音笔记且尚未安装任何离线语音模型时，弹一次引导提示。
+  /// 返回 true 表示继续打开录音浮层；false 表示已跳转设置或用户关闭了弹窗。
+  Future<bool> _maybePromptVoiceModelOnFirstTap() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_voiceModelHintShownKey) ?? false) {
+      return true;
+    }
+    final store = VoiceModelStore();
+    var hasInstalledModel = false;
+    for (final descriptor in VoiceModelCatalog.models) {
+      if (await store.isInstalled(descriptor)) {
+        hasInstalledModel = true;
+        break;
+      }
+    }
+    await prefs.setBool(_voiceModelHintShownKey, true);
+    if (hasInstalledModel) {
+      return true;
+    }
+    if (!mounted) {
+      return false;
+    }
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    final go = await showSettingsConfirmDialog(
+      context,
+      title: isZh ? '开启离线语音转录？' : 'Enable offline transcription?',
+      message: isZh
+          ? '前往「设置 → AI 设置 → 语音模型」选择并下载离线语音模型后，'
+              '录音即可自动离线转文字（全程本地处理，不上传音频）。你也可以先直接录音。'
+          : 'Choose and download an offline voice model in '
+              'Settings → AI → Voice models to automatically transcribe '
+              'recordings on device. You can also record audio right away.',
+      confirmLabel: isZh ? '去选择模型' : 'Choose model',
+      cancelLabel: isZh ? '先直接录音' : 'Record now',
+    );
+    if ((go ?? false) && mounted) {
+      unawaited(context.pushNamed('voiceModelSettings'));
+      return false;
+    }
+    return go == false;
+  }
+
   /// 打开浮墨风格独立语音笔记录制卡片，点 ✓ 后秒关并立刻生成语音笔记，
   /// 若已开启本地语音则后台静默完成离线转写并自动回填到该笔记正文。
   Future<void> _openVoiceNoteRecorder() async {
+    final shouldRecord = await _maybePromptVoiceModelOnFirstTap();
+    if (!shouldRecord || !mounted) {
+      return;
+    }
     final result = await VoiceNoteRecorderSheet.show(context);
     if (result == null || !mounted) {
       return;

@@ -221,6 +221,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       provider.appConfig.copyWith(
         voiceModelId: modelId,
         updateVoiceModelId: true,
+        localSpeechEnabled: modelId != null ? true : null,
       ),
     );
     if (mounted) {
@@ -395,6 +396,15 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
         }
       }
       await _refresh();
+      if (!mounted) {
+        return;
+      }
+      final provider = Provider.of<AppProvider>(context, listen: false);
+      if (!provider.appConfig.localSpeechEnabled) {
+        await provider.updateConfig(
+          provider.appConfig.copyWith(localSpeechEnabled: true),
+        );
+      }
       if (!mounted) {
         return;
       }

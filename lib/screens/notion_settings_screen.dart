@@ -182,6 +182,36 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
     }
   }
 
+  Future<void> _setEnabled(bool value) async {
+    setState(() => _isEnabled = value);
+    try {
+      await _syncService.setEnabled(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
+  Future<void> _setAutoSync(bool value) async {
+    setState(() => _isAutoSync = value);
+    try {
+      await _syncService.setAutoSync(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
   Future<void> _saveSettings({bool showSuccessMessage = true}) async {
     final l10n = AppLocalizationsSimple.of(context);
 
@@ -432,7 +462,7 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               title: l10n?.notionEnableSync ?? '启用 Notion 同步',
               subtitle: l10n?.notionAutoSyncDesc ?? '自动同步笔记到 Notion',
               value: _isEnabled,
-              onChanged: (value) => setState(() => _isEnabled = value),
+              onChanged: (value) => unawaited(_setEnabled(value)),
             ),
             SettingsField(
               label: l10n?.notionAccessToken ?? '访问令牌',
@@ -577,7 +607,7 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               title: l10n?.notionAutoSync ?? '自动同步',
               subtitle: l10n?.notionAutoSyncWhen ?? '创建或修改笔记时自动同步',
               value: _isAutoSync,
-              onChanged: (value) => setState(() => _isAutoSync = value),
+              onChanged: (value) => unawaited(_setAutoSync(value)),
             ),
           ],
         ),

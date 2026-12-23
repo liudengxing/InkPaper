@@ -2816,13 +2816,16 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
-  /// 只保存自动备份策略（开关与时机），不触碰服务器地址和凭据。
+  /// 只保存 WebDAV 开关与备份策略，不触碰服务器地址和凭据。
   ///
   /// 设置页的开关需要即时生效：用户切完开关常常直接返回，如果一定要等
-  /// 右上角「保存」，重启后这里就会回到旧值（表现为「自动备份被关掉」）。
+  /// 右下角「保存」，重启后这里就会回到旧值（表现为开关被重置）。
   Future<void> updateWebDavBackupPolicy({
     required bool autoSync,
     required int autoSyncInterval,
+    bool? enabled,
+    bool? backupImages,
+    bool? backupRecordings,
   }) async {
     // 配置还没从磁盘加载出来时不要落盘，否则会把空配置写回去。
     if (_webDavStore.config.serverUrl.isEmpty) {
@@ -2830,6 +2833,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
 
     final updated = _webDavStore.config.copyWith(
+      enabled: enabled,
+      backupImages: backupImages,
+      backupRecordings: backupRecordings,
       autoSync: autoSync,
       autoSyncInterval: autoSyncInterval,
     );

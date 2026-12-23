@@ -167,7 +167,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                         ? 'HTTP 不加密，账号和备份内容可能被读取。建议使用 HTTPS。'
                         : '使用 HTTPS 可加密传输账号和备份内容',
                     value: _enabled,
-                    onChanged: (value) => setState(() => _enabled = value),
+                    onChanged: (value) {
+                      setState(() => _enabled = value);
+                      unawaited(_persistBackupPolicy());
+                    },
                   );
                 },
               ),
@@ -350,7 +353,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                   subtitle: l10n?.backupImageAttachmentsDesc ??
                       '开启后会把笔记里的本地图片和视频一起备份到 WebDAV',
                   value: _backupImages,
-                  onChanged: (value) => setState(() => _backupImages = value),
+                  onChanged: (value) {
+                    setState(() => _backupImages = value);
+                    unawaited(_persistBackupPolicy());
+                  },
                 ),
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.draft,
@@ -358,8 +364,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                   subtitle: l10n?.backupRecordingsDesc ??
                       '把笔记里的录音一起备份到 WebDAV（默认关）；开启后会上传录音文件到云端的 recordings 目录',
                   value: _backupRecordings,
-                  onChanged: (value) =>
-                      setState(() => _backupRecordings = value),
+                  onChanged: (value) {
+                    setState(() => _backupRecordings = value);
+                    unawaited(_persistBackupPolicy());
+                  },
                 ),
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.clock,
@@ -685,14 +693,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     }
   }
 
-  /// 自动备份开关/时机变化后立即落盘。
+  /// WebDAV 各开关及备份时机变化后立即落盘。
   ///
-  /// 这两个开关以前只改内存，必须再点右上角「保存」才持久化；
-  /// 用户切完直接返回，重启后就看到「自动备份被关掉」。
+  /// 开关不再依赖底部「保存」按钮，避免用户切完直接返回导致设置丢失。
   Future<void> _persistBackupPolicy() async {
     final appProvider = Provider.of<AppProvider>(context, listen: false);
     try {
       await appProvider.updateWebDavBackupPolicy(
+        enabled: _enabled,
+        backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSync: _autoBackup,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );

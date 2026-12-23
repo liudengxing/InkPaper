@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/sidebar_config.dart';
@@ -26,7 +28,6 @@ class _SidebarCustomizationScreenState
   late List<SidebarMenuItem> _items;
   late Set<String> _visibleIds;
   late bool _showHeatmap;
-  bool _hasChanges = false;
 
   @override
   void initState() {
@@ -47,70 +48,23 @@ class _SidebarCustomizationScreenState
     }
   }
 
-  /// 保存配置
-  Future<void> _saveConfig() async {
+  /// 实时保存配置（开关或排序变化后立即生效，无需额外点击保存）
+  Future<void> _persistConfig() async {
     // 设置是回到这个页面（以及备份、AI 等入口）的唯一入口，不能全部隐藏
     if (!_visibleIds.contains('settings')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.warning, color: Colors.white, size: 20),
-              const SizedBox(width: 12),
-              Text(
-                AppLocalizationsSimple.of(context)?.profileOrSettingsRequired ??
-                    '设置菜单需要保留，否则无法再进入设置页',
-              ),
-            ],
-          ),
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: SettingsPalette.danger(context),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
       return;
     }
 
     final appProvider = Provider.of<AppProvider>(context, listen: false);
-
     final newConfig = appProvider.appConfig.sidebarConfig.copyWith(
       showHeatmap: _showHeatmap,
       visibleItems: _visibleIds.toList(),
       itemOrder: _items.map((item) => item.id).toList(),
     );
 
-    // 更新配置
     await appProvider.updateConfig(
       appProvider.appConfig.copyWith(sidebarConfig: newConfig),
     );
-
-    setState(() {
-      _hasChanges = false;
-    });
-
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Row(
-            children: [
-              const Icon(Icons.check_circle, color: Colors.white, size: 20),
-              const SizedBox(width: 12),
-              Text(
-                AppLocalizationsSimple.of(context)?.sidebarConfigSaved ??
-                    '侧边栏配置已保存',
-              ),
-            ],
-          ),
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: AppTheme.primaryColor,
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ),
-      );
-    }
   }
 
   @override
@@ -119,20 +73,6 @@ class _SidebarCustomizationScreenState
 
     return SettingsScaffold(
       title: l10n?.customizeSidebar ?? '自定义侧边栏',
-      actions: [
-        if (_hasChanges)
-          TextButton(
-            onPressed: _saveConfig,
-            child: Text(
-              '保存',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: SettingsPalette.accent(context),
-              ),
-            ),
-          ),
-      ],
       // 页面自带滚动视图：设置骨架只提供内边距与背景，滚动用下面的
       // CustomScrollView（拖拽排序需要 SliverReorderableList，A-11）。
       scrollable: false,
@@ -152,8 +92,8 @@ class _SidebarCustomizationScreenState
                       onChanged: (value) {
                         setState(() {
                           _showHeatmap = value;
-                          _hasChanges = true;
                         });
+                        unawaited(_persistConfig());
                       },
                     ),
                   ],
@@ -240,8 +180,6 @@ class _SidebarCustomizationScreenState
           _items.add(menuItem);
         }
       }
-
-      _hasChanges = false;
     });
 
     // 显示成功提示
@@ -320,8 +258,8 @@ class _SidebarCustomizationScreenState
           setState(() {
             final item = _items.removeAt(oldIndex);
             _items.insert(newIndex, item);
-            _hasChanges = true;
           });
+          unawaited(_persistConfig());
         },
         itemBuilder: (context, index) {
           final item = _items[index];
@@ -484,8 +422,8 @@ class _SidebarCustomizationScreenState
                   } else {
                     _visibleIds.remove(item.id);
                   }
-                  _hasChanges = true;
                 });
+                unawaited(_persistConfig());
               },
             )
           : SettingsIcon(

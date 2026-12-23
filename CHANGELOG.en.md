@@ -19,6 +19,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.1.159] - 2026-12-24
+
+### Added
+
+- **Offline voice notes**: Record directly from Home with pause/resume and on-device transcription; audio stays local.
+- **On-demand voice models**: Download, switch or uninstall Lightweight, Standard Chinese and Multilingual models in Settings.
+- **Recording playback and management**: Unified compact player across Home, detail and editor, with re-transcribe and delete in edit mode.
+- **Recordings in backups**: Local full backups include recordings; WebDAV backup adds an optional switch (off by default).
+
+### Improved
+
+- **New app icon**: Updated launcher icon and brand mark across all Android densities.
+- **Visual consistency**: Unified top navigation icons, colors and dialog styles across the app.
+- **Random Review and Walk**: Refined the settings icon and dialog spacing, and aligned Random Walk colors with the app theme.
+- **Editing and recording**: Smoother waveform, instant text creation on save, and matching detail and editor layouts.
+
+### Fixed
+
+- **WeRead Skill aligned with official release**: Upgrade notice is now non-blocking.
+- **Smoother voice experience**: Reduced freezes on first recording and model switching, and fixed missing text in long or multilingual clips.
+- **Other fixes**: Fixed the User Experience Program toggle not turning back on, and removed the iFlytek voice option.
+
+---
+
 ## [1.1.158] - 2026-12-18
 
 ### Added

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 与桌面图标母版的奶白纸色对齐。 -->
-    <color name="ic_launcher_background">#013E36</color>
+    <!-- 与桌面图标母版的暖米白底色对齐。 -->
+    <color name="ic_launcher_background">#EFE9DB</color>
     <!-- 明暗模式共用的启动底色，与竖排启动图边缘一致。 -->
     <color name="splash_brand">#0E362B</color>
     <color name="inkpaper_primary">#2C9678</color>

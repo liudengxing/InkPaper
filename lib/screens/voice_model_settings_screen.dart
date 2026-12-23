@@ -51,6 +51,9 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   final Map<String, double> _progress = {};
   bool _cancelRequested = false;
 
+  /// 正在试加载校验中的模型 id（防止重复点击，并给行尾展示加载指示器）。
+  String? _probingModelId;
+
   @override
   void initState() {
     super.initState();
@@ -129,6 +132,15 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
   }
 
   Future<void> _select(String? modelId) async {
+    if (_probingModelId != null) {
+      return;
+    }
+    final provider = Provider.of<AppProvider>(context, listen: false);
+    final currentEffective = provider.appConfig.voiceModelId ?? _defaultModelId;
+    final targetEffective = modelId ?? _defaultModelId;
+    if (currentEffective == targetEffective) {
+      return;
+    }
     // 方案 2.2-5：录音或收尾期间禁止替换正在使用的模型。
     if (RecordingService.instance.isRecording) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -143,8 +155,18 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       if (d == null) {
         return;
       }
-      // 方案 2.2-4：选用前试加载；失败保留上次可用选择，不写配置。
-      final why = await LocalVoiceInputService().probeModel(d);
+      setState(() => _probingModelId = modelId);
+      // 让一帧先画出来再做同步加载，避免界面看起来毫无反馈。
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+      final String? why;
+      try {
+        // 方案 2.2-4：选用前试加载；失败保留上次可用选择，不写配置。
+        why = await LocalVoiceInputService().probeModel(d);
+      } finally {
+        if (mounted) {
+          setState(() => _probingModelId = null);
+        }
+      }
       if (!mounted) {
         return;
       }
@@ -155,7 +177,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
         return;
       }
     }
-    final provider = Provider.of<AppProvider>(context, listen: false);
+    LocalVoiceInputService.invalidateShared();
     await provider.updateConfig(
       provider.appConfig.copyWith(
         voiceModelId: modelId,
@@ -229,6 +251,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       }
     }
     await _store.uninstall(d);
+    LocalVoiceInputService.invalidateShared();
     if (d.recognizerFamily == 'sense-voice') {
       // 共享资源按引用清理（方案 4.3）：还有别的已安装 sense-voice 模型就留着。
       final stillNeeded = <bool>[];
@@ -486,8 +509,14 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                         'Downloading ${(_progress[d.modelId]! * 100).round()}%',
                       )
                     : '${_modelTrait(d)} · ${_installed.contains(d.modelId) ? _text('已安装', 'Installed') : _text('未安装', 'Not installed')}',
-                trailing: effectiveSelected == d.modelId ? check() : null,
-                onTap: _installed.contains(d.modelId)
+                trailing: _probingModelId == d.modelId
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : (effectiveSelected == d.modelId ? check() : null),
+                onTap: _installed.contains(d.modelId) && _probingModelId == null
                     ? () => _select(d.modelId)
                     : null,
               ),

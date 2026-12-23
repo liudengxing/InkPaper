@@ -182,11 +182,9 @@ class _NoteEditorState extends State<NoteEditor>
   bool _isSpeechListening = false;
   String _partialSpeechText = '';
 
-  // 本地语音输入（1.1.158）：内置模型，离线可用。
-  LocalVoiceInputService? _localVoiceService;
+  // 本地语音输入（1.1.158）：离线可用，引擎通过 LocalVoiceInputService.sharedFor 全局复用。
   VoiceInputController? _voiceInputController;
   bool _isLocalSpeechListening = false;
-  String? _localVoiceModelId;
   int _localSpeechStartToken = 0;
 
   /// 正在加载模型/申请权限/启动录音（还没真正开始录）。
@@ -696,15 +694,12 @@ class _NoteEditorState extends State<NoteEditor>
       _speechAnimationController.stop();
       _speechAnimationController.reset();
     }
-    // 本地语音输入：结束会话并释放引擎。
+    // 本地语音输入：结束本次会话，保留全局缓存的 ONNX 引擎以便下次秒开。
     if (_voiceInputController != null) {
       _voiceInputController!.removeListener(_onLocalVoiceChanged);
       unawaited(_voiceInputController!.cancel());
       _voiceInputController = null;
     }
-    _localVoiceService?.dispose();
-    _localVoiceService = null;
-    _localVoiceModelId = null;
 
     _textController.dispose();
     _lineCountNotifier.dispose();
@@ -3668,18 +3663,9 @@ class _NoteEditorState extends State<NoteEditor>
     }
   }
 
-  /// 取当前可用的本地语音服务；用户在设置页换了模型后重建，避免继续用旧模型 id。
-  LocalVoiceInputService _resolveLocalVoiceService(String? voiceModelId) {
-    final existing = _localVoiceService;
-    if (existing != null && _localVoiceModelId == voiceModelId) {
-      return existing;
-    }
-    existing?.dispose();
-    _localVoiceModelId = voiceModelId;
-    final service = LocalVoiceInputService(voiceModelId: voiceModelId);
-    _localVoiceService = service;
-    return service;
-  }
+  /// 取当前可用的本地语音服务（全局复用已加载的 ONNX 引擎；换模型时自动重建）。
+  LocalVoiceInputService _resolveLocalVoiceService(String? voiceModelId) =>
+      LocalVoiceInputService.sharedFor(voiceModelId);
 
   void _cancelControllerQuietly(VoiceInputController controller) {
     unawaited(

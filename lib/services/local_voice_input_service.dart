@@ -98,7 +98,32 @@ class LocalVoiceInputService {
   /// 测试用：注入的引擎加载器（默认走 sherpa 原生加载）。
   final LocalSpeechEngine Function(VoiceEngineConfig config)? _engineLoader;
 
+  static LocalVoiceInputService? _sharedInstance;
+  static String? _sharedModelId;
+
+  /// 获取全局复用的本地语音装配实例：同一模型只加载一次 ONNX 权重，
+  /// 避免每次开关编辑器都重新加载 80~160MB 模型导致点麦卡顿。
+  static LocalVoiceInputService sharedFor(String? voiceModelId) {
+    final existing = _sharedInstance;
+    if (existing != null && _sharedModelId == voiceModelId) {
+      return existing;
+    }
+    existing?.dispose();
+    _sharedModelId = voiceModelId;
+    final created = LocalVoiceInputService(voiceModelId: voiceModelId);
+    _sharedInstance = created;
+    return created;
+  }
+
+  /// 模型切换或卸载后清掉全局缓存，下次按新配置重新加载。
+  static void invalidateShared() {
+    _sharedInstance?.dispose();
+    _sharedInstance = null;
+    _sharedModelId = null;
+  }
+
   LocalSpeechEngine? _engine;
+  Future<LocalSpeechEngine?>? _loadingFuture;
 
   /// 引擎是否已加载（调试/测试用）。
   bool get isEngineLoaded => _engine != null;
@@ -166,7 +191,7 @@ class LocalVoiceInputService {
       final wanted = await _lookupDescriptor(wantedId);
       if (wanted != null) {
         final path = await _modelStore.installedPath(wanted);
-        if (path != null && await _modelStore.verify(wanted)) {
+        if (path != null && await _modelStore.verifyQuick(wanted)) {
           return _useResolved(wanted, path);
         }
         debugPrint('LocalVoiceInputService: 模型 $wantedId 未安装或校验失败');
@@ -179,7 +204,7 @@ class LocalVoiceInputService {
     final fallback = VoiceModelCatalog.defaultModel;
     if (fallback != null && fallback.modelId != wantedId) {
       final path = await _modelStore.installedPath(fallback);
-      if (path != null && await _modelStore.verify(fallback)) {
+      if (path != null && await _modelStore.verifyQuick(fallback)) {
         debugPrint('LocalVoiceInputService: 回退到默认模型 ${fallback.modelId}');
         return _useResolved(fallback, path);
       }
@@ -202,17 +227,32 @@ class LocalVoiceInputService {
       return null;
     }
     final path = await _modelStore.installedPath(fallback);
-    if (path == null || !await _modelStore.verify(fallback)) {
+    if (path == null || !await _modelStore.verifyQuick(fallback)) {
       return null;
     }
     return _useResolved(fallback, path);
   }
 
-  /// 确保模型就绪、引擎已加载；失败返回 null（原因见 [needsModelDownload]）。
-  Future<LocalSpeechEngine?> ensureEngine() async {
+  /// 确保模型就绪、引擎已加载；并发调用自动复用同一次加载，失败返回 null。
+  Future<LocalSpeechEngine?> ensureEngine() {
     if (_engine != null) {
-      return _engine;
+      return Future<LocalSpeechEngine?>.value(_engine);
     }
+    final inFlight = _loadingFuture;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = _loadEngineOnce();
+    _loadingFuture = future;
+    future.whenComplete(() {
+      if (identical(_loadingFuture, future)) {
+        _loadingFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<LocalSpeechEngine?> _loadEngineOnce() async {
     _lastError = null;
     ({VoiceModelDescriptor descriptor, String path})? resolved;
     try {
@@ -400,7 +440,7 @@ class LocalVoiceInputService {
     if (path == null) {
       return '未安装';
     }
-    if (!await _modelStore.verify(d)) {
+    if (!await _modelStore.verifyQuick(d)) {
       return '模型文件损坏';
     }
     try {

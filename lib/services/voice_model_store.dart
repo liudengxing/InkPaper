@@ -389,6 +389,37 @@ class VoiceModelStore {
     return manifest.exists();
   }
 
+  /// 快速校验（运行期启动用）：只检查 manifest.json 与各文件是否存在且字节数一致。
+  /// 完整 SHA-256 已在下载/导入落盘时校验过，运行期避免每次点麦都重算 80~160MB 哈希。
+  Future<bool> verifyQuick(VoiceModelDescriptor d) async {
+    final dir = await modelDir(d.modelId, d.revision);
+    final manifestFile = File(p.join(dir.path, 'manifest.json'));
+    if (!await manifestFile.exists()) {
+      return false;
+    }
+    try {
+      final manifest =
+          jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
+      final files = (manifest['files'] as List)
+          .map((e) => e as Map<String, dynamic>)
+          .toList(growable: false);
+      if (files.isEmpty) {
+        return false;
+      }
+      for (final f in files) {
+        final name = f['name'] as String;
+        final bytes = f['bytes'] as int;
+        final file = File(p.join(dir.path, name));
+        if (!await file.exists() || await file.length() != bytes) {
+          return false;
+        }
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
   /// 校验目录里每个文件的大小与 sha256。
   Future<bool> verify(VoiceModelDescriptor d) async {
     final dir = await modelDir(d.modelId, d.revision);

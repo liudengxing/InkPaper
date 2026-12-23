@@ -5,7 +5,6 @@ import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/ai_insight_engine.dart';
 import 'package:inkpaper/services/deepseek_api_service.dart';
-import 'package:inkpaper/services/iflytek_speech_service.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -29,13 +28,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   final _modelController = TextEditingController();
   final _customContinuationPromptController = TextEditingController();
   final _customPeriodicReviewPromptController = TextEditingController();
-  final _iflytekAppIdController = TextEditingController();
-  final _iflytekApiKeyController = TextEditingController();
-  final _iflytekApiSecretController = TextEditingController();
   bool _obscureApiKey = true;
-  bool _obscureIflytekApiKey = true;
-  bool _obscureIflytekApiSecret = true;
-  bool _speechInputEnabled = false;
   bool _localSpeechEnabled = false;
 
   // API 服务预设：DeepSeek 官方 / 自定义（兼容 OpenAI 格式的任意服务）
@@ -59,12 +52,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         appConfig.customContinuationPrompt ?? '';
     _customPeriodicReviewPromptController.text =
         appConfig.customPeriodicReviewPrompt ?? '';
-    _iflytekAppIdController.text = appConfig.iflytekAppId ?? '';
-    _iflytekApiKeyController.text = appConfig.iflytekApiKey ?? '';
-    _iflytekApiSecretController.text = appConfig.iflytekApiSecret ?? '';
-    _speechInputEnabled =
-        appConfig.speechRecognitionMode == AppConfig.SPEECH_MODE_IFLYTEK &&
-            appConfig.iflytekSpeechEnabled;
     _localSpeechEnabled = appConfig.localSpeechEnabled;
 
     // API 服务预设：旧配置按地址/模型推断，新配置直接读字段
@@ -86,9 +73,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     _modelController.dispose();
     _customContinuationPromptController.dispose();
     _customPeriodicReviewPromptController.dispose();
-    _iflytekAppIdController.dispose();
-    _iflytekApiKeyController.dispose();
-    _iflytekApiSecretController.dispose();
     super.dispose();
   }
 
@@ -209,17 +193,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                 onChanged: (value) =>
                     setState(() => _localSpeechEnabled = value),
               ),
-              SettingsSwitchRow(
-                glyph: SettingsGlyph.mic,
-                title: _text('讯飞语音输入', 'iFlytek voice input'),
-                subtitle: _text(
-                  '开启并填好讯飞密钥后，首页输入条会显示麦克风。语音发送至讯飞转写，费用由讯飞账号承担。',
-                  'Enable it and enter your iFlytek keys to show the mic on Home. Audio is sent to iFlytek and billed to your iFlytek account.',
-                ),
-                value: _speechInputEnabled,
-                onChanged: (value) =>
-                    setState(() => _speechInputEnabled = value),
-              ),
             ],
           ),
           if (_localSpeechEnabled)
@@ -233,54 +206,16 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                 ),
               ],
             ),
-          if (_speechInputEnabled) ...[
-            SettingsSection(
-              divided: false,
-              children: [
-                _settingsField(
-                  context,
-                  glyph: SettingsGlyph.star,
-                  label: 'APPID',
-                  controller: _iflytekAppIdController,
-                  hint: _text('讯飞控制台的 APPID', 'APPID from iFlytek console'),
-                ),
-                _settingsField(
-                  context,
-                  glyph: SettingsGlyph.key,
-                  label: 'APIKey',
-                  controller: _iflytekApiKeyController,
-                  obscureText: _obscureIflytekApiKey,
-                  toggleVisibility: () => setState(
-                    () => _obscureIflytekApiKey = !_obscureIflytekApiKey,
-                  ),
-                ),
-                _settingsField(
-                  context,
-                  glyph: SettingsGlyph.lock,
-                  label: 'APISecret',
-                  controller: _iflytekApiSecretController,
-                  obscureText: _obscureIflytekApiSecret,
-                  toggleVisibility: () => setState(
-                    () => _obscureIflytekApiSecret = !_obscureIflytekApiSecret,
-                  ),
-                ),
-              ],
+          SettingsInfo(
+            _text(
+              '提示：受端侧算力与模型体积限制，本地语音的识别准确率与响应速度不如云端方案。若追求更快更准的语音输入体验，建议直接使用「豆包输入法」或「微信输入法」自带的语音输入。',
+              'Tip: On-device voice models are constrained by local compute '
+                  'and model size, so accuracy and speed may lag behind cloud '
+                  'solutions. For faster, more accurate dictation, we '
+                  'recommend using the built-in voice input of Doubao Input '
+                  'or WeChat Input.',
             ),
-            SettingsSection(
-              children: [
-                SettingsRow(
-                  glyph: SettingsGlyph.link,
-                  title: _text('测试讯飞连接', 'Test iFlytek'),
-                  onTap: _testIflytekConnection,
-                ),
-                SettingsRow(
-                  glyph: SettingsGlyph.help,
-                  title: _text('对接教程', 'Setup Guide'),
-                  onTap: _showIflytekSetupGuide,
-                ),
-              ],
-            ),
-          ],
+          ),
         ],
       );
 
@@ -956,99 +891,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     );
   }
 
-  Future<void> _testIflytekConnection() async {
-    final config = _speechConfigFromInputs(
-      Provider.of<AppProvider>(
-        context,
-        listen: false,
-      ).appConfig,
-    );
-
-    if (!IflytekSpeechService(config).isConfigured) {
-      SnackBarUtils.showWarning(
-        context,
-        _text(
-          '请先填写完整的 APPID、APIKey 和 APISecret',
-          'Enter APPID, APIKey, and APISecret first',
-        ),
-      );
-      return;
-    }
-
-    SnackBarUtils.showInfo(
-      context,
-      _text('正在测试讯飞连接...', 'Testing iFlytek connection...'),
-    );
-    final ok = await IflytekSpeechService(config).testConnection();
-    if (!mounted) {
-      return;
-    }
-    if (ok) {
-      SnackBarUtils.showSuccess(
-        context,
-        _text('讯飞连接成功，请点击右上角保存', 'iFlytek connected. Save to apply.'),
-      );
-    } else {
-      SnackBarUtils.showError(
-        context,
-        _text(
-          '讯飞连接失败，请检查密钥、额度和网络',
-          'iFlytek connection failed. Check keys, quota, and network.',
-        ),
-      );
-    }
-  }
-
-  AppConfig _speechConfigFromInputs(AppConfig base) {
-    final appId = _iflytekAppIdController.text.trim();
-    final apiKey = _iflytekApiKeyController.text.trim();
-    final apiSecret = _iflytekApiSecretController.text.trim();
-    return base.copyWith(
-      speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
-      iflytekSpeechEnabled: _speechInputEnabled,
-      localSpeechEnabled: _localSpeechEnabled,
-      iflytekAppId: appId.isEmpty ? null : appId,
-      iflytekApiKey: apiKey.isEmpty ? null : apiKey,
-      iflytekApiSecret: apiSecret.isEmpty ? null : apiSecret,
-      updateIflytekAppId: true,
-      updateIflytekApiKey: true,
-      updateIflytekApiSecret: true,
-    );
-  }
-
-  void _showIflytekSetupGuide() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_text('讯飞语音识别对接教程', 'iFlytek Setup Guide')),
-        content: SingleChildScrollView(
-          child: Text(
-            _text(
-              '1. 打开讯飞开放平台，进入控制台\n'
-                  '2. 创建应用，开通“语音听写/实时语音转写”能力\n'
-                  '3. 在应用详情复制 APPID、APIKey、APISecret\n'
-                  '4. 回到 InkPaper 填入上方三个字段并测试连接\n'
-                  '5. 返回首页，输入条右侧会出现麦克风；编辑器里也可点麦克风补充\n\n'
-                  '注意：开启后语音会发送到讯飞接口识别，调用额度和费用由你的讯飞账号承担。',
-              '1. Open iFlytek Open Platform and enter the console\n'
-                  '2. Create an app and enable speech dictation / real-time ASR\n'
-                  '3. Copy APPID, APIKey, and APISecret from the app detail page\n'
-                  '4. Enter them in InkPaper and test the connection\n'
-                  '5. Back on Home, a mic appears in the composer bar; the editor mic works too\n\n'
-                  'Note: when enabled, audio is sent to iFlytek for recognition. Quota and costs belong to your iFlytek account.',
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(AppLocalizationsSimple.of(context)?.confirm ?? '确定'),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _showFAQDialog() {
     showDialog<void>(
       context: context,
@@ -1302,23 +1144,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     // 在功能上等价于关闭。旧逻辑却把它当成「没启用」写回去，用户点保存只会
     // 看到开关自己弹回去，以为保存失败。
     final useCustomPrompt = appProvider.appConfig.useCustomPrompt;
-    final iflytekAppId = _iflytekAppIdController.text.trim();
-    final iflytekApiKey = _iflytekApiKeyController.text.trim();
-    final iflytekApiSecret = _iflytekApiSecretController.text.trim();
-
-    if (_speechInputEnabled &&
-        (iflytekAppId.isEmpty ||
-            iflytekApiKey.isEmpty ||
-            iflytekApiSecret.isEmpty)) {
-      SnackBarUtils.showWarning(
-        context,
-        _text(
-          '开启讯飞语音识别需要填写 APPID、APIKey 和 APISecret',
-          'APPID, APIKey, and APISecret are required for iFlytek speech.',
-        ),
-      );
-      return;
-    }
 
     final updatedConfig = appProvider.appConfig.copyWith(
       aiApiUrl: apiUrl.isEmpty ? null : apiUrl,
@@ -1327,15 +1152,8 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
       aiApiPreset: _apiPreset,
       updateAiApiUrl: true,
       updateAiApiKey: true,
-      speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
-      iflytekSpeechEnabled: _speechInputEnabled,
+      iflytekSpeechEnabled: false,
       localSpeechEnabled: _localSpeechEnabled,
-      iflytekAppId: iflytekAppId.isEmpty ? null : iflytekAppId,
-      iflytekApiKey: iflytekApiKey.isEmpty ? null : iflytekApiKey,
-      iflytekApiSecret: iflytekApiSecret.isEmpty ? null : iflytekApiSecret,
-      updateIflytekAppId: true,
-      updateIflytekApiKey: true,
-      updateIflytekApiSecret: true,
       useCustomPrompt: useCustomPrompt,
       customContinuationPrompt:
           customContinuationPrompt.isEmpty ? null : customContinuationPrompt,

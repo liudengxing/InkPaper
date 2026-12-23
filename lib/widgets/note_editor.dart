@@ -1647,16 +1647,7 @@ class _NoteEditorState extends State<NoteEditor>
                                     ),
                                   ),
 
-                                  // 语音识别按钮 - 固定在右上角；语音未开启时不渲染
-                                  if (_speechEnabled)
-                                    Positioned(
-                                      top: 4,
-                                      right: 12,
-                                      child: _buildSpeechButton(
-                                        iconColor,
-                                        secondaryTextColor,
-                                      ),
-                                    ),
+                                  // 正常文字编辑页不再展示麦克风小图标；语音笔记走首页右下角独立录音浮层。
                                 ],
                               ),
                             ),
@@ -4179,60 +4170,6 @@ class _NoteEditorState extends State<NoteEditor>
               ),
             );
           },
-        ),
-      );
-
-  // 构建语音识别按钮
-  Widget _buildSpeechButton(Color iconColor, Color secondaryTextColor) =>
-      GestureDetector(
-        onTap: _toggleSpeechRecognition,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: _isSpeechUiActive
-                ? iconColor.withValues(alpha: 0.15)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(18),
-            border: _isSpeechUiActive
-                ? Border.all(
-                    color: iconColor.withValues(alpha: 0.3),
-                    width: 1.5,
-                  )
-                : null,
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // 录音动画波纹效果
-              if (_isSpeechUiActive)
-                AnimatedBuilder(
-                  animation: _speechAnimationController,
-                  builder: (context, child) {
-                    final value = _speechAnimationController.value;
-                    return Container(
-                      width: 36 + (value * 12),
-                      height: 36 + (value * 12),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: iconColor.withValues(alpha: 0.3 * (1 - value)),
-                          width: 2,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-
-              // 麦克风图标
-              Icon(
-                _isSpeechUiActive ? Icons.mic : Icons.mic_none,
-                size: 20,
-                color: _isSpeechUiActive ? iconColor : secondaryTextColor,
-              ),
-            ],
-          ),
         ),
       );
 

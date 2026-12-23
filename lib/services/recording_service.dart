@@ -67,6 +67,7 @@ class RecordingService {
 
   /// 当前会话（null = 空闲）。
   RecordingSession? _session;
+  bool _paused = false;
 
   /// 音频块广播：写入端与识别端各自订阅。
   final StreamController<RecordingChunk> _chunkController =
@@ -88,6 +89,26 @@ class RecordingService {
   final Stopwatch _sessionClock = Stopwatch();
 
   bool get isRecording => _session != null;
+
+  bool get isPaused => _paused;
+
+  /// 暂停采集：保持麦克风通道不断，只丢弃暂停期间的音频帧并暂停计时。
+  void pause() {
+    if (_session == null || _paused) {
+      return;
+    }
+    _paused = true;
+    _sessionClock.stop();
+  }
+
+  /// 恢复采集：继续向同一录音会话推送音频帧与计时。
+  void resume() {
+    if (_session == null || !_paused) {
+      return;
+    }
+    _paused = false;
+    _sessionClock.start();
+  }
 
   RecordingSession? get currentSession => _session;
 
@@ -147,6 +168,7 @@ class RecordingService {
       );
 
       final now = DateTime.now();
+      _paused = false;
       _sequence = 0;
       _totalBytes = 0;
       _lastLevelEmitAt = 0;
@@ -188,6 +210,7 @@ class RecordingService {
       return 0;
     }
     _session = null;
+    _paused = false;
     _sessionClock.stop();
     await _disposeStream();
     try {
@@ -237,8 +260,8 @@ class RecordingService {
   }
 
   void _onAudio(Uint8List data, RecordingSession session) {
-    // 旧会话（已被取消）的迟到块直接丢弃。
-    if (!identical(_session, session)) {
+    // 旧会话（已被取消）或暂停期间的音频块直接丢弃。
+    if (!identical(_session, session) || _paused) {
       return;
     }
     if (data.isEmpty) {

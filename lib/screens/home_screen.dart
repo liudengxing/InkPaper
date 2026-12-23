@@ -12,10 +12,12 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart' show NoteBodyFont;
 import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/font_download_screen.dart';
 import 'package:inkpaper/services/font_pack_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
@@ -23,6 +25,7 @@ import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/note_actions_ui.dart';
 import 'package:inkpaper/widgets/note_card.dart';
+import 'package:inkpaper/widgets/note_card_recordings_bar.dart';
 import 'package:inkpaper/widgets/note_editor.dart';
 import 'package:inkpaper/widgets/note_editor_page.dart';
 import 'package:inkpaper/widgets/on_this_day_card.dart';
@@ -31,6 +34,7 @@ import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:inkpaper/widgets/slide_out_row.dart';
+import 'package:inkpaper/widgets/voice_note_recorder_sheet.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:provider/provider.dart';
 
@@ -332,10 +336,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _hasShownEditorInThisSession = true;
         Future.delayed(const Duration(milliseconds: 220), () {
           if (mounted) {
-            _showAddNoteFormWithContent(
-              _quickNoteInitialContent(),
-              startWithSpeech: widget.quickNoteVoice,
-            );
+            if (widget.quickNoteVoice) {
+              unawaited(_openVoiceNoteRecorder());
+            } else {
+              _showAddNoteFormWithContent(
+                _quickNoteInitialContent(),
+              );
+            }
           }
         });
       } else {
@@ -364,10 +371,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _hasShownEditorInThisSession = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _showAddNoteFormWithContent(
-          _quickNoteInitialContent(),
-          startWithSpeech: widget.quickNoteVoice,
-        );
+        if (widget.quickNoteVoice) {
+          unawaited(_openVoiceNoteRecorder());
+        } else {
+          _showAddNoteFormWithContent(
+            _quickNoteInitialContent(),
+          );
+        }
       }
     });
   }
@@ -2902,6 +2912,41 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   /// - 左：加号 → 直接进入新建笔记
   /// - 中：点击进入编辑（占位文案提示）
   /// - 右：语音入口（仅在设置里开启语音并配好讯飞密钥后出现）
+  /// 打开浮墨风格独立语音笔记录制卡片，点 ✓ 后直接生成语音笔记（文字+录音附件）。
+  Future<void> _openVoiceNoteRecorder() async {
+    final result = await VoiceNoteRecorderSheet.show(context);
+    if (result == null || !mounted) {
+      return;
+    }
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    final note = await appProvider.createNote(result.transcribedText);
+    final repo = NoteRecordingRepository();
+    final recording = NoteRecording(
+      recordingId: result.recordingId,
+      noteId: note.id,
+      relativePath: result.relativePath,
+      durationMs: result.durationMs,
+      byteLength: result.byteLength,
+      sha256: result.sha256,
+      createdAt: DateTime.now(),
+      sortOrder: await repo.nextSortOrder(note.id),
+    );
+    await repo.save(recording);
+    NoteRecordingsCache.invalidate(note.id);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('已创建语音笔记'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
   ///
   /// 玻璃效果交给 `liquid_glass_renderer` 的 iOS 27 regular 预设：
   /// 倒角折射、frost、glint、暗边都由它算，不再是手搓的半透明叠加。
@@ -2917,11 +2962,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     const barHeight = 58.0;
     const shapeRadius = 26.0;
     final radius = BorderRadius.circular(shapeRadius);
-    // 语音入口只在「设置里开启 + 讯飞密钥填全」后出现：默认配置下不展示，
-    // 避免用户点了麦克风却没有任何可用识别引擎（历史 VOICE-001）。
-    final speechEnabled = context.select<AppProvider, bool>(
-      (provider) => provider.appConfig.speechInputEnabled,
-    );
 
     return SafeArea(
       top: false,
@@ -2998,23 +3038,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ),
                       ),
                     ),
-                    // 右：语音（关闭语音输入时不渲染该入口）
-                    if (speechEnabled)
-                      InkWell(
-                        onTap: () => _showAddNoteForm(startWithSpeech: true),
-                        borderRadius: radius,
-                        splashColor: iconColor.withValues(alpha: 0.12),
-                        highlightColor: iconColor.withValues(alpha: 0.06),
-                        child: SizedBox(
-                          width: barHeight,
-                          height: barHeight,
-                          child: Icon(
-                            Icons.mic_none_rounded,
-                            color: iconColor.withValues(alpha: 0.75),
-                            size: 22,
-                          ),
+                    // 右：独立语音笔记入口（打开浮墨风格录音浮层）
+                    InkWell(
+                      onTap: _openVoiceNoteRecorder,
+                      borderRadius: radius,
+                      splashColor: iconColor.withValues(alpha: 0.12),
+                      highlightColor: iconColor.withValues(alpha: 0.06),
+                      child: SizedBox(
+                        width: barHeight,
+                        height: barHeight,
+                        child: Icon(
+                          Icons.mic_none_rounded,
+                          color: iconColor.withValues(alpha: 0.75),
+                          size: 22,
                         ),
                       ),
+                    ),
                   ],
                 ),
               ),

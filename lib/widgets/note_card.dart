@@ -26,6 +26,7 @@ import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
 import 'package:inkpaper/widgets/live_photo_badge.dart';
 import 'package:inkpaper/widgets/note_actions_ui.dart';
+import 'package:inkpaper/widgets/note_card_recordings_bar.dart';
 import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:inkpaper/widgets/note_more_options_menu.dart';
 import 'package:inkpaper/widgets/note_preview_text.dart';
@@ -349,6 +350,13 @@ class _NoteCardState extends State<NoteCard>
                     }),
                   ),
                 ),
+              ),
+            if (!widget.isExample)
+              NoteCardRecordingsBar(
+                noteId: note.id,
+                hasTextAbove: hasTextContent ||
+                    videoPaths.isNotEmpty ||
+                    imagePaths.isNotEmpty,
               ),
           ],
         );

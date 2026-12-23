@@ -8,6 +8,7 @@ import 'package:inkpaper/services/recording_playback_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/themes/app_theme.dart';
+import 'package:inkpaper/widgets/note_card_recordings_bar.dart';
 
 /// 笔记详情里的「录音」区块：按录入顺序列出该笔记的每段录音，可试听、可单段删除。
 ///
@@ -205,6 +206,7 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
     }
     await _repo.delete(r.recordingId);
     await _storage.delete(r.relativePath);
+    NoteRecordingsCache.invalidate(widget.noteId);
     if (!mounted) {
       return;
     }

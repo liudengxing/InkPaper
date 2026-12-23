@@ -91,8 +91,12 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   late final Ticker _waveTicker;
   Duration? _lastTick;
   double _scrollAccumMs = 0.0;
-  double _currentRawLevel = 0.0;
+  double _targetLevel = 0.0;
   double _smoothedLevel = 0.0;
+
+  /// 自适应音量包络（AGC）：动态跟踪环境底噪与说话峰值，无论远近都能有饱满起伏。
+  double _noiseFloor = 0.003;
+  double _adaptivePeak = 0.032;
 
   String? _recordingId;
   File? _wavFile;
@@ -133,9 +137,12 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
       return;
     }
     final clampedDt = dtMs.clamp(0.0, 50.0);
-    // 平滑插值当前电平，避免高度突变。
-    _smoothedLevel += (_currentRawLevel - _smoothedLevel) * 0.28;
-    _currentRawLevel *= 0.94;
+    // 随时间缓慢回落自适应峰值，让声音变轻后波形依然有充足动态范围。
+    _adaptivePeak =
+        math.max(0.022, _adaptivePeak * math.pow(0.9992, clampedDt));
+    // 平滑插值当前显示电平（上冲快、回落柔和，节奏贴合每个音节）。
+    final lerpFactor = _targetLevel > _smoothedLevel ? 0.38 : 0.16;
+    _smoothedLevel += (_targetLevel - _smoothedLevel) * lerpFactor;
 
     _scrollAccumMs += clampedDt;
     while (_scrollAccumMs >= _samplePeriodMs) {
@@ -147,6 +154,22 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     }
     // 仅通知 CustomPainter 重绘，不触发整棵 widget 树 setState。
     _waveRepaint.value++;
+  }
+
+  /// 将 RecordingService 输出的均方能量（RMS²）经自适应 AGC 映射到 0..1 视觉振幅。
+  double _normalizeAudioLevel(double power) {
+    final rms = math.sqrt(power.clamp(0.0, 1.0));
+    if (rms < _noiseFloor) {
+      _noiseFloor = _noiseFloor * 0.85 + rms * 0.15;
+    } else if (rms < _noiseFloor * 2.2) {
+      _noiseFloor = _noiseFloor * 0.992 + rms * 0.008;
+    }
+    if (rms > _adaptivePeak) {
+      _adaptivePeak = _adaptivePeak * 0.6 + rms * 0.4;
+    }
+    final span = math.max(0.015, _adaptivePeak - _noiseFloor);
+    final normalized = ((rms - _noiseFloor * 1.15) / span).clamp(0.0, 1.0);
+    return math.pow(normalized, 0.72).toDouble();
   }
 
   Future<void> _startRecording() async {
@@ -203,7 +226,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         if (!mounted || _phase != _RecorderPhase.recording) {
           return;
         }
-        _currentRawLevel = level.clamp(0.0, 1.0);
+        _targetLevel = _normalizeAudioLevel(level);
       });
 
       final session = await _recordingService.start();
@@ -701,9 +724,9 @@ class _ScrollingWavePainter extends CustomPainter {
     if (isRecording() && frac > 0.05) {
       final x = midX - 8 - frac * barStep;
       final level = liveLevel();
-      final targetHalfH = (6.0 + math.sqrt(level) * (size.height * 0.40))
-          .clamp(6.0, size.height * 0.44);
-      final halfH = 6.0 + (targetHalfH - 6.0) * frac;
+      final targetHalfH =
+          (5.0 + level * (size.height * 0.42)).clamp(5.0, size.height * 0.45);
+      final halfH = 5.0 + (targetHalfH - 5.0) * frac;
       canvas.drawLine(
         Offset(x, midY - halfH),
         Offset(x, midY + halfH),
@@ -723,8 +746,8 @@ class _ScrollingWavePainter extends CustomPainter {
         break;
       }
       final level = samples[sampleIndex];
-      final halfH = (6.0 + math.sqrt(level) * (size.height * 0.40))
-          .clamp(6.0, size.height * 0.44);
+      final halfH =
+          (5.0 + level * (size.height * 0.42)).clamp(5.0, size.height * 0.45);
       final fade = ((x - 2) / 20.0).clamp(0.0, 1.0);
       recordedPaint.color = barColor.withValues(alpha: fade);
       canvas.drawLine(

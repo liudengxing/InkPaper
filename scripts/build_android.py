@@ -100,7 +100,7 @@ def inspect_package(path, tools, version, profile, cert):
                 if f.startswith(prefix + 'lib/') and f.endswith('.so')]
         abis = sorted({f[1] for f in libs})
         if signed:
-            expected = ['arm64-v8a'] if profile == 'device' else ['arm64-v8a', 'armeabi-v7a']
+            expected = ['arm64-v8a', 'armeabi-v7a'] if bundle else ['arm64-v8a']
             require(abis == expected, f'Unexpected ABI set: {abis}')
             for abi in abis:
                 for lib in ('libapp.so', 'libflutter.so'):

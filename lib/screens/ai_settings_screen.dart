@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
@@ -28,6 +30,8 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   final _modelController = TextEditingController();
   final _customContinuationPromptController = TextEditingController();
   final _customPeriodicReviewPromptController = TextEditingController();
+  late final AppProvider _appProvider;
+  Timer? _autoSaveTimer;
   bool _obscureApiKey = true;
   bool _localSpeechEnabled = false;
 
@@ -42,6 +46,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   void initState() {
     super.initState();
     final appProvider = Provider.of<AppProvider>(context, listen: false);
+    _appProvider = appProvider;
     final appConfig = appProvider.appConfig;
 
     // 初始化输入框
@@ -64,10 +69,22 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
       _apiUrlController.text = AppConfig.DEEPSEEK_API_URL;
       _modelController.text = _deepseekModel;
     }
+
+    _apiUrlController.addListener(_scheduleAutoSave);
+    _apiKeyController.addListener(_scheduleAutoSave);
+    _modelController.addListener(_scheduleAutoSave);
+    _customContinuationPromptController.addListener(_scheduleAutoSave);
+    _customPeriodicReviewPromptController.addListener(_scheduleAutoSave);
   }
 
   @override
   void dispose() {
+    if (_autoSaveTimer?.isActive ?? false) {
+      _autoSaveTimer?.cancel();
+      unawaited(_persistFields());
+    } else {
+      _autoSaveTimer?.cancel();
+    }
     _apiUrlController.dispose();
     _apiKeyController.dispose();
     _modelController.dispose();
@@ -83,7 +100,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     final l10n = AppLocalizationsSimple.of(context) ??
         AppLocalizationsSimple(Localizations.localeOf(context));
     final isDesktop = ResponsiveUtils.isDesktop(context);
-    final saveLabel = _text('保存', 'Save');
 
     return SettingsScaffold(
       title: l10n.aiSettings,
@@ -99,16 +115,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
           ),
         ),
       ],
-      bottomBar: appConfig.aiEnabled
-          ? Tooltip(
-              message: saveLabel,
-              child: SettingsPrimaryButton(
-                label: saveLabel,
-                glyph: SettingsGlyph.check,
-                onPressed: () => _saveSettings(appProvider),
-              ),
-            )
-          : null,
       children: [
         SettingsSection(
           title: l10n.aiFeatures,
@@ -163,6 +169,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         _modelController.text = _deepseekModel;
       }
     });
+    unawaited(_persistFields());
   }
 
   /// 语音模型入口的副标题：当前选的模型名（null = 默认轻量模型）。
@@ -304,6 +311,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                   _deepseekModel = model;
                   _modelController.text = model;
                 });
+                unawaited(_persistFields());
               }
             },
           ),
@@ -794,11 +802,12 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
       if (mounted) {
         if (success) {
+          unawaited(_persistFields());
           SnackBarUtils.showSuccess(
             context,
             _text(
-              'API 连接测试成功，请点击右上角保存配置',
-              'API connection succeeded. Save the settings to apply.',
+              'API 连接测试成功，配置已自动保存',
+              'API connection succeeded. Settings are saved automatically.',
             ),
           );
         } else {
@@ -1107,95 +1116,59 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         ],
       );
 
-  // 🔧 清理和验证 API Key（防止粘贴污染：零宽字符、引号、Bearer 前缀）
-  String? _cleanAndValidateApiKey(String apiKey) {
-    if (apiKey.isEmpty) {
-      return null;
-    }
-
-    final cleaned = AppConfig.sanitizeApiKey(apiKey);
-
-    if (cleaned.isEmpty) {
-      throw const FormatException('API Key 不能为空');
-    }
-
-    // 非 ASCII 进不了请求头，服务端只会回「密钥无效」，不如在这里说清楚
-    if (cleaned.runes.any((rune) => rune > 127)) {
-      throw const FormatException('API Key 包含非法字符，请重新复制粘贴');
-    }
-
-    return cleaned;
+  void _scheduleAutoSave() {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persistFields()),
+    );
   }
 
-  // 保存设置
-  Future<void> _saveSettings(AppProvider appProvider) async {
+  /// 静默自动保存所有输入框和下拉配置（无需「保存」按钮）
+  Future<void> _persistFields() async {
+    final current = _appProvider.appConfig;
     final apiUrl = _apiUrlController.text.trim();
-    var apiKey = _apiKeyController.text.trim();
+    final apiKey = AppConfig.sanitizeApiKey(_apiKeyController.text.trim());
     final model = _modelController.text.trim();
-
-    // 验证输入
-    if (appProvider.appConfig.aiEnabled) {
-      if (apiUrl.isEmpty) {
-        SnackBarUtils.showWarning(context, '请输入API地址');
-        return;
-      }
-      if (apiKey.isEmpty) {
-        SnackBarUtils.showWarning(context, '请输入API密钥');
-        return;
-      }
-      if (model.isEmpty) {
-        SnackBarUtils.showWarning(context, '请输入模型名称');
-        return;
-      }
-
-      // 🔧 清理和验证 API Key
-      try {
-        apiKey = _cleanAndValidateApiKey(apiKey) ?? '';
-      } on Object catch (e) {
-        SnackBarUtils.showError(context, e.toString());
-        return;
-      }
-    }
-
-    // 保存配置
     final customContinuationPrompt =
         _customContinuationPromptController.text.trim();
     final customPeriodicReviewPrompt =
         _customPeriodicReviewPromptController.text.trim();
-    // 开关在切换时就已经即时写进配置了，这里原样保存。两块输入框全空时不能
-    // 把开关改回关闭：各 AI 服务本来就按字段判空、留空即回退默认提示词
-    // （periodic_review_service:406），所以「开着但全空」
-    // 在功能上等价于关闭。旧逻辑却把它当成「没启用」写回去，用户点保存只会
-    // 看到开关自己弹回去，以为保存失败。
-    final useCustomPrompt = appProvider.appConfig.useCustomPrompt;
 
-    final updatedConfig = appProvider.appConfig.copyWith(
-      aiApiUrl: apiUrl.isEmpty ? null : apiUrl,
-      aiApiKey: apiKey.isEmpty ? null : apiKey,
-      aiModel: model.isEmpty ? appProvider.appConfig.aiModel : model,
+    final nextApiUrl = apiUrl.isEmpty ? null : apiUrl;
+    final nextApiKey = apiKey.isEmpty ? null : apiKey;
+    final nextModel = model.isEmpty ? current.aiModel : model;
+    final nextContinuationPrompt =
+        customContinuationPrompt.isEmpty ? null : customContinuationPrompt;
+    final nextPeriodicReviewPrompt =
+        customPeriodicReviewPrompt.isEmpty ? null : customPeriodicReviewPrompt;
+
+    if (current.aiApiUrl == nextApiUrl &&
+        current.aiApiKey == nextApiKey &&
+        current.aiModel == nextModel &&
+        current.aiApiPreset == _apiPreset &&
+        current.localSpeechEnabled == _localSpeechEnabled &&
+        current.customContinuationPrompt == nextContinuationPrompt &&
+        current.customPeriodicReviewPrompt == nextPeriodicReviewPrompt) {
+      return;
+    }
+
+    final updatedConfig = current.copyWith(
+      aiApiUrl: nextApiUrl,
+      aiApiKey: nextApiKey,
+      aiModel: nextModel,
       aiApiPreset: _apiPreset,
       updateAiApiUrl: true,
       updateAiApiKey: true,
       iflytekSpeechEnabled: false,
       localSpeechEnabled: _localSpeechEnabled,
-      useCustomPrompt: useCustomPrompt,
-      customContinuationPrompt:
-          customContinuationPrompt.isEmpty ? null : customContinuationPrompt,
-      customPeriodicReviewPrompt: customPeriodicReviewPrompt.isEmpty
-          ? null
-          : customPeriodicReviewPrompt,
+      useCustomPrompt: current.useCustomPrompt,
+      customContinuationPrompt: nextContinuationPrompt,
+      customPeriodicReviewPrompt: nextPeriodicReviewPrompt,
       updateCustomContinuationPrompt: true,
       updateCustomPeriodicReviewPrompt: true,
     );
 
-    await appProvider.updateConfig(updatedConfig);
-
-    if (mounted) {
-      SnackBarUtils.showSuccess(
-        context,
-        AppLocalizationsSimple.of(context)?.saveConfiguration ?? 'AI配置已保存',
-      );
-      Navigator.of(context).pop();
-    }
+    await _appProvider.updateConfig(updatedConfig);
   }
 }

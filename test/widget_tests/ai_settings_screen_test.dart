@@ -98,7 +98,8 @@ void main() {
     await reveal(continuation);
     await tester.enterText(continuation, '保留原文的语气');
     expect(find.byType(DefaultPromptPanel), findsWidgets);
-    await tester.tap(find.byTooltip('保存'));
+    expect(find.byTooltip('保存'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(provider.appConfig.aiApiPreset, AppConfig.AI_PRESET_CUSTOM);
     expect(provider.appConfig.aiApiUrl, 'https://example.com/v1');
@@ -106,7 +107,7 @@ void main() {
     expect(provider.appConfig.customContinuationPrompt, '保留原文的语气');
   });
 
-  testWidgets('hides bottom Save button when AI assistant is disabled',
+  testWidgets('never shows Save button whether AI assistant is off or on',
       (tester) async {
     final provider = _SettingsProvider()..appConfig = AppConfig();
     addTearDown(provider.dispose);
@@ -135,6 +136,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(provider.appConfig.aiEnabled, isTrue);
-    expect(find.byTooltip('保存'), findsOneWidget);
+    expect(find.byTooltip('保存'), findsNothing);
   });
 }

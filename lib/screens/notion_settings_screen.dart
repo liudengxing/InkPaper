@@ -46,21 +46,61 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
 
   // 进度对话框的状态更新函数
   void Function(void Function())? _dialogSetState;
+  Timer? _tokenSaveTimer;
+  bool _isHydrating = false;
 
   @override
   void initState() {
     super.initState();
+    _tokenController.addListener(_scheduleTokenSave);
     _loadSettings();
   }
 
   @override
   void dispose() {
+    if (_tokenSaveTimer?.isActive ?? false) {
+      _tokenSaveTimer?.cancel();
+      unawaited(_persistToken());
+    } else {
+      _tokenSaveTimer?.cancel();
+    }
     _tokenController.dispose();
     super.dispose();
   }
 
+  void _scheduleTokenSave() {
+    if (_isHydrating) {
+      return;
+    }
+    _tokenSaveTimer?.cancel();
+    _tokenSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persistToken()),
+    );
+  }
+
+  Future<void> _persistToken() async {
+    await _syncService.setAccessToken(_tokenController.text.trim());
+  }
+
+  Future<void> _updateFieldMapping(NotionFieldMapping mapping) async {
+    setState(() => _fieldMapping = mapping);
+    try {
+      await _syncService.setFieldMapping(mapping);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
   Future<void> _loadSettings() async {
     setState(() => _isLoading = true);
+    _isHydrating = true;
 
     try {
       _isEnabled = await _syncService.isEnabled();
@@ -84,6 +124,7 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
         SnackBarUtils.showError(context, '加载设置失败: $e');
       }
     } finally {
+      _isHydrating = false;
       if (mounted) {
         setState(() => _isLoading = false);
       }
@@ -463,18 +504,6 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
           ),
           tooltip: l10n?.commonQuestions ?? '常见问题',
         ),
-        if (_isEnabled)
-          TextButton(
-            onPressed: _saveSettings,
-            child: Text(
-              l10n?.notionSave ?? '保存',
-              style: TextStyle(
-                color: accent,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
       ],
       children: [
         SettingsSection(
@@ -688,7 +717,7 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
       title: title,
       subtitle: subtitle,
       showChevron: false,
-      onTap: () => setState(() => _syncDirection = value),
+      onTap: () => unawaited(_setSyncDirection(value)),
       trailing: Radio<String>(
         value: value,
         activeColor: SettingsPalette.accent(context),
@@ -728,11 +757,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
             currentValue: _fieldMapping!.titleProperty,
             availableProperties:
                 _selectedDatabase!.getPropertiesByType('title'),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(titleProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(titleProperty: value),
+              ),
+            ),
           ),
           _buildMappingRow(
             label: l10n?.notionNoteContent ?? '笔记内容',
@@ -740,11 +769,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
             currentValue: _fieldMapping!.contentProperty,
             availableProperties:
                 _selectedDatabase!.getPropertiesByType('rich_text'),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(contentProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(contentProperty: value),
+              ),
+            ),
             hint: l10n?.notionContentMappingHint ?? '不映射则写入页面正文',
           ),
           _buildMappingRow(
@@ -755,11 +784,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               ..._selectedDatabase!.getPropertiesByType('multi_select'),
               ..._selectedDatabase!.getPropertiesByType('select'),
             ]),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(tagsProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(tagsProperty: value),
+              ),
+            ),
           ),
           _buildMappingRow(
             label: l10n?.notionNoteCreated ?? '创建时间',
@@ -769,11 +798,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               ..._selectedDatabase!.getPropertiesByType('date'),
               ..._selectedDatabase!.getPropertiesByType('created_time'),
             ]),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(createdProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(createdProperty: value),
+              ),
+            ),
           ),
           _buildMappingRow(
             label: l10n?.notionNoteUpdated ?? '更新时间',
@@ -783,21 +812,23 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               ..._selectedDatabase!.getPropertiesByType('date'),
               ..._selectedDatabase!.getPropertiesByType('last_edited_time'),
             ]),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(updatedProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(updatedProperty: value),
+              ),
+            ),
           ),
           SettingsRow(
             glyph: SettingsGlyph.refresh,
             title: l10n?.notionUseDefaultMapping ?? '使用默认映射',
             onTap: () {
-              setState(() {
-                _fieldMapping = NotionFieldMapping.createDefault(
-                  _selectedDatabase!.propertyList,
-                );
-              });
+              unawaited(
+                _updateFieldMapping(
+                  NotionFieldMapping.createDefault(
+                    _selectedDatabase!.propertyList,
+                  ),
+                ),
+              );
               SnackBarUtils.showSuccess(context, '已重置为智能默认映射');
             },
           ),

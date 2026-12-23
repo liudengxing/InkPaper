@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
@@ -26,6 +25,8 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _syncPathController = TextEditingController();
+  late final AppProvider _appProvider;
+  Timer? _autoSaveTimer;
 
   bool _obscurePassword = true;
   bool _enabled = false;
@@ -41,11 +42,22 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _appProvider = Provider.of<AppProvider>(context, listen: false);
     _loadConfig();
+    _serverUrlController.addListener(_scheduleAutoSave);
+    _usernameController.addListener(_scheduleAutoSave);
+    _passwordController.addListener(_scheduleAutoSave);
+    _syncPathController.addListener(_scheduleAutoSave);
   }
 
   @override
   void dispose() {
+    if (_autoSaveTimer?.isActive ?? false) {
+      _autoSaveTimer?.cancel();
+      unawaited(_persistCurrentConfig());
+    } else {
+      _autoSaveTimer?.cancel();
+    }
     _serverUrlController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -148,13 +160,6 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             ),
           ),
         ],
-        bottomBar: _enabled
-            ? SettingsPrimaryButton(
-                label: l10n?.save ?? '保存并同步',
-                glyph: SettingsGlyph.check,
-                onPressed: _saveConfig,
-              )
-            : null,
         children: [
           SettingsSection(
             children: [
@@ -223,6 +228,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                             _serverUrlController.text = url;
                           }
                         });
+                        unawaited(_persistCurrentConfig());
                       },
                     ),
                   ),
@@ -719,49 +725,50 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     }
   }
 
-  Future<void> _saveConfig() async {
-    if (!_validateCurrentConfig()) {
+  void _scheduleAutoSave() {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persistCurrentConfig()),
+    );
+  }
+
+  /// 静默自动保存 WebDAV 表单与开关配置（无需「保存」按钮）
+  Future<void> _persistCurrentConfig() async {
+    final current = _appProvider.webDavConfig;
+    final nextServerUrl = _serverUrlController.text.trim();
+    final nextUsername = _usernameController.text.trim();
+    final nextPassword = _passwordController.text;
+    final nextSyncPath = _syncPathController.text.trim();
+    final nextInterval = _getIntervalFromTiming(_autoBackupTiming);
+
+    if (current.serverUrl == nextServerUrl &&
+        current.username == nextUsername &&
+        current.password == nextPassword &&
+        current.syncPath == nextSyncPath &&
+        current.enabled == _enabled &&
+        current.autoSync == _autoBackup &&
+        current.backupImages == _backupImages &&
+        current.backupRecordings == _backupRecordings &&
+        current.autoSyncInterval == nextInterval) {
       return;
     }
 
-    try {
-      final appProvider = Provider.of<AppProvider>(context, listen: false);
-      final config = WebDavConfig(
-        serverUrl: _serverUrlController.text.trim(),
-        username: _usernameController.text.trim(),
-        password: _passwordController.text,
-        syncPath: _syncPathController.text.trim(),
-        enabled: _enabled,
-        autoSync: _autoBackup,
-        backupImages: _backupImages,
-        backupRecordings: _backupRecordings,
-        autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
-        // 保存配置不应清掉上次备份时间，否则下次启动会立刻重复备份
-        lastSyncTime: appProvider.webDavConfig.lastSyncTime,
-      );
+    final config = WebDavConfig(
+      serverUrl: nextServerUrl,
+      username: nextUsername,
+      password: nextPassword,
+      syncPath: nextSyncPath,
+      enabled: _enabled,
+      autoSync: _autoBackup,
+      backupImages: _backupImages,
+      backupRecordings: _backupRecordings,
+      autoSyncInterval: nextInterval,
+      // 自动保存不应清掉上次备份时间，否则下次启动会立刻重复备份
+      lastSyncTime: current.lastSyncTime,
+    );
 
-      // 🔧 改进：保存配置时跳过服务器连接，避免网络问题导致保存失败
-      // 配置保存是纯本地操作，不需要验证服务器连接
-      // 用户可以使用"立即测试"按钮来验证连接
-      await appProvider.updateWebDavConfig(config, skipInitialize: true);
-
-      if (mounted) {
-        final l10n = AppLocalizationsSimple.of(context);
-        SnackBarUtils.showSuccess(
-          context,
-          l10n?.webdavConfigSaved ?? 'WebDAV config saved',
-        );
-        // 使用 GoRouter 的 pop 方法，避免导航历史为空的错误
-        context.pop();
-      }
-    } on Object catch (e) {
-      if (mounted) {
-        SnackBarUtils.showError(
-          context,
-          '${AppLocalizationsSimple.of(context)?.saveFailed ?? 'Save failed'}: $e',
-        );
-      }
-    }
+    await _appProvider.updateWebDavConfig(config, skipInitialize: true);
   }
 
   Future<void> _backupNow() async {

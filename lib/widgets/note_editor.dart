@@ -1571,12 +1571,11 @@ class _NoteEditorState extends State<NoteEditor>
                                   ),
                                   SingleChildScrollView(
                                     controller: _scrollController,
-                                    padding: EdgeInsets.only(
+                                    padding: const EdgeInsets.only(
                                       left: 16,
-                                      // 语音按钮固定在文字区右上角，开了语音
-                                      // 才需要给右边留出它的位置；不开时与
-                                      // 详情页同样留 16，两边切换正文不换行跳动。
-                                      right: _speechEnabled ? 56 : 16,
+                                      // 右上角麦克风小图标已移除，左右留白与详情页
+                                      // 保持一致（均为 16），确保切换时排版与录音条完全对齐。
+                                      right: 16,
                                       top: 8,
                                       bottom: 16,
                                     ),

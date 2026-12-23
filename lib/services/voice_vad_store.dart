@@ -21,9 +21,16 @@ class VoiceVadAsset {
   static const int sizeBytes = 643854;
   static const String sha256Hex =
       '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6';
-  static const String url =
-      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/'
-      'silero_vad.onnx';
+
+  /// 主源：Gitee 镜像（国内直连），并保留 ModelScope / GitHub 原生 / Releases 兜底。
+  static const String url = 'https://gitee.com/liudengxing233/ink-paper/raw/'
+      'main/tool/voice_catalog/silero_vad.onnx';
+  static const List<String> urls = [
+    url,
+    'https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/silero_vad.onnx',
+    'https://raw.githubusercontent.com/liudengxing/InkPaper/main/tool/voice_catalog/silero_vad.onnx',
+    'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx',
+  ];
   static const String license = 'MIT (snakers4/silero-vad)';
 }
 

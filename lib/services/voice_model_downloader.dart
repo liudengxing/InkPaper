@@ -365,30 +365,38 @@ class VoiceModelDownloader {
     if (await store.isReady()) {
       return true;
     }
-    final client = _httpClientFactory();
-    client.connectionTimeout = const Duration(seconds: 20);
-    try {
-      final request =
-          await client.getUrl(Uri.parse(urlOverride ?? VoiceVadAsset.url));
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok) {
-        return false;
-      }
-      final bytes = <int>[];
-      await for (final chunk in response) {
-        bytes.addAll(chunk);
-        onProgress?.call(bytes.length, VoiceVadAsset.sizeBytes);
-        if (shouldCancel != null && await shouldCancel()) {
-          return false;
+    final candidates = urlOverride != null ? [urlOverride] : VoiceVadAsset.urls;
+    for (final url in candidates) {
+      final client = _httpClientFactory();
+      client.connectionTimeout = const Duration(seconds: 20);
+      try {
+        final request = await client.getUrl(Uri.parse(url));
+        final response = await request.close();
+        if (response.statusCode != HttpStatus.ok) {
+          continue;
         }
+        final bytes = <int>[];
+        await for (final chunk in response) {
+          bytes.addAll(chunk);
+          onProgress?.call(bytes.length, VoiceVadAsset.sizeBytes);
+          if (shouldCancel != null && await shouldCancel()) {
+            return false;
+          }
+        }
+        if (bytes.length != VoiceVadAsset.sizeBytes) {
+          continue;
+        }
+        if (await store.installBytes(bytes) != null) {
+          return true;
+        }
+      } on Object {
+        // 单个源不可用时自动尝试下一个备用源。
+        continue;
+      } finally {
+        client.close(force: true);
       }
-      if (bytes.length != VoiceVadAsset.sizeBytes) {
-        return false;
-      }
-      return await store.installBytes(bytes) != null;
-    } finally {
-      client.close(force: true);
     }
+    return false;
   }
 
   /// 清理下载残片（取消下载时调用）。

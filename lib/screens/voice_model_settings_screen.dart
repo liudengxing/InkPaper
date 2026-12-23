@@ -180,6 +180,25 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       await Future<void>.delayed(const Duration(milliseconds: 16));
       final String? why;
       try {
+        if (d.recognizerFamily == 'sense-voice' &&
+            !await VoiceVadStore().isReady()) {
+          final vadOk = await _downloader.downloadVad();
+          if (!vadOk) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    _text(
+                      '语音段检测模型下载失败，请检查网络后重试',
+                      'Voice activity model download failed',
+                    ),
+                  ),
+                ),
+              );
+            }
+            return;
+          }
+        }
         // 方案 2.2-4：选用前试加载；失败保留上次可用选择，不写配置。
         why = await LocalVoiceInputService().probeModel(d);
       } finally {

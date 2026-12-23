@@ -17,8 +17,10 @@ import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/font_download_screen.dart';
 import 'package:inkpaper/services/font_pack_service.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/preferences_service.dart';
+import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/responsive_utils.dart';
@@ -2912,14 +2914,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   /// - 左：加号 → 直接进入新建笔记
   /// - 中：点击进入编辑（占位文案提示）
   /// - 右：语音入口（仅在设置里开启语音并配好讯飞密钥后出现）
-  /// 打开浮墨风格独立语音笔记录制卡片，点 ✓ 后直接生成语音笔记（文字+录音附件）。
+  /// 打开浮墨风格独立语音笔记录制卡片，点 ✓ 后秒关并立刻生成语音笔记，
+  /// 若已开启本地语音则后台静默完成离线转写并自动回填到该笔记正文。
   Future<void> _openVoiceNoteRecorder() async {
     final result = await VoiceNoteRecorderSheet.show(context);
     if (result == null || !mounted) {
       return;
     }
     final appProvider = Provider.of<AppProvider>(context, listen: false);
-    final note = await appProvider.createNote(result.transcribedText);
+    final config = appProvider.appConfig;
+    final shouldTranscribe = config.localSpeechEnabled;
+
+    // 立刻落库创建语音笔记（0ms 等待），让录音条立刻出现在首页顶部。
+    final note = await appProvider.createNote(
+      shouldTranscribe ? '正在转写语音…' : '',
+    );
     final repo = NoteRecordingRepository();
     final recording = NoteRecording(
       recordingId: result.recordingId,
@@ -2945,6 +2954,51 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           duration: Duration(seconds: 2),
         ),
       );
+
+    if (shouldTranscribe) {
+      unawaited(
+        _transcribeVoiceNoteInBackground(
+          appProvider: appProvider,
+          note: note,
+          wavPath: result.wavPath,
+          voiceModelId: config.voiceModelId,
+        ),
+      );
+    }
+  }
+
+  /// 弹窗关闭后再后台离线转写，避免点 ✓ 时卡顿；转写完成后自动更新该笔记正文。
+  Future<void> _transcribeVoiceNoteInBackground({
+    required AppProvider appProvider,
+    required Note note,
+    required String wavPath,
+    required String? voiceModelId,
+  }) async {
+    // 等关闭动效与首帧卡片完全画稳后再开始推理，避免动画掉帧。
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    var text = '';
+    try {
+      final service = LocalVoiceInputService.sharedFor(voiceModelId);
+      final engine = await service.ensureEngine();
+      if (engine != null) {
+        final raw = await RecordingTranscriber(engine: engine)
+            .transcribeFile(wavPath)
+            .timeout(const Duration(seconds: 25), onTimeout: () => '');
+        text = (raw ?? '').trim();
+      }
+    } on Object catch (e) {
+      debugPrint('HomeScreen: 后台语音转写跳过 $e');
+    }
+    try {
+      final latest =
+          appProvider.notes.where((n) => n.id == note.id).firstOrNull ?? note;
+      // 仅当用户还没手动改过占位文案时才回填，避免覆盖用户手工编辑。
+      if (latest.content == '正在转写语音…') {
+        await appProvider.updateNote(latest, text);
+      }
+    } on Object catch (e) {
+      debugPrint('HomeScreen: 回填转写文字失败 $e');
+    }
   }
 
   ///

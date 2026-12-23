@@ -4,33 +4,30 @@ import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
-import 'package:inkpaper/providers/app_provider.dart';
-import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
-import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/services/recording_writer.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:provider/provider.dart';
 
-/// 独立语音笔记录制结果：返回已落盘的 WAV 附件元信息 +（可选）离线转写文字。
+/// 独立语音笔记录制结果：返回已落盘的 WAV 附件元信息（转写移到弹窗关闭后后台执行，点 ✓ 秒关）。
 @immutable
 class VoiceNoteRecorderResult {
   const VoiceNoteRecorderResult({
     required this.recordingId,
     required this.relativePath,
+    required this.wavPath,
     required this.durationMs,
     required this.byteLength,
     required this.sha256,
-    required this.transcribedText,
   });
 
   final String recordingId;
   final String relativePath;
+  final String wavPath;
   final int durationMs;
   final int byteLength;
   final String sha256;
-  final String transcribedText;
 }
 
 enum _RecorderPhase {
@@ -79,14 +76,24 @@ class VoiceNoteRecorderSheet extends StatefulWidget {
   State<VoiceNoteRecorderSheet> createState() => _VoiceNoteRecorderSheetState();
 }
 
-class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
+class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
+    with SingleTickerProviderStateMixin {
   late final RecordingService _recordingService =
       widget.recordingService ?? RecordingService.instance;
   late final RecordingStorageService _storage =
       widget.storage ?? RecordingStorageService();
 
+  static const double _samplePeriodMs = 60.0;
+
   _RecorderPhase _phase = _RecorderPhase.starting;
   final List<double> _waveSamples = <double>[];
+  final ValueNotifier<int> _waveRepaint = ValueNotifier<int>(0);
+  late final Ticker _waveTicker;
+  Duration? _lastTick;
+  double _scrollAccumMs = 0.0;
+  double _currentRawLevel = 0.0;
+  double _smoothedLevel = 0.0;
+
   String? _recordingId;
   File? _wavFile;
   RecordingWriter? _writer;
@@ -101,15 +108,45 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
   @override
   void initState() {
     super.initState();
+    _waveTicker = createTicker(_onWaveTick);
     unawaited(_startRecording());
   }
 
   @override
   void dispose() {
+    _waveTicker.dispose();
+    _waveRepaint.dispose();
     _clockTimer?.cancel();
     _chunkSub?.cancel();
     _levelSub?.cancel();
     super.dispose();
+  }
+
+  void _onWaveTick(Duration elapsed) {
+    final prev = _lastTick;
+    _lastTick = elapsed;
+    if (prev == null || _phase != _RecorderPhase.recording) {
+      return;
+    }
+    final dtMs = (elapsed - prev).inMicroseconds / 1000.0;
+    if (dtMs <= 0) {
+      return;
+    }
+    final clampedDt = dtMs.clamp(0.0, 50.0);
+    // 平滑插值当前电平，避免高度突变。
+    _smoothedLevel += (_currentRawLevel - _smoothedLevel) * 0.28;
+    _currentRawLevel *= 0.94;
+
+    _scrollAccumMs += clampedDt;
+    while (_scrollAccumMs >= _samplePeriodMs) {
+      _scrollAccumMs -= _samplePeriodMs;
+      _waveSamples.add(_smoothedLevel.clamp(0.0, 1.0));
+      if (_waveSamples.length > 180) {
+        _waveSamples.removeAt(0);
+      }
+    }
+    // 仅通知 CustomPainter 重绘，不触发整棵 widget 树 setState。
+    _waveRepaint.value++;
   }
 
   Future<void> _startRecording() async {
@@ -166,12 +203,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
         if (!mounted || _phase != _RecorderPhase.recording) {
           return;
         }
-        setState(() {
-          _waveSamples.add(level.clamp(0.0, 1.0));
-          if (_waveSamples.length > 160) {
-            _waveSamples.removeAt(0);
-          }
-        });
+        _currentRawLevel = level.clamp(0.0, 1.0);
       });
 
       final session = await _recordingService.start();
@@ -199,6 +231,10 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
         await _cleanupTempRecording();
         return;
       }
+      _lastTick = null;
+      if (!_waveTicker.isActive) {
+        _waveTicker.start();
+      }
       setState(() {
         _phase = _RecorderPhase.recording;
       });
@@ -215,12 +251,20 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
   void _togglePause() {
     if (_phase == _RecorderPhase.recording) {
       _recordingService.pause();
+      if (_waveTicker.isActive) {
+        _waveTicker.stop();
+      }
+      _lastTick = null;
       setState(() {
         _elapsedMs = _recordingService.elapsed.inMilliseconds;
         _phase = _RecorderPhase.paused;
       });
     } else if (_phase == _RecorderPhase.paused) {
       _recordingService.resume();
+      _lastTick = null;
+      if (!_waveTicker.isActive) {
+        _waveTicker.start();
+      }
       setState(() {
         _phase = _RecorderPhase.recording;
       });
@@ -231,6 +275,10 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
     if (_phase != _RecorderPhase.recording && _phase != _RecorderPhase.paused) {
       return;
     }
+    if (_waveTicker.isActive) {
+      _waveTicker.stop();
+    }
+    _lastTick = null;
     _clockTimer?.cancel();
     _elapsedMs = _recordingService.elapsed.inMilliseconds;
     await _recordingService.stop();
@@ -294,7 +342,6 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
     if (_phase != _RecorderPhase.confirming) {
       return;
     }
-    final config = Provider.of<AppProvider>(context, listen: false).appConfig;
     final id = _recordingId;
     final file = _wavFile;
     if (id == null || file == null || !await file.exists()) {
@@ -305,31 +352,15 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
       _phase = _RecorderPhase.saving;
     });
 
-    var transcribedText = '';
-    try {
-      if (config.localSpeechEnabled) {
-        final service = LocalVoiceInputService.sharedFor(config.voiceModelId);
-        final engine = await service.ensureEngine();
-        if (engine != null) {
-          final text = await RecordingTranscriber(engine: engine)
-              .transcribeFile(file.path)
-              .timeout(const Duration(seconds: 20), onTimeout: () => '');
-          transcribedText = (text ?? '').trim();
-        }
-      }
-    } on Object catch (e) {
-      debugPrint('VoiceNoteRecorderSheet: 离线转写跳过 $e');
-    }
-
     final byteLength = await file.length();
     final sha256 = await _storage.sha256Of(file);
     final result = VoiceNoteRecorderResult(
       recordingId: id,
       relativePath: RecordingStorageService.relativePathFor(id),
+      wavPath: file.path,
       durationMs: _elapsedMs > 0 ? _elapsedMs : 1000,
       byteLength: byteLength,
       sha256: sha256,
-      transcribedText: transcribedText,
     );
     if (mounted) {
       Navigator.of(context).pop(result);
@@ -495,17 +526,24 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet> {
         ),
         const SizedBox(height: 24),
 
-        // 中部滚动波形图
+        // 中部 120Hz 丝滑连续滚动波形图
         SizedBox(
           height: 132,
-          child: CustomPaint(
-            painter: _ScrollingWavePainter(
-              samples: _waveSamples,
-              barColor:
-                  isDark ? const Color(0xFFD5D9DE) : const Color(0xFF3A3F45),
-              placeholderColor:
-                  isDark ? const Color(0xFF3E444B) : const Color(0xFFBDC3C9),
-              cursorColor: accentGreen,
+          child: RepaintBoundary(
+            child: CustomPaint(
+              painter: _ScrollingWavePainter(
+                repaint: _waveRepaint,
+                samples: _waveSamples,
+                scrollFraction: () =>
+                    (_scrollAccumMs / _samplePeriodMs).clamp(0.0, 1.0),
+                liveLevel: () => _smoothedLevel.clamp(0.0, 1.0),
+                isRecording: () => _phase == _RecorderPhase.recording,
+                barColor:
+                    isDark ? const Color(0xFFD5D9DE) : const Color(0xFF3A3F45),
+                placeholderColor:
+                    isDark ? const Color(0xFF3E444B) : const Color(0xFFBDC3C9),
+                cursorColor: accentGreen,
+              ),
             ),
           ),
         ),
@@ -623,13 +661,20 @@ class _CircleActionButton extends StatelessWidget {
 
 class _ScrollingWavePainter extends CustomPainter {
   const _ScrollingWavePainter({
+    required super.repaint,
     required this.samples,
+    required this.scrollFraction,
+    required this.liveLevel,
+    required this.isRecording,
     required this.barColor,
     required this.placeholderColor,
     required this.cursorColor,
   });
 
   final List<double> samples;
+  final double Function() scrollFraction;
+  final double Function() liveLevel;
+  final bool Function() isRecording;
   final Color barColor;
   final Color placeholderColor;
   final Color cursorColor;
@@ -640,6 +685,7 @@ class _ScrollingWavePainter extends CustomPainter {
     final midY = size.height * 0.5;
     const barStep = 5.5;
     const barWidth = 2.0;
+    final frac = isRecording() ? scrollFraction() : 0.0;
 
     final recordedPaint = Paint()
       ..color = barColor
@@ -651,17 +697,36 @@ class _ScrollingWavePainter extends CustomPainter {
       ..strokeWidth = barWidth
       ..strokeCap = StrokeCap.round;
 
-    // 左侧：已录制波形（从中间游标向左铺开）
-    final leftSlots = ((midX - 10) / barStep).floor();
+    // 紧贴游标左侧的新生波形条（随 frac 0→1 顺滑长出）
+    if (isRecording() && frac > 0.05) {
+      final x = midX - 8 - frac * barStep;
+      final level = liveLevel();
+      final targetHalfH = (6.0 + math.sqrt(level) * (size.height * 0.40))
+          .clamp(6.0, size.height * 0.44);
+      final halfH = 6.0 + (targetHalfH - 6.0) * frac;
+      canvas.drawLine(
+        Offset(x, midY - halfH),
+        Offset(x, midY + halfH),
+        recordedPaint,
+      );
+    }
+
+    // 左侧：已录制波形（亚像素级连续向左滑动 + 左边缘渐隐）
+    final leftSlots = ((midX - 6) / barStep).ceil() + 1;
     for (var i = 0; i < leftSlots; i++) {
       final sampleIndex = samples.length - 1 - i;
       if (sampleIndex < 0) {
         break;
       }
-      final x = midX - 8 - i * barStep;
+      final x = midX - 8 - (i + 1 + frac) * barStep;
+      if (x < 2) {
+        break;
+      }
       final level = samples[sampleIndex];
       final halfH = (6.0 + math.sqrt(level) * (size.height * 0.40))
           .clamp(6.0, size.height * 0.44);
+      final fade = ((x - 2) / 20.0).clamp(0.0, 1.0);
+      recordedPaint.color = barColor.withValues(alpha: fade);
       canvas.drawLine(
         Offset(x, midY - halfH),
         Offset(x, midY + halfH),
@@ -698,5 +763,5 @@ class _ScrollingWavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ScrollingWavePainter oldDelegate) => true;
+  bool shouldRepaint(covariant _ScrollingWavePainter oldDelegate) => false;
 }

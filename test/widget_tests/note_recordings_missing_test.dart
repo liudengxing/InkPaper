@@ -120,8 +120,7 @@ void main() {
     await tester.pumpWidget(app());
     await flush(tester);
 
-    expect(find.byIcon(Icons.play_circle_fill), findsOneWidget);
-    expect(find.textContaining('录音 1'), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.textContaining('录音文件不可用'), findsNothing);
   });
 
@@ -131,7 +130,7 @@ void main() {
     await flush(tester);
 
     expect(find.textContaining('录音文件不可用'), findsOneWidget);
-    expect(find.byIcon(Icons.play_circle_fill), findsNothing);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
     expect(find.byIcon(Icons.report_problem_outlined), findsOneWidget);
   });
 
@@ -165,7 +164,7 @@ void main() {
     await flush(tester);
 
     expect(find.textContaining('录音文件不可用'), findsOneWidget);
-    expect(find.byIcon(Icons.play_circle_fill), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
   });
 
   // B3「录两段→保存→两段都在」的 widget 层串接：repository 存两段（sort 0/1），
@@ -177,11 +176,8 @@ void main() {
     await flush(tester);
 
     // 两段都有播放按钮、都无缺失提示
-    expect(find.byIcon(Icons.play_circle_fill), findsNWidgets(2));
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNWidgets(2));
     expect(find.textContaining('录音文件不可用'), findsNothing);
-    // 两段标题都在（「录音 1」「录音 2」）
-    expect(find.textContaining('录音 1'), findsOneWidget);
-    expect(find.textContaining('录音 2'), findsOneWidget);
 
     // 数据层确认：两段都落库、sort_order 递增
     final rows = await tester.runAsync(() => repo.listForNote('n1'));

@@ -7,8 +7,8 @@ import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/recording_playback_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/recording_transcriber.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/widgets/note_card_recordings_bar.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 笔记详情里的「录音」区块：按录入顺序列出该笔记的每段录音，可试听、可单段删除。
 ///
@@ -22,6 +22,7 @@ import 'package:inkpaper/widgets/note_card_recordings_bar.dart';
 class NoteRecordingsSection extends StatefulWidget {
   const NoteRecordingsSection({
     required this.noteId,
+    this.showActions = true,
     this.repository,
     this.playback,
     this.storage,
@@ -31,6 +32,10 @@ class NoteRecordingsSection extends StatefulWidget {
   });
 
   final String noteId;
+
+  /// 是否显示右侧「⋯」操作菜单（重新转写 / 删除这段录音）。
+  /// 详情页只展示播放条（false），编辑页展示操作菜单（true）。
+  final bool showActions;
   final NoteRecordingRepository? repository;
   final RecordingPlaybackService? playback;
   final RecordingStorageService? storage;
@@ -71,6 +76,7 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
   @override
   void initState() {
     super.initState();
+    NoteRecordingsCache.version.addListener(_onCacheInvalidated);
     _currentSub = _playback.currentChanges.listen((_) {
       if (mounted) {
         setState(() {});
@@ -86,9 +92,14 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
 
   @override
   void dispose() {
+    NoteRecordingsCache.version.removeListener(_onCacheInvalidated);
     _currentSub?.cancel();
     _positionSub?.cancel();
     super.dispose();
+  }
+
+  void _onCacheInvalidated() {
+    unawaited(_load());
   }
 
   Future<void> _load() async {
@@ -129,19 +140,29 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
       return const SizedBox.shrink();
     }
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textColor =
-        isDark ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
+    final bgColor = isDark ? const Color(0xFF25292E) : const Color(0xFFF5F6F7);
+    final iconColor =
+        isDark ? const Color(0xFFE5E8EC) : const Color(0xFF1F2329);
+    final trackColor =
+        isDark ? const Color(0xFF3E444B) : const Color(0xFFDFE3E8);
+    final activeColor = SettingsPalette.accent(context);
+    final timeColor =
+        isDark ? const Color(0xFF9AA2AC) : const Color(0xFF8E959E);
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 16),
-        for (var i = 0; i < _recordings.length; i++)
+        for (var i = 0; i < _recordings.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
           _RecordingTile(
             key: ValueKey(_recordings[i].recordingId),
             recording: _recordings[i],
-            index: i,
-            textColor: textColor,
+            bgColor: bgColor,
+            iconColor: iconColor,
+            trackColor: trackColor,
+            activeColor: activeColor,
+            timeColor: timeColor,
+            showActions: widget.showActions,
             isPlaying: _playback.isPlayingId(_recordings[i].recordingId),
             position: _playback.currentId == _recordings[i].recordingId
                 ? _playback.position
@@ -153,6 +174,7 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
             onDelete: () => _confirmDelete(_recordings[i]),
             onRetranscribe: () => _retranscribe(_recordings[i]),
           ),
+        ],
       ],
     );
   }
@@ -176,22 +198,13 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
   }
 
   Future<void> _confirmDelete(NoteRecording r) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('删除这段录音？'),
-        content: const Text('只删除这一段的录音，文字内容和其他录音不受影响。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final ok = await showSettingsConfirmDialog(
+      context,
+      title: '删除这段录音？',
+      message: '只删除这一段的录音，文字内容和其他录音不受影响。',
+      cancelLabel: '取消',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (ok != true || !mounted) {
       return;
@@ -304,8 +317,12 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
 class _RecordingTile extends StatelessWidget {
   const _RecordingTile({
     required this.recording,
-    required this.index,
-    required this.textColor,
+    required this.bgColor,
+    required this.iconColor,
+    required this.trackColor,
+    required this.activeColor,
+    required this.timeColor,
+    required this.showActions,
     required this.isPlaying,
     required this.position,
     required this.isMissing,
@@ -317,8 +334,12 @@ class _RecordingTile extends StatelessWidget {
   });
 
   final NoteRecording recording;
-  final int index;
-  final Color textColor;
+  final Color bgColor;
+  final Color iconColor;
+  final Color trackColor;
+  final Color activeColor;
+  final Color timeColor;
+  final bool showActions;
   final bool isPlaying;
   final Duration position;
   final bool isMissing;
@@ -327,111 +348,194 @@ class _RecordingTile extends StatelessWidget {
   final VoidCallback onDelete;
   final VoidCallback onRetranscribe;
 
-  String _fmt(Duration d) {
-    final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  String _formatDuration(int ms) {
+    final sec = (ms / 1000).round().clamp(0, 35999);
+    final m = (sec ~/ 60).toString().padLeft(2, '0');
+    final s = (sec % 60).toString().padLeft(2, '0');
     return '$m:$s';
   }
 
   @override
   Widget build(BuildContext context) {
-    final duration = Duration(milliseconds: recording.durationMs);
     if (isMissing) {
       // 方案 5.2：录音缺失或损坏时正文仍可打开和修改，展示「录音文件不可用」，
-      // 支持移除失效引用（已无可播放文件，不给播放按钮）。
-      return Row(
-        children: [
-          IconButton(
-            onPressed: null,
-            icon: const Icon(Icons.report_problem_outlined),
-            color: textColor,
-            tooltip: '录音文件不可用',
-          ),
-          Expanded(
-            child: Text(
-              '录音 ${index + 1}  录音文件不可用',
-              style: TextStyle(
-                fontSize: 13,
-                color: textColor.withValues(alpha: 0.6),
+      // 编辑态支持移除失效引用（已无可播放文件，不给播放按钮）。
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.report_problem_outlined,
+              size: 20,
+              color: SettingsPalette.danger(context),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '录音文件不可用',
+                style: TextStyle(fontSize: 13, color: timeColor),
               ),
             ),
-          ),
-          PopupMenuButton<String>(
-            tooltip: '更多',
-            onSelected: (v) {
-              if (v == 'delete') {
-                onDelete();
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem<String>(
-                value: 'delete',
-                child: Text('移除失效引用'),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-    return Row(
-      children: [
-        IconButton(
-          onPressed: onPlayTap,
-          icon: Icon(isPlaying ? Icons.stop_circle : Icons.play_circle_fill),
-          color: AppTheme.primaryColor,
-          tooltip: isPlaying ? '停止' : '播放',
-        ),
-        Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  '录音 ${index + 1}  ${isPlaying ? _fmt(position) : _fmt(duration)}',
-                  style: TextStyle(fontSize: 13, color: textColor),
-                  overflow: TextOverflow.ellipsis,
+            if (showActions)
+              PopupMenuButton<String>(
+                tooltip: '更多',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                icon: Icon(
+                  Icons.more_horiz_rounded,
+                  size: 18,
+                  color: timeColor,
                 ),
-              ),
-              if (isRetranscribing) ...[
-                const SizedBox(width: 8),
-                const SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '转写中',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: textColor.withValues(alpha: 0.6),
+                onSelected: (v) {
+                  if (v == 'delete') {
+                    onDelete();
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem<String>(
+                    value: 'delete',
+                    child: Text('移除失效引用'),
                   ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        PopupMenuButton<String>(
-          tooltip: '更多',
-          enabled: !isRetranscribing,
-          onSelected: (v) {
-            if (v == 'delete') {
-              onDelete();
-            } else if (v == 'retranscribe') {
-              onRetranscribe();
-            }
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem<String>(
-              value: 'retranscribe',
-              child: Text('重新转写'),
-            ),
-            PopupMenuItem<String>(
-              value: 'delete',
-              child: Text('删除这段录音'),
-            ),
+                ],
+              ),
           ],
         ),
-      ],
+      );
+    }
+
+    final totalMs = recording.durationMs > 0 ? recording.durationMs : 1000;
+    final progress =
+        isPlaying ? (position.inMilliseconds / totalMs).clamp(0.0, 1.0) : 0.0;
+    final displayMs =
+        isPlaying ? position.inMilliseconds : recording.durationMs;
+
+    final content = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Tooltip(
+            message: isPlaying ? '停止' : '播放',
+            child: Icon(
+              isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: iconColor,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: isRetranscribing
+                ? Row(
+                    children: [
+                      const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '转写中',
+                        style: TextStyle(fontSize: 12.5, color: timeColor),
+                      ),
+                    ],
+                  )
+                : LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      final dotX = (width * progress).clamp(0.0, width - 8);
+                      return SizedBox(
+                        height: 12,
+                        child: Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [
+                            Container(
+                              height: 2.5,
+                              decoration: BoxDecoration(
+                                color: trackColor,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                            if (progress > 0)
+                              Container(
+                                width: width * progress,
+                                height: 2.5,
+                                decoration: BoxDecoration(
+                                  color: activeColor,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            Positioned(
+                              left: dotX,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: isPlaying ? activeColor : timeColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            _formatDuration(displayMs),
+            style: TextStyle(
+              color: timeColor,
+              fontSize: 12.5,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          if (showActions) ...[
+            const SizedBox(width: 6),
+            PopupMenuButton<String>(
+              tooltip: '更多',
+              enabled: !isRetranscribing,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              icon: Icon(
+                Icons.more_horiz_rounded,
+                size: 18,
+                color: timeColor,
+              ),
+              onSelected: (v) {
+                if (v == 'delete') {
+                  onDelete();
+                } else if (v == 'retranscribe') {
+                  onRetranscribe();
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem<String>(
+                  value: 'retranscribe',
+                  child: Text('重新转写'),
+                ),
+                PopupMenuItem<String>(
+                  value: 'delete',
+                  child: Text('删除这段录音'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onPlayTap,
+      child: content,
     );
   }
 }

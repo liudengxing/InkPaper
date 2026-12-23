@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 
 /// 把一段已保存的 PCM16 WAV 录音重新喂给本地引擎转写（方案 5.3「重新转写」）。
 ///
@@ -109,4 +110,34 @@ Uint8List? extractPcm16(Uint8List bytes) {
     return Uint8List(0);
   }
   return Uint8List.sublistView(bytes, 44, 44 + n);
+}
+
+/// 「重新转写」的懒实现：真正转写时才异步加载引擎，避免构造时阻塞 UI。
+class LazyRecordingTranscriber implements RecordingTranscriber {
+  LazyRecordingTranscriber(this._service);
+
+  final LocalVoiceInputService _service;
+
+  @override
+  int get chunkBytes => 3200;
+
+  @override
+  LocalSpeechEngine get engine => throw UnsupportedError('懒转写器不暴露 engine');
+
+  @override
+  Future<String?> transcribeFile(String path) async {
+    final real = await _service.createTranscriber();
+    if (real == null) {
+      if (_service.needsModelDownload) {
+        throw const VoiceModelUnavailableException();
+      }
+      return null;
+    }
+    return real.transcribeFile(path);
+  }
+
+  @override
+  String transcribePcm16(Uint8List pcm) {
+    throw UnsupportedError('懒转写器请用 transcribeFile');
+  }
 }

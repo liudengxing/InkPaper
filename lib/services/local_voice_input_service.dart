@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
@@ -453,15 +454,15 @@ class LocalVoiceInputService {
       }
       final config = _buildConfig(d, path, vadPath: vadPath);
       final loader = engineLoader ?? _engineLoader;
-      final engine = loader != null ? loader(config) : _loadEngine(config);
-      // 方案 2.2-4：加载通过后再跑一次短样本自检（合成 0.3s 静音 PCM16），
-      // 确认能真正跑一轮解码而不崩。能挡住「文件校验过、但权重/词表坏到推理才炸」的模型。
-      final selfTestError = _runShortSelfTest(engine);
-      engine.dispose();
-      if (selfTestError != null) {
+      if (loader != null) {
+        final engine = loader(config);
+        final selfTestError = _runShortSelfTest(engine);
+        engine.dispose();
         return selfTestError;
       }
-      return null;
+      // 方案 2.2-4：把加载 70~160MB ONNX 权重与 0.3s 静音自检放到后台 Isolate，
+      // 避免在设置页切换模型时阻塞 UI 主线程。
+      return await Isolate.run(() => _probeEngineInIsolate(config));
     } on Object catch (e) {
       debugPrint('LocalVoiceInputService: 试加载失败 $e');
       return '模型加载失败：$e';
@@ -492,5 +493,59 @@ class LocalVoiceInputService {
       debugPrint('LocalVoiceInputService: 短样本自检失败 $e');
       return '模型自检失败：$e';
     }
+  }
+}
+
+/// 在后台 Isolate 中加载指定引擎并执行 0.3s 静音自检，完成后立即释放。
+/// 返回 null = 通过；否则返回失败原因文案。
+String? _probeEngineInIsolate(VoiceEngineConfig config) {
+  LocalSpeechEngine? engine;
+  try {
+    if (config.isSenseVoice) {
+      final vadPath = config.vadModelPath;
+      if (vadPath == null || vadPath.isEmpty) {
+        return '缺少 Silero VAD 权重';
+      }
+      engine = SherpaSenseVoiceSpeechEngine.load(
+        modelDir: config.modelDir,
+        vadModelPath: vadPath,
+        language: config.language,
+        numThreads: config.numThreads,
+        sampleRate: config.sampleRate,
+        vadThreshold: config.vadThreshold,
+        vadMinSilenceDuration: config.vadMinSilenceDuration,
+        vadMinSpeechDuration: config.vadMinSpeechDuration,
+        vadMaxSpeechDuration: config.vadMaxSpeechDuration,
+      );
+    } else {
+      engine = SherpaOnlineSpeechEngine.loadWithFiles(
+        modelDir: config.modelDir,
+        files: config.files,
+        numThreads: config.numThreads,
+        sampleRate: config.sampleRate,
+      );
+    }
+    try {
+      final pcm = Uint8List(9600);
+      final session = engine.beginSession();
+      try {
+        const chunk = 3200;
+        for (var i = 0; i < pcm.length; i += chunk) {
+          final end = (i + chunk < pcm.length) ? i + chunk : pcm.length;
+          session.acceptPcm16(Uint8List.sublistView(pcm, i, end));
+        }
+        session.inputFinished();
+        session.takeFinalAndReset();
+      } finally {
+        session.free();
+      }
+      return null;
+    } on Object catch (e) {
+      return '模型自检失败：$e';
+    }
+  } on Object catch (e) {
+    return '模型加载失败：$e';
+  } finally {
+    engine?.dispose();
   }
 }

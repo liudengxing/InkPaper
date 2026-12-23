@@ -17,6 +17,7 @@ import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_edit_history_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
+import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/services/speech_service.dart';
 import 'package:inkpaper/services/voice_input_controller.dart';
 import 'package:inkpaper/state/app_lock_controller.dart';
@@ -33,6 +34,7 @@ import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/widgets/capsule_text_selection_toolbar.dart';
 import 'package:inkpaper/widgets/memo_editing_controller.dart';
+import 'package:inkpaper/widgets/note_recordings_section.dart';
 import 'package:inkpaper/widgets/note_reference_dialog.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
@@ -1660,6 +1662,20 @@ class _NoteEditorState extends State<NoteEditor>
                                 textColor: textColor,
                                 secondaryTextColor: secondaryTextColor,
                                 dividerColor: dividerColor,
+                              ),
+
+                            // 已有笔记的录音条（编辑态带「⋯」菜单：重新转写 / 删除这段录音）
+                            if (widget.currentNoteId != null &&
+                                widget.currentNoteId!.isNotEmpty)
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                                child: NoteRecordingsSection(
+                                  noteId: widget.currentNoteId!,
+                                  transcriberFactory: _makeEditorTranscriber,
+                                  onRetranscribed:
+                                      _onEditorRecordingRetranscribed,
+                                ),
                               ),
 
                             // 图片预览区域：九宫格（长按拖动排序）；全屏下
@@ -3954,6 +3970,29 @@ class _NoteEditorState extends State<NoteEditor>
       await repo.save(recording);
     }
     _pendingRecordings.clear();
+  }
+
+  RecordingTranscriber? _makeEditorTranscriber() {
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    final service =
+        LocalVoiceInputService.sharedFor(appProvider.appConfig.voiceModelId);
+    return LazyRecordingTranscriber(service);
+  }
+
+  void _onEditorRecordingRetranscribed(NoteRecording recording, String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || !mounted) {
+      return;
+    }
+    final current = _textController.text;
+    final next = current.isEmpty
+        ? trimmed
+        : (current.endsWith('\n') ? '$current$trimmed' : '$current\n$trimmed');
+    _textController.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    SnackBarUtils.showSuccess(context, '已把识别文字补进正文');
   }
 
   Widget _buildMoreOptionButton({

@@ -155,7 +155,7 @@ void main() {
     await flush(tester);
 
     // 两段都渲染、都可播
-    expect(find.byIcon(Icons.play_circle_fill), findsNWidgets(2));
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNWidgets(2));
 
     // 让第一段处于「播放中」
     await tester.runAsync(() => playback.play('r1', '/x/r1.wav'));
@@ -171,8 +171,7 @@ void main() {
     expect(playback.currentId, isNull);
 
     // 第一段没了，第二段仍在且可播
-    expect(find.textContaining('录音 1'), findsOneWidget); // 现在只剩一段
-    expect(find.byIcon(Icons.play_circle_fill), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
     // 数据层：只剩 r2
     final rows = await tester.runAsync(() => repo.listForNote('n1'));
@@ -190,11 +189,11 @@ void main() {
     final playback = _FakePlayback();
     await tester.pumpWidget(app(playback));
     await flush(tester);
-    expect(find.byIcon(Icons.play_circle_fill), findsOneWidget);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
 
     await deleteSegment(tester, 0);
 
-    expect(find.byIcon(Icons.play_circle_fill), findsNothing);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
     final rows = await tester.runAsync(() => repo.listForNote('n1'));
     expect(rows, isEmpty);
   });
@@ -215,7 +214,7 @@ void main() {
     await tester.tap(find.text('取消'));
     await flush(tester);
 
-    expect(find.byIcon(Icons.play_circle_fill), findsNWidgets(2));
+    expect(find.byIcon(Icons.play_arrow_rounded), findsNWidgets(2));
     final rows = await tester.runAsync(() => repo.listForNote('n1'));
     expect(rows!.length, 2);
   });

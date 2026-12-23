@@ -17,7 +17,7 @@ dependencies:
   
   
   # 状态管理
-  provider: ^6.1.2
+  provider: ^6.1.6
   
   # 数据库
   sqflite: ^2.3.3+1

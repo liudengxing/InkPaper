@@ -40,4 +40,8 @@
          换机或恢复备份后应当重新设置，而不是把旧机的锁带过去。独立文件
          `inkpaper_app_lock.xml`，见 SecureAppLockStore。 -->
     <exclude domain="sharedpref" path="inkpaper_app_lock.xml" />
+    <!-- 本地语音（方案 6.3）：模型权重不进入任何系统备份/换机传输；录音
+         属隐私音频，只走用户主动选择的完整备份迁移。 -->
+    <exclude domain="file" path="voice_models" />
+    <exclude domain="file" path="recordings" />
 </full-backup-content>

@@ -146,7 +146,8 @@ def main():
     args.release_date = release_date(version, args.release_date)
     targets = PROFILES[args.profile]
     checks = [['store-check'], ['verify', '--coverage']] if args.verify else [['deps']]
-    commands = [[sys.executable, 'scripts/verify_fonts.py']]
+    commands = [[sys.executable, 'scripts/verify_fonts.py'],
+                [sys.executable, 'scripts/verify_voice_model.py']]
     commands.extend(CLI + step for step in checks + [['build', t] for t in targets])
     print(f'InkPaper {version} | release_date={args.release_date} | {args.profile} | analytics={args.analytics}', flush=True)
     if args.plan:

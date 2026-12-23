@@ -63,12 +63,14 @@ class _DraftBoxScreenState extends State<DraftBoxScreen> {
         preserveDraftOnClose: true,
         onSave: (content) async {
           if (content.trim().isEmpty) {
-            return;
+            return null;
           }
           if (note != null) {
             await appProvider.updateNote(note, content);
+            return note.id;
           } else {
-            await appProvider.createNote(content);
+            final created = await appProvider.createNote(content);
+            return created.id;
           }
         },
       ),

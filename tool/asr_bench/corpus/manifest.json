@@ -1,0 +1,266 @@
+[
+  {
+    "file": "zh_date_01.wav",
+    "reference": "会议定在二零二五年十二月二十日下午三点半。",
+    "lang": "zh",
+    "category": "日期",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 4488
+  },
+  {
+    "file": "zh_date_02.wav",
+    "reference": "请在三月十五号之前把材料交上来。",
+    "lang": "zh",
+    "category": "日期",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 3888
+  },
+  {
+    "file": "zh_date_03.wav",
+    "reference": "明天上午九点到十一点我都在办公室。",
+    "lang": "zh",
+    "category": "日期",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 3768
+  },
+  {
+    "file": "zh_money_01.wav",
+    "reference": "这个项目预算是八十七万五千元。",
+    "lang": "zh",
+    "category": "金额",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 3504
+  },
+  {
+    "file": "zh_money_02.wav",
+    "reference": "一共花了三千二百六十块五毛。",
+    "lang": "zh",
+    "category": "金额",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 3096
+  },
+  {
+    "file": "zh_money_03.wav",
+    "reference": "月薪一万两千八百元，年终奖另算。",
+    "lang": "zh",
+    "category": "金额",
+    "voice": "zh-CN-YunjianNeural",
+    "durationMs": 4152
+  },
+  {
+    "file": "zh_num_01.wav",
+    "reference": "订单编号是二零二五零八幺七零零三五。",
+    "lang": "zh",
+    "category": "数字",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 4296
+  },
+  {
+    "file": "zh_num_02.wav",
+    "reference": "这个零件公差正负零点零五毫米。",
+    "lang": "zh",
+    "category": "数字",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 3768
+  },
+  {
+    "file": "zh_num_03.wav",
+    "reference": "温度保持在三十六点五度左右。",
+    "lang": "zh",
+    "category": "数字",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 3240
+  },
+  {
+    "file": "zh_tech_01.wav",
+    "reference": "我们用 Flutter 和 Dart 开发，后端是 PostgreSQL 数据库。",
+    "lang": "zh",
+    "category": "技术名词",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 5880
+  },
+  {
+    "file": "zh_tech_02.wav",
+    "reference": "把 Docker 容器部署到 Kubernetes 集群上。",
+    "lang": "zh",
+    "category": "技术名词",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 4056
+  },
+  {
+    "file": "zh_tech_03.wav",
+    "reference": "这段代码用了 WebSocket 做实时通信。",
+    "lang": "zh",
+    "category": "技术名词",
+    "voice": "zh-CN-YunjianNeural",
+    "durationMs": 3936
+  },
+  {
+    "file": "zh_pause_01.wav",
+    "reference": "今天……我想说的是，那个，我们先，先讨论一下预算的问题。",
+    "lang": "zh",
+    "category": "停顿",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 5832
+  },
+  {
+    "file": "zh_pause_02.wav",
+    "reference": "嗯，这个方案，我觉得，嗯，还需要再改改。",
+    "lang": "zh",
+    "category": "停顿",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 5448
+  },
+  {
+    "file": "zh_repeat_01.wav",
+    "reference": "好的好的，我知道了知道了，马上就去办。",
+    "lang": "zh",
+    "category": "重复句",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 4056
+  },
+  {
+    "file": "zh_repeat_02.wav",
+    "reference": "这个这个，我们再确认一下确认一下。",
+    "lang": "zh",
+    "category": "重复句",
+    "voice": "zh-CN-YunjianNeural",
+    "durationMs": 4080
+  },
+  {
+    "file": "zh_short_01.wav",
+    "reference": "好的。",
+    "lang": "zh",
+    "category": "短词",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 1176
+  },
+  {
+    "file": "zh_short_02.wav",
+    "reference": "收到，谢谢。",
+    "lang": "zh",
+    "category": "短词",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 2232
+  },
+  {
+    "file": "zh_short_03.wav",
+    "reference": "明天见。",
+    "lang": "zh",
+    "category": "短词",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 1416
+  },
+  {
+    "file": "zh_long_01.wav",
+    "reference": "今天下午我要去超市买点水果和蔬菜，顺便把快递取回来，晚上再给妈妈打个电话。",
+    "lang": "zh",
+    "category": "长句",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 7848
+  },
+  {
+    "file": "zh_long_02.wav",
+    "reference": "这个季度的销售目标已经完成了百分之八十五，接下来要重点跟进几个大客户的续约。",
+    "lang": "zh",
+    "category": "长句",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 7104
+  },
+  {
+    "file": "zh_long_03.wav",
+    "reference": "记得把明天的会议纪要整理好发到群里，另外提醒大家下周一开始执行新的考勤制度。",
+    "lang": "zh",
+    "category": "长句",
+    "voice": "zh-CN-YunjianNeural",
+    "durationMs": 7848
+  },
+  {
+    "file": "yue_01.wav",
+    "reference": "今日下晝三點開會，記得帶埋份文件。",
+    "lang": "yue",
+    "category": "粤语",
+    "voice": "zh-HK-WanLungNeural",
+    "durationMs": 4584
+  },
+  {
+    "file": "yue_02.wav",
+    "reference": "呢個項目預算係八十七萬五千蚊。",
+    "lang": "yue",
+    "category": "粤语",
+    "voice": "zh-HK-HiuMaanNeural",
+    "durationMs": 4008
+  },
+  {
+    "file": "en_01.wav",
+    "reference": "The meeting is scheduled for three thirty tomorrow afternoon.",
+    "lang": "en",
+    "category": "英文",
+    "voice": "en-US-AriaNeural",
+    "durationMs": 3984
+  },
+  {
+    "file": "en_02.wav",
+    "reference": "Our quarterly revenue reached eight hundred seventy-five thousand dollars.",
+    "lang": "en",
+    "category": "英文",
+    "voice": "en-US-GuyNeural",
+    "durationMs": 4584
+  },
+  {
+    "file": "en_03.wav",
+    "reference": "Please deploy the Docker container to the Kubernetes cluster.",
+    "lang": "en",
+    "category": "英文",
+    "voice": "en-US-JennyNeural",
+    "durationMs": 4104
+  },
+  {
+    "file": "ja_01.wav",
+    "reference": "会議は明日の午後三時半からです。",
+    "lang": "ja",
+    "category": "日文",
+    "voice": "ja-JP-NanamiNeural",
+    "durationMs": 3816
+  },
+  {
+    "file": "ja_02.wav",
+    "reference": "予算は八十七万五千円です。",
+    "lang": "ja",
+    "category": "日文",
+    "voice": "ja-JP-KeitaNeural",
+    "durationMs": 3264
+  },
+  {
+    "file": "ko_01.wav",
+    "reference": "회의는 내일 오후 세 시 삼십 분입니다.",
+    "lang": "ko",
+    "category": "韩文",
+    "voice": "ko-KR-SunHiNeural",
+    "durationMs": 3912
+  },
+  {
+    "file": "ko_02.wav",
+    "reference": "예산은 팔십칠만 오천 원입니다.",
+    "lang": "ko",
+    "category": "韩文",
+    "voice": "ko-KR-InJoonNeural",
+    "durationMs": 3744
+  },
+  {
+    "file": "mix_01.wav",
+    "reference": "这个 feature 下周上线，记得 update 一下文档。",
+    "lang": "mix",
+    "category": "中英混合",
+    "voice": "zh-CN-XiaoxiaoNeural",
+    "durationMs": 4392
+  },
+  {
+    "file": "mix_02.wav",
+    "reference": "把 API 的 timeout 改成三十秒。",
+    "lang": "mix",
+    "category": "中英混合",
+    "voice": "zh-CN-YunxiNeural",
+    "durationMs": 3696
+  }
+]

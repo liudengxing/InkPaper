@@ -31,6 +31,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   bool _enabled = false;
   bool _autoBackup = false; // 改为自动备份
   bool _backupImages = true;
+  bool _backupRecordings = false;
   String _autoBackupTiming = '每次启动'; // 备份时机
   String _selectedPreset = '自定义';
   bool _isTesting = false;
@@ -63,6 +64,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     _enabled = config.enabled;
     _autoBackup = config.autoSync; // 兼容旧配置
     _backupImages = config.backupImages;
+    _backupRecordings = config.backupRecordings;
     // 根据旧的 interval 映射到新的 timing
     _autoBackupTiming = _getTimingFromInterval(config.autoSyncInterval);
 
@@ -349,6 +351,15 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                       '开启后会把笔记里的本地图片和视频一起备份到 WebDAV',
                   value: _backupImages,
                   onChanged: (value) => setState(() => _backupImages = value),
+                ),
+                SettingsSwitchRow(
+                  glyph: SettingsGlyph.draft,
+                  title: l10n?.backupRecordings ?? '包含录音',
+                  subtitle: l10n?.backupRecordingsDesc ??
+                      '把笔记里的录音一起备份到 WebDAV（默认关）；开启后会上传录音文件到云端的 recordings 目录',
+                  value: _backupRecordings,
+                  onChanged: (value) =>
+                      setState(() => _backupRecordings = value),
                 ),
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.clock,
@@ -639,6 +650,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
@@ -710,6 +722,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
         // 保存配置不应清掉上次备份时间，否则下次启动会立刻重复备份
         lastSyncTime: appProvider.webDavConfig.lastSyncTime,
@@ -769,6 +782,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
@@ -807,13 +821,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 final videoInfo = stats.videoUploaded > 0
                     ? '\n${l10n?.webdavVideosUploaded(stats.videoUploaded) ?? 'Videos: ${stats.videoUploaded}'}'
                     : '';
+                final recordingInfo = stats.recordingUploaded > 0
+                    ? '\n${l10n?.webdavRecordingsUploaded(stats.recordingUploaded) ?? 'Recordings: ${stats.recordingUploaded}'}'
+                    : '';
                 final errorInfo = stats.errors > 0
                     ? '\n${l10n?.errorsCount(stats.errors) ?? 'Errors: ${stats.errors}'}'
                     : '';
                 final message =
                     '${l10n?.backupCompleted ?? 'Backup completed'}\n'
                     '${l10n?.webdavBackupNotesCount(stats.uploaded) ?? 'Notes: ${stats.uploaded}'}'
-                    '$imageInfo$videoInfo$errorInfo';
+                    '$imageInfo$videoInfo$recordingInfo$errorInfo';
                 // 结果已常驻显示在下方卡片里，成功时不再弹 SnackBar；
                 // 有错误时仍然提醒一次，避免「部分图片没传上去」被忽略。
                 if (stats.errors > 0) {
@@ -1217,6 +1234,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
@@ -1251,13 +1269,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 final deferredInfo = stats.videoDeferred > 0
                     ? '\n${l10n?.webdavVideosDeferred(stats.videoDeferred) ?? 'Videos skipped: ${stats.videoDeferred}'}'
                     : '';
+                final recordingInfo = stats.recordingRestored > 0
+                    ? '\n${l10n?.webdavRecordingsRestored(stats.recordingRestored) ?? 'Recordings restored: ${stats.recordingRestored}'}'
+                    : '';
                 final errorInfo = stats.errors > 0
                     ? '\n${l10n?.errorsCount(stats.errors) ?? 'Errors: ${stats.errors}'}'
                     : '';
                 final message =
                     '${l10n?.restoreCompleted ?? 'Restore completed'}\n'
                     '${l10n?.restoredNotesCount(stats.downloaded) ?? 'Restored: ${stats.downloaded} notes'}'
-                    '$videoInfo$deferredInfo$errorInfo';
+                    '$videoInfo$deferredInfo$recordingInfo$errorInfo';
                 // 恢复结果同样常驻显示在下方卡片里
                 if (stats.errors > 0) {
                   SnackBarUtils.showWarning(

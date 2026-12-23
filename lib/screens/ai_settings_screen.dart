@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -6,6 +7,7 @@ import 'package:inkpaper/services/ai_insight_engine.dart';
 import 'package:inkpaper/services/deepseek_api_service.dart';
 import 'package:inkpaper/services/iflytek_speech_service.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -34,6 +36,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   bool _obscureIflytekApiKey = true;
   bool _obscureIflytekApiSecret = true;
   bool _speechInputEnabled = false;
+  bool _localSpeechEnabled = false;
 
   // API 服务预设：DeepSeek 官方 / 自定义（兼容 OpenAI 格式的任意服务）
   String _apiPreset = AppConfig.AI_PRESET_DEEPSEEK;
@@ -62,6 +65,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     _speechInputEnabled =
         appConfig.speechRecognitionMode == AppConfig.SPEECH_MODE_IFLYTEK &&
             appConfig.iflytekSpeechEnabled;
+    _localSpeechEnabled = appConfig.localSpeechEnabled;
 
     // API 服务预设：旧配置按地址/模型推断，新配置直接读字段
     _apiPreset = appConfig.aiApiPreset;
@@ -175,12 +179,36 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     });
   }
 
+  /// 语音模型入口的副标题：当前选的模型名（null = 默认轻量模型）。
+  String _voiceModelLabel() {
+    final id =
+        Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
+    final resolvedId = id ?? VoiceModelCatalog.defaultModelId;
+    final label = VoiceModelCatalog.find(resolvedId)?.label;
+    if (label != null) {
+      return label;
+    }
+    return id ?? _text('轻量模型', 'Lightweight model');
+  }
+
   Widget _buildSpeechSettings(BuildContext context) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SettingsSection(
             title: _text('语音输入', 'Voice Input'),
             children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.mic,
+                title: _text('本地语音输入', 'On-device voice input'),
+                subtitle: _text(
+                  '使用本地语音模型，离线可用，无需账号或密钥。模型需先在「语音模型」中下载。',
+                  'Uses an on-device voice model. Works offline; no account or '
+                      'key needed. Download the model under Voice model first.',
+                ),
+                value: _localSpeechEnabled,
+                onChanged: (value) =>
+                    setState(() => _localSpeechEnabled = value),
+              ),
               SettingsSwitchRow(
                 glyph: SettingsGlyph.mic,
                 title: _text('讯飞语音输入', 'iFlytek voice input'),
@@ -194,6 +222,17 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
               ),
             ],
           ),
+          if (_localSpeechEnabled)
+            SettingsSection(
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.mic,
+                  title: _text('语音模型', 'Voice model'),
+                  subtitle: _voiceModelLabel(),
+                  onTap: () => context.push('/voice-model-settings'),
+                ),
+              ],
+            ),
           if (_speechInputEnabled) ...[
             SettingsSection(
               divided: false,
@@ -967,6 +1006,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     return base.copyWith(
       speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
       iflytekSpeechEnabled: _speechInputEnabled,
+      localSpeechEnabled: _localSpeechEnabled,
       iflytekAppId: appId.isEmpty ? null : appId,
       iflytekApiKey: apiKey.isEmpty ? null : apiKey,
       iflytekApiSecret: apiSecret.isEmpty ? null : apiSecret,
@@ -1289,6 +1329,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
       updateAiApiKey: true,
       speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
       iflytekSpeechEnabled: _speechInputEnabled,
+      localSpeechEnabled: _localSpeechEnabled,
       iflytekAppId: iflytekAppId.isEmpty ? null : iflytekAppId,
       iflytekApiKey: iflytekApiKey.isEmpty ? null : iflytekApiKey,
       iflytekApiSecret: iflytekApiSecret.isEmpty ? null : iflytekApiSecret,

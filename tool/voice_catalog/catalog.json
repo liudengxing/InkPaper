@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-20T00:00:00Z",
+  "models": [
+    {
+      "modelId": "xiaomi-zipformer-small-35m",
+      "revision": "chunk-32-left-128",
+      "label": "轻量模型",
+      "languages": [
+        "zh",
+        "en",
+        "yue"
+      ],
+      "streaming": true,
+      "sizeBytes": 73486726,
+      "sha256": "a3bddb2062d54bd4a32208e9255e6bcc8c568884b943b02b915a6eb32be4a209",
+      "recognizerFamily": "zipformer-transducer",
+      "sources": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/xiaomi-zipformer-small-35m-chunk-32-left-128.tar.bz2",
+          "label": "ModelScope 国内镜像"
+        }
+      ],
+      "license": "Apache-2.0",
+      "note": "轻量实时模型（中英粤），首次使用前需下载。",
+      "params": {
+        "numThreads": 2,
+        "sampleRate": 16000
+      }
+    },
+    {
+      "modelId": "zipformer-zh-int8-2025-06-30",
+      "revision": "2025-06-30",
+      "label": "标准中文",
+      "languages": [
+        "zh"
+      ],
+      "streaming": true,
+      "sizeBytes": 132634597,
+      "sha256": "5a2832047ea1f97dd0dc595b816c230c4bafad65cfc0341fa57517cadc50afd0",
+      "recognizerFamily": "zipformer-transducer",
+      "sources": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30.tar.bz2",
+          "label": "ModelScope 国内镜像"
+        },
+        {
+          "id": "github",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30.tar.bz2",
+          "label": "GitHub Releases"
+        }
+      ],
+      "license": "Apache-2.0",
+      "note": "首次下载或从本地文件导入后，可在「设置 → 语音输入」里切到标准中文。",
+      "params": {
+        "numThreads": 2,
+        "sampleRate": 16000
+      }
+    },
+    {
+      "modelId": "sense-voice-zh-en-ja-ko-yue-int8-2024-07-17",
+      "revision": "2024-07-17",
+      "label": "多语言",
+      "languages": [
+        "zh",
+        "en",
+        "ja",
+        "ko",
+        "yue"
+      ],
+      "streaming": false,
+      "sizeBytes": 163002883,
+      "sha256": "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
+      "recognizerFamily": "sense-voice",
+      "sources": [
+        {
+          "id": "modelscope",
+          "url": "https://modelscope.cn/models/starstorm/inkpaper-asr-models/resolve/master/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+          "label": "ModelScope 国内镜像"
+        },
+        {
+          "id": "github",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
+          "label": "GitHub Releases"
+        }
+      ],
+      "license": "Apache-2.0",
+      "note": "多语言按语音段转写（分段出字），不是实时出字；普通话、粤语、英语、日语、韩语。",
+      "params": {
+        "numThreads": 2,
+        "sampleRate": 16000,
+        "language": ""
+      }
+    }
+  ]
+}

@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
@@ -72,6 +74,8 @@ class BackupArchiveBuildResult {
     this.videoCount = 0,
     this.missingVideoCount = 0,
     this.skippedVideoCount = 0,
+    this.recordingCount = 0,
+    this.missingRecordingCount = 0,
   });
 
   final Uint8List bytes;
@@ -92,6 +96,12 @@ class BackupArchiveBuildResult {
 
   /// 因为体积超过上限而没打包的视频数量。
   final int skippedVideoCount;
+
+  /// 真正塞进包里的录音数量。
+  final int recordingCount;
+
+  /// 有引用、但本地找不到文件的录音数量。
+  final int missingRecordingCount;
 }
 
 /// 落盘版打包结果：字节在 [file] 里，计数与 [BackupArchiveBuildResult] 一致。
@@ -108,6 +118,8 @@ class BackupArchiveFileResult {
     this.videoCount = 0,
     this.missingVideoCount = 0,
     this.skippedVideoCount = 0,
+    this.recordingCount = 0,
+    this.missingRecordingCount = 0,
   });
 
   final File file;
@@ -118,6 +130,8 @@ class BackupArchiveFileResult {
   final int videoCount;
   final int missingVideoCount;
   final int skippedVideoCount;
+  final int recordingCount;
+  final int missingRecordingCount;
 }
 
 /// 解包后的一份正文文件（图片路径已重写成本地可读路径）。
@@ -126,6 +140,38 @@ class BackupArchiveEntry {
 
   final String name;
   final String content;
+}
+
+/// 备份包里还原出来的一段录音（尚未落库，由调用方写进 note_recordings）。
+///
+/// noteId 是备份包里的**原** noteId；调用方按导入后「原 id → 新 id」的映射
+/// 改写后再入库（`asNewNotes` 会换新 id）。
+class RestoredRecording {
+  const RestoredRecording({
+    required this.recordingId,
+    required this.noteId,
+    required this.relativePath,
+    required this.mimeType,
+    required this.durationMs,
+    required this.byteLength,
+    required this.sha256,
+    required this.sortOrder,
+    required this.transcriptionStatus,
+    this.createdAt,
+    this.modelVersion,
+  });
+
+  final String recordingId;
+  final String noteId;
+  final String relativePath;
+  final String mimeType;
+  final int durationMs;
+  final int byteLength;
+  final String sha256;
+  final int sortOrder;
+  final String transcriptionStatus;
+  final DateTime? createdAt;
+  final String? modelVersion;
 }
 
 /// 解包结果。
@@ -137,6 +183,8 @@ class DecodedBackupArchive {
     this.restoredVideoCount = 0,
     this.restoredLocalPaths = const [],
     this.obsidianRegistry,
+    this.restoredRecordings = const [],
+    this.restoredRecordingCount = 0,
   });
 
   final BackupContentFormat format;
@@ -156,6 +204,12 @@ class DecodedBackupArchive {
 
   /// JSON 备份里的来源与映射；旧备份没有这个保留文件时为 null。
   final BackupObsidianRegistry? obsidianRegistry;
+
+  /// 还原出来的录音（文件已写入 recordings 目录），待调用方写回 note_recordings。
+  final List<RestoredRecording> restoredRecordings;
+
+  /// 从包里还原到本地的录音数量。
+  final int restoredRecordingCount;
 }
 
 /// 把笔记打包成「正文 + 图片」的 ZIP，以及把 ZIP 解回可导入的正文。
@@ -165,6 +219,7 @@ class DecodedBackupArchive {
 class BackupArchiveService {
   BackupArchiveService({
     Future<Directory> Function()? imagesDirectoryProvider,
+    Future<Directory> Function()? recordingsDirectoryProvider,
     Future<Directory> Function()? tempDirectoryProvider,
     DateTime Function()? now,
     int? maxSingleVideoBytes,
@@ -173,6 +228,8 @@ class BackupArchiveService {
     Future<void> Function(File file, List<int> bytes)? resourceWriter,
   })  : _imagesDirectoryProvider =
             imagesDirectoryProvider ?? _defaultImagesDirectory,
+        _recordingsDirectoryProvider =
+            recordingsDirectoryProvider ?? _defaultRecordingsDirectory,
         _tempDirectoryProvider = tempDirectoryProvider ?? getTemporaryDirectory,
         _now = now ?? DateTime.now,
         _maxSingleVideoBytes =
@@ -184,6 +241,9 @@ class BackupArchiveService {
 
   /// 图片落地目录（导出时找图、导入时存图都用它）。
   final Future<Directory> Function() _imagesDirectoryProvider;
+
+  /// 录音目录（`<documents>/recordings`）：导出时找录音文件、导入时存回去。
+  final Future<Directory> Function() _recordingsDirectoryProvider;
 
   /// 时间源。还原文件名用它拼时间戳，测试可以固定住验证同毫秒行为。
   final DateTime Function() _now;
@@ -208,16 +268,24 @@ class BackupArchiveService {
     return Directory('${docs.path}/images');
   }
 
+  static Future<Directory> _defaultRecordingsDirectory() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return Directory('${docs.path}/recordings');
+  }
+
   static const String archiveVersion = '2.0';
   static const String manifestName = 'backup_manifest.json';
   static const String resourceManifestName = 'resource_manifest.json';
+  static const String recordingManifestName = 'recording_manifest.json';
   static const String obsidianRegistryName = 'obsidian_import_registry.json';
   static const String obsidianRegistryVersion = '1.0';
   static const String resourceDirName = 'resources';
+  static const String recordingDirName = 'recordings';
 
   static const Set<String> _reservedNames = {
     manifestName,
     resourceManifestName,
+    recordingManifestName,
     obsidianRegistryName,
   };
 
@@ -251,6 +319,8 @@ class BackupArchiveService {
     required BackupContentFormat format,
     required bool includeImages,
     bool includeVideos = false,
+    bool includeRecordings = false,
+    List<NoteRecording> recordings = const [],
     BackupObsidianRegistry? obsidianRegistry,
     String Function(Note note)? markdownExporter,
     DateTime? now,
@@ -265,6 +335,8 @@ class BackupArchiveService {
         format: format,
         includeImages: includeImages,
         includeVideos: includeVideos,
+        includeRecordings: includeRecordings,
+        recordings: recordings,
         obsidianRegistry: obsidianRegistry,
         markdownExporter: markdownExporter,
         now: now,
@@ -278,6 +350,8 @@ class BackupArchiveService {
         videoCount: packed.videoCount,
         missingVideoCount: packed.missingVideoCount,
         skippedVideoCount: packed.skippedVideoCount,
+        recordingCount: packed.recordingCount,
+        missingRecordingCount: packed.missingRecordingCount,
       );
     } finally {
       // 失败时临时目录里会留一个写了一半的 zip，按「本次新增」清掉。
@@ -301,6 +375,8 @@ class BackupArchiveService {
     required BackupContentFormat format,
     required bool includeImages,
     bool includeVideos = false,
+    bool includeRecordings = false,
+    List<NoteRecording> recordings = const [],
     BackupObsidianRegistry? obsidianRegistry,
     String Function(Note note)? markdownExporter,
     DateTime? now,
@@ -471,6 +547,68 @@ class BackupArchiveService {
         }
       }
 
+      // 录音随包（6.3：完整本地 ZIP 默认包含保留的录音）。
+      // 独立的 recording_manifest.json，不混进 resource_manifest（音频不是图片/视频）。
+      final recordingEntries = <Map<String, dynamic>>[];
+      var recordingCount = 0;
+      final missingRecordings = <String>{};
+      if (includeRecordings && recordings.isNotEmpty) {
+        final recordingsDir = await _recordingsDirectoryProvider();
+        final notesWithRecordings = {for (final n in notes) n.id};
+        for (final rec in recordings) {
+          if (!notesWithRecordings.contains(rec.noteId)) {
+            continue;
+          }
+          // relativePath 形如 `recordings/<id>.wav`；备份里落到 `recordings/<archiveName>`
+          final fileName = rec.relativePath.split('/').last;
+          final file = File(
+            '${recordingsDir.path}${Platform.pathSeparator}$fileName',
+          );
+          File? resolved;
+          if (await file.exists()) {
+            resolved = file;
+          } else {
+            // 兜底：直接以 relativePath 相对 documents 解析
+            final parent = recordingsDir.parent.path;
+            final alt = File(
+              '$parent${Platform.pathSeparator}${rec.relativePath}',
+            );
+            if (await alt.exists()) {
+              resolved = alt;
+            }
+          }
+          if (resolved == null || resolved.lengthSync() == 0) {
+            missingRecordings.add(rec.recordingId);
+            continue;
+          }
+          final archivePath = '$recordingDirName/$fileName';
+          // 录音和视频一样按块 STORE 写：几十 MB 的 WAV 不适合读进内存 deflate。
+          _addFileEntry(encoder, resolved, archivePath);
+          recordingCount++;
+          recordingEntries.add({
+            'recordingId': rec.recordingId,
+            'noteId': rec.noteId,
+            'archivePath': archivePath,
+            'relativePath': rec.relativePath,
+            'mimeType': rec.mimeType,
+            'durationMs': rec.durationMs,
+            'byteLength': rec.byteLength,
+            'sha256': rec.sha256,
+            'createdAt': rec.createdAt?.toIso8601String(),
+            'sortOrder': rec.sortOrder,
+            'transcriptionStatus': rec.transcriptionStatus,
+            'modelVersion': rec.modelVersion,
+          });
+        }
+        if (recordingEntries.isNotEmpty) {
+          _addTextFile(
+            encoder,
+            recordingManifestName,
+            jsonEncode({'version': '1.0', 'recordings': recordingEntries}),
+          );
+        }
+      }
+
       // 正文文件
       switch (format) {
         case BackupContentFormat.json:
@@ -528,6 +666,9 @@ class BackupArchiveService {
           'missingImageCount': missingPaths.length,
           'missingVideoCount': missingVideoPaths.length,
           'skippedVideoCount': skippedVideoPaths.length,
+          'includeRecordings': includeRecordings,
+          'recordingCount': recordingCount,
+          'missingRecordingCount': missingRecordings.length,
           'generator': 'InkPaper',
         }),
       );
@@ -543,6 +684,8 @@ class BackupArchiveService {
         videoCount: videoCount,
         missingVideoCount: missingVideoPaths.length,
         skippedVideoCount: skippedVideoPaths.length,
+        recordingCount: recordingCount,
+        missingRecordingCount: missingRecordings.length,
       );
     } on Object {
       // 半成品不留：先收尾把文件句柄放掉（Windows 上不关删不掉），再删掉
@@ -866,6 +1009,9 @@ class BackupArchiveService {
       final restoredResources = await _restoreResources(files, createdPaths);
       final restoredPaths = restoredResources.paths;
 
+      // 录音：旧备份没有 recording_manifest.json → 空列表，按无录音读取。
+      final restoredRecordings = await _restoreRecordings(files, createdPaths);
+
       // 仅供测试注入「资源已落盘、正文读取失败」这条路径：真实的 ZIP 里
       // 条目内容一定是 List<int>，剩下的读取步骤在生产上不会自然抛错。
       final beforeDecodeEntries = _beforeDecodeEntries;
@@ -913,6 +1059,8 @@ class BackupArchiveService {
         restoredVideoCount: restoredResources.videoCount,
         restoredLocalPaths: createdPaths,
         obsidianRegistry: obsidianRegistry,
+        restoredRecordings: restoredRecordings,
+        restoredRecordingCount: restoredRecordings.length,
       );
     } on Object {
       // 解码流程里任何一步失败，都把本批新建的文件删干净再抛原异常；
@@ -974,6 +1122,117 @@ class BackupArchiveService {
       case BackupContentFormat.html:
         return lowerName.endsWith('.html') || lowerName.endsWith('.htm');
     }
+  }
+
+  /// 把 `recordings/*` 落回录音目录，返回还原的录音清单（noteId 仍是原 id）。
+  ///
+  /// 兼容：没有 recording_manifest.json 的旧包 → 空列表，按「无录音」读取。
+  /// 校验：sha256 / byteLength 对不上就跳过这一段（不删包里别的录音）。
+  /// 文件名冲突：原 recordingId 已被本机占用且内容不同 → 换新 recordingId
+  /// （`<id>_restored_<n>`）；内容一致 → 复用文件。
+  Future<List<RestoredRecording>> _restoreRecordings(
+    Map<String, ArchiveFile> files,
+    List<String> createdPaths,
+  ) async {
+    final manifest = files[recordingManifestName];
+    if (manifest == null) {
+      return const [];
+    }
+    final List<dynamic> rawList;
+    try {
+      final decoded = jsonDecode(
+        utf8.decode(manifest.content as List<int>, allowMalformed: true),
+      );
+      if (decoded is! Map || decoded['recordings'] is! List) {
+        return const [];
+      }
+      rawList = decoded['recordings'] as List<dynamic>;
+    } on Object {
+      return const [];
+    }
+    final dir = await _recordingsDirectoryProvider();
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final restored = <RestoredRecording>[];
+    for (final item in rawList) {
+      if (item is! Map) {
+        continue;
+      }
+      final recordingId = item['recordingId']?.toString() ?? '';
+      final noteId = item['noteId']?.toString() ?? '';
+      final archivePath = item['archivePath']?.toString() ?? '';
+      if (recordingId.isEmpty || noteId.isEmpty || archivePath.isEmpty) {
+        continue;
+      }
+      final archivedFile = files[archivePath];
+      if (archivedFile == null) {
+        continue;
+      }
+      final bytes = archivedFile.content as List<int>;
+      final expectedSha = item['sha256']?.toString() ?? '';
+      if (expectedSha.isNotEmpty) {
+        // 校验摘要：对不上说明条目损坏，跳过这一段（不整包失败）。
+        final digest = sha256.convert(bytes).toString();
+        if (digest != expectedSha) {
+          continue;
+        }
+      }
+      // 文件名：<recordingId>.wav。若本机已有同名而内容不同，改名避让。
+      var name = '$recordingId.wav';
+      var candidate = File('${dir.path}${Platform.pathSeparator}$name');
+      if (await candidate.exists()) {
+        final existing = await candidate.readAsBytes();
+        final same =
+            existing.length == bytes.length && _bytesEqual(existing, bytes);
+        if (!same) {
+          final suffix = DateTime.now().microsecondsSinceEpoch;
+          name = '${recordingId}_restored_$suffix.wav';
+          candidate = File('${dir.path}${Platform.pathSeparator}$name');
+        }
+      }
+      try {
+        if (!await candidate.exists()) {
+          await candidate.writeAsBytes(bytes, flush: true);
+          createdPaths.add(candidate.path);
+        }
+      } on Object {
+        continue;
+      }
+      restored.add(
+        RestoredRecording(
+          recordingId: name == '$recordingId.wav'
+              ? recordingId
+              : name.replaceAll('.wav', ''),
+          noteId: noteId,
+          relativePath: '$recordingDirName/$name',
+          mimeType: item['mimeType']?.toString() ?? 'audio/wav',
+          durationMs: (item['durationMs'] as num?)?.toInt() ?? 0,
+          byteLength: bytes.length,
+          sha256: expectedSha,
+          sortOrder: (item['sortOrder'] as num?)?.toInt() ?? 0,
+          transcriptionStatus:
+              item['transcriptionStatus']?.toString() ?? 'done',
+          createdAt: item['createdAt'] == null
+              ? null
+              : DateTime.tryParse(item['createdAt']!.toString()),
+          modelVersion: item['modelVersion']?.toString(),
+        ),
+      );
+    }
+    return restored;
+  }
+
+  static bool _bytesEqual(List<int> a, List<int> b) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /// 把 `resources/*` 写进应用图片目录，返回「原始路径 → file:// 本地路径」。

@@ -186,7 +186,35 @@ class DatabaseService {
     await db.execute(createObsidianSourcesSql);
     await db.execute(createObsidianBindingsSql);
     await db.execute(createObsidianBindingsIndexSql);
+
+    // 笔记录音关联表（v18）
+    await db.execute(createNoteRecordingsSql);
+    await db.execute(createNoteRecordingsIndexSql);
   }
+
+  /// 笔记录音（v18）。一条笔记对应零到多段录音（方案 6.1）。
+  static const String tableNoteRecordings = 'note_recordings';
+
+  static const String createNoteRecordingsSql = '''
+    CREATE TABLE IF NOT EXISTS $tableNoteRecordings(
+      recording_id TEXT PRIMARY KEY,
+      note_id TEXT NOT NULL,
+      relative_path TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'audio/wav',
+      duration_ms INTEGER NOT NULL DEFAULT 0,
+      byte_length INTEGER NOT NULL DEFAULT 0,
+      sha256 TEXT NOT NULL DEFAULT '',
+      created_at TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      transcription_status TEXT NOT NULL DEFAULT 'done',
+      model_version TEXT
+    )
+  ''';
+
+  static const String createNoteRecordingsIndexSql = '''
+    CREATE INDEX IF NOT EXISTS idx_note_recordings_note
+    ON $tableNoteRecordings(note_id)
+  ''';
 
   /// Obsidian 导入的来源注册表（v17）。
   ///
@@ -441,6 +469,11 @@ class DatabaseService {
       await db.execute(createObsidianSourcesSql);
       await db.execute(createObsidianBindingsSql);
       await db.execute(createObsidianBindingsIndexSql);
+    }
+    if (oldVersion < 18) {
+      // v18: 笔记录音关联表（note_recordings）。纯增量建表，无数据回填。
+      await db.execute(createNoteRecordingsSql);
+      await db.execute(createNoteRecordingsIndexSql);
     }
   }
 
@@ -848,6 +881,23 @@ class DatabaseService {
           'AND IFNULL(deleted_at, ?) < ?',
       whereArgs: [threshold, threshold],
     );
+  }
+
+  /// 软删超过 [age] 的笔记 id（到期清理前用来先找出要连带清理的录音）。
+  Future<List<String>> getDeletedNoteIdsOlderThan(
+    Duration age, {
+    DatabaseExecutor? executor,
+  }) async {
+    final db = executor ?? await database;
+    final threshold = DateTime.now().subtract(age).toIso8601String();
+    final rows = await db.query(
+      'notes',
+      columns: ['id'],
+      where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED' "
+          'AND IFNULL(deleted_at, ?) < ?',
+      whereArgs: [threshold, threshold],
+    );
+    return rows.map((r) => r['id']! as String).toList();
   }
 
   // 获取所有笔记
@@ -1759,6 +1809,9 @@ class DatabaseService {
   }) async {
     final db = await database;
     var imported = 0;
+    // 最近一次导入的「原 id → 当前库里 id」映射。
+    // asNewNotes 会换新 id；录音等附加数据靠它找回关联的笔记。
+    lastImportIdMap.clear();
 
     await db.transaction((txn) async {
       for (final note in notes) {
@@ -1776,6 +1829,7 @@ class DatabaseService {
             );
 
             await upsertNote(txn, newNote);
+            lastImportIdMap[note.id] = newNote.id;
             imported++;
           } else if (overwriteExisting) {
             // 存在则更新、不存在则插入（已软删的行保持删除状态）
@@ -1783,6 +1837,7 @@ class DatabaseService {
               txn,
               await _detachConflictingRemoteId(txn, note),
             );
+            lastImportIdMap[note.id] = note.id;
             imported++;
           } else {
             // 检查是否存在相同ID的笔记
@@ -1800,6 +1855,7 @@ class DatabaseService {
                 txn,
                 await _detachConflictingRemoteId(txn, note),
               );
+              lastImportIdMap[note.id] = note.id;
               imported++;
             }
           }
@@ -1811,6 +1867,12 @@ class DatabaseService {
 
     return imported;
   }
+
+  /// 最近一次导入：备份包里的 note id → 导入后库里的 note id。
+  ///
+  /// 只有真正落库的笔记才有条目；`asNewNotes` 会换新 id，调用方据此
+  /// 把录音等附加数据的 noteId 改写成新 id 再入库。
+  final Map<String, String> lastImportIdMap = {};
 
   /// 同一个服务端 uid 只能被一条本地笔记认领。
   ///

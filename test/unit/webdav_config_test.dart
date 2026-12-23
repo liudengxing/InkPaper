@@ -72,4 +72,41 @@ void main() {
       );
     });
   });
+
+  group('WebDavConfig.backupRecordings（方案 6.3「包含录音」）', () {
+    test('首次默认关闭', () {
+      const config = WebDavConfig();
+
+      expect(config.backupRecordings, isFalse);
+    });
+
+    test('JSON 序列化保留 backupRecordings 开关', () {
+      const config = WebDavConfig(
+        serverUrl: 'https://dav.example.com',
+        username: 'alice',
+        password: 'secret',
+        backupRecordings: true,
+      );
+
+      final restored = WebDavConfig.fromJson(config.toJson());
+
+      expect(restored.backupRecordings, isTrue);
+    });
+
+    test('旧配置缺少 backupRecordings 时按默认关闭处理', () {
+      final restored = WebDavConfig.fromJson({
+        'serverUrl': 'https://dav.example.com',
+        'username': 'alice',
+        'password': 'secret',
+      });
+
+      expect(restored.backupRecordings, isFalse);
+    });
+
+    test('copyWith 可以保持/设置 backupRecordings', () {
+      final on = const WebDavConfig().copyWith(backupRecordings: true);
+      expect(on.backupRecordings, isTrue);
+      expect(on.copyWith(username: 'x').backupRecordings, isTrue);
+    });
+  });
 }

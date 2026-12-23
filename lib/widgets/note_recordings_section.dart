@@ -384,12 +384,6 @@ class _RecordingTile extends StatelessWidget {
               PopupMenuButton<String>(
                 tooltip: '更多',
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
-                icon: Icon(
-                  Icons.more_horiz_rounded,
-                  size: 18,
-                  color: timeColor,
-                ),
                 onSelected: (v) {
                   if (v == 'delete') {
                     onDelete();
@@ -401,6 +395,17 @@ class _RecordingTile extends StatelessWidget {
                     child: Text('移除失效引用'),
                   ),
                 ],
+                child: SizedBox(
+                  width: 24,
+                  height: 22,
+                  child: Center(
+                    child: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 18,
+                      color: timeColor,
+                    ),
+                  ),
+                ),
               ),
           ],
         ),
@@ -503,12 +508,6 @@ class _RecordingTile extends StatelessWidget {
               tooltip: '更多',
               enabled: !isRetranscribing,
               padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              icon: Icon(
-                Icons.more_horiz_rounded,
-                size: 18,
-                color: timeColor,
-              ),
               onSelected: (v) {
                 if (v == 'delete') {
                   onDelete();
@@ -526,6 +525,17 @@ class _RecordingTile extends StatelessWidget {
                   child: Text('删除这段录音'),
                 ),
               ],
+              child: SizedBox(
+                width: 24,
+                height: 22,
+                child: Center(
+                  child: Icon(
+                    Icons.more_horiz_rounded,
+                    size: 18,
+                    color: timeColor,
+                  ),
+                ),
+              ),
             ),
           ],
         ],

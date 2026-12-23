@@ -156,10 +156,16 @@ void main() {
     expect(find.text('标准中文'), findsOneWidget);
     expect(find.text('多语言'), findsOneWidget);
     expect(find.textContaining('未安装'), findsWidgets);
-    // 未安装 → 有下载与本地导入入口
-    expect(find.textContaining('下载「轻量模型」'), findsOneWidget);
-    expect(find.textContaining('下载「标准中文」'), findsOneWidget);
-    expect(find.text('从本地导入'), findsWidgets);
+    // 未安装 → 行右侧有下载按钮，不再有本地导入入口
+    expect(
+      find.byKey(ValueKey('download-${VoiceModelCatalog.lightweight.modelId}')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('download-${VoiceModelCatalog.standardZh.modelId}')),
+      findsOneWidget,
+    );
+    expect(find.text('从本地导入'), findsNothing);
   });
 
   testWidgets('改云端清单即可增删模型：列表跟随注入的云端 catalog 渲染', (tester) async {
@@ -203,7 +209,9 @@ void main() {
     await _settle(tester);
 
     expect(find.textContaining('已安装'), findsWidgets);
-    final uninstall = find.textContaining('卸载「标准中文」');
+    final uninstall = find.byKey(
+      ValueKey('uninstall-${VoiceModelCatalog.standardZh.modelId}'),
+    );
     expect(uninstall, findsOneWidget);
 
     await tester.tap(uninstall);
@@ -212,7 +220,7 @@ void main() {
 
     // 确认弹窗出现（不再有「切回内置」文案）
     expect(find.textContaining('卸载「标准中文」？'), findsOneWidget);
-    expect(find.text('卸载'), findsOneWidget);
+    expect(find.text('卸载'), findsWidgets);
     expect(find.text('卸载并切回内置'), findsNothing);
     expect(find.text('取消'), findsOneWidget);
   });
@@ -230,7 +238,9 @@ void main() {
     await tester.pumpWidget(_app(provider));
     await _settle(tester);
 
-    await tester.tap(find.textContaining('卸载「标准中文」'));
+    await tester.tap(
+      find.byKey(ValueKey('uninstall-${VoiceModelCatalog.standardZh.modelId}')),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.text('取消'));
@@ -297,8 +307,10 @@ void main() {
     );
     await _settle(tester);
 
-    // 点「下载多语言」→ 确认弹窗 → 点「下载」
-    await tester.tap(find.textContaining('下载「多语言」'));
+    // 点多语言行右侧下载按钮 → 确认弹窗 → 点「下载」
+    await tester.tap(
+      find.byKey(ValueKey('download-${VoiceModelCatalog.multiLang.modelId}')),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.tap(find.widgetWithText(FilledButton, '下载'));

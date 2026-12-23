@@ -1,6 +1,3 @@
-import 'dart:io';
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
@@ -400,66 +397,134 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     }
   }
 
-  Future<void> _import(VoiceModelDescriptor d) async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['bz2', 'tar'],
-    );
-    if (result == null || result.files.single.path == null) {
-      return;
-    }
-    final path = result.files.single.path;
-    if (path == null) {
-      return;
-    }
-    final String? dir;
-    try {
-      dir = await _downloader.importFromFile(d, File(path));
-    } on Object {
-      // 读文件/解包/写盘（含空间不足）出错：给提示，别让整页崩掉。
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_text('导入失败，请重试', 'Import failed, retry'))),
+  Widget _buildModelTile(
+    BuildContext context, {
+    required VoiceModelDescriptor d,
+    required bool installed,
+    required bool selected,
+    required double? progress,
+    required Color accent,
+  }) {
+    final theme = Theme.of(context);
+    final isDownloading = progress != null;
+    final isProbing = _probingModelId == d.modelId;
+    final subtitleColor = SettingsPalette.subtitle(context);
+    const dangerRed = Color(0xFFE5484D);
+
+    final Widget trailing;
+    if (isDownloading) {
+      trailing = IconButton(
+        tooltip: _text('取消下载', 'Cancel download'),
+        icon: Icon(Icons.close_rounded, size: 20, color: subtitleColor),
+        onPressed: () => setState(() => _cancelRequested = true),
+        visualDensity: VisualDensity.compact,
       );
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-    if (dir == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(_text('导入失败：文件不匹配', 'Import failed'))),
+    } else if (!installed) {
+      trailing = IconButton(
+        key: ValueKey('download-${d.modelId}'),
+        tooltip: _text('下载「${d.label}」', 'Download ${d.label}'),
+        icon: Icon(Icons.download_rounded, size: 22, color: accent),
+        onPressed: () => _download(d),
+        visualDensity: VisualDensity.compact,
       );
-      return;
-    }
-    // C2：多语言（SenseVoice）还要 Silero VAD 共享权重（方案 4.3）。
-    if (d.recognizerFamily == 'sense-voice') {
-      final vadOk = await _downloader.downloadVad();
-      if (!mounted) {
-        return;
-      }
-      if (!vadOk) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _text(
-                '语音段检测模型下载失败，请重试',
-                'Voice activity model download failed',
+    } else {
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isProbing)
+            const Padding(
+              padding: EdgeInsets.only(right: 6),
+              child: SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
               ),
+            )
+          else if (selected)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: SettingsIcon(SettingsGlyph.check, size: 18, color: accent),
+            ),
+          TextButton(
+            key: ValueKey('uninstall-${d.modelId}'),
+            onPressed: isProbing ? null : () => _uninstall(d),
+            style: TextButton.styleFrom(
+              foregroundColor: dangerRed,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              _text('卸载', 'Uninstall'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
             ),
           ),
-        );
-        return;
-      }
+        ],
+      );
     }
-    await _refresh();
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(_text('已导入「${d.label}」', 'Imported ${d.label}'))),
+
+    return InkWell(
+      onTap: installed && _probingModelId == null && !isDownloading
+          ? () => _select(d.modelId)
+          : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                SettingsIcon(
+                  SettingsGlyph.cloud,
+                  color: selected && installed
+                      ? accent
+                      : SettingsPalette.icon(context),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        d.label,
+                        style: SettingsPalette.rowTitle.copyWith(
+                          color: theme.colorScheme.onSurface,
+                          fontWeight: selected && installed
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        isDownloading
+                            ? _text(
+                                '下载中 ${(progress * 100).round()}%',
+                                'Downloading ${(progress * 100).round()}%',
+                              )
+                            : '${_modelTrait(d)} · ${installed ? _text('已安装', 'Installed') : _text('未安装', 'Not installed')}',
+                        style: TextStyle(fontSize: 12.5, color: subtitleColor),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                trailing,
+              ],
+            ),
+            if (isDownloading) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: progress.clamp(0.0, 1.0),
+                  color: accent,
+                  backgroundColor: accent.withValues(alpha: 0.14),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
@@ -472,8 +537,6 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     final selectedDesc = _find(effectiveSelected);
     final theme = Theme.of(context);
     final accent = theme.colorScheme.primary;
-    Widget check() =>
-        SettingsIcon(SettingsGlyph.check, size: 18, color: accent);
     return SettingsScaffold(
       title: _text('语音模型', 'Voice models'),
       children: [
@@ -500,25 +563,13 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
           title: _text('识别模型', 'Recognition model'),
           children: [
             for (final d in _models)
-              SettingsRow(
-                glyph: SettingsGlyph.cloud,
-                title: d.label,
-                subtitle: _progress.containsKey(d.modelId)
-                    ? _text(
-                        '下载中 ${(_progress[d.modelId]! * 100).round()}%',
-                        'Downloading ${(_progress[d.modelId]! * 100).round()}%',
-                      )
-                    : '${_modelTrait(d)} · ${_installed.contains(d.modelId) ? _text('已安装', 'Installed') : _text('未安装', 'Not installed')}',
-                trailing: _probingModelId == d.modelId
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : (effectiveSelected == d.modelId ? check() : null),
-                onTap: _installed.contains(d.modelId) && _probingModelId == null
-                    ? () => _select(d.modelId)
-                    : null,
+              _buildModelTile(
+                context,
+                d: d,
+                installed: _installed.contains(d.modelId),
+                selected: effectiveSelected == d.modelId,
+                progress: _progress[d.modelId],
+                accent: accent,
               ),
           ],
         ),
@@ -533,49 +584,11 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
               ),
             ),
           ),
-        for (final d in _models)
-          if (!_installed.contains(d.modelId))
-            SettingsSection(
-              children: [
-                if (_progress.containsKey(d.modelId))
-                  SettingsRow(
-                    glyph: SettingsGlyph.close,
-                    title: _text('取消下载', 'Cancel download'),
-                    onTap: () => setState(() => _cancelRequested = true),
-                  )
-                else ...[
-                  SettingsRow(
-                    glyph: SettingsGlyph.download,
-                    title: _text('下载「${d.label}」', 'Download ${d.label}'),
-                    subtitle: '${(d.sizeBytes / 1024 / 1024).round()} MiB',
-                    onTap: () => _download(d),
-                  ),
-                  SettingsRow(
-                    glyph: SettingsGlyph.folder,
-                    title: _text('从本地导入', 'Import from file'),
-                    onTap: () => _import(d),
-                  ),
-                ],
-              ],
-            ),
-        for (final d in _models)
-          if (_installed.contains(d.modelId))
-            SettingsSection(
-              children: [
-                SettingsRow(
-                  glyph: SettingsGlyph.trash,
-                  title: _text('卸载「${d.label}」', 'Uninstall ${d.label}'),
-                  onTap: () => _uninstall(d),
-                ),
-              ],
-            ),
         SettingsInfo(
           _text(
-            '模型列表与识别参数来自云端配置；模型需先下载或从本地文件导入后才能切换。'
-                '下载会连接第三方站点。',
-            'Model list and recognition parameters come from cloud config. '
-                'Models must be downloaded or imported first. Downloading '
-                'connects to a third-party site.',
+            '模型与识别参数均来自云端配置，下载后点击模型即可切换使用。',
+            'Models and recognition parameters come from cloud config. '
+                'Download a model and tap it to switch.',
           ),
         ),
       ],

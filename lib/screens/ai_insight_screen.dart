@@ -16,6 +16,7 @@ import 'package:inkpaper/widgets/insight_live_output.dart';
 import 'package:inkpaper/widgets/insight_reasoning_panel.dart';
 import 'package:inkpaper/widgets/insight_source_sheet.dart';
 import 'package:inkpaper/widgets/insight_summary_card.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:provider/provider.dart';
 
@@ -294,11 +295,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
           scrolledUnderElevation: 0,
           surfaceTintColor: Colors.transparent,
           automaticallyImplyLeading: false,
-          leading: IconButton(
-            icon: Icon(Icons.menu_rounded, color: iconColor),
-            onPressed: _openDrawer,
-            tooltip: '菜单',
-          ),
+          leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
           centerTitle: true,
           title: Text(
             l10n?.aiInsight ?? 'AI 洞察',

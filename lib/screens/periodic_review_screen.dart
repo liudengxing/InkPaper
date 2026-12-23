@@ -8,6 +8,7 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:provider/provider.dart';
 
@@ -166,11 +167,7 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         automaticallyImplyLeading: false,
-        leading: IconButton(
-          tooltip: '菜单',
-          icon: Icon(Icons.menu_rounded, color: iconColor),
-          onPressed: _openDrawer,
-        ),
+        leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
         centerTitle: true,
         title: Text(
           l10n?.periodicReview ?? '周期回顾',

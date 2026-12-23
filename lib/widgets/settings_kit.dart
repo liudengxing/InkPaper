@@ -91,6 +91,161 @@ class SettingsPalette {
       Theme.of(context).brightness == Brightness.dark
           ? const Color(0xFF0E1512)
           : Colors.white;
+
+  /// 全应用唯一危险语义色（删除、卸载、不可逆操作）。
+  static Color danger(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFFE08A78)
+          : const Color(0xFFB4533F);
+}
+
+/// 全应用统一的 AppBar 左上角导航按钮（返回 / 侧栏菜单 / 模态关闭）。
+///
+/// 统一使用 1.5px 线框 [SettingsIcon] 与 `colorScheme.onSurface`（绝不用主题绿，
+/// 避免各页面左上角图标粗细、形态、颜色不统一）。
+class AppBarNavButton extends StatelessWidget {
+  const AppBarNavButton._({
+    required this.glyph,
+    required this.onPressed,
+    this.tooltip,
+    this.size = 21,
+    super.key,
+  });
+
+  factory AppBarNavButton.back(
+    BuildContext context, {
+    VoidCallback? onPressed,
+    String? tooltip,
+    Key? key,
+  }) =>
+      AppBarNavButton._(
+        key: key,
+        glyph: SettingsGlyph.chevronLeft,
+        tooltip: tooltip ?? MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+      );
+
+  factory AppBarNavButton.menu(
+    BuildContext context, {
+    required VoidCallback onPressed,
+    String? tooltip,
+    Key? key,
+  }) =>
+      AppBarNavButton._(
+        key: key,
+        glyph: SettingsGlyph.menu,
+        tooltip:
+            tooltip ?? MaterialLocalizations.of(context).openAppDrawerTooltip,
+        onPressed: onPressed,
+      );
+
+  factory AppBarNavButton.close(
+    BuildContext context, {
+    VoidCallback? onPressed,
+    String? tooltip,
+    Key? key,
+  }) =>
+      AppBarNavButton._(
+        key: key,
+        glyph: SettingsGlyph.close,
+        size: 20,
+        tooltip:
+            tooltip ?? MaterialLocalizations.of(context).closeButtonTooltip,
+        onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+      );
+
+  final SettingsGlyph glyph;
+  final VoidCallback onPressed;
+  final String? tooltip;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        onPressed: onPressed,
+        tooltip: tooltip,
+        icon: SettingsIcon(
+          glyph,
+          size: size,
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
+      );
+}
+
+/// 统一纸本确认弹层：替代各页面分散的裸 `AlertDialog`。
+///
+/// 返回 `true` = 用户点了确认按钮；`false` / `null` = 取消或关闭。
+Future<bool?> showSettingsConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String? confirmLabel,
+  String? cancelLabel,
+  bool destructive = false,
+  bool showCancel = true,
+}) {
+  final isZh = Localizations.localeOf(context).languageCode == 'zh';
+  final okText = confirmLabel ?? (isZh ? '确定' : 'Confirm');
+  final cancelText = cancelLabel ?? (isZh ? '取消' : 'Cancel');
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final accent = destructive
+          ? SettingsPalette.danger(dialogContext)
+          : SettingsPalette.accent(dialogContext);
+      final onButton =
+          destructive ? Colors.white : SettingsPalette.onAccent(dialogContext);
+      return SettingsDialog(
+        title: title,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 18),
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.55,
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.78),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (showCancel) ...[
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    style: TextButton.styleFrom(
+                      foregroundColor: SettingsPalette.subtitle(dialogContext),
+                    ),
+                    child: Text(cancelText),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: onButton,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: Text(okText),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// 目录弹层。由设置页打开、需要沿用「纸本目录」语言时使用；

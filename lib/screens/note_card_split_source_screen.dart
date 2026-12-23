@@ -11,6 +11,7 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_context_builder.dart';
 import 'package:inkpaper/utils/time_utils.dart';
 import 'package:inkpaper/widgets/note_preview_text.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// 「拆成卡片」的源笔记选择页（CARD-01）。
@@ -314,10 +315,10 @@ class _NoteCardSplitSourceScreenState extends State<NoteCardSplitSourceScreen> {
         backgroundColor: backgroundColor,
         elevation: 0,
         iconTheme: IconThemeData(color: textColor),
-        leading: IconButton(
+        leading: AppBarNavButton.close(
+          context,
           key: const ValueKey('noteCardSplitCancel'),
           tooltip: l10n?.cancel ?? '取消',
-          icon: const Icon(Icons.close_rounded),
           onPressed: _cancel,
         ),
       ),

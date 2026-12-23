@@ -12,6 +12,7 @@ import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/insight_reasoning_panel.dart';
 import 'package:inkpaper/widgets/insight_source_sheet.dart';
 import 'package:inkpaper/widgets/insight_summary_card.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 洞察历史列表。
 ///
@@ -64,8 +65,6 @@ class _InsightHistoryScreenState extends State<InsightHistoryScreen> {
         isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
     final textColor =
         isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
     return Scaffold(
       backgroundColor: backgroundColor,
       appBar: AppBar(
@@ -73,8 +72,8 @@ class _InsightHistoryScreenState extends State<InsightHistoryScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_rounded, color: iconColor),
+        leading: AppBarNavButton.back(
+          context,
           onPressed: () => Navigator.of(context).pop(),
           tooltip: '返回',
         ),
@@ -329,8 +328,8 @@ class _InsightReportScreenState extends State<InsightReportScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_rounded, color: iconColor),
+        leading: AppBarNavButton.back(
+          context,
           onPressed: () => Navigator.of(context).pop(),
           tooltip: '返回',
         ),

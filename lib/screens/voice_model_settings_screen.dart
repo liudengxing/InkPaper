@@ -219,29 +219,18 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
         (selected == null &&
             d.modelId == VoiceModelCatalog.findDefault(_models)?.modelId);
     if (usingThis) {
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(_text('卸载「${d.label}」？', 'Uninstall ${d.label}?')),
-          content: Text(
-            _text(
-              '这是当前正在使用的模型。卸载后需要重新下载才能继续使用本地语音输入，已有录音仍可播放。',
-              'This is the model in use. Uninstalling means you will need to '
-                  'download it again to use on-device voice input; existing '
-                  'recordings are unaffected.',
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(_text('取消', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(_text('卸载', 'Uninstall')),
-            ),
-          ],
+      final go = await showSettingsConfirmDialog(
+        context,
+        title: _text('卸载「${d.label}」？', 'Uninstall ${d.label}?'),
+        message: _text(
+          '这是当前正在使用的模型。卸载后需要重新下载才能继续使用本地语音输入，已有录音仍可播放。',
+          'This is the model in use. Uninstalling means you will need to '
+              'download it again to use on-device voice input; existing '
+              'recordings are unaffected.',
         ),
+        confirmLabel: _text('卸载', 'Uninstall'),
+        cancelLabel: _text('取消', 'Cancel'),
+        destructive: true,
       );
       if (go != true || !mounted) {
         return;
@@ -286,29 +275,17 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     }
     // 方案 3.5：下载前展示大小及所需存储空间。
     final mb = (d.sizeBytes / 1024 / 1024).round();
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_text('下载「${d.label}」？', 'Download ${d.label}?')),
-        content: Text(
-          _text(
-            '将下载约 $mb MiB 的模型文件，需要同样大小的可用存储空间。'
-                '下载会连接第三方站点（ModelScope / GitHub）。',
-            'Will download about $mb MiB; the same amount of free '
-                'storage is needed. Downloads connect to a third-party site.',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(_text('取消', 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(_text('下载', 'Download')),
-          ),
-        ],
+    final go = await showSettingsConfirmDialog(
+      context,
+      title: _text('下载「${d.label}」？', 'Download ${d.label}?'),
+      message: _text(
+        '将下载约 $mb MiB 的模型文件，需要同样大小的可用存储空间。'
+            '下载会连接第三方站点（ModelScope / GitHub）。',
+        'Will download about $mb MiB; the same amount of free '
+            'storage is needed. Downloads connect to a third-party site.',
       ),
+      confirmLabel: _text('下载', 'Download'),
+      cancelLabel: _text('取消', 'Cancel'),
     );
     if (go != true || !mounted) {
       return;
@@ -409,13 +386,17 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     final isDownloading = progress != null;
     final isProbing = _probingModelId == d.modelId;
     final subtitleColor = SettingsPalette.subtitle(context);
-    const dangerRed = Color(0xFFE5484D);
+    final dangerRed = SettingsPalette.danger(context);
 
     final Widget trailing;
     if (isDownloading) {
       trailing = IconButton(
         tooltip: _text('取消下载', 'Cancel download'),
-        icon: Icon(Icons.close_rounded, size: 20, color: subtitleColor),
+        icon: SettingsIcon(
+          SettingsGlyph.close,
+          size: 18,
+          color: subtitleColor,
+        ),
         onPressed: () => setState(() => _cancelRequested = true),
         visualDensity: VisualDensity.compact,
       );
@@ -423,7 +404,10 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
       trailing = IconButton(
         key: ValueKey('download-${d.modelId}'),
         tooltip: _text('下载「${d.label}」', 'Download ${d.label}'),
-        icon: Icon(Icons.download_rounded, size: 22, color: accent),
+        icon: SettingsIcon(
+          SettingsGlyph.download,
+          color: accent,
+        ),
         onPressed: () => _download(d),
         visualDensity: VisualDensity.compact,
       );

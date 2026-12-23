@@ -16,6 +16,7 @@ import 'package:inkpaper/widgets/note_actions_ui.dart';
 import 'package:inkpaper/widgets/note_card.dart';
 import 'package:inkpaper/widgets/note_editor.dart';
 import 'package:inkpaper/widgets/note_editor_page.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// 标签笔记详情页 - 显示某个标签下的所有笔记
@@ -146,16 +147,7 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           surfaceTintColor: Colors.transparent,
-          leading: IconButton(
-            icon: Icon(
-              Icons.arrow_back_ios_new,
-              size: ResponsiveUtils.responsiveIconSize(context, 20),
-              color: isDarkMode
-                  ? AppTheme.primaryLightColor
-                  : AppTheme.primaryColor,
-            ),
-            onPressed: _handleBack,
-          ),
+          leading: AppBarNavButton.back(context, onPressed: _handleBack),
           title: Text('#$tagName'),
         ),
         body: const Center(child: CircularProgressIndicator()),
@@ -182,15 +174,7 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        leading: IconButton(
-          icon: Icon(
-            Icons.arrow_back_ios_new,
-            size: ResponsiveUtils.responsiveIconSize(context, 20),
-            color:
-                isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor,
-          ),
-          onPressed: _handleBack,
-        ),
+        leading: AppBarNavButton.back(context, onPressed: _handleBack),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,

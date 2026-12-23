@@ -14,6 +14,7 @@ import 'package:inkpaper/utils/image_cache_manager.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 「有图片」画册：宫格浏览所有带图笔记（参考 flomo 画廊视图）。
 ///
@@ -78,6 +79,8 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
     return Scaffold(
       backgroundColor: backgroundColor,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: AppBarNavButton.back(context),
         title: Text(
           AppLocalizationsSimple.of(context)?.imageGallery ?? '有图片',
           style: TextStyle(color: textColor, fontSize: 17),

@@ -12,6 +12,7 @@ import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/recording_writer.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
@@ -542,7 +543,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         isDark ? const Color(0xFFF0F2F4) : const Color(0xFF22252A);
     final subTextColor =
         isDark ? const Color(0xFF8C939A) : const Color(0xFF8E959E);
-    const accentGreen = Color(0xFF2DC071);
+    final accentGreen = SettingsPalette.accent(context);
 
     return PopScope(
       canPop: false,
@@ -662,7 +663,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: isRecording
-                    ? const Color(0xFFE5484D)
+                    ? SettingsPalette.danger(context)
                     : subTextColor.withValues(alpha: 0.45),
               ),
             ),

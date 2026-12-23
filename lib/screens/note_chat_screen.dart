@@ -395,11 +395,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         automaticallyImplyLeading: false,
-        leading: IconButton(
-          tooltip: '菜单',
-          icon: Icon(Icons.menu_rounded, color: iconColor),
-          onPressed: _openDrawer,
-        ),
+        leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
         centerTitle: true,
         title: Column(
           mainAxisSize: MainAxisSize.min,

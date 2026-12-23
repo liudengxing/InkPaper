@@ -7,6 +7,7 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
 import 'package:inkpaper/widgets/random_walk_canvas.dart';
 import 'package:inkpaper/widgets/random_walk_recap.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 typedef _WalkStep = ({Note note, WalkConnection? via});
@@ -264,10 +265,10 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
           style: theme.textTheme.titleMedium
               ?.copyWith(fontWeight: FontWeight.w700),
         ),
-        leading: IconButton(
+        leading: AppBarNavButton.close(
+          context,
           tooltip: l10n.close,
           onPressed: () => _showRecap(closing: true),
-          icon: const Icon(Icons.close_rounded),
         ),
         actions: [
           IconButton(

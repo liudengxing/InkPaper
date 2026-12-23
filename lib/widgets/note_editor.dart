@@ -1569,7 +1569,8 @@ class _NoteEditorState extends State<NoteEditor>
                                       child: const SizedBox.expand(),
                                     ),
                                   ),
-                                  Container(
+                                  SingleChildScrollView(
+                                    controller: _scrollController,
                                     padding: EdgeInsets.only(
                                       left: 16,
                                       // 语音按钮固定在文字区右上角，开了语音
@@ -1577,75 +1578,105 @@ class _NoteEditorState extends State<NoteEditor>
                                       // 详情页同样留 16，两边切换正文不换行跳动。
                                       right: _speechEnabled ? 56 : 16,
                                       top: 8,
-                                      bottom: 8,
+                                      bottom: 16,
                                     ),
-                                    child: CompositedTransformTarget(
-                                      link: _textFieldLayerLink, // 🎯 用于跟踪光标位置
-                                      // 只旁听，不抢手势：TextField 自身的落点、
-                                      // 选词、双击判定全部照旧。
-                                      child: Listener(
-                                        onPointerUp: _handleBodyPointerUp,
-                                        child: TextField(
-                                          controller: _textController,
-                                          focusNode: _textFocusNode,
-                                          scrollController: _scrollController,
-                                          keyboardType: TextInputType.multiline,
-                                          maxLines: null, // 允许无限行
-                                          autofocus: true,
-                                          decoration: InputDecoration(
-                                            hintText: AppLocalizationsSimple.of(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        CompositedTransformTarget(
+                                          link:
+                                              _textFieldLayerLink, // 🎯 用于跟踪光标位置
+                                          // 只旁听，不抢手势：TextField 自身的落点、
+                                          // 选词、双击判定全部照旧。
+                                          child: Listener(
+                                            onPointerUp: _handleBodyPointerUp,
+                                            child: TextField(
+                                              controller: _textController,
+                                              focusNode: _textFocusNode,
+                                              scrollPhysics:
+                                                  const NeverScrollableScrollPhysics(),
+                                              keyboardType:
+                                                  TextInputType.multiline,
+                                              maxLines: null, // 允许无限行
+                                              autofocus: true,
+                                              decoration: InputDecoration(
+                                                hintText:
+                                                    AppLocalizationsSimple.of(
+                                                          context,
+                                                        )?.editorPlaceholder ??
+                                                        '现在的想法是...',
+                                                // 全局主题给输入框设了 filled:true,
+                                                // 玻璃卡片上会糊出一块实心白，这里关掉
+                                                filled: false,
+                                                border: InputBorder.none,
+                                                contentPadding: EdgeInsets.zero,
+                                                hintStyle:
+                                                    AppTextStyles.bodyLarge(
                                                   context,
-                                                )?.editorPlaceholder ??
-                                                '现在的想法是...',
-                                            // 全局主题给输入框设了 filled:true,
-                                            // 玻璃卡片上会糊出一块实心白，这里关掉
-                                            filled: false,
-                                            border: InputBorder.none,
-                                            contentPadding: EdgeInsets.zero,
-                                            hintStyle: AppTextStyles.bodyLarge(
-                                              context,
-                                              height: 1.6,
-                                              color: hintTextColor,
-                                            ),
-                                            enabledBorder: InputBorder.none,
-                                            focusedBorder: InputBorder.none,
-                                            disabledBorder: InputBorder.none,
-                                            errorBorder: InputBorder.none,
-                                            focusedErrorBorder:
-                                                InputBorder.none,
-                                          ),
-                                          cursorColor: iconColor,
-                                          // 选中文字的复制/粘贴菜单换成
-                                          // 仿系统的胶囊横条，尺寸参考
-                                          // HyperOS 的 ActionMode 悬浮条。
-                                          contextMenuBuilder:
-                                              (context, editableTextState) {
-                                            final anchors = editableTextState
-                                                .contextMenuAnchors;
-                                            return CapsuleTextSelectionToolbar(
-                                              anchorAbove:
-                                                  anchors.primaryAnchor,
-                                              anchorBelow:
-                                                  anchors.secondaryAnchor ??
+                                                  height: 1.6,
+                                                  color: hintTextColor,
+                                                ),
+                                                enabledBorder: InputBorder.none,
+                                                focusedBorder: InputBorder.none,
+                                                disabledBorder:
+                                                    InputBorder.none,
+                                                errorBorder: InputBorder.none,
+                                                focusedErrorBorder:
+                                                    InputBorder.none,
+                                              ),
+                                              cursorColor: iconColor,
+                                              // 选中文字的复制/粘贴菜单换成
+                                              // 仿系统的胶囊横条，尺寸参考
+                                              // HyperOS 的 ActionMode 悬浮条。
+                                              contextMenuBuilder:
+                                                  (context, editableTextState) {
+                                                final anchors =
+                                                    editableTextState
+                                                        .contextMenuAnchors;
+                                                return CapsuleTextSelectionToolbar(
+                                                  anchorAbove:
                                                       anchors.primaryAnchor,
-                                              buttonItems: editableTextState
-                                                  .contextMenuButtonItems,
-                                            );
-                                          },
-                                          // 正文样式与详情页 NotePreviewText
-                                          // 同一套 bodyLarge：编辑态与浏览态
-                                          // 字号、行高、字距完全一致，否则切换
-                                          // 时整段文本重排、肉眼看是闪一下。
-                                          style: AppTextStyles.withNoteBodyFont(
-                                            context,
-                                            AppTextStyles.bodyLarge(
-                                              context,
-                                              height: 1.6,
-                                              color: textColor,
+                                                  anchorBelow:
+                                                      anchors.secondaryAnchor ??
+                                                          anchors.primaryAnchor,
+                                                  buttonItems: editableTextState
+                                                      .contextMenuButtonItems,
+                                                );
+                                              },
+                                              // 正文样式与详情页 NotePreviewText
+                                              // 同一套 bodyLarge：编辑态与浏览态
+                                              // 字号、行高、字距完全一致，否则切换
+                                              // 时整段文本重排、肉眼看是闪一下。
+                                              style: AppTextStyles
+                                                  .withNoteBodyFont(
+                                                context,
+                                                AppTextStyles.bodyLarge(
+                                                  context,
+                                                  height: 1.6,
+                                                  color: textColor,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
+                                        // 已有笔记的录音条：紧跟正文下方，位置与大小对齐详情页；
+                                        // 编辑态右侧带「⋯」菜单（重新转写 / 删除这段录音）
+                                        if (widget.currentNoteId != null &&
+                                            widget.currentNoteId!.isNotEmpty)
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 12),
+                                            child: NoteRecordingsSection(
+                                              noteId: widget.currentNoteId!,
+                                              transcriberFactory:
+                                                  _makeEditorTranscriber,
+                                              onRetranscribed:
+                                                  _onEditorRecordingRetranscribed,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
 
@@ -1662,20 +1693,6 @@ class _NoteEditorState extends State<NoteEditor>
                                 textColor: textColor,
                                 secondaryTextColor: secondaryTextColor,
                                 dividerColor: dividerColor,
-                              ),
-
-                            // 已有笔记的录音条（编辑态带「⋯」菜单：重新转写 / 删除这段录音）
-                            if (widget.currentNoteId != null &&
-                                widget.currentNoteId!.isNotEmpty)
-                              Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                                child: NoteRecordingsSection(
-                                  noteId: widget.currentNoteId!,
-                                  transcriberFactory: _makeEditorTranscriber,
-                                  onRetranscribed:
-                                      _onEditorRecordingRetranscribed,
-                                ),
                               ),
 
                             // 图片预览区域：九宫格（长按拖动排序）；全屏下

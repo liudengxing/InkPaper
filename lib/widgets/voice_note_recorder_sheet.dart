@@ -1,16 +1,21 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/local_speech_recognizer.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/recording_service.dart';
 import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/recording_writer.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:provider/provider.dart';
 
-/// 独立语音笔记录制结果：返回已落盘的 WAV 附件元信息（转写移到弹窗关闭后后台执行，点 ✓ 秒关）。
+/// 独立语音笔记录制结果：返回已落盘的 WAV 附件元信息 +（若录音期已完成实时流式转写）最终文字。
 @immutable
 class VoiceNoteRecorderResult {
   const VoiceNoteRecorderResult({
@@ -20,6 +25,7 @@ class VoiceNoteRecorderResult {
     required this.durationMs,
     required this.byteLength,
     required this.sha256,
+    this.preTranscribedText,
   });
 
   final String recordingId;
@@ -28,6 +34,9 @@ class VoiceNoteRecorderResult {
   final int durationMs;
   final int byteLength;
   final String sha256;
+
+  /// 非 null 表示录音期间流式引擎已实时完成转写，点 ✓ 时无需再二次离线转写。
+  final String? preTranscribedText;
 }
 
 enum _RecorderPhase {
@@ -109,6 +118,12 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   Future<void> _writeChain = Future<void>.value();
   String? _errorMessage;
 
+  /// 边录边后台流式转写：不阻塞开录，引擎就绪后实时吃 PCM16，点 ■ 时文字已基本就绪。
+  LocalSpeechEngineSession? _speechSession;
+  final List<Uint8List> _pendingPcmForSpeech = <Uint8List>[];
+  bool _speechFeedClosed = false;
+  String? _preTranscribedText;
+
   @override
   void initState() {
     super.initState();
@@ -118,12 +133,60 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
 
   @override
   void dispose() {
+    _freeSpeechSession();
     _waveTicker.dispose();
     _waveRepaint.dispose();
     _clockTimer?.cancel();
     _chunkSub?.cancel();
     _levelSub?.cancel();
     super.dispose();
+  }
+
+  void _freeSpeechSession() {
+    _speechFeedClosed = true;
+    _pendingPcmForSpeech.clear();
+    final session = _speechSession;
+    _speechSession = null;
+    if (session != null) {
+      try {
+        session.free();
+      } on Object catch (_) {}
+    }
+  }
+
+  /// 录音启动后异步拉起本地流式识别会话；首次冷加载期间的音频块先暂存，就绪后一次性追喂。
+  Future<void> _prepareStreamingSpeech(
+    bool localSpeechEnabled,
+    String? voiceModelId,
+  ) async {
+    if (!localSpeechEnabled) {
+      return;
+    }
+    try {
+      final service = LocalVoiceInputService.sharedFor(voiceModelId);
+      final engine = await service.ensureEngine();
+      if (engine == null || _speechFeedClosed || !mounted) {
+        _pendingPcmForSpeech.clear();
+        return;
+      }
+      final session = engine.beginSession();
+      if (_speechFeedClosed || !mounted) {
+        session.free();
+        _pendingPcmForSpeech.clear();
+        return;
+      }
+      _speechSession = session;
+      for (final pcm in _pendingPcmForSpeech) {
+        if (_speechFeedClosed) {
+          break;
+        }
+        session.acceptPcm16(pcm);
+      }
+      _pendingPcmForSpeech.clear();
+    } on Object catch (e) {
+      debugPrint('VoiceNoteRecorderSheet: 同步流式识别预热跳过 $e');
+      _pendingPcmForSpeech.clear();
+    }
   }
 
   void _onWaveTick(Duration elapsed) {
@@ -173,6 +236,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   }
 
   Future<void> _startRecording() async {
+    final config = Provider.of<AppProvider>(context, listen: false).appConfig;
     try {
       var perm = await Permission.microphone.status;
       if (!perm.isGranted) {
@@ -209,6 +273,9 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
       _writer = writer;
       _writeQueueClosed = false;
       _writeChain = Future<void>.value();
+      _speechFeedClosed = false;
+      _preTranscribedText = null;
+      _pendingPcmForSpeech.clear();
 
       _chunkSub = _recordingService.chunks.listen((chunk) {
         if (_writeQueueClosed) {
@@ -220,6 +287,18 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
             await writer.add(copy);
           }
         });
+        if (!_speechFeedClosed && config.localSpeechEnabled) {
+          final session = _speechSession;
+          if (session != null) {
+            try {
+              session.acceptPcm16(copy);
+            } on Object catch (e) {
+              debugPrint('VoiceNoteRecorderSheet: 实时喂流失败 $e');
+            }
+          } else if (_pendingPcmForSpeech.length < 300) {
+            _pendingPcmForSpeech.add(copy);
+          }
+        }
       });
 
       _levelSub = _recordingService.levels.listen((level) {
@@ -258,6 +337,10 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
       if (!_waveTicker.isActive) {
         _waveTicker.start();
       }
+      // 录音已开始：后台异步拉起流式识别会话，边录边转写（不阻塞开录）。
+      unawaited(
+        _prepareStreamingSpeech(config.localSpeechEnabled, config.voiceModelId),
+      );
       setState(() {
         _phase = _RecorderPhase.recording;
       });
@@ -316,6 +399,26 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     if (actualDurationMs > 0) {
       _elapsedMs = actualDurationMs;
     }
+    // 若流式会话已就绪，在这里完成最后几十毫秒收尾，点 ✓ 时即可直接秒出字。
+    _speechFeedClosed = true;
+    _pendingPcmForSpeech.clear();
+    final session = _speechSession;
+    _speechSession = null;
+    if (session != null) {
+      try {
+        session.inputFinished();
+        final finalText = session.takeFinalAndReset().trim();
+        _preTranscribedText =
+            finalText.isNotEmpty ? finalText : session.text.trim();
+      } on Object catch (e) {
+        debugPrint('VoiceNoteRecorderSheet: 流式收尾失败 $e');
+        _preTranscribedText = null;
+      } finally {
+        try {
+          session.free();
+        } on Object catch (_) {}
+      }
+    }
     if (!mounted) {
       return;
     }
@@ -335,6 +438,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   }
 
   Future<void> _cleanupTempRecording() async {
+    _freeSpeechSession();
     _clockTimer?.cancel();
     _clockTimer = null;
     if (_recordingService.isRecording) {
@@ -384,6 +488,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
       durationMs: _elapsedMs > 0 ? _elapsedMs : 1000,
       byteLength: byteLength,
       sha256: sha256,
+      preTranscribedText: _preTranscribedText,
     );
     if (mounted) {
       Navigator.of(context).pop(result);

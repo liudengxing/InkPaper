@@ -2923,11 +2923,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
     final appProvider = Provider.of<AppProvider>(context, listen: false);
     final config = appProvider.appConfig;
-    final shouldTranscribe = config.localSpeechEnabled;
+    final preTranscribed = result.preTranscribedText;
+    final needsBgTranscribe =
+        preTranscribed == null && config.localSpeechEnabled;
 
-    // 立刻落库创建语音笔记（0ms 等待），让录音条立刻出现在首页顶部。
+    // 录音期流式转写已完成 → 直接带完整文字秒创建；否则先秒建并后台补转写。
     final note = await appProvider.createNote(
-      shouldTranscribe ? '正在转写语音…' : '',
+      preTranscribed ?? (needsBgTranscribe ? '正在转写语音…' : ''),
     );
     final repo = NoteRecordingRepository();
     final recording = NoteRecording(
@@ -2955,7 +2957,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ),
       );
 
-    if (shouldTranscribe) {
+    if (needsBgTranscribe) {
       unawaited(
         _transcribeVoiceNoteInBackground(
           appProvider: appProvider,

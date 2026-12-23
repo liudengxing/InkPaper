@@ -196,7 +196,11 @@ class _NoteEditorState extends State<NoteEditor>
   bool _isLocalSpeechFinishing = false;
 
   /// 最近 7 次采集到的音量电平（0..1），驱动底部声波响应条。
-  final List<double> _localWaveLevels = List<double>.filled(7, 0);
+  final List<double> _localWaveLevels = List<double>.filled(
+    7,
+    0,
+    growable: true,
+  );
 
   /// 语音相关 UI 是否处于激活态（准备/聆听/收尾任一段都算）。
   bool get _isSpeechUiActive =>
@@ -3754,15 +3758,20 @@ class _NoteEditorState extends State<NoteEditor>
         _resetLocalSpeechUi();
         if (service.needsModelDownload) {
           // 已去掉随包内置模型：首次使用需联网下载，明确引导去设置页。
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('尚未下载语音模型，请先在「语音模型」中下载'),
-              action: SnackBarAction(
-                label: '去下载',
-                onPressed: () => context.push('/voice-model-settings'),
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(
+                content: const Text('尚未下载语音模型，请先在「语音模型」中下载'),
+                action: SnackBarAction(
+                  label: '去下载',
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).clearSnackBars();
+                    context.push('/voice-model-settings');
+                  },
+                ),
               ),
-            ),
-          );
+            );
         } else {
           final detail = service.lastError;
           SnackBarUtils.showError(

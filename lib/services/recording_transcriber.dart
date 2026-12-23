@@ -47,12 +47,20 @@ class RecordingTranscriber {
   /// 直接转写一段 PCM16 数据（不含 WAV 头）。纯逻辑，便于测试。
   String transcribePcm16(Uint8List pcm) {
     final session = engine.beginSession();
+    final committed = StringBuffer();
     try {
       if (pcm.isNotEmpty) {
         for (var i = 0; i < pcm.length; i += chunkBytes) {
           final end =
               (i + chunkBytes < pcm.length) ? i + chunkBytes : pcm.length;
           session.acceptPcm16(Uint8List.sublistView(pcm, i, end));
+          // 多段语音（SenseVoice VAD 分段或流式端点）必须及时取走，避免后续段覆盖前文。
+          if (session.isEndpoint) {
+            final seg = session.takeFinalAndReset().trim();
+            if (seg.isNotEmpty) {
+              committed.write(seg);
+            }
+          }
         }
       }
       session.inputFinished();
@@ -60,9 +68,14 @@ class RecordingTranscriber {
       // 优先用 takeFinalAndReset 的返回；它为空时再退回 text（防某些实现清空后 text 仍可读）。
       final finalText = session.takeFinalAndReset().trim();
       if (finalText.isNotEmpty) {
-        return finalText;
+        committed.write(finalText);
+      } else {
+        final remaining = session.text.trim();
+        if (remaining.isNotEmpty) {
+          committed.write(remaining);
+        }
       }
-      return session.text.trim();
+      return committed.toString().trim();
     } finally {
       session.free();
     }

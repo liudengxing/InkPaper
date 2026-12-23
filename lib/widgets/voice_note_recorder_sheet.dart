@@ -121,6 +121,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   /// 边录边后台流式转写：不阻塞开录，引擎就绪后实时吃 PCM16，点 ■ 时文字已基本就绪。
   LocalSpeechEngineSession? _speechSession;
   final List<Uint8List> _pendingPcmForSpeech = <Uint8List>[];
+  final StringBuffer _committedSpeechText = StringBuffer();
   bool _speechFeedClosed = false;
   String? _preTranscribedText;
 
@@ -154,6 +155,16 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     }
   }
 
+  void _feedSpeechChunk(LocalSpeechEngineSession session, Uint8List pcm) {
+    session.acceptPcm16(pcm);
+    if (session.isEndpoint) {
+      final seg = session.takeFinalAndReset().trim();
+      if (seg.isNotEmpty) {
+        _committedSpeechText.write(seg);
+      }
+    }
+  }
+
   /// 录音启动后异步拉起本地流式识别会话；首次冷加载期间的音频块先暂存，就绪后一次性追喂。
   Future<void> _prepareStreamingSpeech(
     bool localSpeechEnabled,
@@ -180,7 +191,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         if (_speechFeedClosed) {
           break;
         }
-        session.acceptPcm16(pcm);
+        _feedSpeechChunk(session, pcm);
       }
       _pendingPcmForSpeech.clear();
     } on Object catch (e) {
@@ -275,6 +286,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
       _writeChain = Future<void>.value();
       _speechFeedClosed = false;
       _preTranscribedText = null;
+      _committedSpeechText.clear();
       _pendingPcmForSpeech.clear();
 
       _chunkSub = _recordingService.chunks.listen((chunk) {
@@ -291,7 +303,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
           final session = _speechSession;
           if (session != null) {
             try {
-              session.acceptPcm16(copy);
+              _feedSpeechChunk(session, copy);
             } on Object catch (e) {
               debugPrint('VoiceNoteRecorderSheet: 实时喂流失败 $e');
             }
@@ -407,9 +419,16 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     if (session != null) {
       try {
         session.inputFinished();
-        final finalText = session.takeFinalAndReset().trim();
-        _preTranscribedText =
-            finalText.isNotEmpty ? finalText : session.text.trim();
+        final tail = session.takeFinalAndReset().trim();
+        if (tail.isNotEmpty) {
+          _committedSpeechText.write(tail);
+        } else {
+          final remaining = session.text.trim();
+          if (remaining.isNotEmpty) {
+            _committedSpeechText.write(remaining);
+          }
+        }
+        _preTranscribedText = _committedSpeechText.toString().trim();
       } on Object catch (e) {
         debugPrint('VoiceNoteRecorderSheet: 流式收尾失败 $e');
         _preTranscribedText = null;

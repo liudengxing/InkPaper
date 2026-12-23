@@ -372,15 +372,11 @@ class SettingsChoiceRow extends StatelessWidget {
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: selected
-            ? colors.onSurface.withValues(alpha: 0.035)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+        color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
           focusColor: SettingsPalette.accent(context).withValues(alpha: 0.1),
           hoverColor: colors.onSurface.withValues(alpha: 0.03),
-          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: preview != null
@@ -414,6 +410,9 @@ class SettingsChoiceRow extends StatelessWidget {
                           label,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontSize: 15.5,
+                            color: selected
+                                ? SettingsPalette.accent(context)
+                                : foreground,
                             fontWeight:
                                 selected ? FontWeight.w600 : FontWeight.w500,
                             height: 1.3,

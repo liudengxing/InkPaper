@@ -128,6 +128,29 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     return '$lang · $mode · $mb MiB';
   }
 
+  /// 模型的一句话介绍，帮助用户直观区分不同模型的定位。
+  String _modelSummary(VoiceModelDescriptor d) {
+    if (d.modelId == VoiceModelCatalog.lightweight.modelId) {
+      return _text(
+        '体积最小、识别最快，适合日常中文速记',
+        'Smallest and fastest, ideal for everyday Chinese notes',
+      );
+    }
+    if (d.modelId == VoiceModelCatalog.standardZhId) {
+      return _text(
+        '中文识别更准确，兼顾实时出字与速度',
+        'Higher Chinese accuracy with real-time transcription',
+      );
+    }
+    if (d.modelId == VoiceModelCatalog.multiLangId) {
+      return _text(
+        '支持中/英/日/韩/粤语混说，说完分段转写',
+        'Supports ZH/EN/JA/KO/YUE mixed speech, transcribed per segment',
+      );
+    }
+    return d.note;
+  }
+
   Future<void> _select(String? modelId) async {
     if (_probingModelId != null) {
       return;
@@ -388,6 +411,45 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
     final subtitleColor = SettingsPalette.subtitle(context);
     final dangerRed = SettingsPalette.danger(context);
 
+    final isActive = selected && installed;
+    final summary = _modelSummary(d);
+
+    final Widget leading;
+    if (isActive) {
+      leading = Container(
+        key: ValueKey('selected-${d.modelId}'),
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          color: accent,
+          shape: BoxShape.circle,
+        ),
+        alignment: Alignment.center,
+        child: const SettingsIcon(
+          SettingsGlyph.check,
+          size: 13,
+          color: Colors.white,
+        ),
+      );
+    } else if (installed) {
+      leading = Container(
+        width: 20,
+        height: 20,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: subtitleColor.withValues(alpha: 0.55),
+            width: 1.5,
+          ),
+        ),
+      );
+    } else {
+      leading = SettingsIcon(
+        SettingsGlyph.cloud,
+        color: SettingsPalette.icon(context),
+      );
+    }
+
     final Widget trailing;
     if (isDownloading) {
       trailing = IconButton(
@@ -423,11 +485,6 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                 height: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
-            )
-          else if (selected)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: SettingsIcon(SettingsGlyph.check, size: 18, color: accent),
             ),
           TextButton(
             key: ValueKey('uninstall-${d.modelId}'),
@@ -458,12 +515,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
           children: [
             Row(
               children: [
-                SettingsIcon(
-                  SettingsGlyph.cloud,
-                  color: selected && installed
-                      ? accent
-                      : SettingsPalette.icon(context),
-                ),
+                leading,
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -472,12 +524,23 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                       Text(
                         d.label,
                         style: SettingsPalette.rowTitle.copyWith(
-                          color: theme.colorScheme.onSurface,
-                          fontWeight: selected && installed
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                          color:
+                              isActive ? accent : theme.colorScheme.onSurface,
+                          fontWeight:
+                              isActive ? FontWeight.w600 : FontWeight.w400,
                         ),
                       ),
+                      if (summary.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          summary,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: theme.colorScheme.onSurface
+                                .withValues(alpha: 0.72),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 2),
                       Text(
                         isDownloading
@@ -486,7 +549,7 @@ class _VoiceModelSettingsScreenState extends State<VoiceModelSettingsScreen> {
                                 'Downloading ${(progress * 100).round()}%',
                               )
                             : '${_modelTrait(d)} · ${installed ? _text('已安装', 'Installed') : _text('未安装', 'Not installed')}',
-                        style: TextStyle(fontSize: 12.5, color: subtitleColor),
+                        style: TextStyle(fontSize: 11.5, color: subtitleColor),
                       ),
                     ],
                   ),

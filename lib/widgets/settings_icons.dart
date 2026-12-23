@@ -139,9 +139,12 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
   // 信息：关于。
   SettingsGlyph.info: 'M12 10.9v5.4',
 
-  // 齿轮：设置。
-  SettingsGlyph.settings: 'M3.7 12.4h1.6M18.7 12.4h1.6M4.5 4.9l1.5 1.5'
-      'M18 17.6l1.5 1.5M4.5 19.9l1.5-1.5M18 7.4l1.5-1.5',
+  // 齿轮：设置（六齿对称外廓，中心轴孔由 `_glyphCircles` 提供）。
+  SettingsGlyph.settings:
+      'M10.1 5.8L10.4 3.1L13.6 3.1L13.9 5.8L16.4 7.2L18.9 6.2L20.5 8.9'
+          'L18.3 10.5L18.3 13.5L20.5 15.1L18.9 17.8L16.4 16.8L13.9 18.2'
+          'L13.6 20.9L10.4 20.9L10.1 18.2L7.6 16.8L5.1 17.8L3.5 15.1'
+          'L5.7 13.5L5.7 10.5L3.5 8.9L5.1 6.2L7.6 7.2Z',
 
   // 半缺圆：主题（明暗切换）。圆圈本身由 `_glyphCircles` 画。
   SettingsGlyph.theme: 'M12 3.4v17.2',
@@ -433,14 +436,9 @@ const Map<SettingsGlyph, List<List<double>>> _glyphCircles =
   SettingsGlyph.checkCircle: <List<double>>[
     <double>[12, 12, 8.4],
   ],
+  // 齿轮中心轴孔
   SettingsGlyph.settings: <List<double>>[
-    <double>[12, 12.4, 5.6],
-    <double>[12, 5.4, 1.35],
-    <double>[18.8, 9.1, 1.35],
-    <double>[18.8, 15.7, 1.35],
-    <double>[12, 19.4, 1.35],
-    <double>[5.2, 15.7, 1.35],
-    <double>[5.2, 9.1, 1.35],
+    <double>[12, 12, 2.8],
   ],
   SettingsGlyph.search: <List<double>>[
     <double>[10.8, 10.8, 6.3],

@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Visual consistency**: Unified top navigation icons, colors and dialog styles across the app.
 - **Random Review and Walk**: Refined the settings icon and dialog spacing, and aligned Random Walk colors with the app theme.
 - **Editing and recording**: Smoother waveform, instant text creation on save, and matching detail and editor layouts.
+- **Instant auto-save in Settings**: All switches and settings save automatically with no Save button; much smaller APK size.
 
 ### Fixed
 

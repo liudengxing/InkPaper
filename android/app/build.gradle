@@ -103,12 +103,12 @@ flutter {
 }
 
 dependencies {
-    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // flomo 目录复制逻辑用假文档树做 JVM 单测（真机 SAF 行为由 Codex 验收）。
     testImplementation 'junit:junit:4.13.2'
 
     // 匿名统计的后台补报（docs/云开发/历史归档/统计第二阶段历史.md）。
     // 选 2.11.2 而不是 2.12.0：两者都依赖 room-runtime 2.7.0，但 2.11.2 是当前
     // 经过更长时间验证的稳定线，避免一次引入「Room 2.7 的 minSdk 断崖」风险。
-    implementation 'androidx.work:work-runtime-ktx:2.11.2'
+    implementation 'androidx.work:work-runtime-ktx:2.12.0'
 }

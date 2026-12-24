@@ -538,9 +538,10 @@ test/unit/
   - `W3-INT-02` `DesktopEmbeddedWorkspace(scrollable:false)` 内嵌 `Scaffold + Column + Expanded(ListView)` 无 unbounded height 异常；
   - `W3-INT-03` 编辑区多标签：中键点击第二篇打开第二个标签并激活 → 点击首标签切回 → 关闭当前标签自动回退到余下笔记且标签栏隐藏；
   - `W3-INT-04` 同步冲突入口：非空冲突日志在左栏显示「同步冲突 1 项」警告角标，点击切入 `DesktopSyncConflictView`，左栏常驻。
-- `flutter build windows --release`（日志 `build\windows\logs\wave3_step3_release_build.log`）：**成功（149.4s）**，产出 `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录确认含 `local_notifier_plugin.dll`、`tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll`；构建日志 **C4819 = 0 / C2220 = 0**。
+- `flutter build windows --release`（最终代码，日志 `build\windows\logs\wave3_step3_release_build_final.log`）：**成功（94.1s）**，产出 `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录确认含 `local_notifier_plugin.dll`、`tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll`；构建日志 **C4819 = 0 / C2220 = 0**。
 - `dart format`：本波全部新增 / 改动 Dart 文件格式化通过。
-- 全量 `flutter test --concurrency=1`（日志 `build\windows\logs\wave3_step3_full_tests.log`）：运行到 1700+ 条时 2 条失败均为既有 `analytics_contract_test`（时间夹具过期，与本波无关）；后续在既有 `obsidian_import_performance_test` / `home_shortcut_pills_test` 历史遗留长耗时/挂起处未跑完；移动端既有失败 `note_editor_local_speech_test` 2 条、`obsidian_import_screen_test` 2 条同样与本波无引用关系。
+- 全量 `flutter test --concurrency=1`（日志 `build\windows\logs\wave3_step3_full_tests.log`）：跑到 **+2812 -2**；2 条失败均为既有 `analytics_contract_test`（时间夹具过期，与本波无关），随后在既有 `home_shortcut_pills_test.dart` 第一条用例「首页只给 InkPaper 品牌名使用思源宋体」持续无输出超过 2 分钟后手动停止，其后的移动端套件未在本轮全量中执行；既有 `note_editor_local_speech_test` 2 条、`obsidian_import_screen_test` 2 条为 Wave 2 已记录的本机历史失败，与本波无引用关系。
+- 提交记录（`feature/windows-desktop`，均为本步主控创建，尚未 push）：`1eb51f1` 插件预装 → `3a1ee62` WP-10 三路产出 → `86d4eab` WP-11 三路产出 → `3761702` WP-12 三路产出 → `0f263b3` Wave 3 主控统一装配（含 WP/集成测试适配与本文档）。
 
 ### 4. 审美红线核对（WINDOWS_UI_AESTHETIC_SPEC 六条）
 

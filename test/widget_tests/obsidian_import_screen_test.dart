@@ -1662,7 +1662,7 @@ void main() {
     expect(find.text('请核对以下属性、链接等内容的处理结果。'), findsOneWidget);
     expect(find.textContaining('属性无法解析'), findsOneWidget);
     expect(find.textContaining('链接目标不唯一'), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '关闭'));
     await tester.pumpAndSettle();
     expect(find.text('导入警告'), findsNothing);
 
@@ -1774,7 +1774,7 @@ void main() {
     await tester.ensureVisible(warningButtons.last);
     await tester.tap(warningButtons.last);
     await tester.pumpAndSettle();
-    final dialog = find.byType(AlertDialog);
+    final dialog = find.byType(SettingsDialog);
     expect(
       find.descendant(of: dialog, matching: find.textContaining('属性无法解析')),
       findsOneWidget,
@@ -1787,7 +1787,7 @@ void main() {
       find.descendant(of: dialog, matching: find.textContaining('来源映射未保存')),
       findsNothing,
     );
-    await tester.tap(find.widgetWithText(TextButton, '关闭'));
+    await tester.tap(find.widgetWithText(SettingsPrimaryButton, '关闭'));
     await tester.pumpAndSettle();
   });
 

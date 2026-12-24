@@ -517,9 +517,6 @@ class AnalyticsCoordinator {
   /// 不在，不会为了「清空」把这个库打开并建出来。
   Future<bool> declineConsent() => withdrawConsent();
 
-  Future<AnalyticsExitReport> _withdrawConsent() =>
-      _withdrawConsentBody(clearIdentityOnlyIfBuildEnabled: true);
-
   Future<AnalyticsExitReport> _withdrawConsentBody({
     required bool clearIdentityOnlyIfBuildEnabled,
   }) async {

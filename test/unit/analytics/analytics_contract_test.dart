@@ -85,7 +85,7 @@ void main() {
   late AnalyticsApiClient api;
 
   setUp(() async {
-    mock = MockStatServer();
+    mock = MockStatServer()..now = () => _now;
     await mock.start();
     api = AnalyticsApiClient(
       endpoint: mock.endpoint,

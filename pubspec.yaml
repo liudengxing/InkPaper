@@ -113,6 +113,12 @@ dependencies:
   desktop_drop: ^0.8.4  # 0.9.x 要求 cross_file ^0.4，与 dev 依赖 image_picker_platform_interface 2.11.2 冲突，钉在兼容的 0.8.x
   # 剪贴板图片读取（WP-05；纯 C++/FFI 实现，无需 Rust 工具链，较 super_clipboard 更稳）
   pasteboard: ^0.6.2
+
+  # Windows 桌面端插件（Wave 2 预装，统一由主控维护；子代理禁止改本文件）
+  # 系统托盘（WP-04）；0.6.0 起为 nativeapi 重写并要求更高 Flutter，钉经典 C++ 插件版 0.5.x
+  tray_manager: ^0.5.3
+  # 全局热键（WP-04）；0.3.0 起为 nativeapi 重写，钉经典联邦插件版 0.2.x（Windows 实现为 C++ 插件）
+  hotkey_manager: ^0.2.3
   
   # UUID生成器
   uuid: ^4.5.1

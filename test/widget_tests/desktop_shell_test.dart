@@ -13,6 +13,9 @@ import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_shell.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_command_palette.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_resizable_divider.dart';
 import 'package:inkpaper/screens/preferences_screen.dart';
 import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
@@ -293,7 +296,8 @@ void main() {
       tester.widget<TextField>(_editorField).controller?.text,
       '第一篇笔记\n#工作',
     );
-    expect(find.textContaining('已保存'), findsOneWidget);
+    // 顶部保存状态 + 底部状态栏都会显示「已保存」（前者带时间）。
+    expect(find.textContaining('已保存'), findsWidgets);
 
     // 输入后不立即保存，超过防抖时间后自动落库。
     await tester.enterText(_editorField, '第一篇笔记（改）\n#工作 #重要');
@@ -304,7 +308,7 @@ void main() {
     expect(provider.savedContents, hasLength(1));
     expect(provider.savedContents.single, '第一篇笔记（改）\n#工作 #重要');
     expect(provider.getNoteById('note-1')!.content, '第一篇笔记（改）\n#工作 #重要');
-    expect(find.textContaining('已保存'), findsOneWidget);
+    expect(find.textContaining('已保存'), findsWidgets);
   });
 
   testWidgets('DESK-02 新建笔记：草稿态输入后保存，生成笔记并出现在列表', (tester) async {
@@ -335,7 +339,7 @@ void main() {
       find.byKey(ValueKey('desktop-note-tile-${created.id}')),
       findsOneWidget,
     );
-    expect(find.textContaining('已保存'), findsOneWidget);
+    expect(find.textContaining('已保存'), findsWidgets);
     expect(find.text('新建笔记'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -465,9 +469,33 @@ void main() {
     }
   });
 
-  testWidgets('DESK-08 编辑区有焦点时 Ctrl+F 仍能把焦点移到搜索框', (tester) async {
+  // Wave 1（DESK-08 作用域约定）：焦点在编辑区时 Ctrl+F 打开文内查找、Ctrl+H 打开
+  // 文内替换；焦点在编辑区外时 Ctrl+F 聚焦全局搜索；Ctrl+Shift+F 任意位置聚焦全局搜索。
+  Future<void> pressCtrl(
+    WidgetTester tester,
+    LogicalKeyboardKey key, {
+    bool shift = false,
+  }) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    if (shift) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    }
+    await tester.sendKeyEvent(key);
+    if (shift) {
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+  }
+
+  final findField = find.byKey(const Key('editor-find-field'));
+  final replaceField = find.byKey(const Key('editor-replace-field'));
+
+  testWidgets('DESK-08a 编辑区有焦点时 Ctrl+F 打开文内查找、Ctrl+H 打开文内替换，Esc 关闭', (
+    tester,
+  ) async {
     final provider = _DesktopProvider([
-      _note('note-1', '快捷键检查 #测试'),
+      _note('note-1', '快捷键检查 #测试\n第二行也有关键字'),
     ]);
     addTearDown(provider.dispose);
     await _pumpShell(tester, provider, width: 1280, height: 720);
@@ -482,16 +510,211 @@ void main() {
       reason: '先确认焦点在编辑区',
     );
 
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await tester.pumpAndSettle();
+    await pressCtrl(tester, LogicalKeyboardKey.keyF);
+    expect(findField, findsOneWidget, reason: '编辑区内 Ctrl+F 应打开文内查找浮条');
+    expect(replaceField, findsNothing, reason: 'Ctrl+F 默认不展开替换行');
+    expect(
+      tester.widget<TextField>(_searchField).focusNode?.hasFocus ?? false,
+      isFalse,
+      reason: '编辑区内 Ctrl+F 不应抢走焦点去全局搜索',
+    );
 
+    // 浮条获得焦点后 Esc 关闭并归还焦点给正文。
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(findField, findsNothing);
+
+    // 再次聚焦正文后 Ctrl+H 展开替换行。
+    await tester.tap(_editorField);
+    await tester.pump();
+    await pressCtrl(tester, LogicalKeyboardKey.keyH);
+    expect(findField, findsOneWidget);
+    expect(replaceField, findsOneWidget, reason: 'Ctrl+H 应展开替换行');
+  });
+
+  testWidgets('DESK-08b 编辑区外 Ctrl+F 与任意位置 Ctrl+Shift+F 聚焦全局搜索', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '快捷键检查 #测试'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    // 初始焦点在壳层（编辑区外）：Ctrl+F 聚焦全局搜索。
+    await pressCtrl(tester, LogicalKeyboardKey.keyF);
     expect(
       tester.widget<TextField>(_searchField).focusNode?.hasFocus,
       isTrue,
-      reason: 'Ctrl+F 应把焦点移到搜索框',
+      reason: '编辑区外 Ctrl+F 应聚焦全局搜索',
     );
+    expect(findField, findsNothing, reason: '此时不应打开文内查找');
+
+    // 焦点移到编辑区后，Ctrl+Shift+F 仍能聚焦全局搜索。
+    await tester.tap(find.byKey(const ValueKey('desktop-note-tile-note-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(_editorField);
+    await tester.pump();
+    expect(
+      tester.widget<TextField>(_editorField).focusNode?.hasFocus ?? true,
+      isTrue,
+    );
+
+    await pressCtrl(tester, LogicalKeyboardKey.keyF, shift: true);
+    expect(
+      tester.widget<TextField>(_searchField).focusNode?.hasFocus,
+      isTrue,
+      reason: 'Ctrl+Shift+F 任意位置都应聚焦全局搜索',
+    );
+    expect(findField, findsNothing, reason: 'Ctrl+Shift+F 不应打开文内查找');
+  });
+
+  testWidgets('DESK-08c Ctrl+K 打开命令面板：输入关键词选中笔记并跳转编辑区', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '周末爬山的记录 #户外'),
+      _note('note-2', '晚餐做了咖喱饭 #生活'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    await pressCtrl(tester, LogicalKeyboardKey.keyK);
+    expect(find.byType(DesktopCommandPalette), findsOneWidget);
+    expect(find.text('命令'), findsOneWidget, reason: '空查询时默认显示命令分组');
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(DesktopCommandPalette),
+        matching: find.byType(TextField),
+      ),
+      '爬山',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('周末爬山的记录 #户外'), findsWidgets);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DesktopCommandPalette), findsNothing, reason: '选中后关闭面板');
+    expect(_editorField, findsOneWidget, reason: '应打开命中笔记的编辑区');
+    expect(
+      tester.widget<TextField>(_editorField).controller?.text,
+      '周末爬山的记录 #户外',
+    );
+  });
+
+  testWidgets('DESK-08d Ctrl+Shift+Z 切换禅模式：隐藏导航与列表，Esc 退出恢复三栏', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '禅模式里的笔记 #专注'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    await tester.tap(find.byKey(const ValueKey('desktop-note-tile-note-1')));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopNavPanel), findsOneWidget);
+    expect(find.byType(DesktopNoteList), findsOneWidget);
+
+    await pressCtrl(tester, LogicalKeyboardKey.keyZ, shift: true);
+    expect(find.byType(DesktopNavPanel), findsNothing, reason: '禅模式应隐藏导航');
+    expect(find.byType(DesktopNoteList), findsNothing, reason: '禅模式应隐藏列表');
+    expect(_editorField, findsOneWidget, reason: '禅模式保留编辑区');
+    expect(
+      find.byTooltip('退出禅模式 (Esc)'),
+      findsOneWidget,
+      reason: '编辑区头部应出现退出禅模式按钮',
+    );
+    expect(tester.takeException(), isNull, reason: '禅模式布局不应溢出');
+
+    // Esc 退出禅模式，恢复三栏。
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopNavPanel), findsOneWidget);
+    expect(find.byType(DesktopNoteList), findsOneWidget);
+  });
+
+  testWidgets('DESK-08e 拖拽分栏分隔线可改宽并立即生效，双击复位默认宽度', (tester) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '分栏宽度检查 #测试'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1366, height: 768);
+
+    expect(
+      tester.getSize(find.byType(DesktopNavPanel)).width,
+      DesktopTokens.navExpandedWidth,
+    );
+    expect(
+      tester.getSize(find.byType(DesktopNoteList)).width,
+      DesktopTokens.listWidth,
+    );
+
+    // 第一根分隔线位于导航右侧，向右拖 60px → 导航栏立即变宽（不超过 320 上限）。
+    final firstDivider = find.byType(DesktopResizableDivider).first;
+    await tester.drag(firstDivider, const Offset(60, 0));
+    await tester.pumpAndSettle();
+
+    final widened = tester.getSize(find.byType(DesktopNavPanel)).width;
+    expect(
+      widened,
+      greaterThan(DesktopTokens.navExpandedWidth),
+      reason: '拖拽应实时加宽导航栏',
+    );
+    expect(widened, lessThanOrEqualTo(kDesktopNavWidthMax));
+    expect(tester.takeException(), isNull, reason: '改宽后不应溢出');
+
+    // 双击第一根分隔线复位默认宽度。
+    final resetTarget = find.byType(DesktopResizableDivider).first;
+    await tester.tap(resetTarget, warnIfMissed: false);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(resetTarget, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(DesktopNavPanel)).width,
+      DesktopTokens.navExpandedWidth,
+      reason: '双击应复位默认宽度',
+    );
+  });
+
+  testWidgets('DESK-08f 编辑区 Ctrl+E 在纯编辑 → 分栏 → 纯阅读之间循环，预览挂载真实渲染器', (
+    tester,
+  ) async {
+    final provider = _DesktopProvider([
+      _note('note-1', '# 视图三态\n\n正文 **加粗** 与 #测试'),
+    ]);
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1440, height: 900);
+
+    await tester.tap(find.byKey(const ValueKey('desktop-note-tile-note-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(_editorField);
+    await tester.pump();
+
+    EditorViewMode currentMode() =>
+        tester.widget<EditorSplitView>(find.byType(EditorSplitView)).mode;
+
+    expect(currentMode(), EditorViewMode.edit);
+    expect(
+      find.byTooltip('分栏预览 (Ctrl+E)'),
+      findsOneWidget,
+      reason: '底部状态栏提供三态按钮',
+    );
+
+    await pressCtrl(tester, LogicalKeyboardKey.keyE);
+    expect(currentMode(), EditorViewMode.split, reason: '第一次 Ctrl+E 进入分栏');
+    expect(_editorField, findsOneWidget, reason: '分栏仍保留编辑输入框');
+    expect(tester.takeException(), isNull, reason: '分栏预览不应抛错或溢出');
+
+    await tester.tap(_editorField);
+    await tester.pump();
+    await pressCtrl(tester, LogicalKeyboardKey.keyE);
+    expect(currentMode(), EditorViewMode.preview, reason: '第二次 Ctrl+E 进入纯阅读');
+    expect(_editorField, findsNothing, reason: '纯阅读隐藏编辑输入框');
+    expect(find.textContaining('纯阅读模式'), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: '纯阅读渲染不应抛错');
+
+    // 纯阅读态下输入框已卸载，经头部线框按钮切回纯编辑。
+    await tester.tap(find.byTooltip('切换到纯编辑 (Ctrl+E)'));
+    await tester.pumpAndSettle();
+    expect(currentMode(), EditorViewMode.edit);
+    expect(_editorField, findsOneWidget);
   });
 
   testWidgets('DESK-09 删除笔记后左侧标签计数自动刷新，不用手动点刷新', (tester) async {

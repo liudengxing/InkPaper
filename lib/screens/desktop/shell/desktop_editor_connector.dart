@@ -4,6 +4,7 @@ import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -18,6 +19,10 @@ class DesktopEditorConnector extends StatelessWidget {
     required this.onDeleted,
     required this.onCancelDraft,
     required this.onTagTap,
+    this.viewMode = EditorViewMode.edit,
+    this.onViewModeChanged,
+    this.zenMode = false,
+    this.onToggleZenMode,
     super.key,
   });
 
@@ -26,6 +31,10 @@ class DesktopEditorConnector extends StatelessWidget {
   final ValueChanged<Note> onDeleted;
   final VoidCallback onCancelDraft;
   final ValueChanged<String> onTagTap;
+  final EditorViewMode viewMode;
+  final ValueChanged<EditorViewMode>? onViewModeChanged;
+  final bool zenMode;
+  final VoidCallback? onToggleZenMode;
 
   @override
   Widget build(BuildContext context) {
@@ -66,6 +75,10 @@ class DesktopEditorConnector extends StatelessWidget {
                     onDeleted: onDeleted,
                     onCancelDraft: onCancelDraft,
                     onTagTap: onTagTap,
+                    viewMode: viewMode,
+                    onViewModeChanged: onViewModeChanged,
+                    zenMode: zenMode,
+                    onToggleZenMode: onToggleZenMode,
                   )
                 : const _DesktopEmptyEditor();
             return editor;

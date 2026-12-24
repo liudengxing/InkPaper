@@ -7,10 +7,19 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/platform/desktop_clipboard_service.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_drop_zone.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_image_lightbox.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_media_import.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_find_replace_bar.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_status_bar.dart';
+import 'package:inkpaper/screens/desktop/editor/markdown_smart_editing.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
@@ -35,6 +44,10 @@ class DesktopEditorPane extends StatefulWidget {
     super.key,
     this.draftContent,
     this.autoFocus = false,
+    this.viewMode = EditorViewMode.edit,
+    this.onViewModeChanged,
+    this.zenMode = false,
+    this.onToggleZenMode,
   });
 
   final Note? note;
@@ -44,6 +57,18 @@ class DesktopEditorPane extends StatefulWidget {
   final ValueChanged<Note> onDeleted;
   final VoidCallback onCancelDraft;
   final ValueChanged<String> onTagTap;
+
+  /// 编辑器三态视图（纯编辑 / 分栏 / 纯阅读）；由壳层布局控制器注入。
+  final EditorViewMode viewMode;
+
+  /// 视图模式切换回调；为空时面板内部维护本地三态（独立使用 / 测试）。
+  final ValueChanged<EditorViewMode>? onViewModeChanged;
+
+  /// 是否处于禅模式（隐藏导航 / 列表，编辑区居中限宽）。
+  final bool zenMode;
+
+  /// 切换禅模式（编辑区头部线框按钮回调）；为空时不显示该按钮。
+  final VoidCallback? onToggleZenMode;
 
   @override
   State<DesktopEditorPane> createState() => DesktopEditorPaneState();
@@ -62,18 +87,39 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   bool _dirty = false;
   bool _saving = false;
   DateTime? _savedAt;
-  bool _preview = false;
+
+  /// 未注入 [DesktopEditorPane.onViewModeChanged] 时使用的本地三态视图。
+  late EditorViewMode _localViewMode;
+
+  /// 正文缩放（0.9–1.4，状态栏 +/- 调整）。
+  double _zoom = 1.0;
+
+  /// 文内查找 / 替换浮条状态。
+  bool _findOpen = false;
+  bool _findShowReplace = false;
+  int _findSession = 0;
+
+  /// Markdown 智能编辑纯逻辑（Enter 续行 / Tab 缩进 / 格式化 / 成对闭合）。
+  static const MarkdownSmartEditing _smartEditing = MarkdownSmartEditing();
+
+  /// 剪贴板贴图服务（Ctrl+V 先查图片，无图回退纯文本粘贴）。
+  final DesktopClipboardService _clipboardService = DesktopClipboardService();
 
   bool get isDraft => widget.note == null;
+
+  EditorViewMode get _viewMode =>
+      widget.onViewModeChanged != null ? widget.viewMode : _localViewMode;
 
   @override
   void initState() {
     super.initState();
     final initial = widget.note?.content ?? widget.draftContent ?? '';
     _controller = TextEditingController(text: initial);
+    _localViewMode = widget.viewMode;
     _savedContent = (widget.note?.content ?? '').trimRight();
     _dirty = widget.note == null && _controller.text.trim().isNotEmpty;
     _controller.addListener(_handleTextChanged);
+    _focusNode.onKeyEvent = _handleEditorKeyEvent;
     if (widget.autoFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -93,7 +139,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       _debounce?.cancel();
       _saving = false;
       _savedAt = null;
-      _preview = false;
+      // 切换笔记时收起文内查找浮条，视图模式保持用户当前选择。
+      _findOpen = false;
+      _findShowReplace = false;
       final incoming = widget.note?.content ?? widget.draftContent ?? '';
       _savedContent = (widget.note?.content ?? '').trimRight();
       _controller.value = TextEditingValue(
@@ -130,6 +178,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     _debounce?.cancel();
     _controller.removeListener(_handleTextChanged);
     _controller.dispose();
+    _focusNode.onKeyEvent = null;
     _focusNode.dispose();
     super.dispose();
   }
@@ -298,6 +347,300 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
 
   void _insertLink() {
     _wrapSelection('[', '](https://)', placeholder: '链接文字');
+  }
+
+  // ── 三态视图 / 智能编辑 / 查找替换 / 贴图 / 拖放 / 灯箱（Wave 1） ────────────
+
+  /// 切换编辑器三态视图：注入回调时交给壳层布局控制器持久化，否则仅本地切换。
+  void _setViewMode(EditorViewMode mode) {
+    if (widget.onViewModeChanged != null) {
+      widget.onViewModeChanged!(mode);
+    } else {
+      setState(() => _localViewMode = mode);
+    }
+    if (mode != EditorViewMode.preview) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _focusNode.requestFocus();
+        }
+      });
+    }
+  }
+
+  /// `Ctrl+E`：纯编辑 → 分栏 → 纯阅读 循环切换。
+  void _cycleViewMode() {
+    const order = EditorViewMode.values;
+    final next = order[(order.indexOf(_viewMode) + 1) % order.length];
+    _setViewMode(next);
+  }
+
+  /// 编辑区当前是否持有键盘焦点（壳层用于区分 Ctrl+F 作用域）。
+  bool get hasEditorFocus => _focusNode.hasFocus;
+
+  /// 文内查找浮条是否打开。
+  bool get isFindOpen => _findOpen;
+
+  /// 打开文内查找（[showReplace] 为 true 时展开替换行，对应 Ctrl+H）。
+  void openFind({bool showReplace = false}) {
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _findOpen = true;
+      _findShowReplace = showReplace;
+      _findSession++;
+    });
+  }
+
+  /// 关闭文内查找浮条并把焦点还给正文。
+  void closeFind() {
+    if (!_findOpen || !mounted) {
+      return;
+    }
+    setState(() => _findOpen = false);
+    _focusNode.requestFocus();
+  }
+
+  KeyEventResult _applySmartEdit(MarkdownEditingResult? result) {
+    if (result == null) {
+      return KeyEventResult.ignored;
+    }
+    _controller.value = TextEditingValue(
+      text: result.text,
+      selection: result.selection,
+    );
+    return KeyEventResult.handled;
+  }
+
+  /// 编辑区键盘拦截：Enter 续行 / Tab 缩进 / 格式化快捷键 / 三态切换 / 文内查找。
+  ///
+  /// 未命中的按键返回 `ignored`，交回 EditableText 默认行为或冒泡到壳层快捷键。
+  KeyEventResult _handleEditorKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    final ctrl = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final shift = keyboard.isShiftPressed;
+    final alt = keyboard.isAltPressed;
+    final text = _controller.text;
+    final selection = _controller.selection;
+
+    if (ctrl && !alt) {
+      MarkdownFormatAction? action;
+      if (key == LogicalKeyboardKey.keyB) {
+        action = MarkdownFormatAction.bold;
+      } else if (key == LogicalKeyboardKey.keyI) {
+        action = MarkdownFormatAction.italic;
+      } else if (key == LogicalKeyboardKey.keyK) {
+        action = MarkdownFormatAction.link;
+      } else if (key == LogicalKeyboardKey.backquote) {
+        action = MarkdownFormatAction.code;
+      } else if (key == LogicalKeyboardKey.keyX && shift) {
+        action = MarkdownFormatAction.strikethrough;
+      }
+      if (action != null) {
+        return _applySmartEdit(
+          _smartEditing.handleFormat(text, selection, action),
+        );
+      }
+      if (key == LogicalKeyboardKey.keyE && !shift) {
+        _cycleViewMode();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyF && !shift) {
+        openFind();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyH && !shift) {
+        openFind(showReplace: true);
+        return KeyEventResult.handled;
+      }
+      // 其余 Ctrl 组合（Ctrl+S / Ctrl+N / Ctrl+Shift+F / Ctrl+Shift+Z 等）不拦截。
+      return KeyEventResult.ignored;
+    }
+
+    if (ctrl || alt) {
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      return _applySmartEdit(_smartEditing.handleEnter(text, selection));
+    }
+    if (key == LogicalKeyboardKey.tab) {
+      return _applySmartEdit(
+        _smartEditing.handleTab(text, selection, shift: shift),
+      );
+    }
+    if (key == LogicalKeyboardKey.escape && _findOpen) {
+      closeFind();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  /// Ctrl+V 拦截：剪贴板是图片时落盘并插入图片语法；返回 `false` 回退纯文本粘贴。
+  Future<bool> _pasteImageFromClipboard() async {
+    if (!PlatformCapabilities.isDesktop) {
+      return false;
+    }
+    try {
+      if (!await _clipboardService.hasImage()) {
+        return false;
+      }
+      final markdown = await _clipboardService.readAndPersistClipboardImage();
+      if (markdown == null) {
+        return false;
+      }
+      if (!mounted) {
+        return true;
+      }
+      _insertBlockOnNewLine(markdown);
+      return true;
+    } on Object catch (error) {
+      Log.custom('DesktopEditor').warning('剪贴板贴图失败: $error');
+      return false;
+    }
+  }
+
+  /// 预览区图片点击：打开桌面纸本灯箱（另存为接系统保存对话框）。
+  Future<void> _openImageLightbox(String raw) async {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return;
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      await _openLink(trimmed);
+      return;
+    }
+    final localPath = localPathFromFileRef(trimmed);
+    if (localPath.isEmpty || !mounted) {
+      return;
+    }
+    await showDesktopImageLightbox(
+      context,
+      imagePathOrUri: trimmed.startsWith('file://') ? trimmed : localPath,
+      adapters: LightboxPlatformAdapters(saveAs: _saveLightboxImageAs),
+    );
+  }
+
+  /// 灯箱「另存为」：走系统保存文件对话框写入选中的位置。
+  Future<void> _saveLightboxImageAs(String localPath) async {
+    final file = File(localPath);
+    if (!await file.exists()) {
+      return;
+    }
+    final bytes = await file.readAsBytes();
+    await FilePicker.platform.saveFile(
+      dialogTitle: '图片另存为',
+      fileName: p.basename(localPath),
+      bytes: bytes,
+    );
+  }
+
+  /// 拖入图片 / 附件完成：把生成的 Markdown 插入当前笔记。
+  void _handleFilesDropped(
+    List<PlacedMediaFile> placed,
+    String insertionMarkdown,
+  ) {
+    if (insertionMarkdown.trim().isEmpty) {
+      return;
+    }
+    _insertBlockOnNewLine(insertionMarkdown);
+  }
+
+  /// 拖入 `.md` 文件：弹窗询问「插入当前笔记 / 导入为新笔记」。
+  Future<void> _handleMarkdownDropped(List<MediaSourceFile> markdowns) async {
+    if (markdowns.isEmpty || !mounted) {
+      return;
+    }
+    final names = markdowns.map((m) => m.name).join('、');
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return SettingsDialog(
+          title: markdowns.length == 1
+              ? '导入 Markdown 文件？'
+              : '导入 ${markdowns.length} 个 Markdown 文件？',
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+              child: Text(
+                '「$names」已拖入编辑区：可以插入当前笔记光标处，也可以各自导入为新笔记。',
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.6,
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.72),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SettingsSecondaryButton(
+                      label: '导入为新笔记',
+                      onPressed: () =>
+                          Navigator.of(dialogContext).pop('import'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: SettingsPrimaryButton(
+                      label: '插入当前笔记',
+                      glyph: SettingsGlyph.editNote,
+                      onPressed: () =>
+                          Navigator.of(dialogContext).pop('insert'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    if (choice == null || !mounted) {
+      return;
+    }
+    final texts = <String>[];
+    for (final source in markdowns) {
+      try {
+        texts.add(await File(source.path).readAsString());
+      } on Object catch (error) {
+        Log.custom('DesktopEditor').warning('读取拖入的 Markdown 失败: $error');
+      }
+    }
+    if (texts.isEmpty || !mounted) {
+      return;
+    }
+    if (choice == 'insert') {
+      _insertBlockOnNewLine(texts.join('\n\n'));
+      return;
+    }
+    final provider = context.read<AppProvider>();
+    for (final text in texts) {
+      if (text.trim().isEmpty) {
+        continue;
+      }
+      try {
+        final created = await provider.createNote(text.trimRight());
+        if (!mounted) {
+          return;
+        }
+        widget.onCreated(created);
+      } on Object catch (error) {
+        Log.custom('DesktopEditor').warning('导入 Markdown 为新笔记失败: $error');
+        if (mounted) {
+          SnackBarUtils.showError(context, '导入失败：$error');
+        }
+      }
+    }
   }
 
   // ── 图片与附件 ────────────────────────────────────────────────────────────
@@ -623,31 +966,114 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   Widget build(BuildContext context) {
     final note = widget.note;
     final scheme = Theme.of(context).colorScheme;
-    final text = _controller.text;
     final tags = note?.tags ?? const <String>[];
+    final mode = _viewMode;
+
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeader(context, note),
+        if (tags.isNotEmpty || !isDraft) _buildTagRow(context, tags),
+        DesktopTokens.hairlineDivider(context),
+        if (mode != EditorViewMode.preview)
+          _buildToolbar(context)
+        else
+          _buildPreviewHint(context),
+        DesktopTokens.hairlineDivider(context),
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(child: _buildEditorArea(context, note, mode)),
+              if (_findOpen)
+                Positioned(
+                  top: 8,
+                  left: 12,
+                  right: 12,
+                  child: Align(
+                    alignment: Alignment.topRight,
+                    child: EditorFindReplaceBar(
+                      key: ValueKey<int>(_findSession),
+                      controller: _controller,
+                      initiallyShowReplace: _findShowReplace,
+                      onCurrentMatch: _handleFindCurrentMatch,
+                      onReplaceApplied: _handleFindReplaceApplied,
+                      onClose: closeFind,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) => EditorStatusBar(
+            text: value.text,
+            saveStatus: _saveStatus,
+            mode: mode,
+            zoom: _zoom,
+            onModeChanged: _setViewMode,
+            onZoomChanged: (value) {
+              final next = EditorStatusBar.clampZoom(value);
+              if (next != _zoom) {
+                setState(() => _zoom = next);
+              }
+            },
+          ),
+        ),
+      ],
+    );
 
     return ColoredBox(
       color: scheme.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildHeader(context, note),
-          if (tags.isNotEmpty || !isDraft) _buildTagRow(context, tags),
-          DesktopTokens.hairlineDivider(context),
-          if (!_preview) _buildToolbar(context) else _buildPreviewHint(context),
-          DesktopTokens.hairlineDivider(context),
-          Expanded(
-            child: _preview
-                ? _buildPreview(context, note, text)
-                : _buildEditor(context),
-          ),
-        ],
+      child: DesktopDropZone(
+        callbacks: DesktopDropCallbacks(
+          onFilesImported: _handleFilesDropped,
+          onMarkdownDropped: (markdowns) =>
+              unawaited(_handleMarkdownDropped(markdowns)),
+        ),
+        // 禅模式：编辑区居中限宽（正文内部另有 740 限宽）。
+        child: widget.zenMode
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1040),
+                  child: column,
+                ),
+              )
+            : column,
       ),
     );
   }
 
+  EditorSaveStatus get _saveStatus {
+    if (_saving) {
+      return EditorSaveStatus.saving;
+    }
+    if (_dirty) {
+      return EditorSaveStatus.dirty;
+    }
+    return EditorSaveStatus.saved;
+  }
+
+  void _handleFindCurrentMatch(TextRange? match) {
+    if (match == null) {
+      return;
+    }
+    _controller.selection = TextSelection(
+      baseOffset: match.start,
+      extentOffset: match.end,
+    );
+  }
+
+  void _handleFindReplaceApplied(FindReplaceResult result) {
+    _controller.value = TextEditingValue(
+      text: result.text,
+      selection: result.selection,
+    );
+  }
+
   Widget _buildHeader(BuildContext context, Note? note) {
-    final accent = DesktopTokens.accent(context);
+    final warning = DesktopTokens.warning(context);
+    final viewMode = _viewMode;
     final title = isDraft
         ? (_controller.text.trim().isEmpty
             ? '新建笔记'
@@ -656,7 +1082,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final statusColor = _saving
         ? SettingsPalette.subtitle(context)
         : _dirty
-            ? accent
+            ? warning
             : SettingsPalette.subtitle(context);
     final statusText = _saving
         ? '保存中…'
@@ -714,11 +1140,29 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             ),
           ] else ...[
             DesktopPaperIconButton(
-              tooltip: _preview ? '切换到编辑' : '预览渲染效果',
-              glyph: _preview ? SettingsGlyph.editNote : SettingsGlyph.eye,
-              selected: _preview,
-              onTap: () => setState(() => _preview = !_preview),
+              tooltip: switch (viewMode) {
+                EditorViewMode.edit => '切换到分栏预览 (Ctrl+E)',
+                EditorViewMode.split => '切换到纯阅读 (Ctrl+E)',
+                EditorViewMode.preview => '切换到纯编辑 (Ctrl+E)',
+              },
+              glyph: switch (viewMode) {
+                EditorViewMode.edit => SettingsGlyph.eye,
+                EditorViewMode.split => SettingsGlyph.split,
+                EditorViewMode.preview => SettingsGlyph.editNote,
+              },
+              selected: viewMode != EditorViewMode.edit,
+              onTap: _cycleViewMode,
             ),
+            if (widget.onToggleZenMode != null) ...[
+              const SizedBox(width: 2),
+              DesktopPaperIconButton(
+                tooltip: widget.zenMode ? '退出禅模式 (Esc)' : '禅模式 (Ctrl+Shift+Z)',
+                glyph:
+                    widget.zenMode ? SettingsGlyph.eye : SettingsGlyph.eyeOff,
+                selected: widget.zenMode,
+                onTap: widget.onToggleZenMode,
+              ),
+            ],
             const SizedBox(width: 2),
             DesktopPaperIconButton(
               tooltip: note!.isPinned ? '取消置顶' : '置顶笔记',
@@ -926,7 +1370,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
           ),
           const SizedBox(width: 6),
           Text(
-            '预览模式 · 点击待办可勾选状态，点击右上角铅笔回到编辑',
+            '纯阅读模式 · 点击待办可勾选状态，点击图片查看大图 · Ctrl+E 切换视图',
             style: DesktopText.meta(context).copyWith(fontSize: 12),
           ),
         ],
@@ -934,43 +1378,34 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     );
   }
 
-  Widget _buildEditor(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 22),
-      child: TextField(
-        key: const Key('desktop-editor-field'),
-        controller: _controller,
-        focusNode: _focusNode,
-        maxLines: null,
-        expands: true,
-        textAlignVertical: TextAlignVertical.top,
-        keyboardType: TextInputType.multiline,
-        style: TextStyle(
-          fontSize: 15,
-          height: 1.75,
-          color: colors.onSurface.withValues(alpha: 0.92),
-        ),
-        cursorColor: DesktopTokens.accent(context),
-        decoration: InputDecoration(
-          // 纸张底色直接沿用编辑区 surface：不铺灰底，也不让鼠标悬停时
-          // InputDecorator 叠一层整块浅灰。焦点态保留主题的强调色描边。
-          filled: false,
-          hoverColor: Colors.transparent,
-          border: InputBorder.none,
-          isCollapsed: false,
-          contentPadding: const EdgeInsets.only(top: 16, bottom: 32),
-          hintText: '开始记录…\n\n支持 Markdown，输入 #标签 归类，拖不进来的图片可点工具栏插入',
-          hintStyle: TextStyle(
-            fontSize: 15,
-            height: 1.75,
-            color: colors.onSurface.withValues(alpha: 0.35),
-          ),
-        ),
-      ),
+  /// 编辑 / 分栏 / 纯阅读三态正文区：统一走 [EditorSplitView]。
+  ///
+  /// - 正文输入框保留 `Key('desktop-editor-field')` 与宿主 FocusNode；
+  /// - `MarkdownPairCloserFormatter` 做成对符号自动闭合；
+  /// - `onPasteImage` 让 Ctrl+V 先尝试贴图，无图回退纯文本粘贴；
+  /// - 预览构建器挂载真实 [MemosMarkdownRenderer]，图片点击打开纸本灯箱。
+  Widget _buildEditorArea(
+    BuildContext context,
+    Note? note,
+    EditorViewMode mode,
+  ) {
+    return EditorSplitView(
+      controller: _controller,
+      mode: mode,
+      zoom: _zoom,
+      focusNode: _focusNode,
+      fieldKey: const Key('desktop-editor-field'),
+      inputFormatters: const <TextInputFormatter>[
+        MarkdownPairCloserFormatter(),
+      ],
+      onPasteImage: _pasteImageFromClipboard,
+      hintText: '开始记录…\n\n支持 Markdown，输入 #标签 归类，拖不进来的图片可点工具栏插入',
+      previewBuilder: (previewContext, text) =>
+          _buildPreview(previewContext, note, text),
     );
   }
 
+  /// 预览渲染：纯内容（外层滚动 / 居中限宽由 [EditorSplitView] 提供）。
   Widget _buildPreview(BuildContext context, Note? note, String text) {
     if (text.trim().isEmpty) {
       return const DesktopEmptyState(
@@ -978,17 +1413,13 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         title: '这篇笔记还没有内容',
       );
     }
-    return Scrollbar(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 40),
-        child: MemosMarkdownRenderer(
-          content: text,
-          note: note,
-          onTagTap: widget.onTagTap,
-          onLinkTap: (url) => unawaited(_openLink(url)),
-          onCheckboxTap: (index) => unawaited(_toggleTodoAt(index)),
-        ),
-      ),
+    return MemosMarkdownRenderer(
+      content: text,
+      note: note,
+      onTagTap: widget.onTagTap,
+      onLinkTap: (url) => unawaited(_openLink(url)),
+      onCheckboxTap: (index) => unawaited(_toggleTodoAt(index)),
+      onImageTap: (path) => unawaited(_openImageLightbox(path)),
     );
   }
 }

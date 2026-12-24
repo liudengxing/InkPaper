@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
+import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_settings_page.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_command_palette.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_actions.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_body.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_shortcuts.dart';
@@ -56,6 +59,8 @@ class _DesktopShellState extends State<DesktopShell> {
 
   AppProvider? _provider;
   bool _syncing = false;
+  bool _lastZenMode = false;
+  bool _paletteOpen = false;
   String? _handledActionToken;
 
   @override
@@ -67,9 +72,28 @@ class _DesktopShellState extends State<DesktopShell> {
     _tagIndex =
         DesktopTagIndexController(fetchVisibleNotes: _fetchVisibleNotes);
     _workspace.addListener(_onWorkspaceChanged);
+    _lastZenMode = _layout.zenMode;
+    _layout.addListener(_onLayoutChanged);
+    // WP-03：壳挂载后注入关闭防丢回调（关闭前 flush 编辑器未保存修改）。
+    // 托盘回调待 WP-04 接通，当前最小化到托盘偏好自动回退为退出。
+    DesktopWindowService.instance.configureCloseHandlers(
+      flushSave: _flushEditor,
+    );
     unawaited(_layout.load());
     WidgetsBinding.instance
         .addPostFrameCallback((_) => unawaited(_bootstrap()));
+  }
+
+  /// 布局控制器变化：只有禅模式开关才需要重建壳层（宽度 / 视图模式由
+  /// [DesktopShellBody] 与编辑区自己订阅），避免拖拽改宽时重建整棵壳。
+  void _onLayoutChanged() {
+    if (!mounted) {
+      return;
+    }
+    if (_layout.zenMode != _lastZenMode) {
+      _lastZenMode = _layout.zenMode;
+      setState(() {});
+    }
   }
 
   @override
@@ -104,6 +128,7 @@ class _DesktopShellState extends State<DesktopShell> {
   void dispose() {
     _provider?.removeListener(_onProviderChanged);
     _workspace.removeListener(_onWorkspaceChanged);
+    _layout.removeListener(_onLayoutChanged);
     _search.dispose();
     _workspace.dispose();
     _layout.dispose();
@@ -300,6 +325,136 @@ class _DesktopShellState extends State<DesktopShell> {
     });
   }
 
+  // ── Wave 1 装配：禅模式 / 命令面板 / 快捷键作用域 ───────────────────────────
+
+  /// 切换禅模式；退出时把焦点还给壳层以恢复全局快捷键。
+  void _toggleZenMode() {
+    _layout.setZenMode(!_layout.zenMode);
+    if (!_layout.zenMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _shellFocusNode.requestFocus();
+        }
+      });
+    }
+  }
+
+  /// 聚焦全局搜索框并全选已有内容。
+  void _focusSearchField() {
+    _searchFocusNode.requestFocus();
+    _searchController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _searchController.text.length,
+    );
+  }
+
+  /// 任意位置聚焦全局搜索（`Ctrl+Shift+F`）：禅模式下先退出禅模式。
+  void _focusGlobalSearch() {
+    if (_layout.zenMode) {
+      _layout.setZenMode(false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _focusSearchField();
+        }
+      });
+      return;
+    }
+    _focusSearchField();
+  }
+
+  /// `Ctrl+F` 作用域约定：焦点在编辑区（或文内查找已打开）时打开文内查找，
+  /// 焦点在编辑区外时聚焦全局搜索。
+  void _handleCtrlF() {
+    final editor = _editorKey.currentState;
+    if (editor != null && (editor.hasEditorFocus || editor.isFindOpen)) {
+      editor.openFind();
+      return;
+    }
+    _focusSearchField();
+  }
+
+  /// `Esc` 优先级：关闭文内查找 → 退出禅模式 → 清空全局搜索。
+  void _handleEscape() {
+    final editor = _editorKey.currentState;
+    if (editor != null && editor.isFindOpen) {
+      editor.closeFind();
+      return;
+    }
+    if (_layout.zenMode) {
+      _toggleZenMode();
+      return;
+    }
+    if (_searchFocusNode.hasFocus && _searchController.text.isNotEmpty) {
+      _search.clear();
+      _searchController.clear();
+      _searchFocusNode.requestFocus();
+    }
+  }
+
+  void _toggleTheme() {
+    final provider = _provider ?? context.read<AppProvider>();
+    unawaited(provider.toggleDarkMode());
+  }
+
+  /// 打开全局命令面板（Ctrl+K / Ctrl+P）：数据源 = 笔记列表 + 标签树 + 内置命令。
+  Future<void> _openCommandPalette() async {
+    if (_paletteOpen || !mounted) {
+      return;
+    }
+    _paletteOpen = true;
+    try {
+      final provider = _provider ?? context.read<AppProvider>();
+      final data = DesktopCommandPaletteData(
+        notes: <DesktopPaletteNote>[
+          for (final note in provider.notes)
+            DesktopPaletteNote(
+              id: note.id,
+              title: DesktopNoteText.titleOf(note.content),
+              firstTag: note.tags.isEmpty ? null : note.tags.first,
+            ),
+        ],
+        tags: <DesktopPaletteTag>[
+          for (final entry in _tagIndex.tagCounts.entries)
+            DesktopPaletteTag(tag: entry.key, count: entry.value),
+        ],
+        commands: buildDesktopDefaultCommands(
+          onNewNote: () => unawaited(_startNewNote()),
+          onSyncNow: _syncNow,
+          onToggleTheme: _toggleTheme,
+          onToggleZenMode: _toggleZenMode,
+          onOpenSettings: () => _openSettings('/preferences'),
+          onOpenRandomWalk: () => _openRoute('randomWalk'),
+          onOpenAiInsight: () => _openRoute('aiInsight'),
+          onAskNote: () => _openRoute('noteChat'),
+          onOpenTrash: () => _openRoute('recentlyDeleted'),
+        ),
+      );
+      final result = await showDesktopCommandPalette(
+        context,
+        data: data,
+        onSelectNote: (id) {
+          final note = provider.getNoteById(id);
+          if (note != null) {
+            unawaited(_selectNote(note));
+          }
+        },
+        onSelectTag: (tag) => unawaited(_selectTag(tag)),
+      );
+      if (!mounted) {
+        return;
+      }
+      // 命令是异步执行的：命令面板关闭后再兜底归还壳层焦点。
+      if (result != null &&
+          result.invokedCommand == null &&
+          result.selectedNoteId == null &&
+          result.selectedTag == null) {
+        _shellFocusNode.requestFocus();
+      }
+    } finally {
+      _paletteOpen = false;
+    }
+  }
+
   DesktopShellActions _actions() => DesktopShellActions(
         context: context,
         provider: context.read<AppProvider>(),
@@ -315,23 +470,15 @@ class _DesktopShellState extends State<DesktopShell> {
   Map<ShortcutActivator, VoidCallback> _shortcuts() =>
       buildDesktopShellShortcuts(
         onNewNote: () => unawaited(_startNewNote()),
-        onFocusSearch: () {
-          _searchFocusNode.requestFocus();
-          _searchController.selection = TextSelection(
-            baseOffset: 0,
-            extentOffset: _searchController.text.length,
-          );
-        },
+        onFocusSearch: _handleCtrlF,
+        onFocusGlobalSearch: _focusGlobalSearch,
+        onOpenCommandPalette: () => unawaited(_openCommandPalette()),
+        onToggleZenMode: _toggleZenMode,
         onSave: () => unawaited(_editorKey.currentState?.flushSave()),
         onSelectSection: (section) => unawaited(_selectSection(section)),
         onRefresh: () => unawaited(_refresh()),
-        onClearSearch: () {
-          if (_searchFocusNode.hasFocus && _searchController.text.isNotEmpty) {
-            _search.clear();
-            _searchController.clear();
-            _searchFocusNode.requestFocus();
-          }
-        },
+        onClearSearch: _handleEscape,
+        onEscape: _handleEscape,
       );
 
   @override
@@ -381,6 +528,7 @@ class _DesktopShellState extends State<DesktopShell> {
                     onEditorDeleted: (note) => unawaited(_onNoteDeleted(note)),
                     onCancelDraft: _cancelDraft,
                     onTagTap: (tag) => unawaited(_selectTag(tag)),
+                    onToggleZenMode: _toggleZenMode,
                   ),
           ),
         ),

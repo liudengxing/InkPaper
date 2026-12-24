@@ -348,3 +348,71 @@ test/unit/
 - 编辑器预览模式当前仍由 `DesktopEditorPane` 内部状态持有；Controller 的 `previewMode` 已持久化预留，待 WP-06 编辑区重写时真正接通。
 - 多选集合 `multiSelectIds` 为占位状态，批量操作 UI 留给 WP-09。
 - 本轮未跑全量 `flutter test`（既有 `home_shortcut_pills_test.dart` 挂起为历史遗留）；仅回归了桌面 widget 测试与新增 Controller 单测。
+
+---
+
+## Wave 1 并发交付与主控装配（WP-03 / WP-05 / WP-06 / WP-08）（2026-12-24）
+
+### 0. 依赖前置
+
+- 提交 `3ee29ab chore(windows): Wave 1 预装桌面插件并重建符号链接`：`pubspec.yaml` 统一新增 `window_manager: ^0.5.2`（经典 C++ 插件版；0.6.0 起为 nativeapi 破坏性重写，不采用）、`desktop_drop: ^0.8.4`（0.9.x 要求 `cross_file ^0.4`，与 dev 依赖 `image_picker_platform_interface 2.11.2` 冲突）、`pasteboard: ^0.6.2`（未用 `super_clipboard`：依赖 Rust/cargokit，本机无 Rust 工具链）。
+- `.plugin_symlinks` 20 个 Windows 插件全部重建为 NTFS Junction（含 `window_manager`、`screen_retriever_windows`、`desktop_drop`、`pasteboard`）；`generated_plugins.cmake` / `generated_plugin_registrant.cc` 已重新生成。
+
+### 1. 四路并发产出（各自独占白名单，零越界）
+
+| WP | 新增 / 修改文件 | 行数 | 要点 |
+| --- | --- | --- | --- |
+| WP-03 1A | `windows/runner/main.cpp`（改，装配后 90 行） | 90 | `CreateMutexW(Global\InkPaper_SingleInstance_Mutex)` 单实例；二次启动 `FindWindowW(类名, 窗口标题)` → `ShowWindow(SW_RESTORE)` + `SetForegroundWindow` 后退出；纯 ASCII 注释 |
+| | `lib/platform/desktop_window_service.dart` + `test/unit/desktop_window_service_test.dart` | 587 / 365 | 可注入 `DesktopWindowAdapter` / `DesktopWindowStore`；窗口几何持久化（`desktop.window.*`）、越界 <25% 重叠回退居中 1360×860 / 最小 960×600、关闭拦截（flushSave 2s 超时兜底） |
+| WP-05 1B | `lib/platform/desktop_clipboard_service.dart`、`editor/desktop_media_import.dart`、`editor/desktop_drop_zone.dart`、`editor/desktop_image_lightbox.dart` + 3 个测试 | 197 / 244 / 207 / 486 | 剪贴板贴图落盘 `img_<ms>_<6位hash>.png` + `file://` 原生路径 Markdown；拖拽分发（图片 / 附件 / `.md` 交宿主询问）；纸本灯箱（滚轮 25%–800%、1:1、适应窗口、旋转 90°、Esc、工具条） |
+| WP-06 1C | `editor/markdown_smart_editing.dart`、`editor_find_replace_bar.dart`、`editor_split_view.dart`（装配后 337 行）、`editor_status_bar.dart` + 3 个测试 | 457 / 519 / 260→337 / 301 | `EditorViewMode { edit, split, preview }` 三态；Enter 续行 / Tab 缩进 / Ctrl+B I K ` Ctrl+Shift+X 格式化 / 成对符号闭合；`FindReplaceEngine` + 查找替换浮条；28px 状态栏（字数 / 阅读时长 / 保存态 / 三态按钮 / 90%–140% 缩放） |
+| WP-08 1D | `shell/desktop_resizable_divider.dart`、`shell/desktop_command_palette.dart` + 2 个测试 | 165 / 770 | 1px 发丝线 + 5px 热区拖拽分隔线（双击复位、hover 2px accent）；命令面板（距顶 14%、宽 560、笔记/标签/命令三组、↑↓ Enter Esc、150ms 淡入 + 0.98→1 微缩放、`buildDesktopDefaultCommands` 10 条命令） |
+
+### 2. 主控统一装配（本提交）
+
+- **补丁收口**：
+  - `windows/runner/main.cpp`：抽出 `kInkPaperWindowTitle = L"InkPaper \u5C0F\u7EB8\u7B14\u8BB0"`，`FindWindowW(kInkPaperWindowClassName, kInkPaperWindowTitle)` 防止误唤起其他 Flutter Windows 应用；`CloseHandle` 前均补 `!= nullptr` 判断。
+  - `lib/screens/desktop/desktop_style.dart`：`DesktopTokens` 新增 `warning(context)`（浅 `#B87D28` / 深 `#E0B05C`）与 `elevatedSurface(context)`（浅 `#FFFFFF` / 深 `#252525`）；状态栏 `dirty` 改用 `warning`，命令面板底色改用 `elevatedSurface`。
+  - `DesktopLayoutController`：`previewMode` 升级为 `EditorViewMode viewMode` 三态持久化（字符串键 `desktop.layout.editorView` = `edit/split/preview`）；读取时字符串键缺失或非法回退旧布尔键 `desktop.layout.editorPreview`；写入三态时同步写旧布尔键便于降级；`previewMode` / `setPreviewMode(bool)` 保留为兼容别名；`DesktopLayoutStore` 新增 `readString/writeString`（带默认空实现，旧 fake 无需改动）。
+- **`lib/main.dart`**：`initializePlatformDatabase()` 后 `await DesktopWindowService.instance.ensureInitialized()`；`runApp` 后异步 `applyRestoredGeometry()`（失败仅记日志）。
+- **`lib/screens/desktop/desktop_shell.dart`**：`initState` 调 `DesktopWindowService.instance.configureCloseHandlers(flushSave: _flushEditor)`（托盘回调待 WP-04）；只监听布局控制器的禅模式切换（拖拽改宽不重建整壳）；新增 `_toggleZenMode`、`_focusGlobalSearch`、`_handleCtrlF`（焦点作用域判定）、`_handleEscape`（文内查找 → 禅模式 → 清空搜索）、`_openCommandPalette`（笔记 = `DesktopNoteText.titleOf` + 首标签；标签 = `tagIndex.tagCounts`；命令 = `buildDesktopDefaultCommands`，接通新建 / 同步 / 主题切换 / 禅模式 / 设置 / 随机漫步 / AI 洞察 / 问笔记 / 最近删除，待办中心暂无对应路由保持占位）。
+- **`shell/desktop_shell_body.dart`**：`context.watch<DesktopLayoutController>()` 读取 `navWidth/listWidth/viewMode/zenMode`；宽度 `<1120` 折叠图标栏（64）、`<820` 紧凑两栏（260）保持原断点逻辑；展开态两处分隔线换为 `DesktopResizableDivider`（`onChanged: layout.setNavWidth/listWidth`，双击复位 224 / 316）；禅模式只保留编辑区；注入编辑区 `viewMode / onViewModeChanged / zenMode / onToggleZenMode`。
+- **`shell/desktop_shell_shortcuts.dart`**：新增 `Ctrl/⌘+K`、`Ctrl/⌘+P` 命令面板，`Ctrl/⌘+Shift+Z` 禅模式，`Ctrl/⌘+Shift+F` 任意位置聚焦全局搜索；`Ctrl/⌘+F` 改走壳层 `_handleCtrlF` 作用域判定；`Esc` 走 `_handleEscape`。
+- **`shell/desktop_editor_connector.dart`**：透传 `viewMode / onViewModeChanged / zenMode / onToggleZenMode`。
+- **`lib/screens/desktop/desktop_editor_pane.dart`**：
+  - 编辑 / 分栏 / 纯阅读统一走 `EditorSplitView`（保留 `Key('desktop-editor-field')` 与宿主 `FocusNode`）；`previewBuilder` 挂载真实 `MemosMarkdownRenderer`（保留 `onTagTap/onLinkTap/onCheckboxTap`），`onImageTap` 打开纸本灯箱，灯箱「另存为」接 `FilePicker.platform.saveFile(bytes: …)`；
+  - `FocusNode.onKeyEvent` 接 Markdown 智能编辑：Enter 续行、Tab/Shift+Tab 缩进、Ctrl+B/I/K/`` ` ``/Ctrl+Shift+X 格式化、Ctrl+E 三态循环、Ctrl+F 打开文内查找、Ctrl+H 打开文内替换；`MarkdownPairCloserFormatter` 接 `inputFormatters`；
+  - `EditorFindReplaceBar` 浮于正文右上（增量 key 每次打开重置），`EditorStatusBar` 置底（`ValueListenableBuilder` 随输入逐字刷新字数 / 保存态）；头部预览按钮改为三态循环，新增禅模式线框按钮；头部脏状态改用 `warning`；
+  - `DesktopDropZone` 包裹整面板：图片 / 附件落盘后插入 Markdown，`.md` 弹 `SettingsDialog` 询问「插入当前笔记 / 导入为新笔记」；`EditorSplitView.onPasteImage` 接入 `DesktopClipboardService`，Ctrl+V 先查剪贴板图片，无图回退纯文本粘贴。
+- **`lib/widgets/memos_markdown_renderer.dart` / `simple_memo_content.dart`**：仅新增可选 `onImageTap` 透传（为空时完全沿用内置图片查看器，不影响移动端）。
+- **`EditorSplitView` 增量扩展**：`fieldKey`、`inputFormatters`、`onPasteImage`（内部 `Shortcuts + Actions` 接管 Ctrl/⌘+V，无图时用 `Clipboard.getData` 纯文本粘贴兜底）。
+- **装配期修复**：① `DesktopResizableDivider` 拖拽位移改为累计 `_accumulatedDx`（原先 `起始宽度 + 单帧 delta` 会丢位移）；② `DesktopClipboardService` 只在确实读到图片时缓存、落盘后立即清空缓存（原先首次粘贴纯文本会把 `null` 永久缓存，导致后续截图永远识别不到），补 1 条单测。
+- **快捷键约定（DESK-08 同步更新）**：焦点在编辑区时 `Ctrl+F` 打开文内查找、`Ctrl+H` 打开文内替换；焦点在编辑区外时 `Ctrl+F` 聚焦全局搜索；`Ctrl+Shift+F` 任意位置聚焦全局搜索；`Ctrl+K / Ctrl+P` 命令面板；`Ctrl+Shift+Z` 禅模式；`Esc` 依次关闭文内查找 → 退出禅模式 → 清空全局搜索。
+
+### 3. 验证记录（2026-12-24）
+
+- `flutter analyze`：**101 issues = 0 error + 1 warning（既有 `analytics_coordinator.dart:520 _withdrawConsent`）+ 100 info**；本波新增 / 改动文件 **0 error / 0 warning / 0 info**。
+- `flutter test --concurrency=1 <15 个桌面/同步测试文件>`：**179/179 全绿**（日志 `build\windows\logs\wave1_integration_tests.log`）：`desktop_shell_test.dart` 16 条（既有 11 条 + 新集成 5 条：DESK-08a 文内查找/替换、08b 全局搜索作用域、08c Ctrl+K 命令面板选笔记、08d 禅模式切换与 Esc 退出、08e 拖拽改宽与双击复位、08f Ctrl+E 三态循环与真实渲染）；`desktop_window_service_test` 12、`desktop_media_clipboard_test` 12、`desktop_media_import_test` 11、`desktop_media_lightbox_test` 9、`desktop_markdown_smart_editing_test` 33、`desktop_find_replace_test` 15、`desktop_editor_components_test` 11、`desktop_resizable_divider_test` 11、`desktop_command_palette_test` 17、`desktop_layout_controller_test` 7、`desktop_workspace_controller_test` 6、`desktop_search_controller_test` 5、`desktop_tag_index_controller_test` 5、`webdav_folder_sync_test` 9。
+- `flutter build windows --release`：**成功**（111.4s，日志 `build\windows\logs\wave1_integration_release.log`）；**C4819 / C2220 = 0**；Release 目录 52 个文件 / 68.32 MB，已含 `window_manager_plugin.dll`、`pasteboard_plugin.dll`、`desktop_drop_plugin.dll`、`screen_retriever_windows_plugin.dll` 及既有 `onnxruntime.dll` / `sherpa-onnx-c-api.dll` / `dartjni.dll`；`generated_plugin_registrant.cc` 已注册三个新插件。
+- `dart format --set-exit-if-changed`：改动 / 新增 Dart 文件全部通过。
+- Android Debug 回归构建仍因本机访问 `dl.google.com` 被拒（Gradle 联网下载依赖失败）无法验证，与本波无关，`android/` 零改动。
+
+### 4. 审美红线核对（WINDOWS_UI_AESTHETIC_SPEC 六条）
+
+1. **禁用 `Icons.*` 实心图标**：新文件与本轮新增代码 0 处（全部 `SettingsGlyph` 线框图标；灯箱 1:1 为纯文字按钮）。
+2. **禁用 Material 蓝焦点 / 大圆角阴影卡片 / 底部黑条 SnackBar**：新组件焦点 / 选中一律 `DesktopTokens.accent`；命令面板为 12px 圆角 + 1px 描边 + 轻投影 + `elevatedSurface` 底色；剪贴板贴图失败仅记日志，`.md` 导入失败复用既有 `SnackBarUtils`（非新引入）。
+3. **编辑区 / 列表区不铺灰底**：`EditorSplitView` 输入框 `filled: false` + `hoverColor: Colors.transparent`；拖入浮层为 accent 虚线 + 极浅 `selectedWash`，无重灰蒙层；灯箱遮罩为 `onSurface` 极低透明度。
+4. **不限宽全屏**：正文在 edit / split / preview 三态均居中限宽 740px；禅模式编辑区整体再限宽 1040（正文仍 740）。
+5. **可点元素必须有 `MouseCursor.click` / hover / tooltip**：分隔线 `resizeColumn` + hover 2px accent 微线；状态栏模式 / 缩放按钮、灯箱工具条、查找浮条按钮均带 tooltip + `MouseCursor.click` + hover；命令面板行支持鼠标点击。
+6. **不得溢出**：`desktop_shell_test` 在 800×600、1280×720、1366×768、1440×900、1920×1080 下 `takeException()` 均为 `null`（含禅模式、三态视图、改宽后的布局）。
+
+### 5. 遗留项 / 风险
+
+- **WP-04 托盘未接通**：`DesktopWindowService` 的 `minimizeToTray` 偏好当前自动回退为直接退出；`onMinimizeToTray` 回调待 WP-04 注入。
+- **`SettingsGlyph` 线框图标缺口**：禅模式暂用 `eyeOff` / `eye`，灯箱放大缩小 `plus` / `arrowDown`、适应窗口 `split`、旋转 `refresh`、1:1 用文字；期望后续统一补 `zen / zoomIn / zoomOut / rotateCw / zoomFit / zoomActual / swap`。
+- **命令面板模糊匹配**仅中文子串 + 英文忽略大小写子串 + ASCII 子序列，暂不支持拼音首字母；「待办中心」命令暂无对应路由保持占位不执行。
+- **灯箱**「适应窗口」为复位缩放 1.0 + 清旋转（未按解码尺寸 contain 拟合）；「另存为」经 `FilePicker.platform.saveFile` 写入选定路径。
+- **`.md` 导入为新笔记**走 `provider.createNote` 后回调 `onCreated`，导入后停留在当前笔记，不自动跳转到新笔记。
+- **`simple_memo_content.dart` / `memos_markdown_renderer.dart`** 新增可选 `onImageTap`，移动端不传时行为不变；`desktop_editor_pane.dart` 引入 `warning` 后头部「有未保存的修改」由 accent 改为 `#B87D28 / #E0B05C`。
+- 真机仍需人工复核：单实例唤起（双开 exe）、窗口坐标记忆与越界回退、关闭拦截落盘、系统剪贴板贴图、文件拖入与 `.md` 弹窗、灯箱另存为对话框、命令面板中文输入法下的方向键行为。
+- 本轮未跑全量 `flutter test`（既有 `home_shortcut_pills_test.dart` 挂起为历史遗留）；Android Debug 构建因 Gradle 网络受限未验证。

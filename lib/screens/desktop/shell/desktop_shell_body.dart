@@ -6,11 +6,19 @@ import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_editor_connector.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_nav_connector.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_note_list_connector.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_resizable_divider.dart';
+import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:provider/provider.dart';
 
-/// 三栏壳体的纯展示组装体：按窗口宽度决定紧凑 / 三栏布局，把回调分发给
-/// 导航 / 列表 / 编辑区连接器。自身不持有业务状态。
+/// 三栏壳体的纯展示组装体：按窗口宽度决定紧凑 / 三栏 / 禅模式布局，把回调分发
+/// 给导航 / 列表 / 编辑区连接器。自身不持有业务状态。
+///
+/// Wave 1（WP-08）：
+/// - 三栏宽度改读 [DesktopLayoutController.navWidth] / `listWidth`，两处分隔线
+///   换成 [DesktopResizableDivider]（拖拽实时改宽 + 双击复位 + 持久化）；
+/// - 禅模式（`layout.zenMode == true`）隐藏导航、列表与分隔线，编辑区居中限宽；
+/// - 编辑区三态视图由 `layout.viewMode` 注入，切换经 `layout.setViewMode` 持久化。
 class DesktopShellBody extends StatelessWidget {
   const DesktopShellBody({
     required this.searchController,
@@ -33,6 +41,7 @@ class DesktopShellBody extends StatelessWidget {
     required this.onEditorDeleted,
     required this.onCancelDraft,
     required this.onTagTap,
+    this.onToggleZenMode,
     super.key,
   });
 
@@ -56,28 +65,54 @@ class DesktopShellBody extends StatelessWidget {
   final ValueChanged<Note> onEditorDeleted;
   final VoidCallback onCancelDraft;
   final ValueChanged<String> onTagTap;
+  final VoidCallback? onToggleZenMode;
 
   @override
   Widget build(BuildContext context) {
+    final layout = context.watch<DesktopLayoutController>();
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final compact = width < DesktopTokens.compactBreakpoint;
         final collapsed = width < DesktopTokens.navCollapseBreakpoint;
-        final listWidth =
-            compact ? 260.0 : (collapsed ? 270.0 : DesktopTokens.listWidth);
+        final zen = layout.zenMode;
 
-        final nav = DesktopNavConnector(
-          collapsed: collapsed,
-          webDavSyncing: syncing,
-          onNewNote: onNewNote,
-          onSelectSection: onSelectSection,
-          onSelectTag: onSelectTag,
-          onTagContextMenu: onTagContextMenu,
-          onOpenRoute: onOpenRoute,
-          onOpenSettings: onOpenSettings,
-          onSyncNow: onSyncNow,
-          onOpenWebDav: onOpenWebDav,
+        final navWidth =
+            collapsed ? DesktopTokens.navCollapsedWidth : layout.navWidth;
+        final listWidth =
+            compact ? 260.0 : (collapsed ? 270.0 : layout.listWidth);
+
+        final editor = DesktopEditorConnector(
+          editorKey: editorKey,
+          onCreated: onEditorCreated,
+          onDeleted: onEditorDeleted,
+          onCancelDraft: onCancelDraft,
+          onTagTap: onTagTap,
+          viewMode: layout.viewMode,
+          onViewModeChanged: layout.setViewMode,
+          zenMode: zen,
+          onToggleZenMode: onToggleZenMode,
+        );
+
+        // 禅模式：只留编辑区；导航 / 列表 / 分隔线全部收起，编辑区面板内部居中限宽。
+        if (zen) {
+          return editor;
+        }
+
+        final nav = SizedBox(
+          width: navWidth,
+          child: DesktopNavConnector(
+            collapsed: collapsed,
+            webDavSyncing: syncing,
+            onNewNote: onNewNote,
+            onSelectSection: onSelectSection,
+            onSelectTag: onSelectTag,
+            onTagContextMenu: onTagContextMenu,
+            onOpenRoute: onOpenRoute,
+            onOpenSettings: onOpenSettings,
+            onSyncNow: onSyncNow,
+            onOpenWebDav: onOpenWebDav,
+          ),
         );
 
         final list = SizedBox(
@@ -91,14 +126,6 @@ class DesktopShellBody extends StatelessWidget {
             onLoadMore: onLoadMore,
             onRefresh: onRefresh,
           ),
-        );
-
-        final editor = DesktopEditorConnector(
-          editorKey: editorKey,
-          onCreated: onEditorCreated,
-          onDeleted: onEditorDeleted,
-          onCancelDraft: onCancelDraft,
-          onTagTap: onTagTap,
         );
 
         if (compact) {
@@ -117,12 +144,34 @@ class DesktopShellBody extends StatelessWidget {
           );
         }
 
+        // 导航展开时才允许拖拽改宽；折叠成图标栏 / 窄两栏时保持发丝线。
+        final navDivider = collapsed
+            ? _paneHairline(context)
+            : DesktopResizableDivider(
+                currentWidth: layout.navWidth,
+                minWidth: kDesktopNavWidthMin,
+                maxWidth: kDesktopNavWidthMax,
+                defaultWidth: kDesktopNavWidthDefault,
+                onChanged: layout.setNavWidth,
+                onReset: () => layout.setNavWidth(kDesktopNavWidthDefault),
+              );
+        final listDivider = collapsed
+            ? _paneHairline(context)
+            : DesktopResizableDivider(
+                currentWidth: layout.listWidth,
+                minWidth: kDesktopListWidthMin,
+                maxWidth: kDesktopListWidthMax,
+                defaultWidth: kDesktopListWidthDefault,
+                onChanged: layout.setListWidth,
+                onReset: () => layout.setListWidth(kDesktopListWidthDefault),
+              );
+
         return Row(
           children: [
             nav,
-            _paneHairline(context),
+            navDivider,
             list,
-            _paneHairline(context),
+            listDivider,
             Expanded(child: editor),
           ],
         );
@@ -131,6 +180,6 @@ class DesktopShellBody extends StatelessWidget {
   }
 }
 
-/// 三栏之间的发丝竖线。
+/// 三栏之间的发丝竖线（折叠 / 紧凑布局下的静态分隔）。
 Widget _paneHairline(BuildContext context) =>
     Container(width: 1, color: DesktopTokens.hairline(context));

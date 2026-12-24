@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
 
 class _FakeStore implements DesktopLayoutStore {
   final doubles = <String, double>{};
   final bools = <String, bool>{};
+  final strings = <String, String>{};
   bool failOnRead = false;
 
   @override
@@ -30,6 +32,19 @@ class _FakeStore implements DesktopLayoutStore {
   @override
   Future<void> writeBool(String key, bool value) async {
     bools[key] = value;
+  }
+
+  @override
+  Future<String?> readString(String key) async {
+    if (failOnRead) {
+      throw StateError('read down');
+    }
+    return strings[key];
+  }
+
+  @override
+  Future<void> writeString(String key, String value) async {
+    strings[key] = value;
   }
 }
 
@@ -105,6 +120,62 @@ void main() {
       controller.setListWidth(999); // 高于最大 460
       expect(controller.listWidth, 460);
       expect(store.doubles[DesktopLayoutController.keyListWidth], 460);
+    });
+  });
+
+  group('DesktopLayoutController 编辑器三态视图', () {
+    test('edit / split / preview 三态写入字符串键并可被新实例读回', () async {
+      for (final mode in EditorViewMode.values) {
+        final store = _FakeStore();
+        final controller = DesktopLayoutController(store: store);
+        addTearDown(controller.dispose);
+        await controller.load();
+        expect(controller.viewMode, EditorViewMode.edit, reason: '默认纯编辑');
+
+        controller.setViewMode(mode);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          store.strings[DesktopLayoutController.keyEditorViewMode],
+          mode.persistenceName,
+        );
+        expect(
+          store.bools[DesktopLayoutController.keyPreviewMode],
+          mode == EditorViewMode.preview,
+          reason: '旧布尔键同步写入，便于降级回退',
+        );
+
+        final restored = DesktopLayoutController(store: store);
+        addTearDown(restored.dispose);
+        await restored.load();
+        expect(restored.viewMode, mode);
+        expect(restored.previewMode, mode == EditorViewMode.preview);
+      }
+    });
+
+    test('仅有旧布尔键 true 时回退为纯阅读预览', () async {
+      final store = _FakeStore()
+        ..bools[DesktopLayoutController.keyPreviewMode] = true;
+      final controller = DesktopLayoutController(store: store);
+      addTearDown(controller.dispose);
+      await controller.load();
+      expect(controller.viewMode, EditorViewMode.preview);
+    });
+
+    test('字符串键非法时回退到旧布尔键；都没有则为纯编辑', () async {
+      final store = _FakeStore()
+        ..strings[DesktopLayoutController.keyEditorViewMode] = 'bogus';
+      final controller = DesktopLayoutController(store: store);
+      addTearDown(controller.dispose);
+      await controller.load();
+      expect(controller.viewMode, EditorViewMode.edit);
+
+      final store2 = _FakeStore()
+        ..strings[DesktopLayoutController.keyEditorViewMode] = 'bogus'
+        ..bools[DesktopLayoutController.keyPreviewMode] = true;
+      final controller2 = DesktopLayoutController(store: store2);
+      addTearDown(controller2.dispose);
+      await controller2.load();
+      expect(controller2.viewMode, EditorViewMode.preview);
     });
   });
 }

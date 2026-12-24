@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 桌面布局持久化存储接口。
@@ -17,6 +18,12 @@ abstract class DesktopLayoutStore {
   Future<bool?> readBool(String key);
 
   Future<void> writeBool(String key, bool value);
+
+  /// 读取字符串偏好；未实现 / 无该键时回退 `null`。
+  Future<String?> readString(String key) async => null;
+
+  /// 写入字符串偏好；未实现时静默忽略。
+  Future<void> writeString(String key, String value) async {}
 }
 
 /// 生产实现：读写 [SharedPreferences]。
@@ -46,6 +53,18 @@ class SharedPreferencesDesktopLayoutStore implements DesktopLayoutStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(key, value);
   }
+
+  @override
+  Future<String?> readString(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(key);
+  }
+
+  @override
+  Future<void> writeString(String key, String value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(key, value);
+  }
 }
 
 /// 桌面布局状态：左栏宽、中栏宽、左栏折叠态、禅模式、编辑器预览模式。
@@ -64,7 +83,12 @@ class DesktopLayoutController extends ChangeNotifier {
   static const String keyListWidth = 'desktop.layout.listWidth';
   static const String keyNavCollapsed = 'desktop.layout.navCollapsed';
   static const String keyZenMode = 'desktop.layout.zenMode';
+
+  /// 旧版编辑器预览布尔键（仅作文档降级兼容回退读取；新写入走 [keyEditorViewMode]）。
   static const String keyPreviewMode = 'desktop.layout.editorPreview';
+
+  /// 编辑器三态视图持久化键（`edit` / `split` / `preview`）。
+  static const String keyEditorViewMode = 'desktop.layout.editorView';
 
   // ── 安全默认值与可拖范围（对齐纸本审美规范 4.1） ──────────────────────────
   static const double defaultNavWidth = DesktopTokens.navExpandedWidth;
@@ -78,7 +102,7 @@ class DesktopLayoutController extends ChangeNotifier {
   double _listWidth = defaultListWidth;
   bool _navCollapsed = false;
   bool _zenMode = false;
-  bool _previewMode = false;
+  EditorViewMode _viewMode = EditorViewMode.edit;
   bool _loaded = false;
 
   /// 左栏宽度（px）。
@@ -93,8 +117,11 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 禅模式（专注写作，隐藏左 / 中栏）。
   bool get zenMode => _zenMode;
 
-  /// 编辑器是否处于预览模式。
-  bool get previewMode => _previewMode;
+  /// 编辑器三态视图：纯编辑 / 左右分栏 / 纯阅读预览。
+  EditorViewMode get viewMode => _viewMode;
+
+  /// 兼容旧接口：当前是否处于纯阅读预览（等价于 `viewMode == preview`）。
+  bool get previewMode => _viewMode == EditorViewMode.preview;
 
   /// 是否已从存储加载过一次。
   bool get isLoaded => _loaded;
@@ -106,7 +133,8 @@ class DesktopLayoutController extends ChangeNotifier {
       final list = await _store.readDouble(keyListWidth);
       final collapsed = await _store.readBool(keyNavCollapsed);
       final zen = await _store.readBool(keyZenMode);
-      final preview = await _store.readBool(keyPreviewMode);
+      final storedViewName = await _store.readString(keyEditorViewMode);
+      final legacyPreview = await _store.readBool(keyPreviewMode);
       if (nav != null) {
         _navWidth = _clamp(nav, minNavWidth, maxNavWidth);
       }
@@ -119,8 +147,13 @@ class DesktopLayoutController extends ChangeNotifier {
       if (zen != null) {
         _zenMode = zen;
       }
-      if (preview != null) {
-        _previewMode = preview;
+      final fromName = EditorViewModeX.fromPersistenceName(storedViewName);
+      if (fromName != null) {
+        _viewMode = fromName;
+      } else if (legacyPreview != null) {
+        // 旧布尔键兼容回退：true → 纯阅读预览，false → 纯编辑。
+        _viewMode =
+            legacyPreview ? EditorViewMode.preview : EditorViewMode.edit;
       }
     } on Object {
       // 存储不可用 / 缺字段：保留字段默认值，不阻塞界面。
@@ -153,10 +186,18 @@ class DesktopLayoutController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPreviewMode(bool value) {
-    _previewMode = value;
-    unawaited(_persistBool(keyPreviewMode, value));
+  /// 切换编辑器三态视图（纯编辑 / 分栏 / 纯阅读）。
+  void setViewMode(EditorViewMode mode) {
+    _viewMode = mode;
+    unawaited(_persistString(keyEditorViewMode, mode.persistenceName));
+    // 同步旧布尔键：降级回旧版本时仍能识别「是否在预览」。
+    unawaited(_persistBool(keyPreviewMode, mode == EditorViewMode.preview));
     notifyListeners();
+  }
+
+  /// 兼容旧接口：布尔预览模式（true → preview，false → edit）。
+  void setPreviewMode(bool value) {
+    setViewMode(value ? EditorViewMode.preview : EditorViewMode.edit);
   }
 
   Future<void> _persistDouble(String key, double value) async {
@@ -170,6 +211,14 @@ class DesktopLayoutController extends ChangeNotifier {
   Future<void> _persistBool(String key, bool value) async {
     try {
       await _store.writeBool(key, value);
+    } on Object {
+      // 同上：忽略写入失败。
+    }
+  }
+
+  Future<void> _persistString(String key, String value) async {
+    try {
+      await _store.writeString(key, value);
     } on Object {
       // 同上：忽略写入失败。
     }

@@ -52,6 +52,19 @@ class DesktopTokens {
   static Color hover(BuildContext context) =>
       Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.035);
 
+  /// 警示 / 同步冲突 / 未保存标点：浅色 #B87D28，深色 #E0B05C。
+  static Color warning(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFFE0B05C) : const Color(0xFFB87D28);
+  }
+
+  /// 浮层纸卡底色（右键菜单 / 命令面板 / 补全浮层 / 弹窗）：
+  /// 浅色 #FFFFFF，深色 #252525；使用方须配 1px 描边与轻投影。
+  static Color elevatedSurface(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFF252525) : const Color(0xFFFFFFFF);
+  }
+
   static Color selectedWash(BuildContext context) =>
       accent(context).withValues(alpha: 0.055);
 

@@ -2925,6 +2925,11 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 重复追加一次。注意 notifyListeners 可能干扰正在创建笔记的流程。
       await refreshLoadedNotesWindow();
 
+      // 单条失败时保留上次完整成功时间，仍将统计交给界面展示。
+      if (stats.errors > 0) {
+        return stats;
+      }
+
       // 更新最后同步时间（跳过初始化，只更新时间戳）
       final updatedConfig = _webDavStore.config.copyWith(
         lastSyncTime: DateTime.now(),

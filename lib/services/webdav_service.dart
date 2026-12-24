@@ -11,11 +11,13 @@ import 'package:webdav_client/webdav_client.dart' as webdav;
 /// 「DioException null」——类型、HTTP 状态码、内层错误全被丢掉，用户和日志
 /// 都无从定位。这里把关键信息统一拼回来。
 class WebDavException implements Exception {
-  WebDavException(this.action, this.path, this.cause);
+  WebDavException(this.action, this.path, this.cause, {int? statusCode})
+      : statusCode = statusCode ?? _responseStatusCode(cause);
 
   final String action;
   final String path;
   final Object cause;
+  final int? statusCode;
 
   @override
   String toString() {
@@ -23,6 +25,20 @@ class WebDavException implements Exception {
     // 只留文件名：完整路径会把提示撑爆，手机上一行都显示不完。
     final name = path.split('/').last;
     return '$action $name 失败${details.isEmpty ? '' : '：$details'}';
+  }
+}
+
+int? _responseStatusCode(Object cause) {
+  if (cause is WebDavException) {
+    return cause.statusCode;
+  }
+  try {
+    final dynamic error = cause;
+    // ignore: avoid_dynamic_calls
+    final Object? status = error.response?.statusCode;
+    return status is int ? status : null;
+  } on Object {
+    return null;
   }
 }
 
@@ -137,11 +153,7 @@ class WebDavService {
 
       await _ensureDirectoryExists(path);
     } on Object catch (e) {
-      // 如果文件夹已存在，不抛出异常
-      if (!e.toString().contains('405') &&
-          !e.toString().contains('already exists')) {
-        rethrow;
-      }
+      throw WebDavException('创建目录', path, e);
     }
   }
 
@@ -210,21 +222,11 @@ class WebDavService {
       if (_knownDirs.contains(key)) {
         continue;
       }
-      try {
-        // 检查目录是否存在
-        if (!await exists(currentPath)) {
-          await _client!.mkdir(currentPath);
-        }
-        _knownDirs.add(key);
-      } on Object catch (e) {
-        // 如果是405错误（目录已存在），忽略
-        if (e.toString().contains('405') ||
-            e.toString().contains('already exists')) {
-          _knownDirs.add(key);
-        } else {
-          rethrow;
-        }
+      // webdav_client 的 mkdir 已处理表示目录已存在的 405。
+      if (!await exists(currentPath)) {
+        await _client!.mkdir(currentPath);
       }
+      _knownDirs.add(key);
     }
   }
 

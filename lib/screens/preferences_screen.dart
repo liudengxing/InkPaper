@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/imported_interface_font.dart';
+import 'package:inkpaper/platform/desktop_autostart_service.dart';
 import 'package:inkpaper/platform/desktop_hotkey_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
@@ -743,6 +744,11 @@ class _DesktopPreferencesSectionState
   bool _hotkeyBusy = false;
   DesktopHotkeyStatus _hotkeyStatus = DesktopHotkeyStatus.idle;
   String? _hotkeyError;
+  bool _autostartEnabled = false;
+  bool _silentStartEnabled = false;
+  bool _autostartBusy = false;
+  DesktopAutostartStatus _autostartStatus = DesktopAutostartStatus.idle;
+  String? _autostartError;
 
   @override
   void initState() {
@@ -753,6 +759,79 @@ class _DesktopPreferencesSectionState
     _hotkeyEnabled = hotkey.isEnabled;
     _hotkeyStatus = hotkey.status;
     _hotkeyError = hotkey.lastError;
+    final autostart = DesktopAutostartService.instance;
+    _syncAutostartState(autostart);
+    if (autostart.status == DesktopAutostartStatus.idle) {
+      unawaited(
+        autostart.ensureInitialized().then((_) {
+          if (!mounted) {
+            return;
+          }
+          setState(() => _syncAutostartState(autostart));
+        }),
+      );
+    }
+  }
+
+  void _syncAutostartState(DesktopAutostartService service) {
+    _autostartEnabled = service.isEnabled;
+    _silentStartEnabled = service.isSilentStart;
+    _autostartStatus = service.status;
+    _autostartError = service.lastError;
+  }
+
+  Future<void> _setAutostart(bool value) async {
+    if (_autostartBusy) {
+      return;
+    }
+    setState(() => _autostartBusy = true);
+    final service = DesktopAutostartService.instance;
+    try {
+      await service.setEnabled(value);
+    } on Object catch (error) {
+      _autostartError = error.toString();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _autostartBusy = false;
+      _syncAutostartState(service);
+    });
+  }
+
+  Future<void> _setSilentStart(bool value) async {
+    if (_autostartBusy) {
+      return;
+    }
+    setState(() => _autostartBusy = true);
+    final service = DesktopAutostartService.instance;
+    try {
+      await service.setSilentStart(value);
+    } on Object catch (error) {
+      _autostartError = error.toString();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _autostartBusy = false;
+      _syncAutostartState(service);
+    });
+  }
+
+  String get _autostartSubtitle {
+    switch (_autostartStatus) {
+      case DesktopAutostartStatus.active:
+        return '已开启：登录 Windows 后自动启动 InkPaper';
+      case DesktopAutostartStatus.failed:
+        return '注册失败${_autostartError == null ? '' : '：$_autostartError'}';
+      case DesktopAutostartStatus.idle:
+      case DesktopAutostartStatus.disabled:
+        return _autostartEnabled
+            ? '登录 Windows 后自动启动 InkPaper'
+            : '已关闭：登录 Windows 后不自动启动';
+    }
   }
 
   Future<void> _setMinimizeToTray(bool value) async {
@@ -816,6 +895,22 @@ class _DesktopPreferencesSectionState
           subtitle: _hotkeySubtitle,
           value: _hotkeyEnabled,
           onChanged: _hotkeyBusy ? null : _setHotkeyEnabled,
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.bolt,
+          title: '开机自动启动',
+          subtitle: _autostartSubtitle,
+          value: _autostartEnabled,
+          onChanged: _autostartBusy ? null : _setAutostart,
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.eyeOff,
+          title: '静默启动到托盘',
+          subtitle: _silentStartEnabled
+              ? '已开启：开机自启时带 --minimized 启动，只驻留托盘不弹窗'
+              : '已关闭：开机自启时正常显示主窗口',
+          value: _silentStartEnabled,
+          onChanged: _autostartBusy ? null : _setSilentStart,
         ),
       ],
     );

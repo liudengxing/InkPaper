@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:inkpaper/platform/desktop_biometric_adapter.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:local_auth/local_auth.dart';
 
@@ -43,13 +45,26 @@ abstract class BiometricAuthenticator {
 
 /// 生产实现：local_auth（Android BiometricPrompt）。
 class LocalAuthBiometricAuthenticator implements BiometricAuthenticator {
-  LocalAuthBiometricAuthenticator({LocalAuthentication? auth})
-      : _auth = auth ?? LocalAuthentication();
+  LocalAuthBiometricAuthenticator({
+    LocalAuthentication? auth,
+    DesktopBiometricAdapter? desktopAdapter,
+  })  : _auth = auth ?? LocalAuthentication(),
+        _desktop = desktopAdapter ?? DesktopBiometricAdapter.instance;
 
   final LocalAuthentication _auth;
+  final DesktopBiometricAdapter _desktop;
 
   @override
   Future<bool> isAvailable() async {
+    if (PlatformCapabilities.isWindows) {
+      try {
+        final availability = await _desktop.checkAvailability();
+        return availability == DesktopBiometricAvailability.available;
+      } on Object catch (error) {
+        Log.custom('AppLock').warning('检测 Windows Hello 能力失败: $error');
+        return false;
+      }
+    }
     if (!Platform.isAndroid && !Platform.isIOS) {
       return false;
     }
@@ -67,6 +82,17 @@ class LocalAuthBiometricAuthenticator implements BiometricAuthenticator {
 
   @override
   Future<List<String>> enrolledBiometrics() async {
+    if (PlatformCapabilities.isWindows) {
+      try {
+        final availability = await _desktop.checkAvailability();
+        return availability == DesktopBiometricAvailability.available
+            ? const <String>['windows_hello']
+            : const <String>[];
+      } on Object catch (error) {
+        Log.custom('AppLock').warning('读取 Windows Hello 状态失败: $error');
+        return const <String>[];
+      }
+    }
     try {
       final types = await _auth.getAvailableBiometrics();
       return types.map((type) => type.name).toList(growable: false);
@@ -78,6 +104,21 @@ class LocalAuthBiometricAuthenticator implements BiometricAuthenticator {
 
   @override
   Future<BiometricOutcome> authenticate({required String reason}) async {
+    if (PlatformCapabilities.isWindows) {
+      try {
+        final result = await _desktop.authenticate(reason: reason);
+        return switch (result) {
+          DesktopBiometricResult.success => BiometricOutcome.success,
+          DesktopBiometricResult.failed => BiometricOutcome.failed,
+          DesktopBiometricResult.cancelled => BiometricOutcome.cancelled,
+          DesktopBiometricResult.unavailable => BiometricOutcome.unavailable,
+          DesktopBiometricResult.fallbackPassword => BiometricOutcome.fallback,
+        };
+      } on Object catch (error) {
+        Log.custom('AppLock').warning('Windows Hello 验证异常: $error');
+        return BiometricOutcome.unavailable;
+      }
+    }
     try {
       final ok = await _auth.authenticate(
         localizedReason: reason,

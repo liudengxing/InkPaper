@@ -33,6 +33,7 @@ class DesktopShellActions {
     required this.onSelectNote,
     required this.onNoteDeleted,
     required this.onOpenRoute,
+    this.onOpenInNewTab,
   });
 
   final BuildContext context;
@@ -44,6 +45,9 @@ class DesktopShellActions {
   final Future<void> Function(Note note) onSelectNote;
   final Future<void> Function(Note note) onNoteDeleted;
   final void Function(String routeName) onOpenRoute;
+
+  /// 右键「在新标签页打开」；为空时不展示该菜单项。
+  final Future<void> Function(Note note)? onOpenInNewTab;
 
   DesktopSearchFetcher get _fetcher => provider.searchNotesPage;
 
@@ -152,6 +156,12 @@ class DesktopShellActions {
           label: '打开',
           glyph: SettingsGlyph.openExternal,
         ),
+        if (onOpenInNewTab != null)
+          const DesktopPaperMenuItem(
+            value: 'openInNewTab',
+            label: '在新标签页打开',
+            glyph: SettingsGlyph.split,
+          ),
         DesktopPaperMenuItem(
           value: 'pin',
           label: note.isPinned ? '取消置顶' : '置顶',
@@ -178,6 +188,8 @@ class DesktopShellActions {
     switch (action) {
       case 'open':
         await onSelectNote(note);
+      case 'openInNewTab':
+        await onOpenInNewTab?.call(note);
       case 'pin':
         await provider.togglePinStatus(note);
       case 'copy':

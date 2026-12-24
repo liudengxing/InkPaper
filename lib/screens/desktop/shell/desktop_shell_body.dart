@@ -37,6 +37,16 @@ class DesktopShellBody extends StatelessWidget {
     required this.onOpenRoute,
     required this.onOpenSettings,
     required this.onOpenWebDav,
+    required this.onSelectView,
+    required this.workspacePanel,
+    required this.trashCount,
+    required this.conflictCount,
+    required this.onOpenInNewTab,
+    required this.editorDirtyNotifier,
+    required this.onSelectTab,
+    required this.onCloseTab,
+    required this.onCloseOthers,
+    required this.onCloseAll,
     required this.onEditorCreated,
     required this.onEditorDeleted,
     required this.onCancelDraft,
@@ -61,6 +71,16 @@ class DesktopShellBody extends StatelessWidget {
   final void Function(String routeName) onOpenRoute;
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenWebDav;
+  final ValueChanged<DesktopWorkspaceView> onSelectView;
+  final Widget workspacePanel;
+  final int trashCount;
+  final int conflictCount;
+  final ValueChanged<Note> onOpenInNewTab;
+  final ValueNotifier<bool> editorDirtyNotifier;
+  final ValueChanged<String> onSelectTab;
+  final ValueChanged<String> onCloseTab;
+  final ValueChanged<String> onCloseOthers;
+  final VoidCallback onCloseAll;
   final ValueChanged<Note> onEditorCreated;
   final ValueChanged<Note> onEditorDeleted;
   final VoidCallback onCancelDraft;
@@ -70,6 +90,7 @@ class DesktopShellBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final layout = context.watch<DesktopLayoutController>();
+    final workspace = context.watch<DesktopWorkspaceController>();
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -92,6 +113,11 @@ class DesktopShellBody extends StatelessWidget {
           onViewModeChanged: layout.setViewMode,
           zenMode: zen,
           onToggleZenMode: onToggleZenMode,
+          dirtyNotifier: editorDirtyNotifier,
+          onSelectTab: onSelectTab,
+          onCloseTab: onCloseTab,
+          onCloseOthers: onCloseOthers,
+          onCloseAll: onCloseAll,
         );
 
         // 禅模式：只留编辑区；导航 / 列表 / 分隔线全部收起，编辑区面板内部居中限宽。
@@ -104,16 +130,30 @@ class DesktopShellBody extends StatelessWidget {
           child: DesktopNavConnector(
             collapsed: collapsed,
             webDavSyncing: syncing,
+            trashCount: trashCount,
+            conflictCount: conflictCount,
             onNewNote: onNewNote,
             onSelectSection: onSelectSection,
+            onSelectView: onSelectView,
             onSelectTag: onSelectTag,
             onTagContextMenu: onTagContextMenu,
-            onOpenRoute: onOpenRoute,
             onOpenSettings: onOpenSettings,
             onSyncNow: onSyncNow,
             onOpenWebDav: onOpenWebDav,
           ),
         );
+
+        // 待办中心 / 最近删除 / 随机漫步 / AI 洞察 / 问笔记 / 冲突 / 远端回收站：
+        // 左栏常驻，右侧主工作区直接渲染，不再全屏路由盖住导航。
+        if (workspace.view != DesktopWorkspaceView.notes) {
+          return Row(
+            children: [
+              nav,
+              _paneHairline(context),
+              Expanded(child: workspacePanel),
+            ],
+          );
+        }
 
         final list = SizedBox(
           width: listWidth,
@@ -122,6 +162,7 @@ class DesktopShellBody extends StatelessWidget {
             searchFocusNode: searchFocusNode,
             onSelect: onSelectNote,
             onContextMenu: onNoteContextMenu,
+            onOpenInNewTab: onOpenInNewTab,
             onNewNote: onNewNote,
             onLoadMore: onLoadMore,
             onRefresh: onRefresh,

@@ -2374,6 +2374,121 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
+  // ── Wave 3 桌面装配：同步冲突 / 远端回收站 ─────────────────────────────
+
+  /// 确保 WebDAV 服务已初始化，供桌面同步冲突 / 远端回收站视图复用。
+  Future<WebDavService?> ensureDesktopWebDavService() async {
+    if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
+      return null;
+    }
+    try {
+      if (_webDavStore.service == null) {
+        await _initializeWebDavService();
+      }
+      return _webDavStore.service;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 初始化桌面 WebDAV 服务失败: $e');
+      return null;
+    }
+  }
+
+  /// 读取本地同步状态文件里的冲突日志。
+  Future<List<Map<String, dynamic>>> readDesktopSyncConflictLog() =>
+      readSyncConflictLog();
+
+  /// 将一条冲突记录从 `sync/state.json` 的 conflicts 列表中移除（标记已解决）。
+  Future<bool> markDesktopSyncConflictResolved(
+    Map<String, dynamic> record,
+  ) async {
+    try {
+      final appData = await getAppDataDirectory();
+      final file = File(
+        '${appData.path}${Platform.pathSeparator}sync'
+        '${Platform.pathSeparator}state.json',
+      );
+      if (!await file.exists()) {
+        return true;
+      }
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map<String, dynamic>) {
+        return false;
+      }
+      final rawConflicts = decoded['conflicts'];
+      if (rawConflicts is! List) {
+        return true;
+      }
+      final targetNoteId = record['noteId']?.toString();
+      final targetAt = record['at']?.toString();
+      final targetCopyId = record['conflictCopyId']?.toString();
+      var removed = false;
+      final remaining = <dynamic>[];
+      for (final raw in rawConflicts) {
+        if (!removed && raw is Map) {
+          final entry = Map<String, dynamic>.from(raw);
+          final sameNote = entry['noteId']?.toString() == targetNoteId;
+          final sameCopy = (entry['conflictCopyId']?.toString() ?? '') ==
+              (targetCopyId ?? '');
+          final sameAt =
+              targetAt == null || entry['at']?.toString() == targetAt;
+          if (sameNote && sameCopy && sameAt) {
+            removed = true;
+            continue;
+          }
+        }
+        remaining.add(raw);
+      }
+      if (!removed) {
+        return true;
+      }
+      decoded['conflicts'] = remaining;
+      await file.writeAsString(jsonEncode(decoded), flush: true);
+      return true;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 标记同步冲突已解决失败: $e');
+      return false;
+    }
+  }
+
+  /// 彻底移除冲突副本笔记（软删后立即清理，不留回收站）。
+  Future<bool> discardSyncConflictCopy(String copyId) async {
+    if (copyId.isEmpty) {
+      return true;
+    }
+    try {
+      final exists =
+          getNoteById(copyId) ?? await _databaseService.getNoteById(copyId);
+      if (exists == null) {
+        return true;
+      }
+      await deleteNote(copyId);
+      await purgeRecentlyDeletedNote(copyId);
+      notifyListeners();
+      return true;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 清理冲突副本失败: $e');
+      return false;
+    }
+  }
+
+  /// 把远端回收站归档恢复为本地正常笔记（同 ID 存在则覆盖，软删行先复活）。
+  Future<bool> restoreRemoteArchiveNote(Note note) async {
+    try {
+      await _databaseService.restoreDeletedNote(note.id);
+      final existing = await _databaseService.getNoteById(note.id);
+      if (existing != null) {
+        await _databaseService.updateNote(note);
+      } else {
+        await _databaseService.saveNote(note);
+      }
+      await loadNotesFromLocal(reset: true);
+      notifyListeners();
+      return true;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 恢复远端归档笔记失败: $e');
+      return false;
+    }
+  }
+
   // 仅从本地数据库删除笔记
   Future<bool> deleteNoteLocal(String id) async {
     debugPrint('AppProvider: 从本地数据库删除笔记 ID: $id');
@@ -3137,6 +3252,12 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     // 🔧 先停止旧的定时器（不重置启动备份标志）
     // 这样在配置修改、热重载等场景下不会重复触发"启动备份"
     _stopWebDavAutoBackup();
+
+    // 桌面端由 DesktopShell 的 WebDavAutoSyncScheduler 接管自动同步：
+    // 本地改动 6s 防抖 + 前台 2 分钟宽限 + 手动/退避统一调度，避免双定时器。
+    if (PlatformCapabilities.isDesktop) {
+      return;
+    }
 
     if (!_webDavStore.config.autoSync || !_webDavStore.config.enabled) {
       return;

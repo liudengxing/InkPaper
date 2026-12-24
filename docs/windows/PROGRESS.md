@@ -486,3 +486,75 @@ test/unit/
 - `DesktopDateRange.custom` 目前只有数据模型与筛选逻辑，尚无自定义日期选择 UI。
 - 批量导出 Markdown 的 `FilePicker.platform.saveFile` 与批量加标签 / 删除流程仅 widget 测试覆盖到对话框与回调层，未在 Release 真机上点验系统保存对话框。
 - 全量测试中的 2 条 `analytics_contract_test`（时间夹具过期）与 4 条移动端既有测试（`note_editor_local_speech_test`、`obsidian_import_screen_test`）在本机为既有失败；`home_shortcut_pills_test` 仍挂起；均未在 Wave 2 范围内修改。
+
+---
+
+## Wave 3 并发交付与主控装配（WP-10 / WP-11 / WP-12）（2026-12-24）
+
+### 0. 依赖前置（提交 `1eb51f1`）
+
+- `chore(windows): Wave 3 预装通知与开机自启插件`：`pubspec.yaml` 新增 `local_notifier: ^0.1.6`（经典 C++ 插件，产出 `local_notifier_plugin.dll`）与 `launch_at_startup: ^0.3.1`（纯 Dart，经 `win32_registry` 写注册表，无 DLL；0.5.x / 0.6.0 与当前 SDK 不兼容）。
+- `setup_symlinks.ps1` 重建 23 个 Junction（含 `local_notifier`，失败 0）；`flutter analyze` 101 issues 不变；`flutter build windows --debug` 83.0s 通过，无 C4819 / C2220。
+
+### 1. 三路并发子代理产出（文件独占白名单，零越界；24 个新文件）
+
+| WP | 新增文件 | 要点 |
+| --- | --- | --- |
+| WP-10（3A） | `views/desktop_trash_view.dart`、`views/desktop_todo_view.dart`、`views/desktop_embedded_workspace.dart`、`editor/desktop_editor_tabs.dart` + 6 个测试 | 本地回收站视图（`DesktopTrashItem` / `trashRemainingDays` / 单选/批量恢复/彻底删除/清空 + 组件内二次确认）；待办中心视图（`DesktopTodoStatusFilter`、`DesktopTodoEntry`、`groupTodosByNote`、`applyTodoFilters`、`DesktopTodoView`）；`DesktopEmbeddedWorkspace` 统一内嵌页页头 + 限宽容器；`DesktopEditorTabs`（中键关闭、右键/更多菜单关闭其他/全部，静态 `closeOthers` / `closeAll`）。 |
+| WP-11（3B） | `services/webdav_auto_sync_scheduler.dart`、`views/desktop_sync_conflict_view.dart`、`views/desktop_remote_trash_view.dart` + 5 个测试 | 纯 `dart:async` 调度器：`SyncTrigger {localChange, foreground, manual, retry}`、`SchedulerStatus`、6s 防抖（夹 5–10s）、前台 2 分钟宽限、退避 base 10s / max 5min、同步中触发排队补跑一次；冲突视图（`SyncConflictEntry`、`computeLineDiff`、逐行 Diff、四动作回调、空态）；远端回收站视图（`RemoteTrashEntry.fromArchive`、`remoteTrashNoteIdFromFileName`、只读列表 + 单/批量恢复）。 |
+| WP-12（3C） | `platform/desktop_notification_service.dart`、`platform/desktop_autostart_service.dart`、`platform/desktop_biometric_adapter.dart` + 3 个测试 | 通知服务单例 + `LocalNotifierDesktopNotificationAdapter`（唯一 import `local_notifier`）+ 点击 identifier → noteId/reminderId 回传；自启服务单例 + `LaunchAtStartupDesktopAutostartAdapter` + `SharedPreferences` 偏好键 `desktop.autostart.enabled` / `desktop.autostart.silentStart`；Windows Hello 门面（`local_auth_windows 2.0.2` 不支持 `biometricOnly:true`，生产适配器固定不传；无硬件/取消/异常均回明确枚举）。 |
+
+合计新增 **24 个未跟踪源码 / 测试文件（10 lib + 14 test）、116 条新测试**；子代理阶段 `+116` 全绿，`dart format` 0 changed，新文件 analyze 0 issue。主控装配前未提交。
+
+### 2. 主控统一装配与接线
+
+- **装配前小补丁**：
+  - `desktop_embedded_workspace.dart` 新增可选 `bool scrollable = true`；`false` 时不套 `SingleChildScrollView`，改 `Expanded` + `Padding` + `Align` + `ConstrainedBox(maxWidth)`，让内嵌自带 `Scaffold` / `Expanded` / `ListView` 的页面（随机漫步 / AI 洞察 / 问笔记）自行滚动，避免 unbounded height 崩溃。
+  - `desktop_autostart_service.dart`：`DesktopAutostartAdapter.setup` 新增可选 `args` 参数；`LaunchAtStartupDesktopAutostartAdapter.setup` 透传 `args`（非空时传，空时保持原 2 参数调用）；`_resolveArgs()` 在 `isSilentStart == true` 时返回 `['--minimized']`，`ensureInitialized` / `setEnabled` / `setSilentStart` 均按当前偏好注册；`setSilentStart` 在已开启开机自启时立即以新参数重注册自启项，未开启时复位初始化标记待下次开启生效。同步更新 fake adapter 测试桩签名。
+- **WP-10 工作区视图与多标签页**：
+  - `desktop_workspace_controller.dart` 新增 `DesktopWorkspaceView {notes, todo, trash, randomWalk, aiInsight, noteChat, syncConflict, remoteTrash}` 与 `view/setView`；新增 `openTabs` 列表与 `openTab / closeTab / closeOtherTabs / closeAllTabs`；`selectSection / selectTag / selectNote` 自动切回 `notes`；关闭激活标签或删除当前笔记时自动切到相邻标签（优先右侧，其次左侧）。
+  - `desktop_nav_panel.dart` / `desktop_nav_connector.dart`：新增「最近删除」入口（带数量文字）；「待办事项 / 最近删除 / 随机漫步 / AI 洞察 / 问笔记」点击改走 `onSelectView`，左栏常驻；同步卡片新增 `DesktopTokens.warning` 冲突角标（折叠态 warning 图标 + 展开态「同步冲突 N 项」），点击切入 `syncConflict`。
+  - `desktop_shell_body.dart`：当 `workspace.view != notes` 时渲染 `Row[nav, hairline, Expanded(workspacePanel)]`（左栏保留，不再 `pushNamed` 全屏覆盖）；`DesktopWorkspacePanel` 统一按视图装配：待办中心（`getAllVisibleNotes()` + `TodoParser.parseTodos()` 全库聚合，勾选 `TodoParser.toggleTodoAtLine` 写回原笔记并刷新）、最近删除（`loadRecentlyDeletedNotes()` / `restoreRecentlyDeletedNote` / `purgeRecentlyDeletedNote` / `purgeAllRecentlyDeletedNotes`）、随机漫步 / AI 洞察 / 问笔记（`DesktopEmbeddedWorkspace(scrollable:false, maxContentWidth:1040, ...)` 包裹）、同步冲突、远端归档回收站。
+  - 多标签页：`desktop_note_list.dart` 新增 `onOpenInNewTab`（中键 `onTertiaryTapDown` 触发），`desktop_shell_actions.dart` 右键菜单新增「在新标签页打开」；`desktop_editor_pane.dart` 暴露 `isDirty` 与 `onDirtyChanged`；`desktop_editor_connector.dart` 在编辑区顶部渲染 `DesktopEditorTabs`（>1 个标签时显示）；壳层 `_selectTab / _closeTab / _closeOtherTabs / _closeAllTabs` 关闭前统一 `flushSave()` 并复位脏标记。装配期修复：`DesktopEditorTabs` 外层补 `SizedBox(height: 36)`，解决放入 `Column` 后 `Row(crossAxisAlignment: stretch)` 收到无限高度崩溃。
+- **WP-11 WebDAV 同步闭环**：
+  - `desktop_shell.dart` 持有 `WebDavAutoSyncScheduler`：在 `_onProviderChanged` 比对 `DatabaseService.notesRevision`，本地保存 / 删除 / 改标签 / 恢复等触发 `markLocalChange()`；`WidgetsBindingObserver.didChangeAppLifecycleState(resumed)` 触发 `onAppForeground()`；手动同步按钮在调度器启用时走 `manualSync()` 并等待回调（未启用自动同步时保留既有同步流程）；退出与 `dispose` 时 `dispose()` 调度器；同步期间用 `_inScheduledSync` 屏蔽自身写入引起的再次入队，避免循环同步。
+  - `AppProvider._startWebDavAutoBackup` 在 `PlatformCapabilities.isDesktop` 时直接返回，桌面自动同步统一由调度器接管，避免旧定时器与调度器并发。
+  - `AppProvider` 新增桌面桥接方法：`ensureDesktopWebDavService()`、`readDesktopSyncConflictLog()`、`markDesktopSyncConflictResolved(record)`（从 `sync/state.json` conflicts 移除匹配记录）、`discardSyncConflictCopy(copyId)`（软删 + 立即彻底清理）、`restoreRemoteArchiveNote(note)`（复活软删行 / 覆盖 / 新建并刷新列表）。
+  - 左侧同步卡片计数由壳层 `_refreshAuxiliaryCounts()` 读取 `countRecentlyDeletedNotes()` 与 `readDesktopSyncConflictLog()` 维护；`_SyncConflictWorkspace` 读取冲突日志 + 本地笔记 / 冲突副本组装 `SyncConflictEntry`，`remoteContent` 剥掉引擎提示引用块后对比；四动作口径：`onKeepBoth` 仅标记解决保留双份、`onKeepLocal` 删副本并标记解决、`onKeepRemote` 用副本正文覆盖原笔记并删副本、`onMergeAndSave` 写回合并正文并删副本。
+  - `webdav_settings_screen.dart`「操作」区新增「远端归档回收站」入口（启用 WebDAV 后可点开纸面对话框），内嵌复用 `DesktopRemoteTrashSection`：`onLoad` 列 `sync/trash/`、下载并解析归档 JSON 为 `RemoteTrashEntry`，`onRestore` 构造 `Note` 经 `restoreRemoteArchiveNote` 写回本地库后删除远端归档；工作区 `remoteTrash` 视图复用同一 Section。
+- **WP-12 Windows 系统能力解锁**：
+  - `platform_capabilities.dart`：`hasSystemNotifications` 与 `hasBiometricLock` 在 Windows 放开（基于 `defaultTargetPlatform`，测试环境默认 Android 行为零回归）。
+  - `main(List<String> args)`：解析 `--minimized`；启动时 try/catch 初始化 `DesktopNotificationService.instance.ensureInitialized()` 与 `DesktopAutostartService.instance.ensureInitialized()`；`runApp` 后恢复窗口几何，若带 `--minimized` 立即 `hideWindow()` 驻留托盘；退出链路在 `_exitApplication` 依次释放托盘、热键、调度器、通知与自启服务。
+  - `desktop_shell.dart`：启动配置 `DesktopNotificationService.instance.configureCallbacks(onNotificationTap: ...)`，点击 Toast 走 `DesktopWindowService.showAndFocus()` 唤起窗口并 `_openNoteFromWorkspace(noteId)` 定位选中该笔记；`Timer.periodic(30s)` 扫描当前笔记窗口内 `reminderTime <= now` 且内存去重集合未命中的笔记，调用 `DesktopNotificationService.instance.show(title: 笔记标题, body: 摘要, noteId, reminderId)`，平台不支持/未初始化时也记入去重避免重复重试。
+  - `biometric_auth.dart`：`LocalAuthBiometricAuthenticator` 在 `PlatformCapabilities.isWindows` 时 delegated 到 `DesktopBiometricAdapter.instance`：`isAvailable` / `enrolledBiometrics` 走 `checkAvailability()`，`authenticate` 映射 `DesktopBiometricResult` 到 `BiometricOutcome`（`fallbackPassword → fallback`，无硬件/取消/异常平滑回退密码），移动端分支保持原样。
+  - `preferences_screen.dart`「桌面端」分组新增「开机自动启动」与「静默启动到托盘」两个 `SettingsSwitchRow`：读取/写入 `DesktopAutostartService`，初始化状态 `idle` 时主动 `ensureInitialized()` 回填，注册失败在副标题给出原因。
+
+### 3. 验证记录（2026-12-24）
+
+- `flutter analyze`（日志 `build\windows\logs\wave3_step3_analyze_final2.log`）：**101 issues = 0 error + 1 预存 warning（`analytics_coordinator.dart:520 _withdrawConsent`，与 `main` 基线一致）+ 100 预存 info**，总数与 Wave 2 基线完全一致；本波新增 / 改动文件 **0 error / 0 warning / 0 新增 info**。
+- `flutter test --concurrency=1`（桌面 / WebDAV / 偏好相关 34 个文件，日志 `build\windows\logs\wave3_step3_desktop_tests.log`）：**390/390 全绿**，覆盖 Wave 0/1/2 全部桌面测试 + Wave 3 三路 116 条新测试 + `preferences_menu_test` 4 条 + 新增装配集成测试 4 条。
+- 新增 `test/widget_tests/desktop_wave3_assembly_test.dart` 4 条：
+  - `W3-INT-01` 左栏常驻：待办中心聚合展示 `买牛奶` → 切「最近删除」展示回收站条目 → 切「全部笔记」恢复三栏；
+  - `W3-INT-02` `DesktopEmbeddedWorkspace(scrollable:false)` 内嵌 `Scaffold + Column + Expanded(ListView)` 无 unbounded height 异常；
+  - `W3-INT-03` 编辑区多标签：中键点击第二篇打开第二个标签并激活 → 点击首标签切回 → 关闭当前标签自动回退到余下笔记且标签栏隐藏；
+  - `W3-INT-04` 同步冲突入口：非空冲突日志在左栏显示「同步冲突 1 项」警告角标，点击切入 `DesktopSyncConflictView`，左栏常驻。
+- `flutter build windows --release`（日志 `build\windows\logs\wave3_step3_release_build.log`）：**成功（149.4s）**，产出 `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录确认含 `local_notifier_plugin.dll`、`tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll`；构建日志 **C4819 = 0 / C2220 = 0**。
+- `dart format`：本波全部新增 / 改动 Dart 文件格式化通过。
+- 全量 `flutter test --concurrency=1`（日志 `build\windows\logs\wave3_step3_full_tests.log`）：运行到 1700+ 条时 2 条失败均为既有 `analytics_contract_test`（时间夹具过期，与本波无关）；后续在既有 `obsidian_import_performance_test` / `home_shortcut_pills_test` 历史遗留长耗时/挂起处未跑完；移动端既有失败 `note_editor_local_speech_test` 2 条、`obsidian_import_screen_test` 2 条同样与本波无引用关系。
+
+### 4. 审美红线核对（WINDOWS_UI_AESTHETIC_SPEC 六条）
+
+1. **禁用 Material `Icons.*`**：本波新增代码 0 处 `Icons.*`（导航 / 冲突角标 / 远程回收站 / 编辑标签全部 `SettingsGlyph` 线框图标），改动共享文件新增行 0 处 `Icons.*`。
+2. **禁 Material 蓝焦点 / 大圆角阴影卡 / 底部全宽黑 SnackBar**：冲突角标用 `DesktopTokens.warning`；设置页开关复用 `SettingsSwitchRow`；清理冲突 / 恢复回收站反馈走视图内联错误条 / 状态，不新增 `SnackBarUtils` 调用（改动共享文件新增行 0 处 `SnackBarUtils`）。
+3. **编辑区 / 列表区不铺灰底**：三栏与工作区视图保持 `surface` 纸面；待办 / 回收站 / 冲突 / 远端回收站视图沿用 3A/3B 的 hairline + 轻微 `selectedWash`。
+4. **单栏阅读限宽**：编辑区 740 / 禅模式 1040 维持不变；内嵌工作区统一 `maxContentWidth: 1040`。
+5. **可点击元素有 `MouseCursor.click` / hover / tooltip**：新增「最近删除」/「同步冲突 N 项」/折叠态 warning 角标走 `_NavItem` / `InkWell` + `Tooltip`；远程回收站入口复用 `SettingsRow`；多标签关闭/切换复用 `DesktopEditorTabs` 既有 `MouseRegion(cursor: click)` + hover + Tooltip。
+6. **不得溢出**：`desktop_shell_test` 全分辨率无溢出；`W3-INT-01/02/03/04` 在 1280×720 下 `takeException() == null`；`DesktopEditorTabs` 修复无限高度后窄宽横向滚动保持原有测试通过。
+
+### 5. 遗留项 / 风险
+
+- **真机未验证**：Windows Toast 弹出与点击唤起、Windows Hello 弹窗、开机自启注册表写入 / 带 `--minimized` 静默启动、WebDAV 远端 `sync/trash/` 归档往返、冲突四动作在真实同步引擎下的写回与清理顺序，目前均由 fake / widget / 单测覆盖，尚未在 Release 真机手工点验。
+- `--minimized` 目前先 `applyRestoredGeometry()` 再 `hideWindow()`，极端情况下可能有一帧短暂显示；未改动 `DesktopWindowService` 接口，后续可在窗口层支持「恢复几何但不 show」。
+- 定时提醒检查仅扫描当前已加载笔记窗口（`provider.notes`），未加载分页中的过期提醒不参与本会话扫描；提醒触发后仅内存去重，不自动清除 `reminder_time`（避免桌面端误调移动端通知通道）。
+- 冲突解决写入 `sync/state.json` 为直接读写整个 JSON（无文件锁），多实例并发扫描同一状态文件仍依赖单实例保护；远端回收站批量恢复沿用视图默认逐条 `onRestore` 回调。
+- 全量测试中的 `analytics_contract_test`（时间夹具过期）、`home_shortcut_pills_test` 挂起、`note_editor_local_speech_test` / `obsidian_import_screen_test` 在本 Windows 宿主机为历史遗留，本波未改动相关模块。

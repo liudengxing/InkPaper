@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/desktop_autostart_service.dart';
 import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_notification_service.dart';
 import 'package:inkpaper/platform/desktop_tray_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -17,11 +19,13 @@ import 'package:inkpaper/screens/desktop/shell/desktop_shell_actions.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_body.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_shortcuts.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_title_bar.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_workspace_panel.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/webdav_auto_sync_scheduler.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:provider/provider.dart';
@@ -48,23 +52,33 @@ class DesktopShell extends StatefulWidget {
   State<DesktopShell> createState() => _DesktopShellState();
 }
 
-class _DesktopShellState extends State<DesktopShell> {
+class _DesktopShellState extends State<DesktopShell>
+    with WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'desktop-search');
   final FocusNode _shellFocusNode = FocusNode(debugLabel: 'desktop-shell');
   final GlobalKey<DesktopEditorPaneState> _editorKey =
       GlobalKey<DesktopEditorPaneState>();
+  final ValueNotifier<bool> _editorDirtyNotifier = ValueNotifier<bool>(false);
 
   late final DesktopWorkspaceController _workspace;
   late final DesktopLayoutController _layout;
   late final DesktopSearchController _search;
   late final DesktopTagIndexController _tagIndex;
+  late final WebDavAutoSyncScheduler _autoSyncScheduler;
+  final List<Completer<void>> _manualSyncWaiters = <Completer<void>>[];
 
   AppProvider? _provider;
   bool _syncing = false;
+  bool _inScheduledSync = false;
   bool _lastZenMode = false;
   bool _paletteOpen = false;
   String? _handledActionToken;
+  int _trashCount = 0;
+  int _conflictCount = 0;
+  int _lastNotesRevision = DatabaseService.notesRevision;
+  Timer? _reminderTimer;
+  final Set<String> _triggeredReminders = <String>{};
 
   @override
   void initState() {
@@ -77,6 +91,19 @@ class _DesktopShellState extends State<DesktopShell> {
     _workspace.addListener(_onWorkspaceChanged);
     _lastZenMode = _layout.zenMode;
     _layout.addListener(_onLayoutChanged);
+    _autoSyncScheduler = WebDavAutoSyncScheduler(onSync: _handleAutoSync);
+    _autoSyncScheduler.addListener(_onSchedulerChanged);
+    WidgetsBinding.instance.addObserver(this);
+    // WP-12：Toast 点击 → 唤起主窗口并定位到对应笔记。
+    DesktopNotificationService.instance.configureCallbacks(
+      onNotificationTap: (noteId, reminderId) {
+        unawaited(_onDesktopNotificationTap(noteId));
+      },
+    );
+    // 轻量定时提醒检查：每 30 秒扫描到点未触发提醒，内存去重。
+    _reminderTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(_checkDesktopReminders());
+    });
     // WP-03 + Wave 2：壳挂载后注入关闭防丢回调与关闭到托盘回调（关闭前 flush
     // 编辑器未保存修改；偏好为「最小化到托盘」时隐藏窗口驻留托盘）。
     DesktopWindowService.instance.configureCloseHandlers(
@@ -132,9 +159,22 @@ class _DesktopShellState extends State<DesktopShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
+    DesktopNotificationService.instance.configureCallbacks();
     _provider?.removeListener(_onProviderChanged);
     _workspace.removeListener(_onWorkspaceChanged);
     _layout.removeListener(_onLayoutChanged);
+    _autoSyncScheduler.removeListener(_onSchedulerChanged);
+    _autoSyncScheduler.dispose();
+    for (final waiter in _manualSyncWaiters) {
+      if (!waiter.isCompleted) {
+        waiter.complete();
+      }
+    }
+    _manualSyncWaiters.clear();
+    _editorDirtyNotifier.dispose();
     _search.dispose();
     _workspace.dispose();
     _layout.dispose();
@@ -143,6 +183,13 @@ class _DesktopShellState extends State<DesktopShell> {
     _searchFocusNode.dispose();
     _shellFocusNode.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _autoSyncScheduler.onAppForeground();
+    }
   }
 
   Future<List<Note>> _fetchVisibleNotes() =>
@@ -160,11 +207,139 @@ class _DesktopShellState extends State<DesktopShell> {
     if (!mounted) {
       return;
     }
+    _updateAutoSyncEnabled(provider);
+    unawaited(_refreshAuxiliaryCounts());
+    unawaited(_checkDesktopReminders());
     await _tagIndex.reload();
     if (!mounted) {
       return;
     }
     await _handleIncomingPayload();
+  }
+
+  // ── Wave 3 装配：WebDAV 自动同步调度器 / 冲突与回收站计数 ────────────────
+
+  void _updateAutoSyncEnabled(AppProvider provider) {
+    final config = provider.webDavConfig;
+    final enabled = config.enabled && config.isValid && config.autoSync;
+    _autoSyncScheduler.setEnabled(enabled);
+  }
+
+  void _onSchedulerChanged() {
+    if (!mounted) {
+      return;
+    }
+    final status = _autoSyncScheduler.status;
+    final active =
+        status == SchedulerStatus.syncing || status == SchedulerStatus.pending;
+    if (active != _syncing) {
+      setState(() => _syncing = active);
+    }
+  }
+
+  Future<void> _handleAutoSync(SyncTrigger trigger) async {
+    _inScheduledSync = true;
+    try {
+      if (!mounted) {
+        return;
+      }
+      final provider = context.read<AppProvider>();
+      if (provider.webDavConfig.enabled && provider.webDavConfig.isValid) {
+        await provider.syncWithWebDav();
+      }
+      if (mounted) {
+        await _refreshAuxiliaryCounts();
+      }
+    } finally {
+      _inScheduledSync = false;
+      final waiters = List<Completer<void>>.from(_manualSyncWaiters);
+      _manualSyncWaiters.clear();
+      for (final waiter in waiters) {
+        if (!waiter.isCompleted) {
+          waiter.complete();
+        }
+      }
+    }
+  }
+
+  /// 每 30 秒扫描当前笔记窗口中已到点的提醒；同一笔记本次运行只弹一次。
+  Future<void> _checkDesktopReminders() async {
+    if (!mounted) {
+      return;
+    }
+    final provider = _provider ?? context.read<AppProvider>();
+    if (!provider.isInitialized) {
+      return;
+    }
+    final now = DateTime.now();
+    final due = <Note>[];
+    for (final note in List<Note>.of(provider.notes)) {
+      final reminderTime = note.reminderTime;
+      if (reminderTime == null ||
+          reminderTime.isAfter(now) ||
+          _triggeredReminders.contains(note.id)) {
+        continue;
+      }
+      due.add(note);
+    }
+    for (final note in due) {
+      final title = DesktopNoteText.titleOf(note.content).trim();
+      final snippet = DesktopNoteText.snippetOf(note.content).trim();
+      final reminderTime = note.reminderTime;
+      final identifier = await DesktopNotificationService.instance.show(
+        title: title.isEmpty ? '笔记提醒' : title,
+        body: snippet.isEmpty ? '提醒时间到了' : snippet,
+        noteId: note.id,
+        reminderId: reminderTime?.toIso8601String(),
+      );
+      // 平台不支持/未初始化时 show 返回 null，也记入内存去重避免每轮重试。
+      if (identifier != null ||
+          !DesktopNotificationService.instance.isPlatformEnabled) {
+        _triggeredReminders.add(note.id);
+      }
+    }
+  }
+
+  /// 点击提醒 Toast：唤起主窗口并选中对应笔记。
+  Future<void> _onDesktopNotificationTap(String? noteId) async {
+    try {
+      await DesktopWindowService.instance.showAndFocus();
+    } on Object catch (error) {
+      Log.custom('DesktopNotification').warning('唤起窗口失败: $error');
+    }
+    if (!mounted || noteId == null || noteId.isEmpty) {
+      return;
+    }
+    await _openNoteFromWorkspace(noteId);
+  }
+
+  Future<void> _refreshAuxiliaryCounts() async {
+    if (!mounted) {
+      return;
+    }
+    final provider = _provider ?? context.read<AppProvider>();
+    var trash = _trashCount;
+    var conflicts = _conflictCount;
+    try {
+      trash = await provider.countRecentlyDeletedNotes();
+    } on Object {
+      // 测试 fake / 平台通道缺失时保持既有计数。
+    }
+    try {
+      final logs = await provider.readDesktopSyncConflictLog();
+      conflicts = logs.length;
+    } on Object {
+      // 状态文件不可读时按无冲突处理。
+    }
+    if (!mounted) {
+      return;
+    }
+    if (trash != _trashCount || conflicts != _conflictCount) {
+      setState(() {
+        _trashCount = trash;
+        _conflictCount = conflicts;
+      });
+    }
   }
 
   Future<void> _handleIncomingPayload() async {
@@ -202,8 +377,17 @@ class _DesktopShellState extends State<DesktopShell> {
     if (provider == null || !mounted) {
       return;
     }
+    _updateAutoSyncEnabled(provider);
+    final revision = DatabaseService.notesRevision;
+    if (revision != _lastNotesRevision) {
+      _lastNotesRevision = revision;
+      if (!_inScheduledSync) {
+        _autoSyncScheduler.markLocalChange();
+      }
+      unawaited(_refreshAuxiliaryCounts());
+    }
     _tagIndex.refreshIfRevisionChanged(
-      DatabaseService.notesRevision,
+      revision,
       isInitialized: provider.isInitialized,
     );
     final selectedId = _workspace.selectedNoteId;
@@ -282,6 +466,19 @@ class _DesktopShellState extends State<DesktopShell> {
     } on Object catch (error) {
       Log.custom('DesktopHotkey').warning('热键释放失败: $error');
     }
+    _autoSyncScheduler.dispose();
+    _reminderTimer?.cancel();
+    _reminderTimer = null;
+    try {
+      await DesktopNotificationService.instance.dispose();
+    } on Object catch (error) {
+      Log.custom('DesktopNotification').warning('通知释放失败: $error');
+    }
+    try {
+      await DesktopAutostartService.instance.dispose();
+    } on Object catch (error) {
+      Log.custom('DesktopAutostart').warning('自启服务释放失败: $error');
+    }
   }
 
   /// 托盘菜单「退出」：收尾后真正销毁窗口（不经过原生关闭信号）。
@@ -325,13 +522,16 @@ class _DesktopShellState extends State<DesktopShell> {
   }
 
   Future<void> _selectNote(Note note) async {
-    if (_workspace.selectedNoteId == note.id && !_workspace.creatingDraft) {
+    if (_workspace.selectedNoteId == note.id &&
+        !_workspace.creatingDraft &&
+        _workspace.view == DesktopWorkspaceView.notes) {
       return;
     }
     await _flushEditor();
     if (!mounted) {
       return;
     }
+    _editorDirtyNotifier.value = false;
     _workspace.selectNote(note);
   }
 
@@ -340,7 +540,98 @@ class _DesktopShellState extends State<DesktopShell> {
     if (!mounted) {
       return;
     }
+    _editorDirtyNotifier.value = false;
     _workspace.startNewNote(seed: seed);
+  }
+
+  /// 右键「在新标签页打开」/ 中键点击：保留已有标签并激活新标签。
+  Future<void> _openInNewTab(Note note) async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    _editorDirtyNotifier.value = false;
+    _workspace.openTab(note.id, note: note);
+  }
+
+  Future<void> _selectTab(String noteId) async {
+    if (_workspace.selectedNoteId == noteId) {
+      return;
+    }
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    final provider = context.read<AppProvider>();
+    final note = provider.getNoteById(noteId) ??
+        await provider.databaseService.getNoteById(noteId);
+    if (!mounted) {
+      return;
+    }
+    _editorDirtyNotifier.value = false;
+    _workspace.openTab(noteId, note: note);
+  }
+
+  Future<void> _closeTab(String noteId) async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    _workspace.closeTab(noteId);
+  }
+
+  Future<void> _closeOtherTabs(String keepId) async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    _workspace.closeOtherTabs(keepId);
+  }
+
+  Future<void> _closeAllTabs() async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    _workspace.closeAllTabs();
+  }
+
+  /// 从待办中心 / 回收站等视图定位到原笔记并切回三栏。
+  Future<void> _openNoteFromWorkspace(String noteId) async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    final provider = context.read<AppProvider>();
+    final note = provider.getNoteById(noteId) ??
+        await provider.databaseService.getNoteById(noteId);
+    if (!mounted || note == null) {
+      return;
+    }
+    _editorDirtyNotifier.value = false;
+    _workspace.selectNote(note);
+  }
+
+  /// 本地数据变更后：通知调度器防抖同步并刷新回收站 / 冲突计数。
+  void _onLocalMutation() {
+    _autoSyncScheduler.markLocalChange();
+    unawaited(_refreshAuxiliaryCounts());
+  }
+
+  Future<void> _selectView(DesktopWorkspaceView view) async {
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
+    if (_workspace.settingsOpen) {
+      _workspace.closeSettings();
+    }
+    _workspace.setView(view);
+    if (view == DesktopWorkspaceView.trash ||
+        view == DesktopWorkspaceView.syncConflict ||
+        view == DesktopWorkspaceView.remoteTrash) {
+      unawaited(_refreshAuxiliaryCounts());
+    }
   }
 
   void _cancelDraft() => _workspace.cancelDraft();
@@ -361,6 +652,7 @@ class _DesktopShellState extends State<DesktopShell> {
     }
     if (_workspace.section == section &&
         _workspace.activeTag == null &&
+        _workspace.view == DesktopWorkspaceView.notes &&
         !_search.isSearching) {
       return;
     }
@@ -375,6 +667,7 @@ class _DesktopShellState extends State<DesktopShell> {
   Future<void> _selectTag(String tag) async {
     if (_workspace.section == DesktopSection.tag &&
         _workspace.activeTag == tag &&
+        _workspace.view == DesktopWorkspaceView.notes &&
         !_search.isSearching) {
       return;
     }
@@ -399,6 +692,17 @@ class _DesktopShellState extends State<DesktopShell> {
 
   Future<void> _syncNow() async {
     if (_syncing) {
+      return;
+    }
+    if (_autoSyncScheduler.isEnabled) {
+      await _flushEditor();
+      if (!mounted) {
+        return;
+      }
+      final waiter = Completer<void>();
+      _manualSyncWaiters.add(waiter);
+      _autoSyncScheduler.manualSync();
+      await waiter.future;
       return;
     }
     await _actions().syncNow(
@@ -539,10 +843,13 @@ class _DesktopShellState extends State<DesktopShell> {
           onToggleTheme: _toggleTheme,
           onToggleZenMode: _toggleZenMode,
           onOpenSettings: () => _openSettings('/preferences'),
-          onOpenRandomWalk: () => _openRoute('randomWalk'),
-          onOpenAiInsight: () => _openRoute('aiInsight'),
-          onAskNote: () => _openRoute('noteChat'),
-          onOpenTrash: () => _openRoute('recentlyDeleted'),
+          onOpenRandomWalk: () =>
+              unawaited(_selectView(DesktopWorkspaceView.randomWalk)),
+          onOpenAiInsight: () =>
+              unawaited(_selectView(DesktopWorkspaceView.aiInsight)),
+          onAskNote: () =>
+              unawaited(_selectView(DesktopWorkspaceView.noteChat)),
+          onOpenTrash: () => unawaited(_selectView(DesktopWorkspaceView.trash)),
         ),
       );
       final result = await showDesktopCommandPalette(
@@ -581,6 +888,7 @@ class _DesktopShellState extends State<DesktopShell> {
         onSelectNote: _selectNote,
         onNoteDeleted: _onNoteDeleted,
         onOpenRoute: _openRoute,
+        onOpenInNewTab: _openInNewTab,
       );
 
   Map<ShortcutActivator, VoidCallback> _shortcuts() =>
@@ -675,6 +983,20 @@ class _DesktopShellState extends State<DesktopShell> {
                           onOpenRoute: _openRoute,
                           onOpenSettings: () => _openSettings('/preferences'),
                           onOpenWebDav: () => _openSettings('/webdav-settings'),
+                          onSelectView: (view) => unawaited(_selectView(view)),
+                          workspacePanel: DesktopWorkspacePanel(
+                            onOpenNote: _openNoteFromWorkspace,
+                            onLocalMutation: _onLocalMutation,
+                          ),
+                          trashCount: _trashCount,
+                          conflictCount: _conflictCount,
+                          onOpenInNewTab: (note) =>
+                              unawaited(_openInNewTab(note)),
+                          editorDirtyNotifier: _editorDirtyNotifier,
+                          onSelectTab: (id) => unawaited(_selectTab(id)),
+                          onCloseTab: (id) => unawaited(_closeTab(id)),
+                          onCloseOthers: (id) => unawaited(_closeOtherTabs(id)),
+                          onCloseAll: () => unawaited(_closeAllTabs()),
                           onEditorCreated: _onDraftCreated,
                           onEditorDeleted: (note) =>
                               unawaited(_onNoteDeleted(note)),

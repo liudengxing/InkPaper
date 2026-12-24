@@ -68,6 +68,16 @@ class _AssemblyProvider extends AppProvider {
   Future<void> initializeApp() async {}
 
   @override
+  Future<int> countRecentlyDeletedNotes() async => 0;
+
+  @override
+  Future<List<Note>> loadRecentlyDeletedNotes() async => const <Note>[];
+
+  @override
+  Future<List<Map<String, dynamic>>> readDesktopSyncConflictLog() async =>
+      const <Map<String, dynamic>>[];
+
+  @override
   Future<void> loadNotesFromLocal({bool reset = false}) async {}
 
   @override

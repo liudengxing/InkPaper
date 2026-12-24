@@ -12,7 +12,9 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/database_platform.dart';
+import 'package:inkpaper/platform/desktop_autostart_service.dart';
 import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_notification_service.dart';
 import 'package:inkpaper/platform/desktop_tray_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
@@ -119,9 +121,10 @@ Future<void> _resolveImageOnce(ImageProvider provider) {
   return completer.future;
 }
 
-void main() async {
+void main(List<String> args) async {
   // 需要在任何平台通道调用前初始化（package_info_plus 等）
   WidgetsFlutterBinding.ensureInitialized();
+  final startMinimized = args.contains('--minimized');
   // 桌面端把 SQLite 切到 FFI 实现；Android/iOS 保持原生 sqflite 插件，空操作。
   await initializePlatformDatabase();
   // WP-03：桌面窗口服务初始化（读取关闭偏好、注册关闭拦截、开启防丢稿拦截）。
@@ -143,6 +146,18 @@ void main() async {
     await DesktopHotkeyService.instance.ensureInitialized();
   } on Object catch (error) {
     Log.custom('DesktopHotkey').warning('热键服务初始化失败: $error');
+  }
+  // WP-12：Windows 系统通知（local_notifier）与开机自启（launch_at_startup）。
+  // 非 Windows 自动短路；任何异常只记日志，不阻塞启动。
+  try {
+    await DesktopNotificationService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopNotification').warning('系统通知初始化失败: $error');
+  }
+  try {
+    await DesktopAutostartService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopAutostart').warning('开机自启初始化失败: $error');
   }
   LicenseRegistry.addLicense(() async* {
     const bodyFontLicenses = {
@@ -169,11 +184,11 @@ void main() async {
 
   // 2026-12 起不再初始化 Sentry：正式包从来没注入过 SENTRY_DSN，等于一直是关的；
   // 错误走 GlobalErrorCatcher → ErrorHandler 的本地日志。
-  await _runApp();
+  await _runApp(startMinimized: startMinimized);
 }
 
 // 提取应用初始化逻辑到独立函数
-Future<void> _runApp() async {
+Future<void> _runApp({bool startMinimized = false}) async {
   // 🚀 初始化 Flutter 绑定并保留原生启动页
   final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
   // flutter_native_splash 只有移动端有原生实现，桌面端直接跳过。
@@ -221,7 +236,7 @@ Future<void> _runApp() async {
   if (Platform.isAndroid) {
     runApp(const _StartupCover());
   }
-  await _initializeApp();
+  await _initializeApp(startMinimized: startMinimized);
 }
 
 class _StartupCover extends StatelessWidget {
@@ -255,7 +270,7 @@ class _StartupCover extends StatelessWidget {
 }
 
 /// 初始化应用
-Future<void> _initializeApp() async {
+Future<void> _initializeApp({bool startMinimized = false}) async {
   // 🚀 大厂标准：记录应用启动开始
   PerformanceMonitorService().trackAppLaunch('init_start');
 
@@ -536,6 +551,10 @@ Future<void> _initializeApp() async {
   unawaited(() async {
     try {
       await DesktopWindowService.instance.applyRestoredGeometry();
+      if (startMinimized) {
+        // 开机静默启动（--minimized）：恢复几何后立即隐藏，驻留托盘。
+        await DesktopWindowService.instance.hideWindow();
+      }
     } on Object catch (error) {
       Log.custom('DesktopWindow').warning('恢复窗口几何失败: $error');
     }

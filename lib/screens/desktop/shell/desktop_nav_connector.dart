@@ -38,11 +38,13 @@ class DesktopNavConnector extends StatelessWidget {
   const DesktopNavConnector({
     required this.collapsed,
     required this.webDavSyncing,
+    required this.trashCount,
+    required this.conflictCount,
     required this.onNewNote,
     required this.onSelectSection,
+    required this.onSelectView,
     required this.onSelectTag,
     required this.onTagContextMenu,
-    required this.onOpenRoute,
     required this.onOpenSettings,
     required this.onSyncNow,
     required this.onOpenWebDav,
@@ -51,11 +53,13 @@ class DesktopNavConnector extends StatelessWidget {
 
   final bool collapsed;
   final bool webDavSyncing;
+  final int trashCount;
+  final int conflictCount;
   final VoidCallback onNewNote;
   final ValueChanged<DesktopSection> onSelectSection;
+  final ValueChanged<DesktopWorkspaceView> onSelectView;
   final ValueChanged<String> onSelectTag;
   final void Function(String tag, Offset globalPosition) onTagContextMenu;
-  final void Function(String routeName) onOpenRoute;
   final VoidCallback onOpenSettings;
   final VoidCallback onSyncNow;
   final VoidCallback onOpenWebDav;
@@ -72,9 +76,12 @@ class DesktopNavConnector extends StatelessWidget {
           ),
           builder: (context, slice, _) => DesktopNavPanel(
             section: workspace.section,
+            view: workspace.view,
             activeTag: workspace.activeTag,
             collapsed: collapsed,
             totalNotes: slice.totalNotes,
+            trashCount: trashCount,
+            conflictCount: conflictCount,
             tagTree: tagIndex.tagTree,
             expandedTags: tagIndex.expandedTags,
             webDavConfig: slice.config,
@@ -82,10 +89,10 @@ class DesktopNavConnector extends StatelessWidget {
             webDavSyncing: webDavSyncing,
             onNewNote: onNewNote,
             onSelectSection: onSelectSection,
+            onSelectView: onSelectView,
             onSelectTag: onSelectTag,
             onToggleTagExpanded: tagIndex.toggleExpanded,
             onTagContextMenu: onTagContextMenu,
-            onOpenRoute: onOpenRoute,
             onOpenSettings: onOpenSettings,
             onSyncNow: onSyncNow,
             onOpenWebDav: onOpenWebDav,

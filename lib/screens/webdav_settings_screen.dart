@@ -6,6 +6,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_remote_trash_section.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -322,6 +323,18 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                         ),
                 ),
                 SettingsRow(
+                  glyph: SettingsGlyph.trash,
+                  title: '远端归档回收站',
+                  subtitle: '查看删除传播到远端时归档的笔记，并恢复到本机',
+                  onTap: _enabled ? _openRemoteTrash : null,
+                  enabled: _enabled,
+                  trailing: SettingsIcon(
+                    SettingsGlyph.chevronRight,
+                    size: 16,
+                    color: SettingsPalette.chevron(context),
+                  ),
+                ),
+                SettingsRow(
                   glyph: SettingsGlyph.link,
                   title: l10n?.testNow ?? '测试连接',
                   subtitle: '验证地址、账号与路径是否可用',
@@ -470,6 +483,52 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  void _openRemoteTrash() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return Dialog(
+          backgroundColor: theme.colorScheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.14),
+            ),
+          ),
+          child: SizedBox(
+            width: 820,
+            height: 580,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    icon: SettingsIcon(
+                      SettingsGlyph.close,
+                      size: 18,
+                      color: SettingsPalette.icon(dialogContext),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: DesktopRemoteTrashSection(
+                    onChanged: () {
+                      unawaited(_appProvider.loadNotesFromLocal(reset: true));
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

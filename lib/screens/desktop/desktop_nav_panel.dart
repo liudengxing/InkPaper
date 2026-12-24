@@ -5,6 +5,7 @@ import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_tree.dart';
+import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
@@ -18,9 +19,12 @@ enum DesktopSection { all, recent, pinned, todo, tag }
 class DesktopNavPanel extends StatelessWidget {
   const DesktopNavPanel({
     required this.section,
+    required this.view,
     required this.activeTag,
     required this.collapsed,
     required this.totalNotes,
+    required this.trashCount,
+    required this.conflictCount,
     required this.tagTree,
     required this.expandedTags,
     required this.webDavConfig,
@@ -28,10 +32,10 @@ class DesktopNavPanel extends StatelessWidget {
     required this.webDavSyncing,
     required this.onNewNote,
     required this.onSelectSection,
+    required this.onSelectView,
     required this.onSelectTag,
     required this.onToggleTagExpanded,
     required this.onTagContextMenu,
-    required this.onOpenRoute,
     required this.onOpenSettings,
     required this.onSyncNow,
     required this.onOpenWebDav,
@@ -39,9 +43,12 @@ class DesktopNavPanel extends StatelessWidget {
   });
 
   final DesktopSection section;
+  final DesktopWorkspaceView view;
   final String? activeTag;
   final bool collapsed;
   final int totalNotes;
+  final int trashCount;
+  final int conflictCount;
   final List<DesktopTagNode> tagTree;
   final Set<String> expandedTags;
   final WebDavConfig webDavConfig;
@@ -49,10 +56,10 @@ class DesktopNavPanel extends StatelessWidget {
   final bool webDavSyncing;
   final VoidCallback onNewNote;
   final ValueChanged<DesktopSection> onSelectSection;
+  final ValueChanged<DesktopWorkspaceView> onSelectView;
   final ValueChanged<String> onSelectTag;
   final ValueChanged<String> onToggleTagExpanded;
   final void Function(String tag, Offset globalPosition) onTagContextMenu;
-  final void Function(String routeName) onOpenRoute;
 
   /// 打开左侧设置抽屉（桌面端设置入口不再是整页路由）。
   final VoidCallback onOpenSettings;
@@ -114,9 +121,18 @@ class DesktopNavPanel extends StatelessWidget {
                     glyph: SettingsGlyph.checklist,
                     label: '待办事项',
                     collapsed: collapsed,
-                    selected: section == DesktopSection.todo,
+                    selected: view == DesktopWorkspaceView.todo,
                     tooltip: '待办事项',
-                    onTap: () => onSelectSection(DesktopSection.todo),
+                    onTap: () => onSelectView(DesktopWorkspaceView.todo),
+                  ),
+                  _NavItem(
+                    glyph: SettingsGlyph.trash,
+                    label: '最近删除',
+                    collapsed: collapsed,
+                    selected: view == DesktopWorkspaceView.trash,
+                    trailing: trashCount > 0 ? '$trashCount' : null,
+                    tooltip: '最近删除',
+                    onTap: () => onSelectView(DesktopWorkspaceView.trash),
                   ),
                   if (!collapsed) ...[
                     const SizedBox(height: 14),
@@ -165,22 +181,25 @@ class DesktopNavPanel extends StatelessWidget {
                     glyph: SettingsGlyph.shuffle,
                     label: '随机漫步',
                     collapsed: collapsed,
+                    selected: view == DesktopWorkspaceView.randomWalk,
                     tooltip: '随机漫步',
-                    onTap: () => onOpenRoute('randomWalk'),
+                    onTap: () => onSelectView(DesktopWorkspaceView.randomWalk),
                   ),
                   _NavItem(
                     glyph: SettingsGlyph.sparkle,
                     label: 'AI 洞察',
                     collapsed: collapsed,
+                    selected: view == DesktopWorkspaceView.aiInsight,
                     tooltip: 'AI 洞察',
-                    onTap: () => onOpenRoute('aiInsight'),
+                    onTap: () => onSelectView(DesktopWorkspaceView.aiInsight),
                   ),
                   _NavItem(
                     glyph: SettingsGlyph.chat,
                     label: '问笔记',
                     collapsed: collapsed,
+                    selected: view == DesktopWorkspaceView.noteChat,
                     tooltip: '问笔记',
-                    onTap: () => onOpenRoute('noteChat'),
+                    onTap: () => onSelectView(DesktopWorkspaceView.noteChat),
                   ),
                   _NavItem(
                     glyph: SettingsGlyph.settings,
@@ -341,31 +360,51 @@ class DesktopNavPanel extends StatelessWidget {
     final lastTime = webDavConfig.lastSyncTime;
 
     if (collapsed) {
+      final warning = DesktopTokens.warning(context);
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Center(
-          child: webDavSyncing
-              ? SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: Center(
-                    child: SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: accent,
-                      ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (webDavSyncing)
+              SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(
+                  child: SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                      color: accent,
                     ),
                   ),
-                )
-              : DesktopPaperIconButton(
-                  tooltip: enabled ? '立即同步（WebDAV）' : '配置 WebDAV 同步',
-                  glyph: SettingsGlyph.cloud,
-                  size: 28,
-                  color: enabled ? accent : DesktopTokens.icon(context),
-                  onTap: enabled && !webDavSyncing ? onSyncNow : onOpenWebDav,
                 ),
+              )
+            else
+              DesktopPaperIconButton(
+                tooltip: enabled ? '立即同步（WebDAV）' : '配置 WebDAV 同步',
+                glyph: SettingsGlyph.cloud,
+                size: 28,
+                color: enabled ? accent : DesktopTokens.icon(context),
+                onTap: enabled && !webDavSyncing ? onSyncNow : onOpenWebDav,
+              ),
+            if (conflictCount > 0)
+              Tooltip(
+                message: '同步冲突 $conflictCount 项',
+                child: InkWell(
+                  onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: SettingsIcon(
+                      SettingsGlyph.warning,
+                      size: 16,
+                      color: warning,
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       );
     }
@@ -443,6 +482,43 @@ class DesktopNavPanel extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: DesktopText.meta(context)
                     .copyWith(fontSize: 12, color: danger),
+              ),
+            ),
+          if (conflictCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(3),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        SettingsIcon(
+                          SettingsGlyph.warning,
+                          size: 14,
+                          color: DesktopTokens.warning(context),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            '同步冲突 $conflictCount 项',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DesktopText.meta(context).copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: DesktopTokens.warning(context),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
           const SizedBox(height: 4),

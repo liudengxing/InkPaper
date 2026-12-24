@@ -3,7 +3,9 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
+import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
@@ -11,7 +13,8 @@ import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:provider/provider.dart';
 
 /// 把 [DesktopEditorPane] 接到状态层：选中笔记由 Provider 切片 + 搜索结果 /
-/// 缓存兜底解析，解析不到时在下一帧清空选中态（与原壳行为一致）。
+/// 缓存兜底解析，解析不到时在下一帧清空选中态（与原壳行为一致）；多标签页
+/// 超过一个时在编辑区顶部显示 [DesktopEditorTabs]。
 class DesktopEditorConnector extends StatelessWidget {
   const DesktopEditorConnector({
     required this.editorKey,
@@ -23,6 +26,11 @@ class DesktopEditorConnector extends StatelessWidget {
     this.onViewModeChanged,
     this.zenMode = false,
     this.onToggleZenMode,
+    this.dirtyNotifier,
+    this.onSelectTab,
+    this.onCloseTab,
+    this.onCloseOthers,
+    this.onCloseAll,
     super.key,
   });
 
@@ -35,13 +43,19 @@ class DesktopEditorConnector extends StatelessWidget {
   final ValueChanged<EditorViewMode>? onViewModeChanged;
   final bool zenMode;
   final VoidCallback? onToggleZenMode;
+  final ValueNotifier<bool>? dirtyNotifier;
+  final ValueChanged<String>? onSelectTab;
+  final ValueChanged<String>? onCloseTab;
+  final ValueChanged<String>? onCloseOthers;
+  final VoidCallback? onCloseAll;
 
   @override
   Widget build(BuildContext context) {
+    final provider = context.watch<AppProvider>();
     return Consumer2<DesktopWorkspaceController, DesktopSearchController>(
       builder: (context, workspace, search, _) {
         final selectedId = workspace.selectedNoteId;
-        return Selector<AppProvider, Note?>(
+        final editor = Selector<AppProvider, Note?>(
           selector: (_, provider) =>
               selectedId == null ? null : provider.getNoteById(selectedId),
           shouldRebuild: (a, b) =>
@@ -65,7 +79,7 @@ class DesktopEditorConnector extends StatelessWidget {
               }
             }
             final showDraft = workspace.creatingDraft;
-            final editor = showDraft || selected != null
+            return showDraft || selected != null
                 ? DesktopEditorPane(
                     key: editorKey,
                     note: showDraft ? null : selected,
@@ -79,10 +93,60 @@ class DesktopEditorConnector extends StatelessWidget {
                     onViewModeChanged: onViewModeChanged,
                     zenMode: zenMode,
                     onToggleZenMode: onToggleZenMode,
+                    onDirtyChanged: dirtyNotifier == null
+                        ? null
+                        : (dirty) => dirtyNotifier!.value = dirty,
                   )
                 : const _DesktopEmptyEditor();
-            return editor;
           },
+        );
+
+        final openIds = workspace.openTabs;
+        final showTabs = !zenMode && openIds.length > 1;
+        if (!showTabs) {
+          return editor;
+        }
+
+        Widget buildTabs(bool activeDirty) {
+          final tabs = <DesktopEditorTab>[];
+          for (final id in openIds) {
+            final note = provider.getNoteById(id) ??
+                _firstWhere(search.results, id) ??
+                (workspace.cachedSelectedNote?.id == id
+                    ? workspace.cachedSelectedNote
+                    : null);
+            tabs.add(
+              DesktopEditorTab(
+                id: id,
+                title:
+                    note == null ? '笔记' : DesktopNoteText.titleOf(note.content),
+                isDirty: id == selectedId && activeDirty,
+              ),
+            );
+          }
+          return DesktopEditorTabs(
+            tabs: tabs,
+            activeId: selectedId,
+            onSelect: onSelectTab ?? (_) {},
+            onClose: onCloseTab ?? (_) {},
+            onCloseOthers: onCloseOthers,
+            onCloseAll: onCloseAll,
+          );
+        }
+
+        final notifier = dirtyNotifier;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (notifier != null)
+              ValueListenableBuilder<bool>(
+                valueListenable: notifier,
+                builder: (context, dirty, _) => buildTabs(dirty),
+              )
+            else
+              buildTabs(editorKey.currentState?.isDirty ?? false),
+            Expanded(child: editor),
+          ],
         );
       },
     );

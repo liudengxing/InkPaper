@@ -64,6 +64,7 @@ class DesktopNoteListConnector extends StatefulWidget {
     required this.onNewNote,
     required this.onLoadMore,
     required this.onRefresh,
+    this.onOpenInNewTab,
     super.key,
   });
 
@@ -74,6 +75,9 @@ class DesktopNoteListConnector extends StatefulWidget {
   final VoidCallback onNewNote;
   final VoidCallback onLoadMore;
   final VoidCallback onRefresh;
+
+  /// 中键点击 / 右键「在新标签页打开」。
+  final ValueChanged<Note>? onOpenInNewTab;
 
   @override
   State<DesktopNoteListConnector> createState() =>
@@ -605,6 +609,7 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
                   workspace.clearMultiSelect();
                   _listFocusNode.requestFocus();
                 },
+                onOpenInNewTab: widget.onOpenInNewTab,
                 statusMessage: _statusMessage,
                 emptyTitle: isSearch
                     ? '没有找到匹配「${search.trimmedQuery}」的笔记'

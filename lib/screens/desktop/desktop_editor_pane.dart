@@ -56,6 +56,7 @@ class DesktopEditorPane extends StatefulWidget {
     this.onViewModeChanged,
     this.zenMode = false,
     this.onToggleZenMode,
+    this.onDirtyChanged,
   });
 
   final Note? note;
@@ -77,6 +78,9 @@ class DesktopEditorPane extends StatefulWidget {
 
   /// 切换禅模式（编辑区头部线框按钮回调）；为空时不显示该按钮。
   final VoidCallback? onToggleZenMode;
+
+  /// 未保存脏状态变化回调（供编辑区多标签显示脏标记）。
+  final ValueChanged<bool>? onDirtyChanged;
 
   @override
   State<DesktopEditorPane> createState() => DesktopEditorPaneState();
@@ -134,6 +138,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   String _aiSelectedText = '';
 
   bool get isDraft => widget.note == null;
+
+  /// 当前是否有未保存修改。
+  bool get isDirty => _dirty;
 
   EditorViewMode get _viewMode =>
       widget.onViewModeChanged != null ? widget.viewMode : _localViewMode;
@@ -218,6 +225,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final dirty = _controller.text.trimRight() != _savedContent;
     if (dirty != _dirty && mounted) {
       setState(() => _dirty = dirty);
+      widget.onDirtyChanged?.call(dirty);
     }
     _debounce?.cancel();
     if (_dirty && !isDraft) {
@@ -292,6 +300,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         _saving = false;
         _dirty = stillDirty;
       });
+      widget.onDirtyChanged?.call(stillDirty);
       if (stillDirty) {
         _debounce?.cancel();
         _debounce = Timer(_autoSaveDelay, () => unawaited(_save()));

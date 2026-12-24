@@ -51,6 +51,7 @@ class DesktopNoteList extends StatefulWidget {
     this.onBatchExportMarkdown,
     this.onBatchDelete,
     this.onClearMultiSelect,
+    this.onOpenInNewTab,
     this.statusMessage,
   });
 
@@ -96,6 +97,9 @@ class DesktopNoteList extends StatefulWidget {
   final ValueChanged<Set<String>>? onBatchExportMarkdown;
   final ValueChanged<Set<String>>? onBatchDelete;
   final VoidCallback? onClearMultiSelect;
+
+  /// 中键点击笔记项：在新标签页打开。
+  final ValueChanged<Note>? onOpenInNewTab;
 
   /// 一次性内联状态提示（批量操作结果等），为空不显示。
   final String? statusMessage;
@@ -386,6 +390,9 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
               ? null
               : () => widget.onShiftSelect!(note),
           onSecondaryTap: (position) => widget.onContextMenu(note, position),
+          onMiddleClick: widget.onOpenInNewTab == null
+              ? null
+              : () => widget.onOpenInNewTab!(note),
         );
       },
     );
@@ -419,6 +426,7 @@ class _NoteListTile extends StatefulWidget {
     this.searchQuery = '',
     this.onCtrlTap,
     this.onShiftTap,
+    this.onMiddleClick,
   });
 
   final Note note;
@@ -433,6 +441,7 @@ class _NoteListTile extends StatefulWidget {
   final ValueChanged<Offset> onSecondaryTap;
   final VoidCallback? onCtrlTap;
   final VoidCallback? onShiftTap;
+  final VoidCallback? onMiddleClick;
 
   @override
   State<_NoteListTile> createState() => _NoteListTileState();
@@ -485,6 +494,9 @@ class _NoteListTileState extends State<_NoteListTile> {
         },
         onSecondaryTapDown: (details) =>
             widget.onSecondaryTap(details.globalPosition),
+        onTertiaryTapDown: widget.onMiddleClick == null
+            ? null
+            : (_) => widget.onMiddleClick!(),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 90),
           decoration: BoxDecoration(

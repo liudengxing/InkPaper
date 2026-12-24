@@ -35,12 +35,14 @@ abstract final class PlatformCapabilities {
   /// 原生闹钟通道（AlarmManager / native_alarm）只在 Android 上存在。
   static bool get hasNativeAlarmChannel => isAndroid;
 
-  /// 系统级通知能力：Android/iOS 走 flutter_local_notifications；
-  /// Windows 暂无系统通知实现，提醒退化为应用内到点状态（详见交付文档）。
-  static bool get hasSystemNotifications => isAndroid || isIOS;
+  /// 系统级通知能力：Android/iOS 走 flutter_local_notifications，
+  /// Windows 走 local_notifier（WP-12 `DesktopNotificationService`）。
+  static bool get hasSystemNotifications => isAndroid || isIOS || isWindows;
 
-  /// 生物识别（指纹/人脸）启动锁只在移动端可用；桌面端退化为应用密码。
-  static bool get hasBiometricLock => isAndroid || isIOS;
+  /// 生物识别（指纹/人脸）启动锁：移动端走系统 BiometricPrompt，
+  /// Windows 走 Windows Hello（WP-12 `DesktopBiometricAdapter`）；
+  /// 无硬件 / 取消时平滑回退应用密码。
+  static bool get hasBiometricLock => isAndroid || isIOS || isWindows;
 
   /// 保存图片/视频到系统相册（image_gallery_saver_plus）只在移动端可用。
   static bool get hasSystemGallery => isAndroid || isIOS;

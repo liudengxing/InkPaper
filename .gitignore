@@ -160,6 +160,10 @@ _backup/
 
 # DSH sandbox ACL report (local only)
 /.acl-report/
+/.dsh-acl-report/
+
+# Local MCP client configuration (WorkBuddy / CloudBase)
+/config/mcporter.json
 
 # Local scratch: emulator logs, adb screenshots and UI dumps (never project source)
 .emulator_qb_boot*.err

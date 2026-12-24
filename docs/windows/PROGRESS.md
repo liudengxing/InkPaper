@@ -245,9 +245,9 @@ pwsh -NoProfile -File scripts\windows\build_release.ps1              # 全流程
 | 项 | 内容 |
 | --- | --- |
 | WP 编号 | `WP-02`（Wave 0 第 2 步，串行单子代理；未创建子代理，未开启 WP-03 及之后任务，未预装插件，未 push） |
-| 分支 / 基线 | `feature/windows-desktop`，HEAD 基线 `762006f`（已合入 main@392432e，版本 1.1.159+10262）；提交信息前缀 `refactor(desktop)`，提交号见 `git log` |
+| 分支 / 基线 | `feature/windows-desktop`，HEAD 基线 `762006f`（已合入 main@392432e，版本 1.1.159+10262）；提交信息前缀 `refactor(desktop)`。首拆提交 `719a33b`（拆分状态层 + 连接器 + 既有 11 条 widget 测试零回归），收尾提交 `a440c6a`（对齐搜索变更即时通知 + 清理 WP-02 单测 lint），均未 push、未 `--no-verify` |
 | 目标 | 把 1226 行巨型 `DesktopShell` 拆为清晰状态层 + 视图壳；顶层 `build()` 移除 `context.watch<AppProvider>()`，各栏按需 `Selector` 精准订阅，避免无关状态变化整棵三栏树重建 |
-| 结果 | `desktop_shell.dart` 由 1226 行降至 **390 行**；既有 11 条 widget 测试 **11/11 零回归**；新增 Controller 单测 **19/19 通过**；`flutter analyze` 0 error，唯一 warning 为既有基线 `_withdrawConsent`；`flutter build windows --debug` 成功 |
+| 结果 | `desktop_shell.dart` 由 1226 行降至 **390 行**；既有 11 条 widget 测试 **11/11 零回归**；新增 Controller 单测 **20/20 通过**；全量 `flutter analyze` **102 issues（0 error / 1 既有 warning `_withdrawConsent` / 101 既有 info）**，WP-02 改动 / 新增文件 0 error / 0 warning / 0 info；`flutter build windows --debug` 成功 |
 
 ### 1. 新目录结构
 
@@ -319,7 +319,7 @@ test/unit/
   - `desktop_shell_actions.dart`：笔记 / 标签右键菜单、标签重命名 / 删除、刷新、续页、WebDAV 立即同步、分享内容落库
   - `desktop_shell_shortcuts.dart`：全局快捷键映射构建（Ctrl/⌘+N、Ctrl/⌘+F、Ctrl/⌘+S、Ctrl+1~4、F5、Esc）
   - `desktop_note_visibility.dart`：分区 / 标签 / 搜索态可见列表纯函数 + 标题 / 空态文案
-- 新增测试：`test/unit/desktop_workspace_controller_test.dart`（6）、`desktop_search_controller_test.dart`（4）、`desktop_tag_index_controller_test.dart`（5）、`desktop_layout_controller_test.dart`（4），合计 19 条
+- 新增测试：`test/unit/desktop_workspace_controller_test.dart`（6）、`desktop_search_controller_test.dart`（5）、`desktop_tag_index_controller_test.dart`（5）、`desktop_layout_controller_test.dart`（4），合计 **20 条**
 
 ### 4. 订阅方式与顶层 build 核验
 
@@ -330,11 +330,17 @@ test/unit/
 ### 5. 验证记录（2026-12-24）
 
 - `dart format`：改动 / 新增 Dart 文件全部格式化通过（pre-commit 钩子 `dart format --output=none --set-exit-if-changed`）。
-- `flutter analyze lib/screens/desktop/ test/unit/`：0 error / 0 warning / 0 info；全量 `flutter analyze`：**0 error**，warning 1（既有 `lib/services/analytics/analytics_coordinator.dart:520 _withdrawConsent`，本轮未改该文件），其余为既有 info。
-- `flutter test test/widget_tests/desktop_shell_test.dart`：**11/11 全部通过**（既有测试文件未改动、零回归；快捷键与纸本视觉兼容）。
-- 新增 Controller 单测：**19/19 全部通过**——搜索 220ms 防抖（窗口内不取数、连续输入只触发一次）、`_searchSeq` 迟到结果丢弃、清空重置；删除笔记后标签计数刷新、重建异常保留旧计数、展开态退役；布局宽度 / 折叠 / 禅模式 / 预览模式经内存 fake 存储持久化并可被新实例读回、越界钳制、读取失败回退默认；工作区选择 / 草稿 / 设置 / 标签跟随。
+- `flutter analyze lib/screens/desktop/ test/unit/`：0 error / 0 warning / 0 info；全量 `flutter analyze`：**102 issues = 0 error + 1 warning + 101 info**。warning 1 为既有基线 `lib/services/analytics/analytics_coordinator.dart:520 _withdrawConsent`（本轮未改该文件）；101 条 info 全部位于既有未改动文件，WP-02 改动 / 新增的 4 个 Controller、7 个 `shell/` 连接器、`desktop_shell.dart` 与 4 个新单测文件均 0 info。
+- `flutter test test/widget_tests/desktop_shell_test.dart test/unit/desktop_workspace_controller_test.dart test/unit/desktop_search_controller_test.dart test/unit/desktop_tag_index_controller_test.dart test/unit/desktop_layout_controller_test.dart`：**31/31 全部通过**（既有 widget 测试 **11/11 零回归**，既有测试文件未改动；新增 Controller 单测 **20/20**）。
+- 新增 Controller 单测：**20/20 全部通过**——搜索 220ms 防抖（窗口内不取数、连续输入只触发一次）、**输入新关键词立即通知且 loading=true、结果仍为旧值直到防抖触发**、`_searchSeq` 迟到结果丢弃、清空重置；删除笔记后标签计数刷新、重建异常保留旧计数、展开态退役；布局宽度 / 折叠 / 禅模式 / 预览模式经内存 fake 存储持久化并可被新实例读回、越界钳制、读取失败回退默认；工作区选择 / 草稿 / 设置 / 标签跟随。
 - `flutter build windows --debug`：成功，产物 `build\windows\x64\runner\Debug\inkpaper.exe`（约 72.3s）。
 - 白名单核验：未改 `pubspec.yaml` / `pubspec.lock` / `android/` / `windows/` / `lib/models/` / `lib/providers/` / `lib/services/` / 既有测试文件；未引入新依赖；原仓库 `F:\VibeCoding Project\InkPaper` 全程只读。
+
+### 5.1 收尾对齐（2026-12-24，提交 `a440c6a`）
+
+- **搜索变更即时通知对齐**：基线 `762006f` 的 `_onSearchChanged` 在 `query != _query` 分支里调用 `setState(...)` 立即重建（`_query` 更新、`_searchSeq++`、`_searchLoading = true` 立刻反映到 UI）；首拆版 `DesktopSearchController.onChanged` 的非空分支只改字段并排 Timer，缺 `notifyListeners()`，220ms 防抖窗口内 `isSearching` / `loading` 变化不会通知订阅者，与原行为不一致。收尾在「关键词变化」分支末尾补 `notifyListeners()`（保持窗口内不取数、只通知一次），并补单测「输入非空新关键词后立即通知且 loading=true，结果仍为旧值直到防抖触发」。
+- **单测 lint 清理**：首拆版 3 个新单测文件共 15 条 info——`desktop_search_controller_test.dart`（`directives_ordering` ×1、`avoid_redundant_argument_values` ×2、`require_trailing_commas` ×5）、`desktop_tag_index_controller_test.dart`（冗余实参 ×2、尾逗号 ×3）、`desktop_workspace_controller_test.dart`（冗余实参 ×2）。经 `dart format` 后手工补集合字面量尾逗号、去掉与默认值相同的实参（`DateTime(2026, 1, 1)` → `DateTime(2026)`）、import 按 models → screens → services 字母序整理；清理后 4 个新单测文件 0 info。
+- **行数复核**：`desktop_shell.dart` 390 行（≤400）；`state/` 155（workspace）/ 180（layout）/ 148（search）/ 116（tag_index）；`shell/` 97（nav）/ 145（note_list）/ 106（editor）/ 136（body）/ 427（actions）/ 36（shortcuts）/ 73（visibility）。
 
 ### 6. 遗留项 / 风险
 

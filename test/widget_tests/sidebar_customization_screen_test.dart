@@ -7,27 +7,40 @@ import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-Widget _wrap(Widget child) => ChangeNotifierProvider(
-      create: (_) => AppProvider(),
-      child: MaterialApp(home: child),
-    );
+Widget _wrap(Widget child, {AppProvider? provider}) => provider != null
+    ? ChangeNotifierProvider<AppProvider>.value(
+        value: provider,
+        child: MaterialApp(home: child),
+      )
+    : ChangeNotifierProvider(
+        create: (_) => AppProvider(),
+        child: MaterialApp(home: child),
+      );
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
   testWidgets('侧栏设置项使用独立齿轮，复用线框尺寸', (tester) async {
     final row = SidebarMenuItem.fromId('settings')!;
     await tester.pumpWidget(
       MaterialApp(
-        home: Builder(builder: (context) {
-          return Row(
-            children: [
-              SettingsIcon(sidebarMenuGlyph(row),
-                  color: SettingsPalette.icon(context)),
-              const SizedBox(width: SettingsMetrics.iconGap),
-              Text('设置', style: SettingsPalette.rowTitle),
-            ],
-          );
-        }),
+        home: Builder(
+          builder: (context) {
+            return Row(
+              children: [
+                SettingsIcon(
+                  sidebarMenuGlyph(row),
+                  color: SettingsPalette.icon(context),
+                ),
+                const SizedBox(width: SettingsMetrics.iconGap),
+                const Text('设置', style: SettingsPalette.rowTitle),
+              ],
+            );
+          },
+        ),
       ),
     );
     final title = find.text('设置');
@@ -38,8 +51,10 @@ void main() {
     );
     expect(sideIcon.glyph, SettingsGlyph.settings);
     expect(sideIcon.size, SettingsMetrics.iconSize);
-    expect(sidebarMenuGlyph(SidebarMenuItem.fromId('all_notes')!),
-        isNot(sideIcon.glyph));
+    expect(
+      sidebarMenuGlyph(SidebarMenuItem.fromId('all_notes')!),
+      isNot(sideIcon.glyph),
+    );
   });
 
   group('SidebarCustomizationScreen（A-11 sliver 化回归）', () {
@@ -73,20 +88,39 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('SB-03 切换「显示活动记录」开关不抛异常且保持渲染', (tester) async {
-      await tester.pumpWidget(_wrap(const SidebarCustomizationScreen()));
+    testWidgets('SB-03 切换「显示活动记录」开关立即保存且不抛异常', (tester) async {
+      final provider = AppProvider();
+      addTearDown(provider.dispose);
+      final initialShowHeatmap = provider.appConfig.sidebarConfig.showHeatmap;
+
+      await tester.pumpWidget(
+        _wrap(const SidebarCustomizationScreen(), provider: provider),
+      );
       await tester.pump();
 
       final firstSwitch = find.byType(Switch).first;
       await tester.tap(firstSwitch, warnIfMissed: false);
-      await tester.pump();
+      await tester.pumpAndSettle();
 
       expect(find.byType(SidebarCustomizationScreen), findsOneWidget);
+      expect(
+        provider.appConfig.sidebarConfig.showHeatmap,
+        !initialShowHeatmap,
+      );
+      expect(find.text('保存'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('SB-04 拖动手柄可重排菜单项并亮出「保存」', (tester) async {
-      await tester.pumpWidget(_wrap(const SidebarCustomizationScreen()));
+    testWidgets('SB-04 拖动手柄可重排菜单项并立即生效（无「保存」按钮）', (tester) async {
+      final provider = AppProvider();
+      addTearDown(provider.dispose);
+      final initialOrder = List<String>.from(
+        provider.appConfig.sidebarConfig.itemOrder,
+      );
+
+      await tester.pumpWidget(
+        _wrap(const SidebarCustomizationScreen(), provider: provider),
+      );
       await tester.pump();
 
       // 明确拖「随机回顾」那一行的手柄（手柄是 ListTile 的 leading，
@@ -114,9 +148,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 换位成功会进入「有未保存改动」状态。列表拖动时可能自动滚动，
-      // 屏幕坐标不可靠（拖「随机回顾」换位后它反而上移一行），不比坐标。
-      expect(find.text('保存'), findsOneWidget);
+      // 实时保存：不再显示右上角「保存」按钮，新顺序立即写入 AppProvider。
+      expect(find.text('保存'), findsNothing);
+      expect(
+        provider.appConfig.sidebarConfig.itemOrder,
+        isNot(equals(initialOrder)),
+      );
       expect(tester.takeException(), isNull);
     });
   });

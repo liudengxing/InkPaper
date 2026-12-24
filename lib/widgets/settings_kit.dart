@@ -92,10 +92,177 @@ class SettingsPalette {
       Theme.of(context).brightness == Brightness.dark
           ? const Color(0xFF0E1512)
           : Colors.white;
+
+  /// 全应用唯一危险语义色（删除、卸载、不可逆操作）。
+  static Color danger(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+          ? const Color(0xFFE08A78)
+          : const Color(0xFFB4533F);
+}
+
+/// 全应用统一的 AppBar 左上角导航按钮（返回 / 侧栏菜单 / 模态关闭）。
+///
+/// 统一使用 1.5px 线框 [SettingsIcon] 与 `colorScheme.onSurface`（绝不用主题绿，
+/// 避免各页面左上角图标粗细、形态、颜色不统一）。
+class AppBarNavButton extends StatelessWidget {
+  const AppBarNavButton._({
+    required this.glyph,
+    required this.onPressed,
+    this.tooltip,
+    this.size = 21,
+    super.key,
+  });
+
+  factory AppBarNavButton.back(
+    BuildContext context, {
+    VoidCallback? onPressed,
+    String? tooltip,
+    Key? key,
+  }) =>
+      AppBarNavButton._(
+        key: key,
+        glyph: SettingsGlyph.chevronLeft,
+        tooltip: tooltip ?? MaterialLocalizations.of(context).backButtonTooltip,
+        onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+      );
+
+  factory AppBarNavButton.menu(
+    BuildContext context, {
+    required VoidCallback onPressed,
+    String? tooltip,
+    Key? key,
+  }) =>
+      AppBarNavButton._(
+        key: key,
+        glyph: SettingsGlyph.menu,
+        tooltip:
+            tooltip ?? MaterialLocalizations.of(context).openAppDrawerTooltip,
+        onPressed: onPressed,
+      );
+
+  factory AppBarNavButton.close(
+    BuildContext context, {
+    VoidCallback? onPressed,
+    String? tooltip,
+    Key? key,
+  }) =>
+      AppBarNavButton._(
+        key: key,
+        glyph: SettingsGlyph.close,
+        size: 20,
+        tooltip:
+            tooltip ?? MaterialLocalizations.of(context).closeButtonTooltip,
+        onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+      );
+
+  final SettingsGlyph glyph;
+  final VoidCallback onPressed;
+  final String? tooltip;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        onPressed: onPressed,
+        tooltip: tooltip,
+        icon: SettingsIcon(
+          glyph,
+          size: size,
+          color: Theme.of(context).colorScheme.onSurface,
+        ),
+      );
+}
+
+/// 统一纸本确认弹层：替代各页面分散的裸 `AlertDialog`。
+///
+/// 返回 `true` = 用户点了确认按钮；`false` / `null` = 取消或关闭。
+Future<bool?> showSettingsConfirmDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String? confirmLabel,
+  String? cancelLabel,
+  bool destructive = false,
+  bool showCancel = true,
+}) {
+  final isZh = Localizations.localeOf(context).languageCode == 'zh';
+  final okText = confirmLabel ?? (isZh ? '确定' : 'Confirm');
+  final cancelText = cancelLabel ?? (isZh ? '取消' : 'Cancel');
+  return showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final accent = destructive
+          ? SettingsPalette.danger(dialogContext)
+          : SettingsPalette.accent(dialogContext);
+      final onButton =
+          destructive ? Colors.white : SettingsPalette.onAccent(dialogContext);
+      return SettingsDialog(
+        title: title,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 18),
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.55,
+                  color: Theme.of(dialogContext)
+                      .colorScheme
+                      .onSurface
+                      .withValues(alpha: 0.78),
+                ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (showCancel) ...[
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    style: TextButton.styleFrom(
+                      foregroundColor: SettingsPalette.subtitle(dialogContext),
+                    ),
+                    child: Text(cancelText),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: accent,
+                    foregroundColor: onButton,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  child: Text(okText),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 /// 目录弹层。由设置页打开、需要沿用「纸本目录」语言时使用；
 /// 返回键和焦点行为交给 PopScope / Navigator，不在这里拦截。
+class _SettingsDialogFirstChild extends InheritedWidget {
+  const _SettingsDialogFirstChild({required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_SettingsDialogFirstChild>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(covariant _SettingsDialogFirstChild oldWidget) =>
+      false;
+}
+
 class SettingsDialog extends StatelessWidget {
   const SettingsDialog({
     required this.title,
@@ -133,10 +300,9 @@ class SettingsDialog extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                height: SettingsMetrics.dialogHeaderHeight,
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
                       child: Semantics(
@@ -170,7 +336,10 @@ class SettingsDialog extends StatelessWidget {
                   ],
                 ),
               ),
-              ...children,
+              if (children.isNotEmpty) ...[
+                _SettingsDialogFirstChild(child: children.first),
+                ...children.sublist(1),
+              ],
               if (content case final content?) content,
             ],
           ),
@@ -218,15 +387,11 @@ class SettingsChoiceRow extends StatelessWidget {
       label: label,
       excludeSemantics: true,
       child: Material(
-        color: selected
-            ? colors.onSurface.withValues(alpha: 0.035)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
+        color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
           focusColor: SettingsPalette.accent(context).withValues(alpha: 0.1),
           hoverColor: colors.onSurface.withValues(alpha: 0.03),
-          borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: preview != null
@@ -260,6 +425,9 @@ class SettingsChoiceRow extends StatelessWidget {
                           label,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontSize: 15.5,
+                            color: selected
+                                ? SettingsPalette.accent(context)
+                                : foreground,
                             fontWeight:
                                 selected ? FontWeight.w600 : FontWeight.w500,
                             height: 1.3,
@@ -635,8 +803,13 @@ class SettingsSection extends StatelessWidget {
     }
 
     final title = this.title;
+    final topGap = (title == null &&
+            trailing == null &&
+            _SettingsDialogFirstChild.of(context))
+        ? 0.0
+        : SettingsMetrics.sectionGap;
     return Padding(
-      padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
+      padding: EdgeInsets.only(top: topGap),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -927,7 +1100,7 @@ class SettingsActionButton extends StatelessWidget {
         label: hasLabel ? null : tooltip,
         excludeSemantics: hasLabel,
         child: Material(
-          color: accent.withValues(alpha: 0.08),
+          color: hasLabel ? accent.withValues(alpha: 0.08) : Colors.transparent,
           borderRadius: BorderRadius.circular(SettingsMetrics.rowRadius),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

@@ -1014,6 +1014,12 @@ class Translations {
       'en':
           'Pack videos too; the archive grows a lot and clips over 150MB are skipped',
     },
+    'includeRecordingsLabel': {'zh': '包含录音', 'en': 'Include Recordings'},
+    'includeRecordingsDescription': {
+      'zh': '把笔记里的录音一并打包进备份 ZIP；关闭后备份只含文字，不含录音',
+      'en':
+          'Pack note recordings into the backup ZIP; turn off to back up text only',
+    },
     'includeTagsLabel': {'zh': '包含标签', 'en': 'Include Tags'},
     'includeTagsDescription': {'zh': '保留笔记的标签信息', 'en': 'Keep tag information'},
     'encryptionOptionsTitle': {'zh': '加密选项', 'en': 'Encryption Options'},
@@ -2592,6 +2598,14 @@ class Translations {
     'webdavVideosDeferred': {
       'zh': '按选择跳过视频：{count} 个',
       'en': 'Videos skipped: {count}',
+    },
+    'webdavRecordingsUploaded': {
+      'zh': '录音：{count} 个',
+      'en': 'Recordings: {count}',
+    },
+    'webdavRecordingsRestored': {
+      'zh': '恢复录音：{count} 个',
+      'en': 'Recordings restored: {count}',
     },
     'webdavBackupNotesCount': {
       'zh': '笔记：{count} 条',

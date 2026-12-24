@@ -307,7 +307,7 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
                 content: Text(
                   '${AppLocalizationsSimple.of(context)?.updatingFailed ?? '更新失败'}: $e',
                 ),
-                backgroundColor: Colors.red,
+                backgroundColor: SettingsPalette.danger(context),
               ),
             );
           }
@@ -508,14 +508,10 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         automaticallyImplyLeading: false,
-        leading: IconButton(
+        leading: AppBarNavButton.menu(
+          context,
           tooltip: '菜单',
           onPressed: _openDrawer,
-          icon: SettingsIcon(
-            SettingsGlyph.menu,
-            size: 22,
-            color: SettingsPalette.icon(context),
-          ),
         ),
         centerTitle: true,
         title: Text(

@@ -1,12 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
-import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/ai_insight_engine.dart';
 import 'package:inkpaper/services/deepseek_api_service.dart';
-import 'package:inkpaper/services/iflytek_speech_service.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -28,13 +30,10 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   final _modelController = TextEditingController();
   final _customContinuationPromptController = TextEditingController();
   final _customPeriodicReviewPromptController = TextEditingController();
-  final _iflytekAppIdController = TextEditingController();
-  final _iflytekApiKeyController = TextEditingController();
-  final _iflytekApiSecretController = TextEditingController();
+  late final AppProvider _appProvider;
+  Timer? _autoSaveTimer;
   bool _obscureApiKey = true;
-  bool _obscureIflytekApiKey = true;
-  bool _obscureIflytekApiSecret = true;
-  bool _speechInputEnabled = false;
+  bool _localSpeechEnabled = false;
 
   // API 服务预设：DeepSeek 官方 / 自定义（兼容 OpenAI 格式的任意服务）
   String _apiPreset = AppConfig.AI_PRESET_DEEPSEEK;
@@ -47,6 +46,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   void initState() {
     super.initState();
     final appProvider = Provider.of<AppProvider>(context, listen: false);
+    _appProvider = appProvider;
     final appConfig = appProvider.appConfig;
 
     // 初始化输入框
@@ -57,12 +57,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         appConfig.customContinuationPrompt ?? '';
     _customPeriodicReviewPromptController.text =
         appConfig.customPeriodicReviewPrompt ?? '';
-    _iflytekAppIdController.text = appConfig.iflytekAppId ?? '';
-    _iflytekApiKeyController.text = appConfig.iflytekApiKey ?? '';
-    _iflytekApiSecretController.text = appConfig.iflytekApiSecret ?? '';
-    _speechInputEnabled =
-        appConfig.speechRecognitionMode == AppConfig.SPEECH_MODE_IFLYTEK &&
-            appConfig.iflytekSpeechEnabled;
+    _localSpeechEnabled = appConfig.localSpeechEnabled;
 
     // API 服务预设：旧配置按地址/模型推断，新配置直接读字段
     _apiPreset = appConfig.aiApiPreset;
@@ -74,18 +69,27 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
       _apiUrlController.text = AppConfig.DEEPSEEK_API_URL;
       _modelController.text = _deepseekModel;
     }
+
+    _apiUrlController.addListener(_scheduleAutoSave);
+    _apiKeyController.addListener(_scheduleAutoSave);
+    _modelController.addListener(_scheduleAutoSave);
+    _customContinuationPromptController.addListener(_scheduleAutoSave);
+    _customPeriodicReviewPromptController.addListener(_scheduleAutoSave);
   }
 
   @override
   void dispose() {
+    if (_autoSaveTimer?.isActive ?? false) {
+      _autoSaveTimer?.cancel();
+      unawaited(_persistFields());
+    } else {
+      _autoSaveTimer?.cancel();
+    }
     _apiUrlController.dispose();
     _apiKeyController.dispose();
     _modelController.dispose();
     _customContinuationPromptController.dispose();
     _customPeriodicReviewPromptController.dispose();
-    _iflytekAppIdController.dispose();
-    _iflytekApiKeyController.dispose();
-    _iflytekApiSecretController.dispose();
     super.dispose();
   }
 
@@ -96,7 +100,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
     final l10n = AppLocalizationsSimple.of(context) ??
         AppLocalizationsSimple(Localizations.localeOf(context));
     final isDesktop = ResponsiveUtils.isDesktop(context);
-    final saveLabel = _text('保存', 'Save');
 
     return SettingsScaffold(
       title: l10n.aiSettings,
@@ -112,14 +115,6 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
           ),
         ),
       ],
-      bottomBar: Tooltip(
-        message: saveLabel,
-        child: SettingsPrimaryButton(
-          label: saveLabel,
-          glyph: SettingsGlyph.check,
-          onPressed: () => _saveSettings(appProvider),
-        ),
-      ),
       children: [
         SettingsSection(
           title: l10n.aiFeatures,
@@ -174,6 +169,19 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         _modelController.text = _deepseekModel;
       }
     });
+    unawaited(_persistFields());
+  }
+
+  /// 语音模型入口的副标题：当前选的模型名（null = 默认轻量模型）。
+  String _voiceModelLabel() {
+    final id =
+        Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
+    final resolvedId = id ?? VoiceModelCatalog.defaultModelId;
+    final label = VoiceModelCatalog.find(resolvedId)?.label;
+    if (label != null) {
+      return label;
+    }
+    return id ?? _text('轻量模型', 'Lightweight model');
   }
 
   Widget _buildSpeechSettings(BuildContext context) => Column(
@@ -184,65 +192,45 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
             children: [
               SettingsSwitchRow(
                 glyph: SettingsGlyph.mic,
-                title: _text('讯飞语音输入', 'iFlytek voice input'),
+                title: _text('本地语音输入', 'On-device voice input'),
                 subtitle: _text(
-                  '开启并填好讯飞密钥后，首页输入条会显示麦克风。语音发送至讯飞转写，费用由讯飞账号承担。',
-                  'Enable it and enter your iFlytek keys to show the mic on Home. Audio is sent to iFlytek and billed to your iFlytek account.',
+                  '使用本地语音模型，离线可用，无需账号或密钥。模型需先在「语音模型」中下载。',
+                  'Uses an on-device voice model. Works offline; no account or '
+                      'key needed. Download the model under Voice model first.',
                 ),
-                value: _speechInputEnabled,
-                onChanged: (value) =>
-                    setState(() => _speechInputEnabled = value),
+                value: _localSpeechEnabled,
+                onChanged: (value) async {
+                  setState(() => _localSpeechEnabled = value);
+                  final provider =
+                      Provider.of<AppProvider>(context, listen: false);
+                  await provider.updateConfig(
+                    provider.appConfig.copyWith(localSpeechEnabled: value),
+                  );
+                },
               ),
             ],
           ),
-          if (_speechInputEnabled) ...[
-            SettingsSection(
-              divided: false,
-              children: [
-                _settingsField(
-                  context,
-                  glyph: SettingsGlyph.star,
-                  label: 'APPID',
-                  controller: _iflytekAppIdController,
-                  hint: _text('讯飞控制台的 APPID', 'APPID from iFlytek console'),
-                ),
-                _settingsField(
-                  context,
-                  glyph: SettingsGlyph.key,
-                  label: 'APIKey',
-                  controller: _iflytekApiKeyController,
-                  obscureText: _obscureIflytekApiKey,
-                  toggleVisibility: () => setState(
-                    () => _obscureIflytekApiKey = !_obscureIflytekApiKey,
-                  ),
-                ),
-                _settingsField(
-                  context,
-                  glyph: SettingsGlyph.lock,
-                  label: 'APISecret',
-                  controller: _iflytekApiSecretController,
-                  obscureText: _obscureIflytekApiSecret,
-                  toggleVisibility: () => setState(
-                    () => _obscureIflytekApiSecret = !_obscureIflytekApiSecret,
-                  ),
-                ),
-              ],
-            ),
+          if (_localSpeechEnabled)
             SettingsSection(
               children: [
                 SettingsRow(
-                  glyph: SettingsGlyph.link,
-                  title: _text('测试讯飞连接', 'Test iFlytek'),
-                  onTap: _testIflytekConnection,
-                ),
-                SettingsRow(
-                  glyph: SettingsGlyph.help,
-                  title: _text('对接教程', 'Setup Guide'),
-                  onTap: _showIflytekSetupGuide,
+                  glyph: SettingsGlyph.mic,
+                  title: _text('语音模型', 'Voice model'),
+                  subtitle: _voiceModelLabel(),
+                  onTap: () => context.push('/voice-model-settings'),
                 ),
               ],
             ),
-          ],
+          SettingsInfo(
+            _text(
+              '提示：受端侧算力与模型体积限制，本地语音的识别准确率与响应速度不如云端方案。若追求更快更准的语音输入体验，建议直接使用「豆包输入法」或「微信输入法」自带的语音输入。',
+              'Tip: On-device voice models are constrained by local compute '
+                  'and model size, so accuracy and speed may lag behind cloud '
+                  'solutions. For faster, more accurate dictation, we '
+                  'recommend using the built-in voice input of Doubao Input '
+                  'or WeChat Input.',
+            ),
+          ),
         ],
       );
 
@@ -323,6 +311,7 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
                   _deepseekModel = model;
                   _modelController.text = model;
                 });
+                unawaited(_persistFields());
               }
             },
           ),
@@ -813,11 +802,12 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
       if (mounted) {
         if (success) {
+          unawaited(_persistFields());
           SnackBarUtils.showSuccess(
             context,
             _text(
-              'API 连接测试成功，请点击右上角保存配置',
-              'API connection succeeded. Save the settings to apply.',
+              'API 连接测试成功，配置已自动保存',
+              'API connection succeeded. Settings are saved automatically.',
             ),
           );
         } else {
@@ -877,135 +867,48 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
 
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-        title: Text(
-          _text('连接失败', 'Connection failed'),
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final row in rows) ...[
-                Text(
-                  row.$1,
-                  style: TextStyle(fontSize: 12, color: labelColor),
+      builder: (dialogContext) => SettingsDialog(
+        title: _text('连接失败', 'Connection failed'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.5,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final row in rows) ...[
+                      Text(
+                        row.$1,
+                        style: TextStyle(fontSize: 12, color: labelColor),
+                      ),
+                      const SizedBox(height: 2),
+                      SelectableText(
+                        row.$2,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.45,
+                          color: textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                  ],
                 ),
-                const SizedBox(height: 2),
-                SelectableText(
-                  row.$2,
-                  style:
-                      TextStyle(fontSize: 13, height: 1.45, color: textColor),
-                ),
-                const SizedBox(height: 12),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(_text('知道了', 'OK')),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _testIflytekConnection() async {
-    final config = _speechConfigFromInputs(
-      Provider.of<AppProvider>(
-        context,
-        listen: false,
-      ).appConfig,
-    );
-
-    if (!IflytekSpeechService(config).isConfigured) {
-      SnackBarUtils.showWarning(
-        context,
-        _text(
-          '请先填写完整的 APPID、APIKey 和 APISecret',
-          'Enter APPID, APIKey, and APISecret first',
-        ),
-      );
-      return;
-    }
-
-    SnackBarUtils.showInfo(
-      context,
-      _text('正在测试讯飞连接...', 'Testing iFlytek connection...'),
-    );
-    final ok = await IflytekSpeechService(config).testConnection();
-    if (!mounted) {
-      return;
-    }
-    if (ok) {
-      SnackBarUtils.showSuccess(
-        context,
-        _text('讯飞连接成功，请点击右上角保存', 'iFlytek connected. Save to apply.'),
-      );
-    } else {
-      SnackBarUtils.showError(
-        context,
-        _text(
-          '讯飞连接失败，请检查密钥、额度和网络',
-          'iFlytek connection failed. Check keys, quota, and network.',
-        ),
-      );
-    }
-  }
-
-  AppConfig _speechConfigFromInputs(AppConfig base) {
-    final appId = _iflytekAppIdController.text.trim();
-    final apiKey = _iflytekApiKeyController.text.trim();
-    final apiSecret = _iflytekApiSecretController.text.trim();
-    return base.copyWith(
-      speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
-      iflytekSpeechEnabled: _speechInputEnabled,
-      iflytekAppId: appId.isEmpty ? null : appId,
-      iflytekApiKey: apiKey.isEmpty ? null : apiKey,
-      iflytekApiSecret: apiSecret.isEmpty ? null : apiSecret,
-      updateIflytekAppId: true,
-      updateIflytekApiKey: true,
-      updateIflytekApiSecret: true,
-    );
-  }
-
-  void _showIflytekSetupGuide() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_text('讯飞语音识别对接教程', 'iFlytek Setup Guide')),
-        content: SingleChildScrollView(
-          child: Text(
-            _text(
-              '1. 打开讯飞开放平台，进入控制台\n'
-                  '2. 创建应用，开通“语音听写/实时语音转写”能力\n'
-                  '3. 在应用详情复制 APPID、APIKey、APISecret\n'
-                  '4. 回到 InkPaper 填入上方三个字段并测试连接\n'
-                  '5. 返回首页，输入条右侧会出现麦克风；编辑器里也可点麦克风补充\n\n'
-                  '注意：开启后语音会发送到讯飞接口识别，调用额度和费用由你的讯飞账号承担。',
-              '1. Open iFlytek Open Platform and enter the console\n'
-                  '2. Create an app and enable speech dictation / real-time ASR\n'
-                  '3. Copy APPID, APIKey, and APISecret from the app detail page\n'
-                  '4. Enter them in InkPaper and test the connection\n'
-                  '5. Back on Home, a mic appears in the composer bar; the editor mic works too\n\n'
-                  'Note: when enabled, audio is sent to iFlytek for recognition. Quota and costs belong to your iFlytek account.',
+              ),
             ),
-          ),
+            SettingsPrimaryButton(
+              label: _text('知道了', 'OK'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(AppLocalizationsSimple.of(context)?.confirm ?? '确定'),
-          ),
-        ],
       ),
     );
   }
@@ -1013,70 +916,81 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
   void _showFAQDialog() {
     showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(_text('AI 配置说明', 'AI setup')),
-        scrollable: true,
+      builder: (dialogContext) => SettingsDialog(
+        title: _text('AI 配置说明', 'AI setup'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildFAQItem(
-              context,
-              question: '🔑 API 密钥从哪里来？',
-              answer: '请到对应 AI 服务商控制台创建 API Key。\n\n'
-                  '常见兼容 OpenAI 格式的服务商包括：\n'
-                  '• DeepSeek：platform.deepseek.com\n'
-                  '• 智谱 GLM：open.bigmodel.cn\n'
-                  '• 通义千问：dashscope.aliyun.com\n'
-                  '• Moonshot：platform.moonshot.cn\n'
-                  '• OpenAI：platform.openai.com\n\n'
-                  '具体模型名和可用 API 地址以服务商当前文档为准。',
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.55,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildFAQItem(
+                      context,
+                      question: '🔑 API 密钥从哪里来？',
+                      answer: '请到对应 AI 服务商控制台创建 API Key。\n\n'
+                          '常见兼容 OpenAI 格式的服务商包括：\n'
+                          '• DeepSeek：platform.deepseek.com\n'
+                          '• 智谱 GLM：open.bigmodel.cn\n'
+                          '• 通义千问：dashscope.aliyun.com\n'
+                          '• Moonshot：platform.moonshot.cn\n'
+                          '• OpenAI：platform.openai.com\n\n'
+                          '具体模型名和可用 API 地址以服务商当前文档为准。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '🧩 模型名称怎么填？',
+                      answer:
+                          '模型名称直接填写服务商文档中的 model 字段，例如 deepseek-flash、gpt-4o、qwen-plus。\n\n'
+                          '“示例”按钮只负责快速填入常见模型和 API 地址，不限制你输入新模型。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '❌ 连接失败？',
+                      answer: '1. 检查 API 地址格式（需 https://）\n'
+                          '2. 确认 API 密钥完整复制无误\n'
+                          '3. 确认模型名和服务商当前文档一致\n'
+                          '4. 检查账户额度、网络和服务商可用状态\n\n'
+                          '可以先用“测试 API 连接”验证当前输入框内容。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '🔧 高级功能',
+                      answer: '• 模型输入框：支持任意兼容 OpenAI 格式的模型名\n'
+                          '• 聚合服务：可配置兼容 OpenAI 格式的中转服务\n'
+                          '• 自定义提示词：个性化 AI 输出风格\n'
+                          '• API 地址可自定义（代理/自建服务）',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '🔒 安全说明',
+                      answer: 'API 密钥在本机加密保存，请求时用于向你配置的 AI 服务验证身份。\n'
+                          'AI 功能仅在你主动点击时调用，不会自动运行。',
+                    ),
+                    _buildFAQItem(
+                      context,
+                      question: '配置原则',
+                      answer: '1. 优先按服务商官方文档填写 API 地址和模型名\n'
+                          '2. 保存前先测试连接，避免保存不可用配置\n'
+                          '3. 自定义模式可填写服务商提供的新模型名',
+                    ),
+                  ],
+                ),
+              ),
             ),
-            _buildFAQItem(
-              context,
-              question: '🧩 模型名称怎么填？',
-              answer:
-                  '模型名称直接填写服务商文档中的 model 字段，例如 deepseek-flash、gpt-4o、qwen-plus。\n\n'
-                  '“示例”按钮只负责快速填入常见模型和 API 地址，不限制你输入新模型。',
-            ),
-            _buildFAQItem(
-              context,
-              question: '❌ 连接失败？',
-              answer: '1. 检查 API 地址格式（需 https://）\n'
-                  '2. 确认 API 密钥完整复制无误\n'
-                  '3. 确认模型名和服务商当前文档一致\n'
-                  '4. 检查账户额度、网络和服务商可用状态\n\n'
-                  '可以先用“测试 API 连接”验证当前输入框内容。',
-            ),
-            _buildFAQItem(
-              context,
-              question: '🔧 高级功能',
-              answer: '• 模型输入框：支持任意兼容 OpenAI 格式的模型名\n'
-                  '• 聚合服务：可配置兼容 OpenAI 格式的中转服务\n'
-                  '• 自定义提示词：个性化 AI 输出风格\n'
-                  '• API 地址可自定义（代理/自建服务）',
-            ),
-            _buildFAQItem(
-              context,
-              question: '🔒 安全说明',
-              answer: 'API 密钥在本机加密保存，请求时用于向你配置的 AI 服务验证身份。\n'
-                  'AI 功能仅在你主动点击时调用，不会自动运行。',
-            ),
-            _buildFAQItem(
-              context,
-              question: '配置原则',
-              answer: '1. 优先按服务商官方文档填写 API 地址和模型名\n'
-                  '2. 保存前先测试连接，避免保存不可用配置\n'
-                  '3. 自定义模式可填写服务商提供的新模型名',
+            SettingsPrimaryButton(
+              label: _text('关闭', 'Close'),
+              onPressed: () => Navigator.pop(dialogContext),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(_text('关闭', 'Close')),
-          ),
-        ],
       ),
     );
   }
@@ -1202,121 +1116,59 @@ class _AiSettingsScreenState extends State<AiSettingsScreen> {
         ],
       );
 
-  // 🔧 清理和验证 API Key（防止粘贴污染：零宽字符、引号、Bearer 前缀）
-  String? _cleanAndValidateApiKey(String apiKey) {
-    if (apiKey.isEmpty) {
-      return null;
-    }
-
-    final cleaned = AppConfig.sanitizeApiKey(apiKey);
-
-    if (cleaned.isEmpty) {
-      throw const FormatException('API Key 不能为空');
-    }
-
-    // 非 ASCII 进不了请求头，服务端只会回「密钥无效」，不如在这里说清楚
-    if (cleaned.runes.any((rune) => rune > 127)) {
-      throw const FormatException('API Key 包含非法字符，请重新复制粘贴');
-    }
-
-    return cleaned;
+  void _scheduleAutoSave() {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persistFields()),
+    );
   }
 
-  // 保存设置
-  Future<void> _saveSettings(AppProvider appProvider) async {
+  /// 静默自动保存所有输入框和下拉配置（无需「保存」按钮）
+  Future<void> _persistFields() async {
+    final current = _appProvider.appConfig;
     final apiUrl = _apiUrlController.text.trim();
-    var apiKey = _apiKeyController.text.trim();
+    final apiKey = AppConfig.sanitizeApiKey(_apiKeyController.text.trim());
     final model = _modelController.text.trim();
-
-    // 验证输入
-    if (appProvider.appConfig.aiEnabled) {
-      if (apiUrl.isEmpty) {
-        SnackBarUtils.showWarning(context, '请输入API地址');
-        return;
-      }
-      if (apiKey.isEmpty) {
-        SnackBarUtils.showWarning(context, '请输入API密钥');
-        return;
-      }
-      if (model.isEmpty) {
-        SnackBarUtils.showWarning(context, '请输入模型名称');
-        return;
-      }
-
-      // 🔧 清理和验证 API Key
-      try {
-        apiKey = _cleanAndValidateApiKey(apiKey) ?? '';
-      } on Object catch (e) {
-        SnackBarUtils.showError(context, e.toString());
-        return;
-      }
-    }
-
-    // 保存配置
     final customContinuationPrompt =
         _customContinuationPromptController.text.trim();
     final customPeriodicReviewPrompt =
         _customPeriodicReviewPromptController.text.trim();
-    // 开关在切换时就已经即时写进配置了，这里原样保存。两块输入框全空时不能
-    // 把开关改回关闭：各 AI 服务本来就按字段判空、留空即回退默认提示词
-    // （periodic_review_service:406），所以「开着但全空」
-    // 在功能上等价于关闭。旧逻辑却把它当成「没启用」写回去，用户点保存只会
-    // 看到开关自己弹回去，以为保存失败。
-    final useCustomPrompt = appProvider.appConfig.useCustomPrompt;
-    final iflytekAppId = _iflytekAppIdController.text.trim();
-    final iflytekApiKey = _iflytekApiKeyController.text.trim();
-    final iflytekApiSecret = _iflytekApiSecretController.text.trim();
 
-    if (_speechInputEnabled &&
-        (iflytekAppId.isEmpty ||
-            iflytekApiKey.isEmpty ||
-            iflytekApiSecret.isEmpty)) {
-      SnackBarUtils.showWarning(
-        context,
-        _text(
-          '开启讯飞语音识别需要填写 APPID、APIKey 和 APISecret',
-          'APPID, APIKey, and APISecret are required for iFlytek speech.',
-        ),
-      );
+    final nextApiUrl = apiUrl.isEmpty ? null : apiUrl;
+    final nextApiKey = apiKey.isEmpty ? null : apiKey;
+    final nextModel = model.isEmpty ? current.aiModel : model;
+    final nextContinuationPrompt =
+        customContinuationPrompt.isEmpty ? null : customContinuationPrompt;
+    final nextPeriodicReviewPrompt =
+        customPeriodicReviewPrompt.isEmpty ? null : customPeriodicReviewPrompt;
+
+    if (current.aiApiUrl == nextApiUrl &&
+        current.aiApiKey == nextApiKey &&
+        current.aiModel == nextModel &&
+        current.aiApiPreset == _apiPreset &&
+        current.localSpeechEnabled == _localSpeechEnabled &&
+        current.customContinuationPrompt == nextContinuationPrompt &&
+        current.customPeriodicReviewPrompt == nextPeriodicReviewPrompt) {
       return;
     }
 
-    final updatedConfig = appProvider.appConfig.copyWith(
-      aiApiUrl: apiUrl.isEmpty ? null : apiUrl,
-      aiApiKey: apiKey.isEmpty ? null : apiKey,
-      aiModel: model.isEmpty ? appProvider.appConfig.aiModel : model,
+    final updatedConfig = current.copyWith(
+      aiApiUrl: nextApiUrl,
+      aiApiKey: nextApiKey,
+      aiModel: nextModel,
       aiApiPreset: _apiPreset,
       updateAiApiUrl: true,
       updateAiApiKey: true,
-      speechRecognitionMode: AppConfig.SPEECH_MODE_IFLYTEK,
-      iflytekSpeechEnabled: _speechInputEnabled,
-      iflytekAppId: iflytekAppId.isEmpty ? null : iflytekAppId,
-      iflytekApiKey: iflytekApiKey.isEmpty ? null : iflytekApiKey,
-      iflytekApiSecret: iflytekApiSecret.isEmpty ? null : iflytekApiSecret,
-      updateIflytekAppId: true,
-      updateIflytekApiKey: true,
-      updateIflytekApiSecret: true,
-      useCustomPrompt: useCustomPrompt,
-      customContinuationPrompt:
-          customContinuationPrompt.isEmpty ? null : customContinuationPrompt,
-      customPeriodicReviewPrompt: customPeriodicReviewPrompt.isEmpty
-          ? null
-          : customPeriodicReviewPrompt,
+      iflytekSpeechEnabled: false,
+      localSpeechEnabled: _localSpeechEnabled,
+      useCustomPrompt: current.useCustomPrompt,
+      customContinuationPrompt: nextContinuationPrompt,
+      customPeriodicReviewPrompt: nextPeriodicReviewPrompt,
       updateCustomContinuationPrompt: true,
       updateCustomPeriodicReviewPrompt: true,
     );
 
-    await appProvider.updateConfig(updatedConfig);
-
-    if (mounted) {
-      SnackBarUtils.showSuccess(
-        context,
-        AppLocalizationsSimple.of(context)?.saveConfiguration ?? 'AI配置已保存',
-      );
-      // 桌面设置工作区里保存后留在当前页；移动端仍返回上一页。
-      if (!isEmbeddedInDesktopSettings(context)) {
-        Navigator.of(context).pop();
-      }
-    }
+    await _appProvider.updateConfig(updatedConfig);
   }
 }

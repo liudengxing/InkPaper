@@ -13,6 +13,7 @@ import 'package:inkpaper/utils/image_utils.dart';
 import 'package:inkpaper/utils/share_image_widget.dart'; // 🔥 导入模板枚举
 import 'package:inkpaper/utils/share_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -954,11 +955,8 @@ class _ShareImagePreviewScreenState extends State<ShareImagePreviewScreen> {
       appBar: AppBar(
         backgroundColor: backgroundColor,
         elevation: 0,
-        leading: IconButton(
-          icon: Icon(
-            Icons.close,
-            color: isDarkMode ? Colors.white : Colors.black87,
-          ),
+        leading: AppBarNavButton.close(
+          context,
           onPressed: () => Navigator.pop(context),
         ),
         title: Text(

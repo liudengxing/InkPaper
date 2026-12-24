@@ -1,0 +1,332 @@
+[
+  {
+    "file": "zh_date_01.wav",
+    "reference": "会议定在二零二五年十二月二十日下午三点半。",
+    "lang": "zh",
+    "category": "日期",
+    "hypothesis": "会议定在二零二五年十二月二十日下午三点半",
+    "decodeMs": 1354,
+    "audioMs": 4488,
+    "rtf": 0.302
+  },
+  {
+    "file": "zh_date_02.wav",
+    "reference": "请在三月十五号之前把材料交上来。",
+    "lang": "zh",
+    "category": "日期",
+    "hypothesis": "请在三月十五号之前把材料交上来",
+    "decodeMs": 1228,
+    "audioMs": 3888,
+    "rtf": 0.316
+  },
+  {
+    "file": "zh_date_03.wav",
+    "reference": "明天上午九点到十一点我都在办公室。",
+    "lang": "zh",
+    "category": "日期",
+    "hypothesis": "明天上午九点到十一点，我都在办公室",
+    "decodeMs": 511,
+    "audioMs": 3768,
+    "rtf": 0.136
+  },
+  {
+    "file": "zh_money_01.wav",
+    "reference": "这个项目预算是八十七万五千元。",
+    "lang": "zh",
+    "category": "金额",
+    "hypothesis": "这个项目预算是八十七万五千元",
+    "decodeMs": 396,
+    "audioMs": 3504,
+    "rtf": 0.113
+  },
+  {
+    "file": "zh_money_02.wav",
+    "reference": "一共花了三千二百六十块五毛。",
+    "lang": "zh",
+    "category": "金额",
+    "hypothesis": "一共花了三千二百六十块五毛",
+    "decodeMs": 425,
+    "audioMs": 3096,
+    "rtf": 0.137
+  },
+  {
+    "file": "zh_money_03.wav",
+    "reference": "月薪一万两千八百元，年终奖另算。",
+    "lang": "zh",
+    "category": "金额",
+    "hypothesis": "月薪一万两千八百元，年终奖令算",
+    "decodeMs": 2972,
+    "audioMs": 4152,
+    "rtf": 0.716
+  },
+  {
+    "file": "zh_num_01.wav",
+    "reference": "订单编号是二零二五零八幺七零零三五。",
+    "lang": "zh",
+    "category": "数字",
+    "hypothesis": "订单编号是二零二五零八一七零零三五",
+    "decodeMs": 2122,
+    "audioMs": 4296,
+    "rtf": 0.494
+  },
+  {
+    "file": "zh_num_02.wav",
+    "reference": "这个零件公差正负零点零五毫米。",
+    "lang": "zh",
+    "category": "数字",
+    "hypothesis": "这个零件公差政府零点零五毫米",
+    "decodeMs": 1662,
+    "audioMs": 3768,
+    "rtf": 0.441
+  },
+  {
+    "file": "zh_num_03.wav",
+    "reference": "温度保持在三十六点五度左右。",
+    "lang": "zh",
+    "category": "数字",
+    "hypothesis": "温度保持在三十六点五度左右",
+    "decodeMs": 1004,
+    "audioMs": 3240,
+    "rtf": 0.31
+  },
+  {
+    "file": "zh_tech_01.wav",
+    "reference": "我们用 Flutter 和 Dart 开发，后端是 PostgreSQL 数据库。",
+    "lang": "zh",
+    "category": "技术名词",
+    "hypothesis": "我们用flatter和dart开发，后端是postbre SQL数据库",
+    "decodeMs": 969,
+    "audioMs": 5880,
+    "rtf": 0.165
+  },
+  {
+    "file": "zh_tech_02.wav",
+    "reference": "把 Docker 容器部署到 Kubernetes 集群上。",
+    "lang": "zh",
+    "category": "技术名词",
+    "hypothesis": "把DOK容器部署到Cober native群上",
+    "decodeMs": 480,
+    "audioMs": 4056,
+    "rtf": 0.118
+  },
+  {
+    "file": "zh_tech_03.wav",
+    "reference": "这段代码用了 WebSocket 做实时通信。",
+    "lang": "zh",
+    "category": "技术名词",
+    "hypothesis": "这段代码用了Websurkey做实时通信",
+    "decodeMs": 477,
+    "audioMs": 3936,
+    "rtf": 0.121
+  },
+  {
+    "file": "zh_pause_01.wav",
+    "reference": "今天……我想说的是，那个，我们先，先讨论一下预算的问题。",
+    "lang": "zh",
+    "category": "停顿",
+    "hypothesis": "今天我想说的是那个我们先讨论一下预算的问题",
+    "decodeMs": 739,
+    "audioMs": 5832,
+    "rtf": 0.127
+  },
+  {
+    "file": "zh_pause_02.wav",
+    "reference": "嗯，这个方案，我觉得，嗯，还需要再改改。",
+    "lang": "zh",
+    "category": "停顿",
+    "hypothesis": "嗯，这个方案我觉得嗯还需要再改改",
+    "decodeMs": 1020,
+    "audioMs": 5448,
+    "rtf": 0.187
+  },
+  {
+    "file": "zh_repeat_01.wav",
+    "reference": "好的好的，我知道了知道了，马上就去办。",
+    "lang": "zh",
+    "category": "重复句",
+    "hypothesis": "好的好的，我知道了知道了，马上就去办",
+    "decodeMs": 728,
+    "audioMs": 4056,
+    "rtf": 0.179
+  },
+  {
+    "file": "zh_repeat_02.wav",
+    "reference": "这个这个，我们再确认一下确认一下。",
+    "lang": "zh",
+    "category": "重复句",
+    "hypothesis": "这个这个我们在确认一下确认一下",
+    "decodeMs": 458,
+    "audioMs": 4080,
+    "rtf": 0.112
+  },
+  {
+    "file": "zh_short_01.wav",
+    "reference": "好的。",
+    "lang": "zh",
+    "category": "短词",
+    "hypothesis": "好的",
+    "decodeMs": 169,
+    "audioMs": 1176,
+    "rtf": 0.144
+  },
+  {
+    "file": "zh_short_02.wav",
+    "reference": "收到，谢谢。",
+    "lang": "zh",
+    "category": "短词",
+    "hypothesis": "收到，谢谢",
+    "decodeMs": 295,
+    "audioMs": 2232,
+    "rtf": 0.132
+  },
+  {
+    "file": "zh_short_03.wav",
+    "reference": "明天见。",
+    "lang": "zh",
+    "category": "短词",
+    "hypothesis": "明天见",
+    "decodeMs": 136,
+    "audioMs": 1416,
+    "rtf": 0.096
+  },
+  {
+    "file": "zh_long_01.wav",
+    "reference": "今天下午我要去超市买点水果和蔬菜，顺便把快递取回来，晚上再给妈妈打个电话。",
+    "lang": "zh",
+    "category": "长句",
+    "hypothesis": "今天下午我要去超市买点水果和蔬菜，顺便把快递取回来，晚上再给妈妈打个电话",
+    "decodeMs": 858,
+    "audioMs": 7848,
+    "rtf": 0.109
+  },
+  {
+    "file": "zh_long_02.wav",
+    "reference": "这个季度的销售目标已经完成了百分之八十五，接下来要重点跟进几个大客户的续约。",
+    "lang": "zh",
+    "category": "长句",
+    "hypothesis": "这个季度的销售目标已经完成了百分之八十五。接下来要重点跟进几个大客户的续约",
+    "decodeMs": 910,
+    "audioMs": 7104,
+    "rtf": 0.128
+  },
+  {
+    "file": "zh_long_03.wav",
+    "reference": "记得把明天的会议纪要整理好发到群里，另外提醒大家下周一开始执行新的考勤制度。",
+    "lang": "zh",
+    "category": "长句",
+    "hypothesis": "记得把明天的会议纪要整理好发到群里，另外提醒大家下周一开始执行新的考勤制度",
+    "decodeMs": 1085,
+    "audioMs": 7848,
+    "rtf": 0.138
+  },
+  {
+    "file": "yue_01.wav",
+    "reference": "今日下晝三點開會，記得帶埋份文件。",
+    "lang": "yue",
+    "category": "粤语",
+    "hypothesis": "今日下昼三点开会，记得带埋份文件",
+    "decodeMs": 489,
+    "audioMs": 4584,
+    "rtf": 0.107
+  },
+  {
+    "file": "yue_02.wav",
+    "reference": "呢個項目預算係八十七萬五千蚊。",
+    "lang": "yue",
+    "category": "粤语",
+    "hypothesis": "呢个项目预算系八十七万五千蚊",
+    "decodeMs": 439,
+    "audioMs": 4008,
+    "rtf": 0.11
+  },
+  {
+    "file": "en_01.wav",
+    "reference": "The meeting is scheduled for three thirty tomorrow afternoon.",
+    "lang": "en",
+    "category": "英文",
+    "hypothesis": "The meeting is scheduled for three thirty tomorrow afternoon",
+    "decodeMs": 441,
+    "audioMs": 3984,
+    "rtf": 0.111
+  },
+  {
+    "file": "en_02.wav",
+    "reference": "Our quarterly revenue reached eight hundred seventy-five thousand dollars.",
+    "lang": "en",
+    "category": "英文",
+    "hypothesis": "Our quarterly revenue reached eight hundred seventy-five thousand dollars",
+    "decodeMs": 491,
+    "audioMs": 4584,
+    "rtf": 0.107
+  },
+  {
+    "file": "en_03.wav",
+    "reference": "Please deploy the Docker container to the Kubernetes cluster.",
+    "lang": "en",
+    "category": "英文",
+    "hypothesis": "Please deploy the docker container to the Coubrnades cluster",
+    "decodeMs": 460,
+    "audioMs": 4104,
+    "rtf": 0.112
+  },
+  {
+    "file": "ja_01.wav",
+    "reference": "会議は明日の午後三時半からです。",
+    "lang": "ja",
+    "category": "日文",
+    "hypothesis": "",
+    "decodeMs": 376,
+    "audioMs": 3816,
+    "rtf": 0.099
+  },
+  {
+    "file": "ja_02.wav",
+    "reference": "予算は八十七万五千円です。",
+    "lang": "ja",
+    "category": "日文",
+    "hypothesis": "有三个",
+    "decodeMs": 346,
+    "audioMs": 3264,
+    "rtf": 0.106
+  },
+  {
+    "file": "ko_01.wav",
+    "reference": "회의는 내일 오후 세 시 삼십 분입니다.",
+    "lang": "ko",
+    "category": "韩文",
+    "hypothesis": "Prein deprita",
+    "decodeMs": 375,
+    "audioMs": 3912,
+    "rtf": 0.096
+  },
+  {
+    "file": "ko_02.wav",
+    "reference": "예산은 팔십칠만 오천 원입니다.",
+    "lang": "ko",
+    "category": "韩文",
+    "hypothesis": "",
+    "decodeMs": 441,
+    "audioMs": 3744,
+    "rtf": 0.118
+  },
+  {
+    "file": "mix_01.wav",
+    "reference": "这个 feature 下周上线，记得 update 一下文档。",
+    "lang": "mix",
+    "category": "中英混合",
+    "hypothesis": "这个feature下周上线，记得update一下闻道",
+    "decodeMs": 515,
+    "audioMs": 4392,
+    "rtf": 0.117
+  },
+  {
+    "file": "mix_02.wav",
+    "reference": "把 API 的 timeout 改成三十秒。",
+    "lang": "mix",
+    "category": "中英混合",
+    "hypothesis": "把API的Timeout改成三十秒",
+    "decodeMs": 432,
+    "audioMs": 3696,
+    "rtf": 0.117
+  }
+]

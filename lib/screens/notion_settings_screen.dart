@@ -46,21 +46,61 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
 
   // 进度对话框的状态更新函数
   void Function(void Function())? _dialogSetState;
+  Timer? _tokenSaveTimer;
+  bool _isHydrating = false;
 
   @override
   void initState() {
     super.initState();
+    _tokenController.addListener(_scheduleTokenSave);
     _loadSettings();
   }
 
   @override
   void dispose() {
+    if (_tokenSaveTimer?.isActive ?? false) {
+      _tokenSaveTimer?.cancel();
+      unawaited(_persistToken());
+    } else {
+      _tokenSaveTimer?.cancel();
+    }
     _tokenController.dispose();
     super.dispose();
   }
 
+  void _scheduleTokenSave() {
+    if (_isHydrating) {
+      return;
+    }
+    _tokenSaveTimer?.cancel();
+    _tokenSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persistToken()),
+    );
+  }
+
+  Future<void> _persistToken() async {
+    await _syncService.setAccessToken(_tokenController.text.trim());
+  }
+
+  Future<void> _updateFieldMapping(NotionFieldMapping mapping) async {
+    setState(() => _fieldMapping = mapping);
+    try {
+      await _syncService.setFieldMapping(mapping);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
   Future<void> _loadSettings() async {
     setState(() => _isLoading = true);
+    _isHydrating = true;
 
     try {
       _isEnabled = await _syncService.isEnabled();
@@ -84,6 +124,7 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
         SnackBarUtils.showError(context, '加载设置失败: $e');
       }
     } finally {
+      _isHydrating = false;
       if (mounted) {
         setState(() => _isLoading = false);
       }
@@ -178,6 +219,71 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
     } finally {
       if (mounted) {
         setState(() => _isTesting = false);
+      }
+    }
+  }
+
+  Future<void> _setEnabled(bool value) async {
+    setState(() => _isEnabled = value);
+    try {
+      await _syncService.setEnabled(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
+  Future<void> _setAutoSync(bool value) async {
+    setState(() => _isAutoSync = value);
+    try {
+      await _syncService.setAutoSync(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
+  Future<void> _setDatabaseId(String? value) async {
+    setState(() {
+      _selectedDatabaseId = value;
+    });
+    if (value == null) {
+      return;
+    }
+    try {
+      await _syncService.setDatabaseId(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
+      }
+    }
+  }
+
+  Future<void> _setSyncDirection(String value) async {
+    setState(() => _syncDirection = value);
+    try {
+      await _syncService.setSyncDirection(value);
+    } on Object catch (e) {
+      if (mounted) {
+        final l10n = AppLocalizationsSimple.of(context);
+        SnackBarUtils.showError(
+          context,
+          '${l10n?.notionSaveSettingsFailed ?? '保存设置失败'}: $e',
+        );
       }
     }
   }
@@ -398,212 +504,204 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
           ),
           tooltip: l10n?.commonQuestions ?? '常见问题',
         ),
-        TextButton(
-          onPressed: _saveSettings,
-          child: Text(
-            l10n?.notionSave ?? '保存',
-            style: TextStyle(
-              color: accent,
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
       ],
       children: [
         SettingsSection(
-          title: l10n?.notionHowToGetToken ?? '如何获取 Notion 访问令牌？',
-          divided: false,
-          children: [
-            SettingsInfo(
-              l10n?.notionTokenInstructions ??
-                  '1. 访问 https://www.notion.so/my-integrations\n'
-                      '2. 点击"New integration"创建集成\n'
-                      '3. 复制"Internal Integration Token"\n'
-                      '4. 在 Notion 中分享数据库给该集成',
-            ),
-          ],
-        ),
-        SettingsSection(
-          title: '连接',
           children: [
             SettingsSwitchRow(
               glyph: SettingsGlyph.refresh,
               title: l10n?.notionEnableSync ?? '启用 Notion 同步',
               subtitle: l10n?.notionAutoSyncDesc ?? '自动同步笔记到 Notion',
               value: _isEnabled,
-              onChanged: (value) => setState(() => _isEnabled = value),
-            ),
-            SettingsField(
-              label: l10n?.notionAccessToken ?? '访问令牌',
-              controller: _tokenController,
-              obscure: true,
-              hint: l10n?.notionTokenHint ?? '输入 Notion Integration Token',
-              prefixGlyph: SettingsGlyph.key,
-            ),
-            SettingsRow(
-              glyph: SettingsGlyph.link,
-              title: l10n?.notionTest ?? '测试',
-              subtitle: '验证访问令牌能否访问 Notion',
-              onTap: _isTesting ? null : _testConnection,
-              trailing: _isTesting
-                  ? const SettingsRowSpinner()
-                  : SettingsIcon(
-                      SettingsGlyph.chevronRight,
-                      size: SettingsMetrics.chevronSize,
-                      color: SettingsPalette.chevron(context),
-                    ),
+              onChanged: (value) => unawaited(_setEnabled(value)),
             ),
           ],
         ),
-        SettingsSection(
-          children: [
-            SettingsRow(
-              glyph: SettingsGlyph.book,
-              title: l10n?.notionSelectDatabase ?? '选择数据库',
-              showChevron: false,
-              trailing: SizedBox(
-                width: 170,
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedDatabaseId,
-                    isExpanded: true,
-                    isDense: true,
-                    alignment: Alignment.centerRight,
-                    borderRadius: BorderRadius.circular(10),
-                    icon: SettingsIcon(
-                      SettingsGlyph.arrowDown,
-                      size: 15,
-                      color: SettingsPalette.chevron(context),
-                    ),
-                    hint: Text(
-                      l10n?.notionSelectDatabaseHint ?? '选择一个 Notion 数据库',
-                      overflow: TextOverflow.ellipsis,
+        if (_isEnabled) ...[
+          SettingsSection(
+            title: l10n?.notionHowToGetToken ?? '如何获取 Notion 访问令牌？',
+            divided: false,
+            children: [
+              SettingsInfo(
+                l10n?.notionTokenInstructions ??
+                    '1. 访问 https://www.notion.so/my-integrations\n'
+                        '2. 点击"New integration"创建集成\n'
+                        '3. 复制"Internal Integration Token"\n'
+                        '4. 在 Notion 中分享数据库给该集成',
+              ),
+            ],
+          ),
+          SettingsSection(
+            title: '连接',
+            children: [
+              SettingsField(
+                label: l10n?.notionAccessToken ?? '访问令牌',
+                controller: _tokenController,
+                obscure: true,
+                hint: l10n?.notionTokenHint ?? '输入 Notion Integration Token',
+                prefixGlyph: SettingsGlyph.key,
+              ),
+              SettingsRow(
+                glyph: SettingsGlyph.link,
+                title: l10n?.notionTest ?? '测试',
+                subtitle: '验证访问令牌能否访问 Notion',
+                onTap: _isTesting ? null : _testConnection,
+                trailing: _isTesting
+                    ? const SettingsRowSpinner()
+                    : SettingsIcon(
+                        SettingsGlyph.chevronRight,
+                        size: SettingsMetrics.chevronSize,
+                        color: SettingsPalette.chevron(context),
+                      ),
+              ),
+            ],
+          ),
+          SettingsSection(
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.book,
+                title: l10n?.notionSelectDatabase ?? '选择数据库',
+                showChevron: false,
+                trailing: SizedBox(
+                  width: 170,
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      value: _selectedDatabaseId,
+                      isExpanded: true,
+                      isDense: true,
+                      alignment: Alignment.centerRight,
+                      borderRadius: BorderRadius.circular(10),
+                      icon: SettingsIcon(
+                        SettingsGlyph.arrowDown,
+                        size: 15,
+                        color: SettingsPalette.chevron(context),
+                      ),
+                      hint: Text(
+                        l10n?.notionSelectDatabaseHint ?? '选择一个 Notion 数据库',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: SettingsPalette.value(context),
+                        ),
+                      ),
                       style: TextStyle(
                         fontSize: 13.5,
                         color: SettingsPalette.value(context),
+                        fontFamily: theme.textTheme.bodyMedium?.fontFamily,
                       ),
-                    ),
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: SettingsPalette.value(context),
-                      fontFamily: theme.textTheme.bodyMedium?.fontFamily,
-                    ),
-                    items: _databases
-                        .map(
-                          (db) => DropdownMenuItem(
-                            value: db.id,
-                            child: Text(
-                              db.title,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: textColor,
+                      items: _databases
+                          .map(
+                            (db) => DropdownMenuItem(
+                              value: db.id,
+                              child: Text(
+                                db.title,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: textColor,
+                                ),
                               ),
                             ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      setState(() {
-                        _selectedDatabaseId = value;
-                      });
-                    },
+                          )
+                          .toList(),
+                      onChanged: (value) => unawaited(_setDatabaseId(value)),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-        SettingsSection(
-          title: l10n?.notionSyncDirection ?? '同步方向',
-          children: [
-            RadioGroup<String>(
-              groupValue: _syncDirection,
-              onChanged: (value) {
-                if (value == null) {
-                  return;
-                }
-                setState(() => _syncDirection = value);
-              },
-              child: Column(
-                children: [
-                  _buildDirectionRow(
-                    glyph: SettingsGlyph.arrowUp,
-                    title: l10n?.notionSyncToNotion ?? '仅同步到 Notion',
-                    subtitle: l10n?.notionSyncToNotionDesc ?? '本地笔记 → Notion',
-                    value: 'to_notion',
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: SettingsMetrics.dividerIndent,
-                    ),
-                    child: Container(
-                      height: 1,
-                      color: SettingsPalette.divider(context),
-                    ),
-                  ),
-                  _buildDirectionRow(
-                    glyph: SettingsGlyph.arrowDown,
-                    title: l10n?.notionSyncFromNotion ?? '仅从 Notion 同步',
-                    subtitle: l10n?.notionSyncFromNotionDesc ?? 'Notion → 本地笔记',
-                    value: 'from_notion',
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      left: SettingsMetrics.dividerIndent,
-                    ),
-                    child: Container(
-                      height: 1,
-                      color: SettingsPalette.divider(context),
-                    ),
-                  ),
-                  _buildDirectionRow(
-                    glyph: SettingsGlyph.shuffle,
-                    title: l10n?.notionSyncBoth ?? '双向同步',
-                    subtitle: l10n?.notionSyncBothDesc ?? '本地笔记 ↔ Notion',
-                    value: 'both',
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        _buildFieldMappingSection(),
-        SettingsSection(
-          children: [
-            SettingsSwitchRow(
-              glyph: SettingsGlyph.refresh,
-              title: l10n?.notionAutoSync ?? '自动同步',
-              subtitle: l10n?.notionAutoSyncWhen ?? '创建或修改笔记时自动同步',
-              value: _isAutoSync,
-              onChanged: (value) => setState(() => _isAutoSync = value),
-            ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
-          child: SettingsPrimaryButton(
-            label: l10n?.notionSyncNowButton ?? '立即同步',
-            glyph: SettingsGlyph.download,
-            busy: _isSyncing,
-            onPressed: _isSyncing ? null : _syncNow,
+            ],
           ),
-        ),
-        if (_lastSyncTime != null)
+          SettingsSection(
+            title: l10n?.notionSyncDirection ?? '同步方向',
+            children: [
+              RadioGroup<String>(
+                groupValue: _syncDirection,
+                onChanged: (value) {
+                  if (value == null) {
+                    return;
+                  }
+                  unawaited(_setSyncDirection(value));
+                },
+                child: Column(
+                  children: [
+                    _buildDirectionRow(
+                      glyph: SettingsGlyph.arrowUp,
+                      title: l10n?.notionSyncToNotion ?? '仅同步到 Notion',
+                      subtitle: l10n?.notionSyncToNotionDesc ?? '本地笔记 → Notion',
+                      value: 'to_notion',
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        left: SettingsMetrics.dividerIndent,
+                      ),
+                      child: Container(
+                        height: 1,
+                        color: SettingsPalette.divider(context),
+                      ),
+                    ),
+                    _buildDirectionRow(
+                      glyph: SettingsGlyph.arrowDown,
+                      title: l10n?.notionSyncFromNotion ?? '仅从 Notion 同步',
+                      subtitle:
+                          l10n?.notionSyncFromNotionDesc ?? 'Notion → 本地笔记',
+                      value: 'from_notion',
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(
+                        left: SettingsMetrics.dividerIndent,
+                      ),
+                      child: Container(
+                        height: 1,
+                        color: SettingsPalette.divider(context),
+                      ),
+                    ),
+                    _buildDirectionRow(
+                      glyph: SettingsGlyph.shuffle,
+                      title: l10n?.notionSyncBoth ?? '双向同步',
+                      subtitle: l10n?.notionSyncBothDesc ?? '本地笔记 ↔ Notion',
+                      value: 'both',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          _buildFieldMappingSection(),
+          SettingsSection(
+            children: [
+              SettingsSwitchRow(
+                glyph: SettingsGlyph.refresh,
+                title: l10n?.notionAutoSync ?? '自动同步',
+                subtitle: l10n?.notionAutoSyncWhen ?? '创建或修改笔记时自动同步',
+                value: _isAutoSync,
+                onChanged: (value) => unawaited(_setAutoSync(value)),
+              ),
+            ],
+          ),
           Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: Center(
-              child: Text(
-                l10n?.notionLastSyncTime(_formatDateTime(_lastSyncTime!)) ??
-                    '最后同步: ${_formatDateTime(_lastSyncTime!)}',
-                style: TextStyle(
-                  color: SettingsPalette.subtitle(context),
-                  fontSize: 12,
+            padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
+            child: SettingsPrimaryButton(
+              label: l10n?.notionSyncNowButton ?? '立即同步',
+              glyph: SettingsGlyph.download,
+              busy: _isSyncing,
+              onPressed: _isSyncing ? null : _syncNow,
+            ),
+          ),
+          if (_lastSyncTime != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Center(
+                child: Text(
+                  l10n?.notionLastSyncTime(_formatDateTime(_lastSyncTime!)) ??
+                      '最后同步: ${_formatDateTime(_lastSyncTime!)}',
+                  style: TextStyle(
+                    color: SettingsPalette.subtitle(context),
+                    fontSize: 12,
+                  ),
                 ),
               ),
             ),
-          ),
+        ],
       ],
     );
   }
@@ -619,7 +717,7 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
       title: title,
       subtitle: subtitle,
       showChevron: false,
-      onTap: () => setState(() => _syncDirection = value),
+      onTap: () => unawaited(_setSyncDirection(value)),
       trailing: Radio<String>(
         value: value,
         activeColor: SettingsPalette.accent(context),
@@ -659,11 +757,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
             currentValue: _fieldMapping!.titleProperty,
             availableProperties:
                 _selectedDatabase!.getPropertiesByType('title'),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(titleProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(titleProperty: value),
+              ),
+            ),
           ),
           _buildMappingRow(
             label: l10n?.notionNoteContent ?? '笔记内容',
@@ -671,11 +769,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
             currentValue: _fieldMapping!.contentProperty,
             availableProperties:
                 _selectedDatabase!.getPropertiesByType('rich_text'),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(contentProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(contentProperty: value),
+              ),
+            ),
             hint: l10n?.notionContentMappingHint ?? '不映射则写入页面正文',
           ),
           _buildMappingRow(
@@ -686,11 +784,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               ..._selectedDatabase!.getPropertiesByType('multi_select'),
               ..._selectedDatabase!.getPropertiesByType('select'),
             ]),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(tagsProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(tagsProperty: value),
+              ),
+            ),
           ),
           _buildMappingRow(
             label: l10n?.notionNoteCreated ?? '创建时间',
@@ -700,11 +798,11 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               ..._selectedDatabase!.getPropertiesByType('date'),
               ..._selectedDatabase!.getPropertiesByType('created_time'),
             ]),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(createdProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(createdProperty: value),
+              ),
+            ),
           ),
           _buildMappingRow(
             label: l10n?.notionNoteUpdated ?? '更新时间',
@@ -714,21 +812,23 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
               ..._selectedDatabase!.getPropertiesByType('date'),
               ..._selectedDatabase!.getPropertiesByType('last_edited_time'),
             ]),
-            onChanged: (value) {
-              setState(() {
-                _fieldMapping = _fieldMapping!.copyWith(updatedProperty: value);
-              });
-            },
+            onChanged: (value) => unawaited(
+              _updateFieldMapping(
+                _fieldMapping!.copyWith(updatedProperty: value),
+              ),
+            ),
           ),
           SettingsRow(
             glyph: SettingsGlyph.refresh,
             title: l10n?.notionUseDefaultMapping ?? '使用默认映射',
             onTap: () {
-              setState(() {
-                _fieldMapping = NotionFieldMapping.createDefault(
-                  _selectedDatabase!.propertyList,
-                );
-              });
+              unawaited(
+                _updateFieldMapping(
+                  NotionFieldMapping.createDefault(
+                    _selectedDatabase!.propertyList,
+                  ),
+                ),
+              );
               SnackBarUtils.showSuccess(context, '已重置为智能默认映射');
             },
           ),
@@ -923,72 +1023,73 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
   ) {
     final l10n = AppLocalizationsSimple.of(context);
 
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Row(
+      builder: (context) => SettingsDialog(
+        title: l10n?.notionHelpTitle ?? '常见问题',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(Icons.help_outline, color: iconColor),
-            const SizedBox(width: 8),
-            Text(l10n?.notionHelpTitle ?? '常见问题'),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.55,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildFAQItem(
+                      l10n?.notionFaqSyncFailTitle ?? '❓ 同步失败怎么办？',
+                      l10n?.notionFaqSyncFailContent ??
+                          '1. 检查字段映射是否完整（标题必须映射）\n2. 确认已在 Notion 中分享数据库给集成\n3. 查看控制台日志了解具体错误\n4. 尝试完全重启应用',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqSelectTagTitle ?? '❓ 标签属性是单选怎么办？',
+                      l10n?.notionFaqSelectTagContent ??
+                          '如果你的 Notion 数据库中标签属性是"单选"类型：\n• 只会同步第一个标签\n• 建议在 Notion 中改为"多选"类型',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqSystemTimeTitle ?? '❓ 创建时间/更新时间无法写入？',
+                      l10n?.notionFaqSystemTimeContent ??
+                          '如果映射到系统属性（created_time、last_edited_time）：\n• 这些是只读属性，由 Notion 自动管理\n• 建议映射到普通的"日期"类型属性',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqGlobalKeyTitle ?? '❓ GlobalKey 错误怎么办？',
+                      l10n?.notionFaqGlobalKeyContent ??
+                          '这是 Flutter 热重载的已知问题：\n• 完全停止应用（按 q）\n• 重新运行 flutter run',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildFAQItem(
+                      l10n?.notionFaqViewLogsTitle ?? '❓ 如何查看详细日志？',
+                      l10n?.notionFaqViewLogsContent ??
+                          '在终端中查看以下标记的日志：\n• 📊 数据库信息\n• 🔍 字段映射\n• 📤 同步过程\n• ✅/❌ 成功/失败',
+                      textColor,
+                      secondaryTextColor,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SettingsPrimaryButton(
+              label: l10n?.notionHelpKnowIt ?? '知道了',
+              onPressed: () => Navigator.pop(context),
+            ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildFAQItem(
-                l10n?.notionFaqSyncFailTitle ?? '❓ 同步失败怎么办？',
-                l10n?.notionFaqSyncFailContent ??
-                    '1. 检查字段映射是否完整（标题必须映射）\n2. 确认已在 Notion 中分享数据库给集成\n3. 查看控制台日志了解具体错误\n4. 尝试完全重启应用',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqSelectTagTitle ?? '❓ 标签属性是单选怎么办？',
-                l10n?.notionFaqSelectTagContent ??
-                    '如果你的 Notion 数据库中标签属性是"单选"类型：\n• 只会同步第一个标签\n• 建议在 Notion 中改为"多选"类型',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqSystemTimeTitle ?? '❓ 创建时间/更新时间无法写入？',
-                l10n?.notionFaqSystemTimeContent ??
-                    '如果映射到系统属性（created_time、last_edited_time）：\n• 这些是只读属性，由 Notion 自动管理\n• 建议映射到普通的"日期"类型属性',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqGlobalKeyTitle ?? '❓ GlobalKey 错误怎么办？',
-                l10n?.notionFaqGlobalKeyContent ??
-                    '这是 Flutter 热重载的已知问题：\n• 完全停止应用（按 q）\n• 重新运行 flutter run',
-                textColor,
-                secondaryTextColor,
-              ),
-              const SizedBox(height: 16),
-              _buildFAQItem(
-                l10n?.notionFaqViewLogsTitle ?? '❓ 如何查看详细日志？',
-                l10n?.notionFaqViewLogsContent ??
-                    '在终端中查看以下标记的日志：\n• 📊 数据库信息\n• 🔍 字段映射\n• 📤 同步过程\n• ✅/❌ 成功/失败',
-                textColor,
-                secondaryTextColor,
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(
-              l10n?.notionHelpKnowIt ?? '知道了',
-              style: TextStyle(color: iconColor),
-            ),
-          ),
-        ],
       ),
     );
   }

@@ -196,7 +196,7 @@ void main() {
     );
     expect(consent.actions, contains('decline'));
 
-    await tester.tap(find.byType(CloseButton));
+    await tester.tap(find.byType(AppBarNavButton));
     await tester.pumpAndSettle();
     expect(find.byType(AnalyticsConsentScreen), findsOneWidget);
     await tap(tester, '进入 InkPaper');

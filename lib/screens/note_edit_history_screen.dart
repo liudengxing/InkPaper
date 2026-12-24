@@ -8,6 +8,7 @@ import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:inkpaper/widgets/note_preview_text.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 /// 笔记历史版本列表（参考 flomo 编辑历史）。
@@ -58,6 +59,8 @@ class _NoteEditHistoryScreenState extends State<NoteEditHistoryScreen> {
     return Scaffold(
       backgroundColor: backgroundColor,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: AppBarNavButton.back(context),
         title: Text(
           l10n?.noteHistory ?? '历史版本',
           style: TextStyle(color: textColor, fontSize: 17),

@@ -29,6 +29,9 @@
         <exclude domain="file" path="analytics_consent.json.tmp" />
         <!-- 启动锁留在本机，换机/恢复后重新设置。 -->
         <exclude domain="sharedpref" path="inkpaper_app_lock.xml" />
+        <!-- 本地语音（方案 6.3）：模型权重与录音不进系统云备份。 -->
+        <exclude domain="file" path="voice_models" />
+        <exclude domain="file" path="recordings" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="analytics.db" />
@@ -41,5 +44,8 @@
         <exclude domain="file" path="analytics_consent.json.tmp" />
         <!-- 启动锁留在本机，换机/恢复后重新设置。 -->
         <exclude domain="sharedpref" path="inkpaper_app_lock.xml" />
+        <!-- 本地语音（方案 6.3）：模型权重与录音不进换机直传。 -->
+        <exclude domain="file" path="voice_models" />
+        <exclude domain="file" path="recordings" />
     </device-transfer>
 </data-extraction-rules>

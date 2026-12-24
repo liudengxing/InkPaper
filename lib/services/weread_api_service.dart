@@ -17,14 +17,6 @@ class WeReadApiException implements Exception {
   String toString() => message;
 }
 
-/// 服务端要求升级 skill 版本。
-///
-/// 回包里出现 `upgrade_info` 时必须让用户看到提示，不能当成普通错误吞掉，
-/// 否则表现是「同步一直没数据」而毫无线索。
-class WeReadUpgradeRequiredException extends WeReadApiException {
-  const WeReadUpgradeRequiredException(super.message);
-}
-
 /// 微信读书 Agent 网关客户端。
 ///
 /// 所有接口都是 `POST https://i.weread.qq.com/api/agent/gateway`，靠 body 里
@@ -42,9 +34,11 @@ class WeReadApiService {
   static const String gatewayUrl = 'https://i.weread.qq.com/api/agent/gateway';
 
   /// 与服务端约定的 skill 版本，每次请求都要上报，用于服务端判断是否要升级。
-  /// 服务端要求升级时会回 `upgrade_info`（含最新版本与下载地址），此时同步会
-  /// 整体失败——所以这里必须跟官方 skill 保持同版本（2026-11-17：1.0.5 → 1.0.6）。
-  static const String skillVersion = '1.0.6';
+  /// 官方 skill（1.0.6 起）把 `upgrade_info` 定义为**非阻塞**升级通知：先用
+  /// 同一回包的业务数据完成请求，再提示用户可升级。但版本落后太多服务端
+  /// 仍可能只回错误——所以这里必须跟官方 skill 保持同版本
+  /// （2026-12-23：1.0.6 → 1.0.7）。
+  static const String skillVersion = '1.0.7';
 
   /// 网络读取超时。网关正常在 1 秒内返回，25 秒足够兜住偶发慢请求。
   final Duration timeout;
@@ -54,6 +48,19 @@ class WeReadApiService {
 
   /// `wrk-` 开头的 API Key，由调用方在每次同步前注入。
   String? apiKey;
+
+  /// 最近一次回包里 `upgrade_info` 摘出来的升级提示（非阻塞，只提示不打断）。
+  ///
+  /// 官方 skill 要求：出现 `upgrade_info` 时先用同一回包的业务数据完成当前
+  /// 请求，再简要提示用户后续可升级；不要暂停、重试或重新执行当次请求。
+  String? upgradeNotice;
+
+  /// 取走升级提示并清空（一轮同步开始时调用，避免上一轮的提示残留）。
+  String? takeUpgradeNotice() {
+    final notice = upgradeNotice;
+    upgradeNotice = null;
+    return notice;
+  }
 
   final Logger _logger = const Logger('WeReadApi');
 
@@ -160,8 +167,6 @@ class WeReadApiService {
           );
         }
       }
-    } on WeReadUpgradeRequiredException {
-      rethrow;
     } on Object catch (error) {
       _logger.warning('划线与章节拉取失败: $bookId', data: {'error': '$error'});
       // 不吞：半份数据 + 推进水位 = 永久丢数据，见方法注释。
@@ -170,8 +175,6 @@ class WeReadApiService {
 
     try {
       reviews.addAll(await _fetchBookReviews(bookId));
-    } on WeReadUpgradeRequiredException {
-      rethrow;
     } on Object catch (error) {
       _logger.warning('想法拉取失败: $bookId', data: {'error': '$error'});
       rethrow;
@@ -357,11 +360,12 @@ class WeReadApiService {
 
     final upgradeInfo = data['upgrade_info'];
     if (upgradeInfo is Map) {
-      // 服务端要求升级同步组件时，回包里除了给人看的 message，还有版本号与
-      // 下载地址。全部透出来——只显示 message 的话用户看到「去 upgrade_url
-      // 下载」这种字样，却不知道地址是什么（2026-11-17 真机实测）。
+      // 官方 skill 把 `upgrade_info` 定为**非阻塞**升级通知：同一回包的业务
+      // 数据照常用，只记一句提示，最后简要告诉用户可升级。不抛错、不重试。
+      // 回包里除了给人看的 message，还有版本号与下载地址，全部透出来——
+      // 只显示 message 的话用户看到「去 upgrade_url 下载」却不知道地址。
       final info = Map<String, dynamic>.from(upgradeInfo);
-      _logger.warning('微信读书要求升级同步组件', data: info);
+      _logger.warning('微信读书提示可升级同步组件', data: info);
       final message = info['message']?.toString().trim() ?? '';
       final latest = <String?>[
         info['latest_version']?.toString(),
@@ -377,7 +381,7 @@ class WeReadApiService {
         if (latest != null) '服务端版本 $latest',
         if (url != null) '下载地址 $url',
       ];
-      throw WeReadUpgradeRequiredException(parts.join('；'));
+      upgradeNotice = parts.join('；');
     }
 
     final errcode = _asInt(data['errcode']);

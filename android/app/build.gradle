@@ -85,6 +85,14 @@ android {
         }
     }
     
+    packaging {
+        jniLibs {
+            // Compress native libraries (sherpa-onnx / onnxruntime) inside APK
+            // to reduce direct-download size by ~15-20 MB.
+            useLegacyPackaging = true
+        }
+    }
+
     buildTypes {
         release {
             signingConfig signingConfigs.release

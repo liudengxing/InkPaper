@@ -16,6 +16,7 @@ import 'package:inkpaper/widgets/insight_live_output.dart';
 import 'package:inkpaper/widgets/insight_reasoning_panel.dart';
 import 'package:inkpaper/widgets/insight_source_sheet.dart';
 import 'package:inkpaper/widgets/insight_summary_card.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:provider/provider.dart';
 
@@ -294,11 +295,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
           scrolledUnderElevation: 0,
           surfaceTintColor: Colors.transparent,
           automaticallyImplyLeading: false,
-          leading: IconButton(
-            icon: Icon(Icons.menu_rounded, color: iconColor),
-            onPressed: _openDrawer,
-            tooltip: '菜单',
-          ),
+          leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
           centerTitle: true,
           title: Text(
             l10n?.aiInsight ?? 'AI 洞察',
@@ -924,23 +921,30 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   Future<void> _showPromptDialog(InsightLens lens) async {
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('${lens.name} · 提示词'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              lens.prompt.trim(),
-              style: const TextStyle(fontSize: 13, height: 1.55),
+      builder: (dialogContext) => SettingsDialog(
+        title: '${lens.name} · 提示词',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.55,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: SelectableText(
+                  lens.prompt.trim(),
+                  style: const TextStyle(fontSize: 13, height: 1.55),
+                ),
+              ),
             ),
-          ),
+            SettingsPrimaryButton(
+              label: '关闭',
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('关闭'),
-          ),
-        ],
       ),
     );
   }

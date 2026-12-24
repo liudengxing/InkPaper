@@ -1,0 +1,66 @@
+[
+  {
+    "file": "q_date.wav",
+    "reference": "会议定在二零二五年十二月二十日下午三点半。",
+    "lang": "zh",
+    "category": "日期",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 4240
+  },
+  {
+    "file": "q_money.wav",
+    "reference": "这个项目预算是八十七万五千元。",
+    "lang": "zh",
+    "category": "金额",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 3280
+  },
+  {
+    "file": "q_num.wav",
+    "reference": "温度保持在三十六点五度左右。",
+    "lang": "zh",
+    "category": "数字",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 2480
+  },
+  {
+    "file": "q_tech.wav",
+    "reference": "这段代码用了 WebSocket 做实时通信。",
+    "lang": "zh",
+    "category": "技术名词",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 3680
+  },
+  {
+    "file": "q_pause.wav",
+    "reference": "嗯，这个方案，我觉得，嗯，还需要再改改。",
+    "lang": "zh",
+    "category": "停顿",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 4400
+  },
+  {
+    "file": "q_short.wav",
+    "reference": "收到，谢谢。",
+    "lang": "zh",
+    "category": "短词",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 1600
+  },
+  {
+    "file": "q_long.wav",
+    "reference": "今天下午我要去超市买点水果和蔬菜，顺便把快递取回来，晚上再给妈妈打个电话。",
+    "lang": "zh",
+    "category": "长句",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 7120
+  },
+  {
+    "file": "q_mix.wav",
+    "reference": "把 API 的 timeout 改成三十秒。",
+    "lang": "zh",
+    "category": "中英混合",
+    "voice": "qwen3-tts-clone",
+    "durationMs": 3040
+  }
+]

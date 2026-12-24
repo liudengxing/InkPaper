@@ -69,8 +69,19 @@ class MemoEditingController extends TextEditingController {
   final Map<String, String> referenceTitles;
   final Set<MemoTextMark> _activeMarks = {};
   bool _suppressRangeTransform = false;
+  TextRange? _liveDictationRange;
 
   List<MemoStyleRange> get ranges => List.unmodifiable(_ranges);
+
+  TextRange? get liveDictationRange => _liveDictationRange;
+
+  void setLiveDictationRange(TextRange? range) {
+    if (_liveDictationRange == range) {
+      return;
+    }
+    _liveDictationRange = range;
+    notifyListeners();
+  }
 
   MemoStyleRange? get selectedReference {
     final selection = value.selection;
@@ -102,6 +113,7 @@ class MemoEditingController extends TextEditingController {
       selection: TextSelection.collapsed(offset: parsed.text.length),
     );
     _activeMarks.clear();
+    _liveDictationRange = null;
     _suppressRangeTransform = false;
   }
 
@@ -293,6 +305,12 @@ class MemoEditingController extends TextEditingController {
         ..add(_clampOffset(composing.start, textValue.length))
         ..add(_clampOffset(composing.end, textValue.length));
     }
+    final liveRange = _liveDictationRange;
+    if (liveRange != null && liveRange.isValid && !liveRange.isCollapsed) {
+      boundaries
+        ..add(_clampOffset(liveRange.start, textValue.length))
+        ..add(_clampOffset(liveRange.end, textValue.length));
+    }
 
     final sorted = boundaries.toList()..sort();
     final children = <InlineSpan>[];
@@ -320,6 +338,20 @@ class MemoEditingController extends TextEditingController {
             segmentStyle.decoration ?? TextDecoration.none,
             TextDecoration.underline,
           ]),
+        );
+      }
+
+      if (liveRange != null &&
+          liveRange.isValid &&
+          !liveRange.isCollapsed &&
+          liveRange.start <= start &&
+          liveRange.end >= end) {
+        final isDark = Theme.of(context).brightness == Brightness.dark;
+        final accent = Theme.of(context).colorScheme.primary;
+        segmentStyle = segmentStyle.copyWith(
+          color: (segmentStyle.color ?? baseStyle.color)
+              ?.withValues(alpha: isDark ? 0.82 : 0.72),
+          backgroundColor: accent.withValues(alpha: isDark ? 0.16 : 0.08),
         );
       }
 

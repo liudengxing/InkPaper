@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
+import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/widgets/memos_markdown_renderer.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 typedef _WalkReason = ({String label, String evidence});
 
@@ -34,8 +36,8 @@ class RandomWalkCanvas extends StatefulWidget {
 
   static Color paperColor(ThemeData theme) =>
       theme.brightness == Brightness.dark
-          ? const Color(0xFF191D1C)
-          : const Color(0xFFF7F6F1);
+          ? AppTheme.darkBackgroundColor
+          : AppTheme.backgroundColor;
 
   @override
   State<RandomWalkCanvas> createState() => _RandomWalkCanvasState();
@@ -251,7 +253,7 @@ class _RandomWalkCanvasState extends State<RandomWalkCanvas>
               CustomPaint(
                 painter: _PaperPainter(
                   RandomWalkCanvas.paperColor(theme),
-                  theme.colorScheme.onSurface.withValues(alpha: 0.12),
+                  theme.colorScheme.onSurface.withValues(alpha: 0.08),
                 ),
               ),
               InteractiveViewer.builder(
@@ -273,8 +275,8 @@ class _RandomWalkCanvasState extends State<RandomWalkCanvas>
                         edges: widget.edges,
                         walked: walked,
                         lineColor:
-                            theme.colorScheme.onSurface.withValues(alpha: 0.24),
-                        pathColor: theme.colorScheme.primary,
+                            theme.colorScheme.onSurface.withValues(alpha: 0.18),
+                        pathColor: SettingsPalette.accent(context),
                       ),
                       child: Stack(
                         children: [
@@ -492,8 +494,8 @@ class _WalkCard extends StatelessWidget {
     final date = MaterialLocalizations.of(context)
         .formatShortDate(note.createdAt.toLocal());
     final dark = theme.brightness == Brightness.dark;
-    final card = dark ? const Color(0xFF242B28) : const Color(0xFFFFFEFA);
-    final accent = dark ? const Color(0xFF86CFB4) : const Color(0xFF216B55);
+    final card = dark ? AppTheme.darkSurfaceColor : AppTheme.surfaceColor;
+    final accent = SettingsPalette.accent(context);
     final preview = note.preview.replaceFirst(_quoteMarker, '');
     final border = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(15),
@@ -503,7 +505,7 @@ class _WalkCard extends StatelessWidget {
             ? accent
             : visited
                 ? accent.withValues(alpha: 0.38)
-                : colors.onSurface.withValues(alpha: 0.15),
+                : colors.onSurface.withValues(alpha: dark ? 0.12 : 0.08),
       ),
     );
     return Semantics(
@@ -511,10 +513,10 @@ class _WalkCard extends StatelessWidget {
       selected: selected,
       child: Material(
         color: selected
-            ? Color.alphaBlend(accent.withValues(alpha: 0.07), card)
+            ? Color.alphaBlend(accent.withValues(alpha: 0.06), card)
             : card,
-        elevation: selected ? 4 : 1,
-        shadowColor: colors.shadow.withValues(alpha: selected ? 0.23 : 0.10),
+        elevation: selected ? 3 : 1,
+        shadowColor: colors.shadow.withValues(alpha: selected ? 0.16 : 0.06),
         shape: border,
         clipBehavior: Clip.antiAlias,
         child: InkWell(

@@ -511,4 +511,67 @@ void main() {
     );
     await db.close();
   });
+
+  test('DB-MIG-15 upgradeSchema (17 -> 18) 补建 note_recordings 表，可重复执行',
+      () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+
+    final db = await databaseFactory.openDatabase(
+      inMemoryDatabasePath,
+      options: OpenDatabaseOptions(
+        version: 17,
+        singleInstance: false,
+        onCreate: (db, _) async {
+          await db.execute('''
+            CREATE TABLE notes(
+              id TEXT PRIMARY KEY,
+              content TEXT NOT NULL,
+              createdAt TEXT NOT NULL,
+              updatedAt TEXT NOT NULL
+            )
+          ''');
+        },
+      ),
+    );
+
+    final tablesBefore = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    ))
+        .map((row) => row['name'])
+        .toList();
+    expect(tablesBefore, isNot(contains(DatabaseService.tableNoteRecordings)));
+
+    await DatabaseService.upgradeSchema(db, oldVersion: 17, newVersion: 18);
+    // 幂等
+    await DatabaseService.upgradeSchema(db, oldVersion: 17, newVersion: 18);
+
+    final tables = (await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table'",
+    ))
+        .map((row) => row['name'])
+        .toList();
+    expect(tables, contains(DatabaseService.tableNoteRecordings));
+    expect(
+      await _indexes(db, DatabaseService.tableNoteRecordings),
+      contains('idx_note_recordings_note'),
+    );
+
+    // 老数据还在
+    await db.insert('notes', <String, Object?>{
+      'id': 'note-1',
+      'content': '老笔记',
+      'createdAt': '2026-01-01T00:00:00.000',
+      'updatedAt': '2026-01-01T00:00:00.000',
+    });
+    await db.insert(DatabaseService.tableNoteRecordings, <String, Object?>{
+      'recording_id': 'rec-1',
+      'note_id': 'note-1',
+      'relative_path': 'recordings/rec-1.wav',
+      'duration_ms': 1200,
+      'byte_length': 38400,
+    });
+    expect(await db.query(DatabaseService.tableNoteRecordings), hasLength(1));
+    await db.close();
+  });
 }

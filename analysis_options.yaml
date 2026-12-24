@@ -49,6 +49,8 @@ analyzer:
     - "_backup/**"
     - android/**
     - windows/**
+    # 临时冒烟工程（A1 选型验证用），不是正式工程的一部分，不进静态分析。
+    - staging/**
 
 # Dart Code Metrics 配置
 # 注意：dart_code_metrics 与项目的 uuid 版本冲突，暂时禁用

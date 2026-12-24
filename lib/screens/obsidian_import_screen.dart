@@ -1548,65 +1548,67 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
       context: context,
       builder: (dialogContext) {
         final onSurface = Theme.of(dialogContext).colorScheme.onSurface;
-        return AlertDialog(
-          title: Text(_l10n.obsidianWarningsTitle),
-          content: SizedBox(
-            width: 520,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
+        return SettingsDialog(
+          title: _l10n.obsidianWarningsTitle,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+                child: Text(
                   _l10n.obsidianWarningsHint,
                   style: TextStyle(
                     color: onSurface.withValues(alpha: 0.7),
                     fontSize: 12,
                   ),
                 ),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: warnings.length,
-                    itemBuilder: (itemContext, index) {
-                      final diagnostic = warnings[index];
-                      final path = diagnostic.relativePath?.value ??
-                          diagnostic.sourceKey ??
-                          '';
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              path,
-                              style: TextStyle(
-                                color: onSurface,
-                                fontSize: 13,
-                              ),
-                            ),
-                            Text(
-                              _warningReason(diagnostic),
-                              style: TextStyle(
-                                color: onSurface.withValues(alpha: 0.65),
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.45,
                 ),
-              ],
-            ),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  itemCount: warnings.length,
+                  itemBuilder: (itemContext, index) {
+                    final diagnostic = warnings[index];
+                    final path = diagnostic.relativePath?.value ??
+                        diagnostic.sourceKey ??
+                        '';
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            path,
+                            style: TextStyle(
+                              color: onSurface,
+                              fontSize: 13,
+                            ),
+                          ),
+                          Text(
+                            _warningReason(diagnostic),
+                            style: TextStyle(
+                              color: onSurface.withValues(alpha: 0.65),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              SettingsPrimaryButton(
+                label: _l10n.obsidianClose,
+                onPressed: () => Navigator.of(dialogContext).pop(),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: Text(_l10n.obsidianClose),
-            ),
-          ],
         );
       },
     );
@@ -1639,23 +1641,29 @@ class _ObsidianImportScreenState extends State<ObsidianImportScreen> {
     final text = preview.toString();
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(draft.relativePath.value),
-        content: SizedBox(
-          width: double.maxFinite,
-          height: 360,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              text.length > 4000 ? '${text.substring(0, 4000)}\n…' : text,
+      builder: (dialogContext) => SettingsDialog(
+        title: draft.relativePath.value,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.5,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(4, 4, 4, 16),
+                child: SelectableText(
+                  text.length > 4000 ? '${text.substring(0, 4000)}\n…' : text,
+                ),
+              ),
             ),
-          ),
+            SettingsPrimaryButton(
+              label: _l10n.obsidianClose,
+              onPressed: () => Navigator.of(dialogContext).pop(),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(_l10n.obsidianClose),
-          ),
-        ],
       ),
     );
   }

@@ -85,7 +85,7 @@ void main() {
     expect(second.webDavConfig.enabled, isFalse);
   });
 
-  test('只切自动备份开关也立即落盘，且不动服务器地址和上次备份时间', () async {
+  test('只切 WebDAV 开关也立即落盘，且不动服务器地址和上次备份时间', () async {
     final lastSync = DateTime(2026, 10, 20, 8, 30);
     final first = AppProvider();
     await first.updateWebDavConfig(
@@ -100,12 +100,18 @@ void main() {
     );
 
     await first.updateWebDavBackupPolicy(
+      enabled: true,
+      backupImages: false,
+      backupRecordings: true,
       autoSync: true,
       autoSyncInterval: 0,
     );
 
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('webdav_config');
+    expect(raw, contains('"enabled":true'));
+    expect(raw, contains('"backupImages":false'));
+    expect(raw, contains('"backupRecordings":true'));
     expect(raw, contains('"autoSync":true'));
     expect(raw, contains('"autoSyncInterval":0'));
     expect(raw, contains('https://dav.jianguoyun.com/dav/'));
@@ -113,6 +119,9 @@ void main() {
 
     final second = AppProvider();
     await second.loadWebDavConfig();
+    expect(second.webDavConfig.enabled, isTrue);
+    expect(second.webDavConfig.backupImages, isFalse);
+    expect(second.webDavConfig.backupRecordings, isTrue);
     expect(second.webDavConfig.autoSync, isTrue);
     expect(second.webDavConfig.autoSyncInterval, 0);
     expect(second.webDavConfig.serverUrl, 'https://dav.jianguoyun.com/dav/');

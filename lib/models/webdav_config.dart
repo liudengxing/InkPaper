@@ -15,6 +15,7 @@ class WebDavConfig {
     this.autoSyncInterval = 15,
     this.autoSync = false,
     this.backupImages = true,
+    this.backupRecordings = false,
     this.lastSyncTime,
   });
 
@@ -28,6 +29,7 @@ class WebDavConfig {
         autoSyncInterval: json['autoSyncInterval'] as int? ?? 15,
         autoSync: json['autoSync'] as bool? ?? false,
         backupImages: json['backupImages'] as bool? ?? true,
+        backupRecordings: json['backupRecordings'] as bool? ?? false,
         lastSyncTime: json['lastSyncTime'] != null
             ? DateTime.parse(json['lastSyncTime'] as String)
             : null,
@@ -40,6 +42,7 @@ class WebDavConfig {
   final int autoSyncInterval; // 自动同步间隔（分钟）
   final bool autoSync; // 是否自动同步
   final bool backupImages; // 是否备份笔记内图片资源
+  final bool backupRecordings; // 是否把笔记录音也备份到 WebDAV（默认关，方案 6.3）
   final DateTime? lastSyncTime;
 
   /// 转换为 JSON
@@ -52,6 +55,7 @@ class WebDavConfig {
         'autoSyncInterval': autoSyncInterval,
         'autoSync': autoSync,
         'backupImages': backupImages,
+        'backupRecordings': backupRecordings,
         'lastSyncTime': lastSyncTime?.toIso8601String(),
       };
 
@@ -65,6 +69,7 @@ class WebDavConfig {
     int? autoSyncInterval,
     bool? autoSync,
     bool? backupImages,
+    bool? backupRecordings,
     DateTime? lastSyncTime,
   }) =>
       WebDavConfig(
@@ -76,6 +81,7 @@ class WebDavConfig {
         autoSyncInterval: autoSyncInterval ?? this.autoSyncInterval,
         autoSync: autoSync ?? this.autoSync,
         backupImages: backupImages ?? this.backupImages,
+        backupRecordings: backupRecordings ?? this.backupRecordings,
         lastSyncTime: lastSyncTime ?? this.lastSyncTime,
       );
 

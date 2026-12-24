@@ -5,14 +5,22 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
 import 'package:inkpaper/services/draft_service.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_edit_history_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
+import 'package:inkpaper/services/recording_storage_service.dart';
+import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/services/speech_service.dart';
+import 'package:inkpaper/services/voice_input_controller.dart';
+import 'package:inkpaper/state/app_lock_controller.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/legacy_remote_media.dart';
@@ -26,6 +34,7 @@ import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/widgets/capsule_text_selection_toolbar.dart';
 import 'package:inkpaper/widgets/memo_editing_controller.dart';
+import 'package:inkpaper/widgets/note_recordings_section.dart';
 import 'package:inkpaper/widgets/note_reference_dialog.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
@@ -174,6 +183,58 @@ class _NoteEditorState extends State<NoteEditor>
   final SpeechService _speechService = SpeechService();
   bool _isSpeechListening = false;
   String _partialSpeechText = '';
+
+  // 本地语音输入（1.1.158）：离线可用，引擎通过 LocalVoiceInputService.sharedFor 全局复用。
+  VoiceInputController? _voiceInputController;
+  bool _isLocalSpeechListening = false;
+  int _localSpeechStartToken = 0;
+
+  /// 正在加载模型/申请权限/启动录音（还没真正开始录）。
+  bool _isLocalSpeechPreparing = false;
+
+  /// 已点停止，正在等识别收尾与写盘。
+  bool _isLocalSpeechFinishing = false;
+
+  /// 最近 5 次采集到的音量电平（0..1），驱动底部极简声波条。
+  final List<double> _localWaveLevels = List<double>.filled(
+    5,
+    0,
+    growable: true,
+  );
+
+  /// 实时转写原地出字的锚点与长度（记录在正文光标处实时更新的片段）。
+  int? _liveDictationStart;
+  int _liveDictationLength = 0;
+
+  /// 语音录制计时器与已录制秒数。
+  Timer? _voiceElapsedTimer;
+  int _voiceElapsedSeconds = 0;
+
+  /// 语音相关 UI 是否处于激活态（准备/聆听/收尾任一段都算）。
+  bool get _isSpeechUiActive =>
+      _isSpeechListening || _isLocalSpeechPreparing || _isLocalSpeechFinishing;
+
+  /// 本次编辑里已确认、待随笔记保存的录音草稿。
+  final List<VoiceInputDraft> _pendingRecordings = [];
+
+  /// 是否走本地识别：开了本地开关且没有走讯飞在线模式。
+  bool get _useLocalSpeech =>
+      Provider.of<AppProvider>(context, listen: false)
+          .appConfig
+          .localSpeechEnabled &&
+      !Provider.of<AppProvider>(context, listen: false)
+          .appConfig
+          .iflytekSpeechInputEnabled;
+
+  /// 启动锁当前是否上着。没装 AppLockController 的测试/场景下视为没锁。
+  bool get _isAppLocked {
+    try {
+      return Provider.of<AppLockController>(context, listen: false).locked;
+    } on ProviderNotFoundException {
+      return false;
+    }
+  }
+
   // 🚀 标签自动补全相关
   OverlayEntry? _tagSuggestionOverlay;
   int _tagStartPosition = 0;
@@ -566,7 +627,9 @@ class _NoteEditorState extends State<NoteEditor>
     if (widget.startWithSpeech && _speechEnabled) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         Future<void>.delayed(const Duration(milliseconds: 320), () {
-          if (mounted && !_isSpeechListening) {
+          // 启动锁未解开时不自动开麦：只保留「待录音」的意图，解锁后由用户
+          // 自己点麦克风确认（外部入口不得绕过可见页面自行打开麦克风）。
+          if (mounted && !_isSpeechListening && !_isAppLocked) {
             _toggleSpeechRecognition();
           }
         });
@@ -626,10 +689,18 @@ class _NoteEditorState extends State<NoteEditor>
 
     // 🔥 确保停止语音识别，释放麦克风资源
     _speechWatchdog?.cancel();
+    _voiceElapsedTimer?.cancel();
+    _voiceElapsedTimer = null;
     if (_isSpeechListening) {
       _speechService.stopListening();
       _speechAnimationController.stop();
       _speechAnimationController.reset();
+    }
+    // 本地语音输入：结束本次会话，保留全局缓存的 ONNX 引擎以便下次秒开。
+    if (_voiceInputController != null) {
+      _voiceInputController!.removeListener(_onLocalVoiceChanged);
+      unawaited(_voiceInputController!.cancel());
+      _voiceInputController = null;
     }
 
     _textController.dispose();
@@ -954,7 +1025,11 @@ class _NoteEditorState extends State<NoteEditor>
       // 版本分界线：这次保存成功后编辑器就关闭，把保存前的内容留档
       await _snapshotHistory(_initialSavedContent);
 
-      await widget.onSave(finalContent);
+      // onSave 可能返回新建笔记的 id（home_screen 的 createNote 返回 Note.id）。
+      final saved = await widget.onSave(finalContent);
+      final savedNoteId =
+          saved is String && saved.isNotEmpty ? saved : widget.currentNoteId;
+      await _bindPendingRecordings(savedNoteId);
       await _clearDraft();
       _hasSuccessfullySaved = true;
 
@@ -1494,267 +1569,130 @@ class _NoteEditorState extends State<NoteEditor>
                                       child: const SizedBox.expand(),
                                     ),
                                   ),
-                                  Container(
-                                    padding: EdgeInsets.only(
+                                  SingleChildScrollView(
+                                    controller: _scrollController,
+                                    padding: const EdgeInsets.only(
                                       left: 16,
-                                      // 语音按钮固定在文字区右上角，开了语音
-                                      // 才需要给右边留出它的位置；不开时与
-                                      // 详情页同样留 16，两边切换正文不换行跳动。
-                                      right: _speechEnabled ? 56 : 16,
+                                      // 右上角麦克风小图标已移除，左右留白与详情页
+                                      // 保持一致（均为 16），确保切换时排版与录音条完全对齐。
+                                      right: 16,
                                       top: 8,
-                                      bottom: 8,
+                                      bottom: 16,
                                     ),
-                                    child: CompositedTransformTarget(
-                                      link: _textFieldLayerLink, // 🎯 用于跟踪光标位置
-                                      // 只旁听，不抢手势：TextField 自身的落点、
-                                      // 选词、双击判定全部照旧。
-                                      child: Listener(
-                                        onPointerUp: _handleBodyPointerUp,
-                                        child: TextField(
-                                          controller: _textController,
-                                          focusNode: _textFocusNode,
-                                          scrollController: _scrollController,
-                                          keyboardType: TextInputType.multiline,
-                                          maxLines: null, // 允许无限行
-                                          autofocus: true,
-                                          decoration: InputDecoration(
-                                            hintText: AppLocalizationsSimple.of(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        CompositedTransformTarget(
+                                          link:
+                                              _textFieldLayerLink, // 🎯 用于跟踪光标位置
+                                          // 只旁听，不抢手势：TextField 自身的落点、
+                                          // 选词、双击判定全部照旧。
+                                          child: Listener(
+                                            onPointerUp: _handleBodyPointerUp,
+                                            child: TextField(
+                                              controller: _textController,
+                                              focusNode: _textFocusNode,
+                                              scrollPhysics:
+                                                  const NeverScrollableScrollPhysics(),
+                                              keyboardType:
+                                                  TextInputType.multiline,
+                                              maxLines: null, // 允许无限行
+                                              autofocus: true,
+                                              decoration: InputDecoration(
+                                                hintText:
+                                                    AppLocalizationsSimple.of(
+                                                          context,
+                                                        )?.editorPlaceholder ??
+                                                        '现在的想法是...',
+                                                // 全局主题给输入框设了 filled:true,
+                                                // 玻璃卡片上会糊出一块实心白，这里关掉
+                                                filled: false,
+                                                border: InputBorder.none,
+                                                contentPadding: EdgeInsets.zero,
+                                                hintStyle:
+                                                    AppTextStyles.bodyLarge(
                                                   context,
-                                                )?.editorPlaceholder ??
-                                                '现在的想法是...',
-                                            // 全局主题给输入框设了 filled:true,
-                                            // 玻璃卡片上会糊出一块实心白，这里关掉
-                                            filled: false,
-                                            border: InputBorder.none,
-                                            contentPadding: EdgeInsets.zero,
-                                            hintStyle: AppTextStyles.bodyLarge(
-                                              context,
-                                              height: 1.6,
-                                              color: hintTextColor,
-                                            ),
-                                            enabledBorder: InputBorder.none,
-                                            focusedBorder: InputBorder.none,
-                                            disabledBorder: InputBorder.none,
-                                            errorBorder: InputBorder.none,
-                                            focusedErrorBorder:
-                                                InputBorder.none,
-                                          ),
-                                          cursorColor: iconColor,
-                                          // 选中文字的复制/粘贴菜单换成
-                                          // 仿系统的胶囊横条，尺寸参考
-                                          // HyperOS 的 ActionMode 悬浮条。
-                                          contextMenuBuilder:
-                                              (context, editableTextState) {
-                                            final anchors = editableTextState
-                                                .contextMenuAnchors;
-                                            return CapsuleTextSelectionToolbar(
-                                              anchorAbove:
-                                                  anchors.primaryAnchor,
-                                              anchorBelow:
-                                                  anchors.secondaryAnchor ??
+                                                  height: 1.6,
+                                                  color: hintTextColor,
+                                                ),
+                                                enabledBorder: InputBorder.none,
+                                                focusedBorder: InputBorder.none,
+                                                disabledBorder:
+                                                    InputBorder.none,
+                                                errorBorder: InputBorder.none,
+                                                focusedErrorBorder:
+                                                    InputBorder.none,
+                                              ),
+                                              cursorColor: iconColor,
+                                              // 选中文字的复制/粘贴菜单换成
+                                              // 仿系统的胶囊横条，尺寸参考
+                                              // HyperOS 的 ActionMode 悬浮条。
+                                              contextMenuBuilder:
+                                                  (context, editableTextState) {
+                                                final anchors =
+                                                    editableTextState
+                                                        .contextMenuAnchors;
+                                                return CapsuleTextSelectionToolbar(
+                                                  anchorAbove:
                                                       anchors.primaryAnchor,
-                                              buttonItems: editableTextState
-                                                  .contextMenuButtonItems,
-                                            );
-                                          },
-                                          // 正文样式与详情页 NotePreviewText
-                                          // 同一套 bodyLarge：编辑态与浏览态
-                                          // 字号、行高、字距完全一致，否则切换
-                                          // 时整段文本重排、肉眼看是闪一下。
-                                          style: AppTextStyles.withNoteBodyFont(
-                                            context,
-                                            AppTextStyles.bodyLarge(
-                                              context,
-                                              height: 1.6,
-                                              color: textColor,
+                                                  anchorBelow:
+                                                      anchors.secondaryAnchor ??
+                                                          anchors.primaryAnchor,
+                                                  buttonItems: editableTextState
+                                                      .contextMenuButtonItems,
+                                                );
+                                              },
+                                              // 正文样式与详情页 NotePreviewText
+                                              // 同一套 bodyLarge：编辑态与浏览态
+                                              // 字号、行高、字距完全一致，否则切换
+                                              // 时整段文本重排、肉眼看是闪一下。
+                                              style: AppTextStyles
+                                                  .withNoteBodyFont(
+                                                context,
+                                                AppTextStyles.bodyLarge(
+                                                  context,
+                                                  height: 1.6,
+                                                  color: textColor,
+                                                ),
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
+                                        // 已有笔记的录音条：紧跟正文下方，位置与大小对齐详情页；
+                                        // 编辑态右侧带「⋯」菜单（重新转写 / 删除这段录音）
+                                        if (widget.currentNoteId != null &&
+                                            widget.currentNoteId!.isNotEmpty)
+                                          Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 12),
+                                            child: NoteRecordingsSection(
+                                              noteId: widget.currentNoteId!,
+                                              transcriberFactory:
+                                                  _makeEditorTranscriber,
+                                              onRetranscribed:
+                                                  _onEditorRecordingRetranscribed,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
 
-                                  // 语音识别按钮 - 固定在右上角；语音未开启时不渲染
-                                  if (_speechEnabled)
-                                    Positioned(
-                                      top: 4,
-                                      right: 12,
-                                      child: _buildSpeechButton(
-                                        iconColor,
-                                        secondaryTextColor,
-                                      ),
-                                    ),
-
-                                  // 实时识别文本提示 - 大厂级别的炫酷动效
-                                  if (_isSpeechListening)
-                                    Positioned(
-                                      bottom: 8,
-                                      left: 16,
-                                      right: 56,
-                                      child: GestureDetector(
-                                        onTap:
-                                            _toggleSpeechRecognition, // 点击整个识别框停止
-                                        behavior:
-                                            HitTestBehavior.opaque, // 确保整个区域可点击
-                                        child: AnimatedContainer(
-                                          duration: const Duration(
-                                            milliseconds: 200,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 16,
-                                            vertical: 16,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              colors: _partialSpeechText.isEmpty
-                                                  ? [
-                                                      iconColor.withValues(
-                                                        alpha: 0.05,
-                                                      ),
-                                                      iconColor.withValues(
-                                                        alpha: 0.1,
-                                                      ),
-                                                    ]
-                                                  : [
-                                                      iconColor.withValues(
-                                                        alpha: 0.12,
-                                                      ),
-                                                      iconColor.withValues(
-                                                        alpha: 0.18,
-                                                      ),
-                                                    ],
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                            ),
-                                            borderRadius:
-                                                BorderRadius.circular(16),
-                                            border: Border.all(
-                                              color: iconColor.withValues(
-                                                alpha: 0.4,
-                                              ),
-                                              width: 1.5,
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: iconColor.withValues(
-                                                  alpha: 0.25,
-                                                ),
-                                                blurRadius: 12,
-                                                offset: const Offset(0, 4),
-                                              ),
-                                            ],
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  // 音波动画
-                                                  _buildSoundWaveAnimation(
-                                                    iconColor,
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        // 状态文字
-                                                        Text(
-                                                          _partialSpeechText
-                                                                  .isEmpty
-                                                              ? (AppLocalizationsSimple
-                                                                          .of(
-                                                                    context,
-                                                                  )
-                                                                      ?.voiceListening ??
-                                                                  '正在聆听...')
-                                                              : (AppLocalizationsSimple
-                                                                      .of(
-                                                                    context,
-                                                                  )?.voiceRecognizing ??
-                                                                  '识别中'),
-                                                          style: TextStyle(
-                                                            color: iconColor,
-                                                            fontSize: 12,
-                                                            fontWeight:
-                                                                FontWeight.w500,
-                                                          ),
-                                                        ),
-                                                        if (_partialSpeechText
-                                                            .isNotEmpty) ...[
-                                                          const SizedBox(
-                                                            height: 8,
-                                                          ),
-                                                          // 识别文字 - 带打字机效果
-                                                          AnimatedDefaultTextStyle(
-                                                            duration:
-                                                                const Duration(
-                                                              milliseconds: 150,
-                                                            ),
-                                                            style: TextStyle(
-                                                              color: textColor,
-                                                              fontSize: 16,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w600,
-                                                              height: 1.4,
-                                                            ),
-                                                            child: Text(
-                                                              _partialSpeechText,
-                                                              maxLines: 3,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  // 点击停止提示
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color:
-                                                          iconColor.withValues(
-                                                        alpha: 0.15,
-                                                      ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        8,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      AppLocalizationsSimple.of(
-                                                            context,
-                                                          )?.clickToStop ??
-                                                          '点击停止',
-                                                      style: TextStyle(
-                                                        color: iconColor,
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w500,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                  // 正常文字编辑页不再展示麦克风小图标；语音笔记走首页右下角独立录音浮层。
                                 ],
                               ),
                             ),
+
+                            // 极简实时转写控制条（置于工具栏上方，不遮挡正文；转写文字直接在光标处实时浮现）
+                            if (_isSpeechUiActive)
+                              _buildVoiceDictationBar(
+                                isDarkMode: isDarkMode,
+                                iconColor: iconColor,
+                                textColor: textColor,
+                                secondaryTextColor: secondaryTextColor,
+                                dividerColor: dividerColor,
+                              ),
 
                             // 图片预览区域：九宫格（长按拖动排序）；全屏下
                             // 默认一行，上滑展开，可展开时给外层套上滑/下滑手势
@@ -3408,9 +3346,8 @@ class _NoteEditorState extends State<NoteEditor>
     }
     final recognized =
         text.trim().isNotEmpty ? text.trim() : _partialSpeechText.trim();
-    if (recognized.isNotEmpty) {
-      _insertText(recognized);
-    }
+    _commitLiveDictationText(recognized);
+    _stopVoiceElapsedTimer();
     _speechAnimationController.stop();
     _speechAnimationController.reset();
     setState(() {
@@ -3431,6 +3368,8 @@ class _NoteEditorState extends State<NoteEditor>
       return;
     }
     debugPrint('NoteEditor: 语音识别出错 - $message');
+    _discardLiveDictationText();
+    _stopVoiceElapsedTimer();
     _speechAnimationController.stop();
     _speechAnimationController.reset();
     setState(() {
@@ -3448,12 +3387,11 @@ class _NoteEditorState extends State<NoteEditor>
     final success = await _speechService.startListening(
       appConfig: Provider.of<AppProvider>(context, listen: false).appConfig,
       onResult: (text) async {
-        debugPrint('NoteEditor: 收到识别结果 - "$text"');
-
         if (text.isNotEmpty && mounted) {
           // 有结果说明识别链路是通的，看门狗可以撤了
           _speechWatchdog?.cancel();
-          // 🎯 实时显示识别文本（像微信一样）
+          // 原地实时更新正文光标处的转写片段
+          _updateLiveDictationText(text);
           setState(() {
             _partialSpeechText = text;
           });
@@ -3531,7 +3469,18 @@ class _NoteEditorState extends State<NoteEditor>
   Future<void> _toggleSpeechRecognition() async {
     // 防止重复点击
     if (_isProcessing) {
-      debugPrint('NoteEditor: 操作进行中，忽略重复点击');
+      // 模型准备期间点击不再静默丢弃：直接取消本次准备。
+      if (_useLocalSpeech && _isLocalSpeechPreparing) {
+        _cancelLocalSpeechPreparing();
+      } else {
+        debugPrint('NoteEditor: 操作进行中，忽略重复点击');
+      }
+      return;
+    }
+
+    // 本地语音输入（离线，内置模型）走独立会话。
+    if (_useLocalSpeech) {
+      await _toggleLocalSpeechRecognition();
       return;
     }
 
@@ -3541,13 +3490,12 @@ class _NoteEditorState extends State<NoteEditor>
       if (_isSpeechListening) {
         debugPrint('NoteEditor: 停止语音识别');
         _speechWatchdog?.cancel();
-        // 停止语音识别 - 将当前识别的文本插入
+        // 停止语音识别 - 将当前识别的文本定稿落入正文
         final recognizedText = _partialSpeechText.trim().isNotEmpty
             ? _partialSpeechText.trim()
             : _speechService.lastRecognizedText.trim();
-        if (recognizedText.isNotEmpty) {
-          _insertText(recognizedText);
-        }
+        _commitLiveDictationText(recognizedText);
+        _stopVoiceElapsedTimer();
 
         // 🎯 先复位界面，再去等平台释放麦克风：
         // 平台调用即使卡住，用户也不会再看到"正在聆听"一直挂在屏幕上
@@ -3587,7 +3535,8 @@ class _NoteEditorState extends State<NoteEditor>
           }
         }
 
-        // 清空之前的识别结果
+        // 清空之前的识别结果并记录光标锚点
+        _beginLiveDictationAnchor();
         setState(() {
           _partialSpeechText = '';
           _isSpeechListening = true;
@@ -3601,6 +3550,465 @@ class _NoteEditorState extends State<NoteEditor>
       // [_speechToggleGuard] 之后自动过期，按钮不会永久失效
       _speechToggleStartedAt = null;
     }
+  }
+
+  // ── 本地语音输入（1.1.158，内置模型，离线）────────────────────────────
+
+  /// 本地语音输入的开始/停止切换：同一时刻只有一个 VoiceInputController。
+  Future<void> _toggleLocalSpeechRecognition() async {
+    if (_isLocalSpeechFinishing) {
+      return;
+    }
+    _speechToggleStartedAt = DateTime.now();
+    try {
+      if (_isLocalSpeechPreparing) {
+        _cancelLocalSpeechPreparing();
+      } else if (_isLocalSpeechListening) {
+        await _stopLocalSpeechRecognition();
+      } else {
+        await _startLocalSpeechRecognition();
+      }
+    } finally {
+      _speechToggleStartedAt = null;
+    }
+  }
+
+  Future<void> _startLocalSpeechRecognition() async {
+    final voiceModelId =
+        Provider.of<AppProvider>(context, listen: false).appConfig.voiceModelId;
+    try {
+      final hasPermission = await _speechService.checkPermission();
+      if (!hasPermission) {
+        final granted = await _speechService.requestPermission();
+        if (!granted) {
+          if (mounted) {
+            SnackBarUtils.showError(
+              context,
+              AppLocalizationsSimple.of(context)
+                      ?.microphonePermissionRequired ??
+                  '需要麦克风权限才能使用语音识别',
+            );
+          }
+          return;
+        }
+      }
+
+      if (!mounted) {
+        return;
+      }
+      // 先进入「准备中」状态（独立于真正聆听），加载模型/启动录音期间就有明确反馈，
+      // 且随时可再点一次取消，不会被防抖静默吞掉。
+      final token = ++_localSpeechStartToken;
+      setState(() {
+        _partialSpeechText = '';
+        _isLocalSpeechPreparing = true;
+        _isLocalSpeechFinishing = false;
+        _isLocalSpeechListening = false;
+        _isSpeechListening = false;
+        _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
+      });
+      if (!_speechAnimationController.isAnimating) {
+        _speechAnimationController.repeat();
+      }
+
+      final service = _resolveLocalVoiceService(voiceModelId);
+      final controller = await service.createController();
+      if (!mounted || token != _localSpeechStartToken) {
+        if (controller != null) {
+          _cancelControllerQuietly(controller);
+        }
+        return;
+      }
+      if (controller == null) {
+        _resetLocalSpeechUi();
+        if (service.needsModelDownload) {
+          // 已去掉随包内置模型：首次使用需联网下载，明确引导去设置页。
+          ScaffoldMessenger.of(context)
+            ..clearSnackBars()
+            ..showSnackBar(
+              SnackBar(
+                content: const Text('尚未下载语音模型，请先在「语音模型」中下载'),
+                action: SnackBarAction(
+                  label: '去下载',
+                  onPressed: () {
+                    ScaffoldMessenger.of(context).clearSnackBars();
+                    context.push('/voice-model-settings');
+                  },
+                ),
+              ),
+            );
+        } else {
+          final detail = service.lastError;
+          SnackBarUtils.showError(
+            context,
+            detail == null || detail.isEmpty
+                ? '本地语音模型初始化失败'
+                : '本地语音模型初始化失败：$detail',
+          );
+        }
+        return;
+      }
+      _voiceInputController = controller;
+      controller.addListener(_onLocalVoiceChanged);
+
+      final ok = await controller.start();
+      if (!mounted || token != _localSpeechStartToken) {
+        // 启动期间被取消：无论录音是否已真正开始，都立刻收掉。
+        controller.removeListener(_onLocalVoiceChanged);
+        _cancelControllerQuietly(controller);
+        return;
+      }
+      if (!ok) {
+        controller.removeListener(_onLocalVoiceChanged);
+        _voiceInputController = null;
+        _resetLocalSpeechUi();
+        SnackBarUtils.showError(context, controller.error ?? '无法开始录音');
+        return;
+      }
+      _beginLiveDictationAnchor();
+      setState(() {
+        _isLocalSpeechPreparing = false;
+        _isLocalSpeechListening = true;
+        _isSpeechListening = true;
+      });
+    } on Object catch (e) {
+      debugPrint('NoteEditor: 本地语音启动异常 $e');
+      final pending = _voiceInputController;
+      _voiceInputController = null;
+      if (pending != null) {
+        pending.removeListener(_onLocalVoiceChanged);
+        _cancelControllerQuietly(pending);
+      }
+      _resetLocalSpeechUi();
+      if (mounted) {
+        SnackBarUtils.showError(context, '本地语音启动失败：$e');
+      }
+    }
+  }
+
+  /// 取当前可用的本地语音服务（全局复用已加载的 ONNX 引擎；换模型时自动重建）。
+  LocalVoiceInputService _resolveLocalVoiceService(String? voiceModelId) =>
+      LocalVoiceInputService.sharedFor(voiceModelId);
+
+  void _cancelControllerQuietly(VoiceInputController controller) {
+    unawaited(
+      controller.cancel().catchError((Object e) {
+        debugPrint('NoteEditor: 取消本地语音失败 $e');
+      }),
+    );
+  }
+
+  /// 模型加载 / 启动录音期间取消：作废 token，让等待中的启动流程自行收尾。
+  void _cancelLocalSpeechPreparing() {
+    _localSpeechStartToken++;
+    final controller = _voiceInputController;
+    _voiceInputController = null;
+    if (controller != null) {
+      controller.removeListener(_onLocalVoiceChanged);
+      _cancelControllerQuietly(controller);
+    }
+    _resetLocalSpeechUi();
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('已取消语音输入'),
+            duration: Duration(milliseconds: 900),
+          ),
+        );
+    }
+  }
+
+  void _beginLiveDictationAnchor() {
+    final text = _textController.text;
+    final selection = _textController.selection;
+    final start = selection.isValid
+        ? math.min(selection.start, selection.end).clamp(0, text.length)
+        : text.length;
+    final end = selection.isValid
+        ? math.max(selection.start, selection.end).clamp(start, text.length)
+        : start;
+    if (end > start) {
+      final replaced = text.replaceRange(start, end, '');
+      _textController.value = TextEditingValue(
+        text: replaced,
+        selection: TextSelection.collapsed(offset: start),
+      );
+    }
+    _liveDictationStart = start;
+    _liveDictationLength = 0;
+    _textController.setLiveDictationRange(null);
+
+    _voiceElapsedTimer?.cancel();
+    _voiceElapsedSeconds = 0;
+    _voiceElapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _voiceElapsedSeconds++;
+      });
+    });
+  }
+
+  void _stopVoiceElapsedTimer() {
+    _voiceElapsedTimer?.cancel();
+    _voiceElapsedTimer = null;
+    _voiceElapsedSeconds = 0;
+  }
+
+  void _updateLiveDictationText(String nextText) {
+    final text = _textController.text;
+    final start = (_liveDictationStart ?? text.length).clamp(0, text.length);
+    final end = (start + _liveDictationLength).clamp(start, text.length);
+    if (text.substring(start, end) == nextText && _liveDictationStart != null) {
+      return;
+    }
+    _liveDictationStart = start;
+    _liveDictationLength = nextText.length;
+    final updated = text.replaceRange(start, end, nextText);
+    _textController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: start + nextText.length),
+    );
+    _textController.setLiveDictationRange(
+      nextText.isEmpty
+          ? null
+          : TextRange(start: start, end: start + nextText.length),
+    );
+  }
+
+  void _commitLiveDictationText(String finalText) {
+    final trimmed = finalText.trim();
+    final startAnchor = _liveDictationStart;
+    if (startAnchor != null) {
+      final text = _textController.text;
+      final start = startAnchor.clamp(0, text.length);
+      final end = (start + _liveDictationLength).clamp(start, text.length);
+      final updated = text.replaceRange(start, end, trimmed);
+      _textController.value = TextEditingValue(
+        text: updated,
+        selection: TextSelection.collapsed(offset: start + trimmed.length),
+      );
+    } else if (trimmed.isNotEmpty) {
+      _insertText(trimmed);
+    }
+    _liveDictationStart = null;
+    _liveDictationLength = 0;
+    _textController.setLiveDictationRange(null);
+  }
+
+  void _discardLiveDictationText() {
+    final startAnchor = _liveDictationStart;
+    if (startAnchor != null && _liveDictationLength > 0) {
+      final text = _textController.text;
+      final start = startAnchor.clamp(0, text.length);
+      final end = (start + _liveDictationLength).clamp(start, text.length);
+      final updated = text.replaceRange(start, end, '');
+      _textController.value = TextEditingValue(
+        text: updated,
+        selection: TextSelection.collapsed(offset: start),
+      );
+    }
+    _liveDictationStart = null;
+    _liveDictationLength = 0;
+    _textController.setLiveDictationRange(null);
+  }
+
+  /// 取消当前语音听写：丢弃本次临时转写文字与未确认录音。
+  void _cancelSpeechSession() {
+    if (_isLocalSpeechPreparing) {
+      _cancelLocalSpeechPreparing();
+      return;
+    }
+    if (_useLocalSpeech) {
+      _localSpeechStartToken++;
+      final controller = _voiceInputController;
+      _voiceInputController = null;
+      if (controller != null) {
+        controller.removeListener(_onLocalVoiceChanged);
+        _cancelControllerQuietly(controller);
+      }
+      _discardLiveDictationText();
+      _resetLocalSpeechUi();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('已取消语音输入'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+      }
+      return;
+    }
+    _speechWatchdog?.cancel();
+    _discardLiveDictationText();
+    _stopVoiceElapsedTimer();
+    _speechAnimationController.stop();
+    _speechAnimationController.reset();
+    setState(() {
+      _isSpeechListening = false;
+      _partialSpeechText = '';
+    });
+    unawaited(_speechService.stopListening());
+  }
+
+  /// 本地语音启动失败/被取消/停止完成时把界面恢复到未聆听状态。
+  void _resetLocalSpeechUi() {
+    _localSpeechStartToken++;
+    _stopVoiceElapsedTimer();
+    _speechAnimationController.stop();
+    _speechAnimationController.reset();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _isLocalSpeechListening = false;
+      _isLocalSpeechPreparing = false;
+      _isLocalSpeechFinishing = false;
+      _isSpeechListening = false;
+      _partialSpeechText = '';
+      _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
+    });
+  }
+
+  void _onLocalVoiceChanged() {
+    final c = _voiceInputController;
+    if (c == null || !mounted) {
+      return;
+    }
+    if (c.phase == VoiceInputPhase.recording) {
+      if (c.text != _partialSpeechText) {
+        _updateLiveDictationText(c.text);
+      }
+      setState(() {
+        _isSpeechListening = true;
+        _partialSpeechText = c.text;
+        if (_localWaveLevels.isNotEmpty) {
+          _localWaveLevels.removeAt(0);
+          _localWaveLevels.add(c.soundLevel.clamp(0.0, 1.0));
+        }
+      });
+    }
+  }
+
+  Future<void> _stopLocalSpeechRecognition() async {
+    _localSpeechStartToken++;
+    final controller = _voiceInputController;
+    _voiceInputController = null;
+    if (controller == null) {
+      _resetLocalSpeechUi();
+      return;
+    }
+    controller.removeListener(_onLocalVoiceChanged);
+    _stopVoiceElapsedTimer();
+    _speechAnimationController.stop();
+    _speechAnimationController.reset();
+    if (mounted) {
+      setState(() {
+        _isLocalSpeechListening = false;
+        _isSpeechListening = false;
+        _isLocalSpeechPreparing = false;
+        _isLocalSpeechFinishing = true;
+      });
+    }
+
+    VoiceInputDraft? draft;
+    try {
+      draft = await controller.stop().timeout(const Duration(seconds: 8));
+    } on Object catch (e) {
+      debugPrint('NoteEditor: 停止本地语音失败 $e');
+      _cancelControllerQuietly(controller);
+      if (mounted) {
+        SnackBarUtils.showError(context, '停止录音超时，已取消本次识别');
+      }
+    }
+    if (!mounted) {
+      return;
+    }
+    final finalText = draft?.text.trim() ?? '';
+    final hasText = finalText.isNotEmpty;
+    if (hasText) {
+      _commitLiveDictationText(finalText);
+    } else if (_partialSpeechText.trim().isNotEmpty) {
+      _commitLiveDictationText(_partialSpeechText);
+    } else {
+      _discardLiveDictationText();
+    }
+    if (draft != null && draft.recordingReady) {
+      _pendingRecordings.add(draft);
+    }
+    setState(() {
+      _isLocalSpeechFinishing = false;
+      _isLocalSpeechListening = false;
+      _isLocalSpeechPreparing = false;
+      _isSpeechListening = false;
+      _partialSpeechText = '';
+      _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
+    });
+    if (!hasText && draft != null) {
+      SnackBarUtils.showInfo(context, '已停止录音，未识别到文字');
+    }
+  }
+
+  /// 保存成功后，把本次编辑里已确认的录音写进 `note_recordings` 关联表。
+  Future<void> _bindPendingRecordings(String? noteId) async {
+    if (noteId == null || noteId.isEmpty || _pendingRecordings.isEmpty) {
+      return;
+    }
+    final repo = NoteRecordingRepository();
+    for (final draft in _pendingRecordings) {
+      final path = draft.recordingPath;
+      if (path == null) {
+        continue;
+      }
+      final f = File(path);
+      if (!await f.exists()) {
+        continue;
+      }
+      final recordingId = draft.sessionId.isNotEmpty
+          ? draft.sessionId
+          : 'rec-${DateTime.now().microsecondsSinceEpoch}';
+      final bytes = await f.length();
+      final recording = NoteRecording(
+        recordingId: recordingId,
+        noteId: noteId,
+        relativePath: RecordingStorageService.relativePathFor(recordingId),
+        durationMs: draft.recordingDurationMs,
+        byteLength: bytes,
+        sha256: await RecordingStorageService().sha256Of(f),
+        createdAt: DateTime.now(),
+        sortOrder: await repo.nextSortOrder(noteId),
+      );
+      await repo.save(recording);
+    }
+    _pendingRecordings.clear();
+  }
+
+  RecordingTranscriber? _makeEditorTranscriber() {
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    final service =
+        LocalVoiceInputService.sharedFor(appProvider.appConfig.voiceModelId);
+    return LazyRecordingTranscriber(service);
+  }
+
+  void _onEditorRecordingRetranscribed(NoteRecording recording, String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || !mounted) {
+      return;
+    }
+    final current = _textController.text;
+    final next = current.isEmpty
+        ? trimmed
+        : (current.endsWith('\n') ? '$current$trimmed' : '$current\n$trimmed');
+    _textController.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    SnackBarUtils.showSuccess(context, '已把识别文字补进正文');
   }
 
   Widget _buildMoreOptionButton({
@@ -3671,90 +4079,152 @@ class _NoteEditorState extends State<NoteEditor>
     );
   }
 
-  // 🎯 简化音波动画 - 大厂风格（Siri/微信）
+  String _formatVoiceElapsed(int totalSeconds) {
+    final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
+
+  /// 极简实时转写控制条：纸面质感细条，位于工具栏上方，不遮挡正文。
+  Widget _buildVoiceDictationBar({
+    required bool isDarkMode,
+    required Color iconColor,
+    required Color textColor,
+    required Color secondaryTextColor,
+    required Color dividerColor,
+  }) {
+    final isPreparing = _isLocalSpeechPreparing;
+    final isFinishing = _isLocalSpeechFinishing;
+    final isBusy = isPreparing || isFinishing;
+    final surfaceColor =
+        isDarkMode ? const Color(0xFF1F2326) : const Color(0xFFF6F7F8);
+    final statusLabel = isPreparing
+        ? '正在准备语音听写…'
+        : isFinishing
+            ? '正在整理识别结果…'
+            : '实时转写';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: dividerColor.withValues(alpha: isDarkMode ? 0.35 : 0.55),
+          width: 0.8,
+        ),
+      ),
+      child: Row(
+        children: [
+          if (isBusy)
+            SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.8,
+                color: iconColor,
+              ),
+            )
+          else
+            _buildSoundWaveAnimation(iconColor),
+          const SizedBox(width: 10),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: isPreparing ? _cancelLocalSpeechPreparing : null,
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      statusLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: textColor.withValues(alpha: 0.85),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (!isBusy) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      _formatVoiceElapsed(_voiceElapsedSeconds),
+                      style: TextStyle(
+                        color: secondaryTextColor,
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (!isFinishing)
+            TextButton(
+              onPressed: _cancelSpeechSession,
+              style: TextButton.styleFrom(
+                foregroundColor: secondaryTextColor,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                '取消',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+            ),
+          if (!isBusy) ...[
+            const SizedBox(width: 4),
+            FilledButton(
+              onPressed: _toggleSpeechRecognition,
+              style: FilledButton.styleFrom(
+                backgroundColor: iconColor,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                elevation: 0,
+              ),
+              child: const Text(
+                '完成',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // 极简紧凑声波条（5 根竖条，随真实音量微幅起伏）
   Widget _buildSoundWaveAnimation(Color color) => Row(
         mainAxisSize: MainAxisSize.min,
         children: List.generate(
-          3, // 简化为3个条（更优雅）
-          (index) => AnimatedBuilder(
-            animation: _speechAnimationController,
-            builder: (context, child) {
-              // 🎯 简化波形计算：每个条延迟不同相位
-              final phase = index * 0.33;
-              final value = math.sin(
-                (_speechAnimationController.value * 2 * math.pi) +
-                    (phase * 2 * math.pi),
-              );
-
-              // 🎯 基础高度 + 动画幅度（8-20像素，更温和）
-              const baseHeight = 12.0;
-              final animatedHeight = baseHeight + (value.abs() * 8);
-
-              return Container(
-                width: 3,
-                height: animatedHeight,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                decoration: BoxDecoration(
-                  color: color,
-                  borderRadius: BorderRadius.circular(1.5),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-
-  // 构建语音识别按钮
-  Widget _buildSpeechButton(Color iconColor, Color secondaryTextColor) =>
-      GestureDetector(
-        onTap: _toggleSpeechRecognition,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: _isSpeechListening
-                ? iconColor.withValues(alpha: 0.15)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(18),
-            border: _isSpeechListening
-                ? Border.all(
-                    color: iconColor.withValues(alpha: 0.3),
-                    width: 1.5,
-                  )
-                : null,
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // 录音动画波纹效果
-              if (_isSpeechListening)
-                AnimatedBuilder(
-                  animation: _speechAnimationController,
-                  builder: (context, child) {
-                    final value = _speechAnimationController.value;
-                    return Container(
-                      width: 36 + (value * 12),
-                      height: 36 + (value * 12),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: iconColor.withValues(alpha: 0.3 * (1 - value)),
-                          width: 2,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-
-              // 麦克风图标
-              Icon(
-                _isSpeechListening ? Icons.mic : Icons.mic_none,
-                size: 20,
-                color: _isSpeechListening ? iconColor : secondaryTextColor,
+          _localWaveLevels.length,
+          (index) {
+            final listening = _isLocalSpeechListening;
+            final level = listening
+                ? _localWaveLevels[index]
+                : (_isSpeechUiActive ? 0.15 : 0.0);
+            final height = (4 + math.sqrt(level) * 14).clamp(4.0, 18.0);
+            return AnimatedContainer(
+              duration: const Duration(milliseconds: 110),
+              curve: Curves.easeOut,
+              width: 2.5,
+              height: height,
+              margin: const EdgeInsets.symmetric(horizontal: 1.5),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: listening ? 0.88 : 0.5),
+                borderRadius: BorderRadius.circular(1.5),
               ),
-            ],
-          ),
+            );
+          },
         ),
       );
 

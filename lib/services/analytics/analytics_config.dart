@@ -98,20 +98,16 @@ class AnalyticsConfig {
 
   /// 是否真正向 CloudBase 发送请求。
   ///
-  /// **默认关闭**。这是**开发者总开关**，不是用户授权：
+  /// **当前版本默认开启**（仍受用户授权控制）。这是**开发者总开关**，不是用户授权：
   /// 它决定「这个构建是否允许统计功能存在」，用户是否真的参与由
   /// `AnalyticsConsentManager` 另行决定。两者必须**同时**满足才会工作。
   ///
-  /// V1.1 起语义有变化（见 `STATS_PHASE2_V11_DELIVERY.md`）：
+  /// 可通过 `--dart-define=ANALYTICS_UPLOAD_ENABLED=false` 在构建期关闭：
   /// - **关闭时**：不生成安装 UUID、不创建本地统计库、不入队、不做 10 秒活跃检测、
-  ///   不发网络请求。告知页也不会弹出（不打扰用户）。也就是说，未开放的构建
-  ///   在磁盘和网络上都不留统计痕迹。
+  ///   不发网络请求。告知页也不会弹出（不打扰用户）。
   /// - **开启时**：仍需用户明确同意才会真正开始收集。
-  ///
-  /// 产品侧完成隐私告知与授权流程验收后，用
-  /// `--dart-define=ANALYTICS_UPLOAD_ENABLED=true` 构建，或把这里改成 `true`。
-  /// **未经隐私告知和授权流程验收，不得把生产 Release 的开关设为 true。**
   static const bool uploadEnabled = bool.fromEnvironment(
     'ANALYTICS_UPLOAD_ENABLED',
+    defaultValue: true,
   );
 }

@@ -12,17 +12,23 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart' show NoteBodyFont;
 import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/font_download_screen.dart';
 import 'package:inkpaper/services/font_pack_service.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/preferences_service.dart';
+import 'package:inkpaper/services/recording_transcriber.dart';
+import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/note_actions_ui.dart';
 import 'package:inkpaper/widgets/note_card.dart';
+import 'package:inkpaper/widgets/note_card_recordings_bar.dart';
 import 'package:inkpaper/widgets/note_editor.dart';
 import 'package:inkpaper/widgets/note_editor_page.dart';
 import 'package:inkpaper/widgets/on_this_day_card.dart';
@@ -31,8 +37,10 @@ import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:inkpaper/widgets/slide_out_row.dart';
+import 'package:inkpaper/widgets/voice_note_recorder_sheet.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const bool _screenshotMode = bool.fromEnvironment('INKPAPER_SCREENSHOT_MODE');
 
@@ -332,10 +340,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _hasShownEditorInThisSession = true;
         Future.delayed(const Duration(milliseconds: 220), () {
           if (mounted) {
-            _showAddNoteFormWithContent(
-              _quickNoteInitialContent(),
-              startWithSpeech: widget.quickNoteVoice,
-            );
+            if (widget.quickNoteVoice) {
+              unawaited(_openVoiceNoteRecorder());
+            } else {
+              _showAddNoteFormWithContent(
+                _quickNoteInitialContent(),
+              );
+            }
           }
         });
       } else {
@@ -364,10 +375,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _hasShownEditorInThisSession = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _showAddNoteFormWithContent(
-          _quickNoteInitialContent(),
-          startWithSpeech: widget.quickNoteVoice,
-        );
+        if (widget.quickNoteVoice) {
+          unawaited(_openVoiceNoteRecorder());
+        } else {
+          _showAddNoteFormWithContent(
+            _quickNoteInitialContent(),
+          );
+        }
       }
     });
   }
@@ -1644,24 +1658,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       return;
     }
     service.launchPromptShown = true;
-    final download = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('下载原来选用的字体'),
-        content: Text(
+    final download = await showSettingsConfirmDialog(
+      context,
+      title: '下载原来选用的字体',
+      message:
           '${missing.map((pack) => pack.label).join('、')}现在需要单独下载。应用暂时使用系统字体。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('稍后'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('去下载'),
-          ),
-        ],
-      ),
+      cancelLabel: '稍后',
+      confirmLabel: '去下载',
     );
     if (mounted && (download ?? false)) {
       await showFontDownloads(
@@ -1733,13 +1736,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             try {
               final appProvider =
                   Provider.of<AppProvider>(context, listen: false);
-              await appProvider.createNote(content);
+              final created = await appProvider.createNote(content);
 
               if (!mounted || !context.mounted) {
-                return;
+                return created.id;
               }
 
               _afterNoteCreated(appProvider);
+              return created.id;
             } on Object catch (e) {
               if (kDebugMode) {
                 debugPrint('HomeScreen: 创建笔记失败: $e');
@@ -1793,10 +1797,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             try {
               final appProvider =
                   Provider.of<AppProvider>(context, listen: false);
-              await appProvider.createNote(content);
+              final created = await appProvider.createNote(content);
 
               if (!mounted || !context.mounted) {
-                return;
+                return created.id;
               }
 
               _afterNoteCreated(appProvider);
@@ -1809,6 +1813,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       '已添加来自分享的笔记',
                 );
               }
+              return created.id;
             } on Object catch (e) {
               if (kDebugMode) {
                 debugPrint('HomeScreen: 创建笔记失败: $e');
@@ -2900,6 +2905,143 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   /// - 左：加号 → 直接进入新建笔记
   /// - 中：点击进入编辑（占位文案提示）
   /// - 右：语音入口（仅在设置里开启语音并配好讯飞密钥后出现）
+  static const String _voiceModelHintShownKey = 'voice_note_model_hint_shown';
+
+  /// 首次点击录音笔记且尚未安装任何离线语音模型时，弹一次引导提示。
+  /// 返回 true 表示继续打开录音浮层；false 表示已跳转设置或用户关闭了弹窗。
+  Future<bool> _maybePromptVoiceModelOnFirstTap() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_voiceModelHintShownKey) ?? false) {
+      return true;
+    }
+    final store = VoiceModelStore();
+    var hasInstalledModel = false;
+    for (final descriptor in VoiceModelCatalog.models) {
+      if (await store.isInstalled(descriptor)) {
+        hasInstalledModel = true;
+        break;
+      }
+    }
+    await prefs.setBool(_voiceModelHintShownKey, true);
+    if (hasInstalledModel) {
+      return true;
+    }
+    if (!mounted) {
+      return false;
+    }
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    final go = await showSettingsConfirmDialog(
+      context,
+      title: isZh ? '开启离线语音转录？' : 'Enable offline transcription?',
+      message: isZh
+          ? '前往「设置 → AI 设置 → 语音模型」选择并下载离线语音模型后，'
+              '录音即可自动离线转文字（全程本地处理，不上传音频）。你也可以先直接录音。'
+          : 'Choose and download an offline voice model in '
+              'Settings → AI → Voice models to automatically transcribe '
+              'recordings on device. You can also record audio right away.',
+      confirmLabel: isZh ? '去选择模型' : 'Choose model',
+      cancelLabel: isZh ? '先直接录音' : 'Record now',
+    );
+    if ((go ?? false) && mounted) {
+      unawaited(context.pushNamed('voiceModelSettings'));
+      return false;
+    }
+    return go == false;
+  }
+
+  /// 打开浮墨风格独立语音笔记录制卡片，点 ✓ 后秒关并立刻生成语音笔记，
+  /// 若已开启本地语音则后台静默完成离线转写并自动回填到该笔记正文。
+  Future<void> _openVoiceNoteRecorder() async {
+    final shouldRecord = await _maybePromptVoiceModelOnFirstTap();
+    if (!shouldRecord || !mounted) {
+      return;
+    }
+    final result = await VoiceNoteRecorderSheet.show(context);
+    if (result == null || !mounted) {
+      return;
+    }
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    final config = appProvider.appConfig;
+    final preTranscribed = result.preTranscribedText;
+    final needsBgTranscribe =
+        preTranscribed == null && config.localSpeechEnabled;
+
+    // 录音期流式转写已完成 → 直接带完整文字秒创建；否则先秒建并后台补转写。
+    final note = await appProvider.createNote(
+      preTranscribed ?? (needsBgTranscribe ? '正在转写语音…' : ''),
+    );
+    final repo = NoteRecordingRepository();
+    final recording = NoteRecording(
+      recordingId: result.recordingId,
+      noteId: note.id,
+      relativePath: result.relativePath,
+      durationMs: result.durationMs,
+      byteLength: result.byteLength,
+      sha256: result.sha256,
+      createdAt: DateTime.now(),
+      sortOrder: await repo.nextSortOrder(note.id),
+    );
+    await repo.save(recording);
+    NoteRecordingsCache.invalidate(note.id);
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('已创建语音笔记'),
+          behavior: SnackBarBehavior.floating,
+          duration: Duration(seconds: 2),
+        ),
+      );
+
+    if (needsBgTranscribe) {
+      unawaited(
+        _transcribeVoiceNoteInBackground(
+          appProvider: appProvider,
+          note: note,
+          wavPath: result.wavPath,
+          voiceModelId: config.voiceModelId,
+        ),
+      );
+    }
+  }
+
+  /// 弹窗关闭后再后台离线转写，避免点 ✓ 时卡顿；转写完成后自动更新该笔记正文。
+  Future<void> _transcribeVoiceNoteInBackground({
+    required AppProvider appProvider,
+    required Note note,
+    required String wavPath,
+    required String? voiceModelId,
+  }) async {
+    // 等关闭动效与首帧卡片完全画稳后再开始推理，避免动画掉帧。
+    await Future<void>.delayed(const Duration(milliseconds: 280));
+    var text = '';
+    try {
+      final service = LocalVoiceInputService.sharedFor(voiceModelId);
+      final engine = await service.ensureEngine();
+      if (engine != null) {
+        final raw = await RecordingTranscriber(engine: engine)
+            .transcribeFile(wavPath)
+            .timeout(const Duration(seconds: 25), onTimeout: () => '');
+        text = (raw ?? '').trim();
+      }
+    } on Object catch (e) {
+      debugPrint('HomeScreen: 后台语音转写跳过 $e');
+    }
+    try {
+      final latest =
+          appProvider.notes.where((n) => n.id == note.id).firstOrNull ?? note;
+      // 仅当用户还没手动改过占位文案时才回填，避免覆盖用户手工编辑。
+      if (latest.content == '正在转写语音…') {
+        await appProvider.updateNote(latest, text);
+      }
+    } on Object catch (e) {
+      debugPrint('HomeScreen: 回填转写文字失败 $e');
+    }
+  }
+
   ///
   /// 玻璃效果交给 `liquid_glass_renderer` 的 iOS 27 regular 预设：
   /// 倒角折射、frost、glint、暗边都由它算，不再是手搓的半透明叠加。
@@ -2915,11 +3057,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     const barHeight = 58.0;
     const shapeRadius = 26.0;
     final radius = BorderRadius.circular(shapeRadius);
-    // 语音入口只在「设置里开启 + 讯飞密钥填全」后出现：默认配置下不展示，
-    // 避免用户点了麦克风却没有任何可用识别引擎（历史 VOICE-001）。
-    final speechEnabled = context.select<AppProvider, bool>(
-      (provider) => provider.appConfig.speechInputEnabled,
-    );
 
     return SafeArea(
       top: false,
@@ -2996,23 +3133,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ),
                       ),
                     ),
-                    // 右：语音（关闭语音输入时不渲染该入口）
-                    if (speechEnabled)
-                      InkWell(
-                        onTap: () => _showAddNoteForm(startWithSpeech: true),
-                        borderRadius: radius,
-                        splashColor: iconColor.withValues(alpha: 0.12),
-                        highlightColor: iconColor.withValues(alpha: 0.06),
-                        child: SizedBox(
-                          width: barHeight,
-                          height: barHeight,
-                          child: Icon(
-                            Icons.mic_none_rounded,
-                            color: iconColor.withValues(alpha: 0.75),
-                            size: 22,
-                          ),
+                    // 右：独立语音笔记入口（打开浮墨风格录音浮层）
+                    InkWell(
+                      onTap: _openVoiceNoteRecorder,
+                      borderRadius: radius,
+                      splashColor: iconColor.withValues(alpha: 0.12),
+                      highlightColor: iconColor.withValues(alpha: 0.06),
+                      child: SizedBox(
+                        width: barHeight,
+                        height: barHeight,
+                        child: Icon(
+                          Icons.mic_none_rounded,
+                          color: iconColor.withValues(alpha: 0.75),
+                          size: 22,
                         ),
                       ),
+                    ),
                   ],
                 ),
               ),

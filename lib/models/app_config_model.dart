@@ -39,6 +39,8 @@ class AppConfig {
     this.widgetReviewRangeDays = 0,
     this.speechRecognitionMode = SPEECH_MODE_IFLYTEK,
     this.iflytekSpeechEnabled = false,
+    this.localSpeechEnabled = false,
+    this.voiceModelId,
     this.iflytekAppId,
     this.iflytekApiKey,
     this.iflytekApiSecret,
@@ -83,6 +85,8 @@ class AppConfig {
       speechRecognitionMode:
           json['speechRecognitionMode'] ?? SPEECH_MODE_IFLYTEK,
       iflytekSpeechEnabled: json['iflytekSpeechEnabled'] ?? false,
+      localSpeechEnabled: json['localSpeechEnabled'] ?? false,
+      voiceModelId: json['voiceModelId'] as String?,
       iflytekAppId: json['iflytekAppId'],
       iflytekApiKey: json['iflytekApiKey'],
       iflytekApiSecret: json['iflytekApiSecret'],
@@ -153,7 +157,11 @@ class AppConfig {
   final int widgetReviewRefreshIntervalMinutes; // 随机回顾小组件刷新间隔（分钟）
   final int widgetReviewRangeDays; // 随机回顾小组件回顾范围（天，0表示全部）
   final String speechRecognitionMode; // 已废弃：系统识别移除后只剩讯飞，保留仅为兼容旧配置
-  final bool iflytekSpeechEnabled; // 语音输入总开关
+  final bool iflytekSpeechEnabled; // 语音输入总开关（讯飞在线）
+  final bool localSpeechEnabled; // 本地语音识别开关（模型需联网下载）
+  /// 选中的本地识别模型（null = 默认模型，即云端清单里的轻量模型）。
+  /// 只存 modelId；没有装好或加载失败的回退在加载层处理（方案 2.2）。
+  final String? voiceModelId;
   final String? iflytekAppId; // 讯飞 APPID
   final String? iflytekApiKey; // 讯飞 APIKey
   final String? iflytekApiSecret; // 讯飞 APISecret
@@ -162,11 +170,15 @@ class AppConfig {
   ///
   /// 首页输入条 / 编辑器里的麦克风按钮只在这个条件成立时出现——默认配置下
   /// 用户看不到任何语音入口，也就不会撞上「点了没反应」的历史问题。
-  bool get speechInputEnabled =>
+  bool get iflytekSpeechInputEnabled =>
       iflytekSpeechEnabled &&
       (iflytekAppId?.trim().isNotEmpty ?? false) &&
       (iflytekApiKey?.trim().isNotEmpty ?? false) &&
       (iflytekApiSecret?.trim().isNotEmpty ?? false);
+
+  /// 入口是否显示：讯飞可用，或者本地识别已开（模型首次使用前需下载）。
+  bool get speechInputEnabled =>
+      iflytekSpeechInputEnabled || localSpeechEnabled;
 
   // AI配置
   final String? aiApiUrl; // AI API地址
@@ -438,6 +450,9 @@ class AppConfig {
     int? widgetReviewRangeDays,
     String? speechRecognitionMode,
     bool? iflytekSpeechEnabled,
+    bool? localSpeechEnabled,
+    String? voiceModelId,
+    bool updateVoiceModelId = false,
     String? iflytekAppId,
     String? iflytekApiKey,
     String? iflytekApiSecret,
@@ -481,6 +496,10 @@ class AppConfig {
         speechRecognitionMode:
             speechRecognitionMode ?? this.speechRecognitionMode,
         iflytekSpeechEnabled: iflytekSpeechEnabled ?? this.iflytekSpeechEnabled,
+        localSpeechEnabled: localSpeechEnabled ?? this.localSpeechEnabled,
+        voiceModelId: updateVoiceModelId
+            ? voiceModelId
+            : (voiceModelId ?? this.voiceModelId),
         iflytekAppId: updateIflytekAppId
             ? iflytekAppId
             : (iflytekAppId ?? this.iflytekAppId),
@@ -520,6 +539,8 @@ class AppConfig {
         'widgetReviewRangeDays': widgetReviewRangeDays,
         'speechRecognitionMode': speechRecognitionMode,
         'iflytekSpeechEnabled': iflytekSpeechEnabled,
+        'localSpeechEnabled': localSpeechEnabled,
+        'voiceModelId': voiceModelId,
         'iflytekAppId': iflytekAppId,
         'iflytekApiKey': iflytekApiKey,
         'iflytekApiSecret': iflytekApiSecret,

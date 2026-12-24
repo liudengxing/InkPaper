@@ -8,6 +8,7 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:provider/provider.dart';
 
@@ -166,11 +167,7 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
         automaticallyImplyLeading: false,
-        leading: IconButton(
-          tooltip: '菜单',
-          icon: Icon(Icons.menu_rounded, color: iconColor),
-          onPressed: _openDrawer,
-        ),
+        leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
         centerTitle: true,
         title: Text(
           l10n?.periodicReview ?? '周期回顾',
@@ -389,7 +386,7 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
                       color: delta.startsWith('+')
                           ? accent
                           : (delta.startsWith('-')
-                              ? Colors.orange
+                              ? SettingsPalette.danger(context)
                               : secondaryColor),
                     ),
                   ),
@@ -525,7 +522,10 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
             const SizedBox(height: 12),
             Text(
               'AI 调用失败，已降级为本地统计：${result.remoteError}',
-              style: TextStyle(fontSize: 11, color: Colors.orange[700]),
+              style: TextStyle(
+                fontSize: 11,
+                color: SettingsPalette.danger(context),
+              ),
             ),
           ],
           const SizedBox(height: 16),
@@ -617,7 +617,10 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
       padding: const EdgeInsets.only(bottom: 12),
       child: Text(
         message,
-        style: TextStyle(fontSize: 13, color: Colors.orange[700]),
+        style: TextStyle(
+          fontSize: 13,
+          color: SettingsPalette.danger(context),
+        ),
       ),
     );
   }

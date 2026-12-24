@@ -6,6 +6,7 @@ import 'package:inkpaper/models/cognitive_map_models.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/widgets/cognitive_map_canvas.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 认知地图（MAP-03）。
 ///
@@ -375,11 +376,7 @@ class _CognitiveMapScreenState extends State<CognitiveMapScreen> {
         backgroundColor: paper,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        leading: IconButton(
-          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          onPressed: _close,
-          icon: const Icon(Icons.close_rounded),
-        ),
+        leading: AppBarNavButton.close(context, onPressed: _close),
         title: Text(
           _l10n.cognitiveMap,
           style: theme.textTheme.titleMedium?.copyWith(

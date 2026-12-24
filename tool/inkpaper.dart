@@ -342,17 +342,15 @@ class InkPaperCli {
         return;
       case 'android-arm64':
       case 'android-release':
-        // 发布用 universal APK：单个文件，不挑机型，CI 与商店渠道都依赖这个产物。
+        // 直装发布 APK 默认只打 arm64-v8a（搭配 build.gradle 的 useLegacyPackaging 压缩 .so，
+        // 把下载体积压到 ~45-48 MB，同时满足 Gitee 100 MB 上限）。
+        // 32 位老机型可按需另打 armeabi-v7a 放进夸克「特殊版本」；Google Play 继续使用双架构 AAB。
         // --obfuscate 需要配合 --split-debug-info 才有可读堆栈（symbols 落到 build/symbols）。
-        // 只打 arm/arm64：x86_64 仅模拟器需要，留着会给每个包白加约 25MB。
         await _run(
           _flutterBuildCommand([
             'apk',
             '--release',
-            if (target == 'android-arm64')
-              '--target-platform=android-arm64'
-            else
-              '--target-platform=android-arm,android-arm64',
+            '--target-platform=android-arm64',
             '--obfuscate',
             '--split-debug-info=build/symbols',
           ]),

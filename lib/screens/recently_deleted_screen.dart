@@ -3,6 +3,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/recording_cleanup_service.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/time_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -36,8 +37,14 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
 
     // 过期回收站数据在进入本页时惰性清理，避免启动路径多一次写库
     try {
-      await DatabaseService()
-          .purgeDeletedNotesOlderThan(RecentlyDeletedScreen.retention);
+      final db = DatabaseService();
+      // 先记下要到期的 id，删完笔记行后把它们的录音一起清掉（6.2 第 5 条）。
+      final expiredIds =
+          await db.getDeletedNoteIdsOlderThan(RecentlyDeletedScreen.retention);
+      await db.purgeDeletedNotesOlderThan(RecentlyDeletedScreen.retention);
+      if (expiredIds.isNotEmpty) {
+        await RecordingCleanupService().purgeForNotes(expiredIds);
+      }
     } on Object catch (e) {
       debugPrint('最近删除: 过期清理失败: $e');
     }
@@ -127,25 +134,13 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
     required String content,
     required String confirmText,
   }) =>
-      showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(title),
-          content: Text(content),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: Text(AppLocalizationsSimple.of(context)?.cancel ?? '取消'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-              ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: Text(confirmText),
-            ),
-          ],
-        ),
+      showSettingsConfirmDialog(
+        context,
+        title: title,
+        message: content,
+        cancelLabel: AppLocalizationsSimple.of(context)?.cancel ?? '取消',
+        confirmLabel: confirmText,
+        destructive: true,
       );
 
   @override

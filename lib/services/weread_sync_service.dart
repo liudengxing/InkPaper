@@ -339,6 +339,8 @@ class WeReadSyncService {
     final now = DateTime.now();
 
     _api.apiKey = apiKey;
+    // 上一轮残留的升级提示不该带到这一轮来。
+    _api.takeUpgradeNotice();
 
     try {
       // 只开「阅读完成情况」时也要拿笔记本列表（候选从里面挑），
@@ -381,8 +383,6 @@ class WeReadSyncService {
               total: notebook.totalNotes,
               syncedAt: now.millisecondsSinceEpoch,
             );
-          } on WeReadUpgradeRequiredException {
-            rethrow;
           } on Object catch (error) {
             final title =
                 notebook.title.isEmpty ? notebook.bookId : notebook.title;
@@ -474,6 +474,7 @@ class WeReadSyncService {
         finishedImported: finishedImported,
         periodImported: periodImported,
         failures: failures,
+        upgradeNotice: _api.takeUpgradeNotice(),
       );
       _logger.info(
         '同步完成',
@@ -585,8 +586,6 @@ class WeReadSyncService {
           if (note != null) {
             notes.add(note);
           }
-        } on WeReadUpgradeRequiredException {
-          rethrow;
         } on Object catch (error) {
           failures.add('阅读周报 $error');
           _logger.warning(
@@ -610,8 +609,6 @@ class WeReadSyncService {
           if (note != null) {
             notes.add(note);
           }
-        } on WeReadUpgradeRequiredException {
-          rethrow;
         } on Object catch (error) {
           failures.add('阅读月报 $error');
           _logger.warning(
@@ -743,8 +740,6 @@ class WeReadSyncService {
           version: book.readUpdateTime,
         );
       }
-    } on WeReadUpgradeRequiredException {
-      rethrow;
     } on Object catch (error) {
       // 书架拉不到不影响有笔记的书，只是可能漏掉没划线的读完书。
       _logger.warning('书架拉取失败', data: {'error': '$error'});
@@ -799,8 +794,6 @@ class WeReadSyncService {
         if (note != null) {
           notes.add(note);
         }
-      } on WeReadUpgradeRequiredException {
-        rethrow;
       } on Object catch (error) {
         final title =
             candidate.title.isEmpty ? candidate.bookId : candidate.title;

@@ -1417,22 +1417,12 @@ class _FlomoImportScreenState extends State<FlomoImportScreen> {
 
   Future<void> _showHtmlNotFoundDialog() async {
     final l10n = _l10n;
-    final selectFile = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(l10n.htmlFileNotFoundTitle),
-        content: Text(l10n.htmlFileNotFoundMessage),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(l10n.cancel),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(l10n.selectHtmlFile),
-          ),
-        ],
-      ),
+    final selectFile = await showSettingsConfirmDialog(
+      context,
+      title: l10n.htmlFileNotFoundTitle,
+      message: l10n.htmlFileNotFoundMessage,
+      cancelLabel: l10n.cancel,
+      confirmLabel: l10n.selectHtmlFile,
     );
     if (mounted && (selectFile ?? false)) {
       await _selectHtmlFile();
@@ -1917,18 +1907,16 @@ class _DuplicateConfirmDialogState extends State<_DuplicateConfirmDialog> {
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: widget.isDarkMode
-                  ? AppTheme.primaryColor.withValues(alpha: 0.1)
-                  : Colors.orange.shade50,
+              color: SettingsPalette.danger(context).withValues(alpha: 0.08),
               borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(16),
+                top: Radius.circular(14),
               ),
             ),
             child: Row(
               children: <Widget>[
                 Icon(
                   Icons.warning_amber_rounded,
-                  color: Colors.orange.shade700,
+                  color: SettingsPalette.danger(context),
                   size: 28,
                 ),
                 const SizedBox(width: 12),
@@ -1962,7 +1950,11 @@ class _DuplicateConfirmDialogState extends State<_DuplicateConfirmDialog> {
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
             child: Row(
               children: <Widget>[
-                Icon(Icons.info_outline, size: 16, color: Colors.blue[700]),
+                Icon(
+                  Icons.info_outline,
+                  size: 16,
+                  color: SettingsPalette.accent(context),
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -2039,17 +2031,19 @@ class _DuplicateConfirmDialogState extends State<_DuplicateConfirmDialog> {
                         ),
                         decoration: BoxDecoration(
                           color: isExact
-                              ? Colors.red.shade100
-                              : Colors.orange.shade100,
-                          borderRadius: BorderRadius.circular(4),
+                              ? SettingsPalette.danger(context)
+                                  .withValues(alpha: 0.12)
+                              : SettingsPalette.accent(context)
+                                  .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           isExact ? _l10n.exactMatch : _l10n.contentOnly,
                           style: TextStyle(
                             fontSize: 11,
                             color: isExact
-                                ? Colors.red.shade700
-                                : Colors.orange.shade700,
+                                ? SettingsPalette.danger(context)
+                                : SettingsPalette.accent(context),
                             fontWeight: FontWeight.w600,
                           ),
                         ),

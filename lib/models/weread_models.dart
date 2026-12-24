@@ -431,6 +431,7 @@ class WeReadSyncResult {
     this.finishedImported = 0,
     this.periodImported = 0,
     this.failures = const [],
+    this.upgradeNotice,
   });
 
   /// 新增入库的笔记条数。
@@ -459,6 +460,12 @@ class WeReadSyncResult {
 
   /// 单本失败的书名与原因，不阻断整轮同步。
   final List<String> failures;
+
+  /// 服务端在回包里捎的 `upgrade_info` 提示（非阻塞，只是提醒可升级）。
+  ///
+  /// 官方 skill 规定它不影响当次请求：同回包的业务数据照常使用，最后
+  /// 简要告诉用户可升级即可。没出现时为 null。
+  final String? upgradeNotice;
 
   bool get isEmpty => imported == 0 && skippedDuplicates == 0;
 

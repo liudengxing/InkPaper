@@ -8,14 +8,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/attachment_maintenance_service.dart';
 import 'package:inkpaper/services/backup_archive_service.dart';
 import 'package:inkpaper/services/backup_encryption_service.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/services/preferences_service.dart';
+import 'package:inkpaper/services/recording_backup_restore_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -52,20 +55,27 @@ class _DecodedBackupContent {
 Future<BackupArchiveFileResult> _buildBackupOnDisk({
   required File target,
   required Directory images,
+  required Directory recordingsDirectory,
   required List<Note> notes,
   required BackupContentFormat format,
   required bool includeImages,
   required bool includeVideos,
+  bool includeRecordings = false,
+  List<NoteRecording> recordings = const [],
   BackupObsidianRegistry? obsidianRegistry,
 }) =>
     Isolate.run(
-      () => BackupArchiveService(imagesDirectoryProvider: () async => images)
-          .buildArchiveToFile(
+      () => BackupArchiveService(
+        imagesDirectoryProvider: () async => images,
+        recordingsDirectoryProvider: () async => recordingsDirectory,
+      ).buildArchiveToFile(
         target: target,
         notes: notes,
         format: format,
         includeImages: includeImages,
         includeVideos: includeVideos,
+        includeRecordings: includeRecordings,
+        recordings: recordings,
         obsidianRegistry: obsidianRegistry,
         markdownExporter: DatabaseService().exportNoteToMarkdown,
       ),
@@ -84,6 +94,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   String _selectedExportFormat = 'JSON';
   bool _includeImages = true;
   bool _includeVideos = true;
+  bool _includeRecordings = true;
   bool _includeTags = true;
   bool _encryptBackup = false;
   final TextEditingController _passwordController = TextEditingController();
@@ -279,27 +290,15 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
     if (report == null || report.isEmpty) {
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('删除未引用附件'),
-        content: Text(
-          '将删除 ${report.fileNames.length} 个没有被任何笔记引用的图片文件，'
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: '删除未引用附件',
+      message: '将删除 ${report.fileNames.length} 个没有被任何笔记引用的图片文件，'
           '释放约 ${report.totalMB.toStringAsFixed(1)} MB。\n\n'
           '这个操作不可撤销。如果还没做「附件本地化」，请先做完再清理。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      cancelLabel: '取消',
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (confirmed != true || !mounted) {
       return;
@@ -352,27 +351,15 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   }
 
   Future<void> _confirmAndMergeDuplicates() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('合并重复笔记'),
-        content: Text(
-          '将删除 $_duplicateRemovable 条重复副本，每组保留创建时间最早的那条，'
+    final confirmed = await showSettingsConfirmDialog(
+      context,
+      title: '合并重复笔记',
+      message: '将删除 $_duplicateRemovable 条重复副本，每组保留创建时间最早的那条，'
           '标签 / 置顶 / 引用取并集，时间沿用保留条。\n\n'
           '这个操作不可撤销，建议先导出一份备份。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('确定合并'),
-          ),
-        ],
-      ),
+      cancelLabel: '取消',
+      confirmLabel: '确定合并',
+      destructive: true,
     );
     if (confirmed != true || !mounted) {
       return;
@@ -696,6 +683,19 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
             });
           },
         ),
+        // 包含录音选项（方案 6.3：完整本地 ZIP 默认包含保留的录音）
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.mic,
+          title: l10n?.includeRecordingsLabel ?? '包含录音',
+          subtitle: l10n?.includeRecordingsDescription ??
+              '把笔记里的录音一并打包进备份 ZIP；关闭后备份只含文字，不含录音',
+          value: _includeRecordings,
+          onChanged: (value) {
+            setState(() {
+              _includeRecordings = value;
+            });
+          },
+        ),
         // 包含标签选项
         SettingsSwitchRow(
           glyph: SettingsGlyph.tag,
@@ -1007,13 +1007,20 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
 
       try {
         final docs = await getAppDataDirectory();
+        // 录音一律走 note_recordings 关联表读；已删除的录音不在表里，天然不进包
+        final recordings = _includeRecordings
+            ? await NoteRecordingRepository().listAll()
+            : const <NoteRecording>[];
         final built = await _buildBackupOnDisk(
           target: backupFile,
           images: Directory('${docs.path}/images'),
+          recordingsDirectory: Directory('${docs.path}/recordings'),
           notes: exportNotes,
           format: exportFormat,
           includeImages: _includeImages,
           includeVideos: _includeVideos,
+          includeRecordings: _includeRecordings,
+          recordings: recordings,
           obsidianRegistry: obsidianRegistry,
         );
         missingImages = built.missingImageCount;
@@ -1272,6 +1279,12 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
           restoredImages = decodedArchive.restoredImageCount;
           restoredVideos = decodedArchive.restoredVideoCount;
         }
+        if (imported > 0 && decodedArchive.restoredRecordings.isNotEmpty) {
+          await RecordingBackupRestoreService().bindRestored(
+            restored: decodedArchive.restoredRecordings,
+            idMap: _databaseService.lastImportIdMap,
+          );
+        }
         final obsidianRegistry = decodedArchive.obsidianRegistry;
         if (obsidianRegistry != null) {
           await _obsidianRegistry.restoreBackup(
@@ -1420,21 +1433,13 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
 
   // 显示导入成功对话框
   void _showImportSuccessDialog(int count) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title:
-            Text(AppLocalizationsSimple.of(context)?.importSuccess ?? '导入成功'),
-        content: Text(
+    showSettingsConfirmDialog(
+      context,
+      title: AppLocalizationsSimple.of(context)?.importSuccess ?? '导入成功',
+      message:
           '${AppLocalizationsSimple.of(context)?.dataImported ?? '成功导入'} $count ${AppLocalizationsSimple.of(context)?.itemsNote ?? '条笔记'}',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(AppLocalizationsSimple.of(context)?.confirm ?? '确定'),
-          ),
-        ],
-      ),
+      confirmLabel: AppLocalizationsSimple.of(context)?.confirm ?? '确定',
+      showCancel: false,
     );
   }
 
@@ -1676,31 +1681,13 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   }
 
   // 显示保存失败对话框
-  Future<bool?> _showSaveFailedDialog() async => showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(
-            AppLocalizationsSimple.of(context)?.localSaveFailedTitle ??
-                '本地保存失败',
-          ),
-          content: Text(
-            AppLocalizationsSimple.of(context)?.localSaveFailedMessage ??
-                '无法将文件保存到本地存储。是否改用分享方式，您可以通过分享选择保存位置？',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(AppLocalizationsSimple.of(context)?.cancel ?? '取消'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryColor,
-              ),
-              child:
-                  Text(AppLocalizationsSimple.of(context)?.shareSave ?? '分享保存'),
-            ),
-          ],
-        ),
+  Future<bool?> _showSaveFailedDialog() => showSettingsConfirmDialog(
+        context,
+        title: AppLocalizationsSimple.of(context)?.localSaveFailedTitle ??
+            '本地保存失败',
+        message: AppLocalizationsSimple.of(context)?.localSaveFailedMessage ??
+            '无法将文件保存到本地存储。是否改用分享方式，您可以通过分享选择保存位置？',
+        cancelLabel: AppLocalizationsSimple.of(context)?.cancel ?? '取消',
+        confirmLabel: AppLocalizationsSimple.of(context)?.shareSave ?? '分享保存',
       );
 }

@@ -12,6 +12,7 @@ import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:inkpaper/widgets/tag_tree_item.dart';
 import 'package:provider/provider.dart';
@@ -725,40 +726,8 @@ class _TagsScreenState extends State<TagsScreen>
         automaticallyImplyLeading: false,
         centerTitle: true,
         leading: showDrawerButton
-            ? IconButton(
-                icon: Container(
-                  padding: ResponsiveUtils.responsivePadding(context, all: 8),
-                  decoration: BoxDecoration(
-                    color: backgroundColor,
-                    borderRadius: BorderRadius.circular(
-                      ResponsiveUtils.responsiveSpacing(context, 8),
-                    ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: ResponsiveUtils.responsiveSpacing(context, 16),
-                        height: ResponsiveUtils.responsiveSpacing(context, 2),
-                        decoration: BoxDecoration(
-                          color: iconColor,
-                          borderRadius: BorderRadius.circular(1),
-                        ),
-                      ),
-                      SizedBox(
-                        height: ResponsiveUtils.responsiveSpacing(context, 4),
-                      ),
-                      Container(
-                        width: ResponsiveUtils.responsiveSpacing(context, 10),
-                        height: ResponsiveUtils.responsiveSpacing(context, 2),
-                        decoration: BoxDecoration(
-                          color: iconColor,
-                          borderRadius: BorderRadius.circular(1),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+            ? AppBarNavButton.menu(
+                context,
                 onPressed: () => _scaffoldKey.currentState?.openDrawer(),
               )
             : null,

@@ -1,13 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
-import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -27,11 +25,14 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   final _syncPathController = TextEditingController();
+  late final AppProvider _appProvider;
+  Timer? _autoSaveTimer;
 
   bool _obscurePassword = true;
   bool _enabled = false;
   bool _autoBackup = false; // 改为自动备份
   bool _backupImages = true;
+  bool _backupRecordings = false;
   String _autoBackupTiming = '每次启动'; // 备份时机
   String _selectedPreset = '自定义';
   bool _isTesting = false;
@@ -42,11 +43,22 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _appProvider = Provider.of<AppProvider>(context, listen: false);
     _loadConfig();
+    _serverUrlController.addListener(_scheduleAutoSave);
+    _usernameController.addListener(_scheduleAutoSave);
+    _passwordController.addListener(_scheduleAutoSave);
+    _syncPathController.addListener(_scheduleAutoSave);
   }
 
   @override
   void dispose() {
+    if (_autoSaveTimer?.isActive ?? false) {
+      _autoSaveTimer?.cancel();
+      unawaited(_persistCurrentConfig());
+    } else {
+      _autoSaveTimer?.cancel();
+    }
     _serverUrlController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -65,6 +77,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     _enabled = config.enabled;
     _autoBackup = config.autoSync; // 兼容旧配置
     _backupImages = config.backupImages;
+    _backupRecordings = config.backupRecordings;
     // 根据旧的 interval 映射到新的 timing
     _autoBackupTiming = _getTimingFromInterval(config.autoSyncInterval);
 
@@ -148,11 +161,6 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             ),
           ),
         ],
-        bottomBar: SettingsPrimaryButton(
-          label: l10n?.save ?? '保存并同步',
-          glyph: SettingsGlyph.check,
-          onPressed: _saveConfig,
-        ),
         children: [
           SettingsSection(
             children: [
@@ -167,7 +175,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                         ? 'HTTP 不加密，账号和备份内容可能被读取。建议使用 HTTPS。'
                         : '使用 HTTPS 可加密传输账号和备份内容',
                     value: _enabled,
-                    onChanged: (value) => setState(() => _enabled = value),
+                    onChanged: (value) {
+                      setState(() => _enabled = value);
+                      unawaited(_persistBackupPolicy());
+                    },
                   );
                 },
               ),
@@ -218,6 +229,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                             _serverUrlController.text = url;
                           }
                         });
+                        unawaited(_persistCurrentConfig());
                       },
                     ),
                   ),
@@ -369,7 +381,21 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                   subtitle: l10n?.backupImageAttachmentsDesc ??
                       '开启后会把笔记里的本地图片和视频一起备份到 WebDAV',
                   value: _backupImages,
-                  onChanged: (value) => setState(() => _backupImages = value),
+                  onChanged: (value) {
+                    setState(() => _backupImages = value);
+                    unawaited(_persistBackupPolicy());
+                  },
+                ),
+                SettingsSwitchRow(
+                  glyph: SettingsGlyph.draft,
+                  title: l10n?.backupRecordings ?? '包含录音',
+                  subtitle: l10n?.backupRecordingsDesc ??
+                      '把笔记里的录音一起备份到 WebDAV（默认关）；开启后会上传录音文件到云端的 recordings 目录',
+                  value: _backupRecordings,
+                  onChanged: (value) {
+                    setState(() => _backupRecordings = value);
+                    unawaited(_persistBackupPolicy());
+                  },
                 ),
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.clock,
@@ -660,6 +686,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
@@ -694,14 +721,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     }
   }
 
-  /// 自动备份开关/时机变化后立即落盘。
+  /// WebDAV 各开关及备份时机变化后立即落盘。
   ///
-  /// 这两个开关以前只改内存，必须再点右上角「保存」才持久化；
-  /// 用户切完直接返回，重启后就看到「自动备份被关掉」。
+  /// 开关不再依赖底部「保存」按钮，避免用户切完直接返回导致设置丢失。
   Future<void> _persistBackupPolicy() async {
     final appProvider = Provider.of<AppProvider>(context, listen: false);
     try {
       await appProvider.updateWebDavBackupPolicy(
+        enabled: _enabled,
+        backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSync: _autoBackup,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
@@ -716,50 +745,50 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     }
   }
 
-  Future<void> _saveConfig() async {
-    if (!_validateCurrentConfig()) {
+  void _scheduleAutoSave() {
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(
+      const Duration(milliseconds: 400),
+      () => unawaited(_persistCurrentConfig()),
+    );
+  }
+
+  /// 静默自动保存 WebDAV 表单与开关配置（无需「保存」按钮）
+  Future<void> _persistCurrentConfig() async {
+    final current = _appProvider.webDavConfig;
+    final nextServerUrl = _serverUrlController.text.trim();
+    final nextUsername = _usernameController.text.trim();
+    final nextPassword = _passwordController.text;
+    final nextSyncPath = _syncPathController.text.trim();
+    final nextInterval = _getIntervalFromTiming(_autoBackupTiming);
+
+    if (current.serverUrl == nextServerUrl &&
+        current.username == nextUsername &&
+        current.password == nextPassword &&
+        current.syncPath == nextSyncPath &&
+        current.enabled == _enabled &&
+        current.autoSync == _autoBackup &&
+        current.backupImages == _backupImages &&
+        current.backupRecordings == _backupRecordings &&
+        current.autoSyncInterval == nextInterval) {
       return;
     }
 
-    try {
-      final appProvider = Provider.of<AppProvider>(context, listen: false);
-      final config = WebDavConfig(
-        serverUrl: _serverUrlController.text.trim(),
-        username: _usernameController.text.trim(),
-        password: _passwordController.text,
-        syncPath: _syncPathController.text.trim(),
-        enabled: _enabled,
-        autoSync: _autoBackup,
-        backupImages: _backupImages,
-        autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
-        // 保存配置不应清掉上次备份时间，否则下次启动会立刻重复备份
-        lastSyncTime: appProvider.webDavConfig.lastSyncTime,
-      );
+    final config = WebDavConfig(
+      serverUrl: nextServerUrl,
+      username: nextUsername,
+      password: nextPassword,
+      syncPath: nextSyncPath,
+      enabled: _enabled,
+      autoSync: _autoBackup,
+      backupImages: _backupImages,
+      backupRecordings: _backupRecordings,
+      autoSyncInterval: nextInterval,
+      // 自动保存不应清掉上次备份时间，否则下次启动会立刻重复备份
+      lastSyncTime: current.lastSyncTime,
+    );
 
-      // 🔧 改进：保存配置时跳过服务器连接，避免网络问题导致保存失败
-      // 配置保存是纯本地操作，不需要验证服务器连接
-      // 用户可以使用"立即测试"按钮来验证连接
-      await appProvider.updateWebDavConfig(config, skipInitialize: true);
-
-      if (mounted) {
-        final l10n = AppLocalizationsSimple.of(context);
-        SnackBarUtils.showSuccess(
-          context,
-          l10n?.webdavConfigSaved ?? 'WebDAV config saved',
-        );
-        // 桌面设置工作区里保存后留在当前页；移动端仍返回上一页。
-        if (!isEmbeddedInDesktopSettings(context)) {
-          context.pop();
-        }
-      }
-    } on Object catch (e) {
-      if (mounted) {
-        SnackBarUtils.showError(
-          context,
-          '${AppLocalizationsSimple.of(context)?.saveFailed ?? 'Save failed'}: $e',
-        );
-      }
-    }
+    await _appProvider.updateWebDavConfig(config, skipInitialize: true);
   }
 
   Future<void> _backupNow() async {
@@ -792,6 +821,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
@@ -830,13 +860,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 final videoInfo = stats.videoUploaded > 0
                     ? '\n${l10n?.webdavVideosUploaded(stats.videoUploaded) ?? 'Videos: ${stats.videoUploaded}'}'
                     : '';
+                final recordingInfo = stats.recordingUploaded > 0
+                    ? '\n${l10n?.webdavRecordingsUploaded(stats.recordingUploaded) ?? 'Recordings: ${stats.recordingUploaded}'}'
+                    : '';
                 final errorInfo = stats.errors > 0
                     ? '\n${l10n?.errorsCount(stats.errors) ?? 'Errors: ${stats.errors}'}'
                     : '';
                 final message =
                     '${l10n?.backupCompleted ?? 'Backup completed'}\n'
                     '${l10n?.webdavBackupNotesCount(stats.uploaded) ?? 'Notes: ${stats.uploaded}'}'
-                    '$imageInfo$videoInfo$errorInfo';
+                    '$imageInfo$videoInfo$recordingInfo$errorInfo';
                 // 结果已常驻显示在下方卡片里，成功时不再弹 SnackBar；
                 // 有错误时仍然提醒一次，避免「部分图片没传上去」被忽略。
                 if (stats.errors > 0) {
@@ -1269,7 +1302,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             ElevatedButton(
               onPressed: () => Navigator.of(context).pop(true),
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.orange,
+                backgroundColor: SettingsPalette.danger(context),
               ),
               child: Text(
                 l10n?.confirmRestore ?? '确认恢复',
@@ -1302,6 +1335,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         enabled: _enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
+        backupRecordings: _backupRecordings,
         autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
       );
 
@@ -1336,13 +1370,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 final deferredInfo = stats.videoDeferred > 0
                     ? '\n${l10n?.webdavVideosDeferred(stats.videoDeferred) ?? 'Videos skipped: ${stats.videoDeferred}'}'
                     : '';
+                final recordingInfo = stats.recordingRestored > 0
+                    ? '\n${l10n?.webdavRecordingsRestored(stats.recordingRestored) ?? 'Recordings restored: ${stats.recordingRestored}'}'
+                    : '';
                 final errorInfo = stats.errors > 0
                     ? '\n${l10n?.errorsCount(stats.errors) ?? 'Errors: ${stats.errors}'}'
                     : '';
                 final message =
                     '${l10n?.restoreCompleted ?? 'Restore completed'}\n'
                     '${l10n?.restoredNotesCount(stats.downloaded) ?? 'Restored: ${stats.downloaded} notes'}'
-                    '$videoInfo$deferredInfo$errorInfo';
+                    '$videoInfo$deferredInfo$recordingInfo$errorInfo';
                 // 恢复结果同样常驻显示在下方卡片里
                 if (stats.errors > 0) {
                   SnackBarUtils.showWarning(
@@ -1448,7 +1485,8 @@ class _ProgressDialogState extends State<_ProgressDialog> {
         ? AppTheme.darkTextSecondaryColor
         : AppTheme.textSecondaryColor;
     final hasError = _error != null;
-    final statusColor = hasError ? Colors.red : primaryColor;
+    final statusColor =
+        hasError ? SettingsPalette.danger(context) : primaryColor;
 
     return PopScope(
       canPop: hasError,

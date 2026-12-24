@@ -1,0 +1,209 @@
+name: Windows Desktop CI
+
+# WP-16 · Windows 桌面端质量门禁与发布流水线。
+#
+# 触发：
+#   - pull_request：改动 lib / windows / scripts/windows / test / 本 workflow /
+#     pubspec 时跑 analyze + 单测 + Widget 测试 + `flutter build windows --release`；
+#   - push tag `v*.*.*`：在门禁与构建之外，额外调打包脚本产出 Inno Setup `.exe`
+#     安装器、便携 `.zip` 与 `SHA256SUMS.txt`，并上传到 GitHub Release；
+#   - workflow_dispatch：手动触发，可填 version 覆盖发布版本号。
+#
+# 约定与 ci.yml / release.yml 保持一致：固定 Flutter 3.47.7、pub.flutter-io.cn
+# 镜像、actions/checkout@v6、subosito/flutter-action@v2、upload-artifact@v6、
+# download-artifact@v7、softprops/action-gh-release@v2。
+
+on:
+  pull_request:
+    branches: ["main", "feature/windows-desktop"]
+    paths:
+      - "lib/**"
+      - "windows/**"
+      - "scripts/windows/**"
+      - "test/**"
+      - ".github/workflows/windows-desktop.yml"
+      - "pubspec.yaml"
+      - "pubspec.lock"
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version override (e.g. 1.1.158); empty to derive from tag/pubspec"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  # 与 ci.yml / release.yml 钉同一版本，避免格式化 / 分析规则随 stable 浮动。
+  FLUTTER_VERSION: 3.47.7
+  # 与 pubspec.lock 记录的源保持一致，避免 pub 重新解析到 breaking 版本。
+  PUB_HOSTED_URL: https://pub.flutter-io.cn
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze-and-test:
+    name: Analyze + Test (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Pub get
+        shell: pwsh
+        run: flutter pub get
+
+      # 无管理员权限 / 未开开发者模式时重建插件 Junction（铁律 6）。
+      - name: Repair plugin symlinks
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/setup_symlinks.ps1
+
+      # 门禁口径与 scripts/windows/build_release.ps1 一致：只卡 error，
+      # 既有 warning / info 不阻塞（基线 101 issues = 0 error + 1 预存 warning）。
+      - name: Analyze (0 error gate)
+        shell: pwsh
+        run: |
+          $output = flutter analyze 2>&1 | Out-String
+          Write-Host $output
+          $errorCount = ([regex]::Matches($output, '(?m)^\s*error\s+[•-]')).Count
+          if ($errorCount -gt 0) {
+            Write-Host "::error::flutter analyze 存在 $errorCount 个 error。"
+            exit 1
+          }
+
+      # 单测 + Widget 测试（含已修复的 home_shortcut_pills_test.dart）。
+      - name: Run unit + widget tests
+        shell: pwsh
+        run: |
+          $root = (Get-Location).Path
+          $files = Get-ChildItem -Path test/unit,test/widget_tests -Recurse -File -Filter *_test.dart |
+            ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } |
+            Sort-Object
+          Write-Host "Running $($files.Count) test file(s):"
+          $files | ForEach-Object { Write-Host "  $_" }
+          flutter test --concurrency=1 @files
+
+  build-windows:
+    name: Build Windows release
+    runs-on: windows-latest
+    needs: analyze-and-test
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Pub get
+        shell: pwsh
+        run: flutter pub get
+
+      - name: Repair plugin symlinks
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/setup_symlinks.ps1
+
+      - name: Build Windows release
+        shell: pwsh
+        run: flutter build windows --release
+
+      # 解析打包版本号：手动输入 > tag > pubspec.yaml。
+      - name: Resolve release version
+        id: version
+        shell: pwsh
+        run: |
+          $inputVersion = '${{ github.event.inputs.version }}'
+          if (-not [string]::IsNullOrWhiteSpace($inputVersion)) {
+            $version = $inputVersion
+          } elseif ('${{ github.ref_name }}' -like 'v*') {
+            $version = '${{ github.ref_name }}'.TrimStart('v')
+          } else {
+            $version = ((Select-String -Path pubspec.yaml -Pattern '^version:' |
+              Select-Object -First 1).Line -Split '[:+]')[1].Trim()
+          }
+          Write-Host "Release version: $version"
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      # 仅 tag 触发时打包：Inno Setup `.exe` 安装器 + 便携 `.zip` + SHA256SUMS.txt。
+      # 调用 scripts/windows/package_installer.ps1：-Version <version>（去 v 前缀）、
+      # -OutputDir dist（安装器 / 便携包 / 校验和落点目录）。
+      - name: Package installer, portable zip and checksums
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/package_installer.ps1 -Version "${{ steps.version.outputs.version }}" -OutputDir dist
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-build
+          path: build/windows/x64/runner/Release/**
+          if-no-files-found: error
+
+      - name: Upload installer artifact
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-installer
+          path: dist/**
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    runs-on: windows-latest
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: windows-installer
+          path: dist
+
+      - name: List release assets
+        shell: pwsh
+        run: Get-ChildItem -Recurse dist | Select-Object FullName, Length
+
+      # 资产文件名（package_installer.ps1 产出）：
+      #   InkPaper-Setup-<version>.exe
+      #   InkPaper-Portable-<version>.zip
+      #   SHA256SUMS.txt
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: InkPaper ${{ github.ref_name }}
+          files: |
+            dist/InkPaper-Setup-*.exe
+            dist/InkPaper-Portable-*.zip
+            dist/SHA256SUMS.txt
+          draft: false
+          prerelease: false

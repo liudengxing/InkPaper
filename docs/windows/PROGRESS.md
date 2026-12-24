@@ -11,6 +11,8 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 
 **纸本审美改造（2026-12-20 傍晚）**：按 `docs/开发维护/UI设计规范.md`（纸本目录规范）与架构决策 002，把 Windows 桌面端三栏壳、导航、笔记列表、编辑区、格式工具栏、全部弹层与右键/更多/排序小菜单整体改造成纸本目录语言；设置入口也由整页跳转（原移动端设置页样式）改为贴着窗口左缘滑出的纸本设置面板 `DesktopSettingsPanel`（分组/`SettingsRow`/`SettingsGlyph` 与设置首页一致，Esc/遮罩/关闭按钮收起，点条目收起后进入对应子页）。同时把 `main` 上领先的 1 个提交 `de20c1b`（纸本菜单/弹层组件与首页筛选）cherry-pick 为 `3a3b9a3` 带入本分支。重新构建 Release、重打分发包并做新版 GUI 实机验收（发现并修复了编辑区悬停整块灰底的问题）。详见下文「纸本审美改造」小节。
 
+**Wave 4 收官（2026-12-24）**：WP-13 / WP-14 / WP-15 / WP-16 四路并发产出与主控统一装配完成——补齐 `SettingsGlyph` 遗留线框图标，接入 Windows 离线语音速记、ClearType 字体栈 / 6px 纸本滚动条 / `Ctrl+/` 快捷键速查 / 右下角纸本 Toast、桌面更新检查与安装弹窗、诊断日志导出，修复 `home_shortcut_pills_test.dart` 历史挂起；`flutter analyze` 维持基线 101 issues（0 error + 1 预存 warning），全量测试首跑 3211 过（唯一本波失败 DESK-11 修复后复跑 16/16，其余 7 条为既有失败或环境偶发），`flutter build windows --release` 成功且含 `local_notifier_plugin.dll` / `record_windows_plugin.dll` / `sherpa-onnx-c-api.dll`，**M0–M5 首批开发全部收官**，进入人工真机全量 QA 与视觉走查轮。
+
 ## 阶段记录
 
 ### P0 架构分析与 Worktree（✅ 完成）
@@ -559,3 +561,84 @@ test/unit/
 - 定时提醒检查仅扫描当前已加载笔记窗口（`provider.notes`），未加载分页中的过期提醒不参与本会话扫描；提醒触发后仅内存去重，不自动清除 `reminder_time`（避免桌面端误调移动端通知通道）。
 - 冲突解决写入 `sync/state.json` 为直接读写整个 JSON（无文件锁），多实例并发扫描同一状态文件仍依赖单实例保护；远端回收站批量恢复沿用视图默认逐条 `onRestore` 回调。
 - 全量测试中的 `analytics_contract_test`（时间夹具过期）、`home_shortcut_pills_test` 挂起、`note_editor_local_speech_test` / `obsidian_import_screen_test` 在本 Windows 宿主机为历史遗留，本波未改动相关模块。
+
+---
+
+## Wave 4 并发交付与主控收官装配（WP-13 / WP-14 / WP-15 / WP-16）（2026-12-24）
+
+### 0. 依赖与并发白名单
+
+- **未新增 `pubspec.yaml` 依赖**：`sherpa_onnx`、`record_windows`、`http`、`crypto` 等均已在前面波次就位。
+- 四路并发期间严格文件独占白名单，共享入口零修改；主控装配期才统一修改 `pubspec.yaml` 之外的共享入口文件（本波实际未改 `pubspec.yaml` / `pubspec.lock`）。`F:\VibeCoding Project\InkPaper` 原工作区全程只读。
+- 4 路子代理产出合计 **18 个新文件**（8 lib/脚本 + 10 test）、**9 个测试文件 89/89 通过**（日志 `build\windows\logs\wave4_subagent_tests.log`），主控装配前未提交。
+
+### 1. 四路并发子代理产出
+
+| WP | 新增文件 | 规模 / 用例 | 要点 |
+| --- | --- | --- | --- |
+| WP-13（4A） | `lib/platform/desktop_speech_service.dart`、`lib/screens/desktop/editor/editor_voice_bar.dart`、`test/unit/desktop_speech_service_test.dart`、`test/widget_tests/editor_voice_bar_test.dart` | 4 文件 1863 行；15 单测 + 7 Widget = 22 | `DesktopSpeechService` 封装 `record` + `sherpa_onnx`（Windows x64 流式/离线采集与转写），可注入 Adapter；模型路径走 `AppStorage`；无麦克风/未下载模型/非 Windows 返回明确枚举；`EditorVoiceBar` 纸本浮条含波形、计时、插入光标、取消，全部 `SettingsGlyph` + Tooltip/Semantics |
+| WP-14（4B） | `lib/screens/desktop/desktop_typography.dart`、`lib/screens/desktop/shell/desktop_shortcuts_dialog.dart`、`test/performance/desktop_large_library_bench_test.dart`、`test/widget_tests/desktop_typography_test.dart`、`test/widget_tests/desktop_toast_overlay_test.dart`、`test/widget_tests/desktop_shortcuts_dialog_test.dart` | 6 文件 1990 行；7 + 8 + 8 + 1 = 24 | Windows ClearType 中英混排回退栈 + 6px 细纸本滚动条 + 右下角悬浮纸本 `DesktopToastOverlay`（上限 3 条、2.5s 自动消失、操作按钮、窄宽不溢出）；`Ctrl+/` 唤起的键帽徽章分组速查表；5,000 篇含标签/图片引用内存库压测 |
+| WP-15（4C） | `scripts/windows/inkpaper_setup.iss`、`scripts/windows/package_installer.ps1`、`lib/platform/desktop_update_service.dart`、`test/unit/desktop_update_service_test.dart` | 4 文件 1717 行；23 单测 | Inno Setup 当前用户免管理员安装 `%LOCALAPPDATA%\InkPaper`、开始菜单/桌面快捷方式、卸载默认保留 `%APPDATA%\com.didichou\InkPaper` 用户数据、可选 `inkpaper://` URL Scheme；打包脚本串联 `.exe` 安装器 + 便携 `.zip` + `SHA256SUMS.txt`；更新服务查询发布信息、版本比较、下载校验 SHA256、拉起安装器，HTTP/文件 Adapter 可注入 |
+| WP-16（4D） | `.github/workflows/windows-desktop.yml`、`lib/platform/desktop_diagnostics_service.dart`、`test/unit/desktop_diagnostics_redaction_test.dart`、`test/unit/desktop_diagnostics_service_test.dart` | 4 文件 1047 行；12 + 8 = 20 | Windows CI：PR 跑 analyze + 桌面/同步测试 + Release 构建，Tag 打安装包 + 便携 ZIP + SHA256 上传 Release；诊断服务一键打包脱敏环境信息、错误日志与同步冲突日志；只读排查定位 `home_shortcut_pills_test.dart` 挂起根因（`_PillProvider` 未覆盖 `setMediaFilter` 触发真实 sqflite 查库）并交给主控在装配期修复 |
+
+**5,000 篇大库压测基线**（日志 `[BENCH]` 行，n=8）：冷启动全量加载 p50 `509.1ms` / max `1252.0ms`（阈值 max < 1500ms）；SQL 行查询常见词「笔记」p50 `27.7ms`、稀有词「量子纠缠」p50 `3.6ms`（口径 A 阈值 < 150ms）；端到端搜索稀有词 p50 `4.5ms`、常见词命中全库 p50 `387.0ms`（含 5,000 个 Note 构造，单列宽松阈值）；标签索引聚合 SQL+建树 p50 `409.5ms`、纯内存计数+建树 p50 `0.7ms`（8 个标签）。
+
+### 2. 主控统一装配接线
+
+- **集中补齐 `SettingsGlyph` 线框图标（`lib/widgets/settings_icons.dart`）**：新增 `captionMinimize` / `captionMaximize` / `captionRestore` / `zen` / `zoomIn` / `zoomOut` / `rotateCw` / `fitWindow` / `error`（24 网格 1.5px 线框，复用现有路径/圆点解析器），替换临时回退：
+  - `desktop_title_bar.dart` 最小化/最大化/还原按钮改用 `SettingsIcon`，删除私有 `_CaptionKind` / `_CaptionShape` / `_CaptionShapePainter`；
+  - `desktop_editor_pane.dart` 禅模式按钮改用 `SettingsGlyph.zen`；
+  - `editor_status_bar.dart` 字号缩放按钮由文字 `- / +` 改为 `zoomOut` / `zoomIn` 线框按钮；
+  - `desktop_image_lightbox.dart` 放大 / 缩小 / 适应窗口 / 旋转改用 `zoomIn` / `zoomOut` / `fitWindow` / `rotateCw`（「实际大小 1:1」保留文字）；
+  - `desktop_typography.dart` 错误 Toast 用 `SettingsGlyph.error`，警告 Toast 保持 `warning`。
+- **WP-13 装配（离线语音速记）**：
+  - `platform_capabilities.dart`：`hasSpeechInput` 在 Windows 放开（`isAndroid || isIOS || isWindows`，测试环境默认 Android 零回归）。
+  - `desktop_editor_pane.dart`：工具栏附件后新增分隔线 + 麦克风 `_ToolButton`；编辑区底部 Stack 挂 `EditorVoiceBar`；接入 `DesktopSpeechService.instance` 状态/电平监听、120ms ticker 刷新时长与波形；提供 `startVoiceInput()` 给壳层调用，录音完成插入光标或取消关闭浮层；无已安装模型时引导 `context.pushNamed('voiceModelSettings')`；切换笔记 / 打开行内 AI / dispose 清理 ticker、订阅与录音会话。
+  - `desktop_shell.dart`：`_handleIncomingPayload` 删除「不支持语音速记」提示，新建/打开速记笔记后自动调用 `_editorKey.currentState?.startVoiceInput()`。
+  - `desktop_settings_destinations.dart`：设置工作区「通用」组新增「离线语音模型」入口 `/voice-model-settings`，映射到 `VoiceModelSettingsScreen`；「关于」随目录滚动可见，`desktop_shell_test.dart` DESK-11 增加设置目录 `ensureVisible` / 回滚 `scrollUntilVisible` 适配（16/16 通过）。
+- **WP-14 装配（字体 / 快捷键 / 纸本 Toast）**：
+  - `main.dart`：`_ThemeCache.getTheme` 在 Windows 套用 `applyDesktopTypography`（主题缓存 key 加入 `_desktop_$desktop`）；`_MyAppState` 持有 `DesktopToastController` 并在 `dispose` 释放；Windows 下 `MaterialApp.builder` 以 `DesktopToastScope` + `DesktopToastOverlay` 包裹原 `MediaQuery` / `AppLockGate` 内容，非 Windows 原样返回。
+  - `desktop_typography.dart` 装配修复：`DesktopToastOverlay` 在 `MaterialApp.builder`（位于 Navigator/Overlay 之上）中自建一层 `_DesktopToastOverlayHost` 本地 Overlay 承载宿主与 Toast，使关闭按钮 `Tooltip(message: '关闭')` 可用且生命周期 `_entry..remove()..dispose()` 正常；页面内已有 Overlay 时仍走原 Stack，子代理 `desktop_toast_overlay_test` 8/8 与装配测试均通过。
+  - `desktop_shell_shortcuts.dart` / `desktop_shell.dart`：新增 `onShowShortcuts` 并绑定 `Ctrl+/` 与 `Meta+/`，打开 `DesktopShortcutsDialog` 纸本速查表。
+  - `snackbar_utils.dart`：新增 `_tryDesktopToast`；`showSuccess / showError / showInfo / showWarning / showNative / showGlass / showAction` 在存在 `DesktopToastScope` 时路由到右下角纸本 Toast，非桌面无 Scope 沿用原 SnackBar 行为。
+- **WP-15 & WP-16 装配（更新 / 诊断 / 挂起修复）**：
+  - 新建 `lib/widgets/desktop_update_dialog.dart`：`desktopUpdateInfoToCheckResult` 把 `DesktopUpdateInfo` 映射到既有 `UpdateCheckResult`；`showDesktopUpdateDialog` 返回 `Future<bool>`，纸本弹窗展示版本 / 大小 / 来源 / 更新说明，下载并安装走 `downloadAndVerify` → 进度 → `launchInstaller`，失败可重试、可「稍后再说」；下载中不调用会关闭 HTTP client 的 `cancel()`。
+  - `about_screen.dart`：Windows 下「检查更新」走 `DesktopUpdateService.instance.checkForUpdate()`，成功 `recordSuccess` 后弹出桌面更新弹窗，失败 `recordFailure`；Windows「帮助与诊断」新增「导出诊断日志」行，打包至 `%APPDATA%` 下 `diagnostics` 目录，反馈经 `SnackBarUtils` 在桌面路由为纸本 Toast。
+  - `startup_update_service.dart`：新增 Windows 分支 `_checkDesktopOnLaunch`（沿用首启跳过、诊断节流、`launchDelay`、`shouldPrompt`、`recordSuccess / recordFailure / recordSkipped`），检查与弹窗换为 `DesktopUpdateService.instance` 与 `showDesktopUpdateDialog`；非 Windows 移动逻辑原样保留，其他桌面平台仍直接 return。
+  - `test/widget_tests/home_shortcut_pills_test.dart`：`_PillProvider` 覆盖 `mediaFilter` / `isMediaFilterActive` / `setMediaFilter`（仅更新本地字段并 `notifyListeners`，不触发真实 sqflite 查库），修复首个用例 `provider.setMediaFilter(NoteMediaFilter.images)` 挂起；全量运行 7/7 通过。
+  - `.github/workflows/windows-desktop.yml`：移除对 `home_shortcut_pills_test.dart` 的排除并加 `Sort-Object`；上传产物拆成 `windows-build` 与仅 Tag 的 `windows-installer`（`dist/**`），Release job 下载 `windows-installer` 到 `dist` 避免 `dist/dist` 嵌套。
+- **新增主控装配集成测试** `test/widget_tests/desktop_wave4_assembly_test.dart` **5 条**：
+  - Wave 4 新增 `SettingsGlyph` 全量可渲染不抛异常；
+  - `DesktopToastScope` 下 `SnackBarUtils` 在 `MaterialApp.builder` 根挂载时路由到右下角纸本 Toast（覆盖本次 Overlay 修复）；
+  - `Ctrl+/` 与 `⌘+/` 触发 `onShowShortcuts`；
+  - `DesktopUpdateInfo` 映射 `UpdateCheckResult` 字段完整；
+  - 桌面更新弹窗展示版本/说明，「稍后再说」触发回调并关闭。
+
+### 3. 验证记录（2026-12-24）
+
+- **`flutter analyze`**（`build\windows\logs\wave4_final_analyze2.log`）：**101 issues = 0 error + 1 预存 warning（`analytics_coordinator.dart:520 _withdrawConsent`，与 `main` 基线一致）+ 100 预存 info**；本波新增 / 改动文件 **0 error / 0 warning / 0 新增 info**。
+- **子代理测试**（`build\windows\logs\wave4_subagent_tests.log`）：9 个新测试文件 **89/89 全绿**（含 5,000 篇大库压测）。
+- **主控装配测试**（`build\windows\logs\wave4_assembly_test3.log`）：`desktop_wave4_assembly_test.dart` 5/5 + `desktop_toast_overlay_test.dart` 8/8，合计 **13/13**。
+- **`flutter test --concurrency=1` 全量**（`build\windows\logs\wave4_full_test.log`）：全仓运行完 **+3211 -8**；`home_shortcut_pills_test.dart` 7/7 通过（历史挂起已消除）；全部 Wave 0–4 桌面 / 同步测试通过，除下列 8 条：
+  - **本波导致并已修复 1 条**：`desktop_shell_test.dart` DESK-11 因设置目录新增「离线语音模型」后「关于」在 720 高度首屏下方，原测试直接 `tap` 未滚动；适配为先 `ensureVisible`（回偏好设置用 `scrollUntilVisible` 反向滚回），单文件复跑 **16/16 通过**（`build\windows\logs\wave4_desktop_shell_fix2.log`）。
+  - **既有历史 / 环境失败 7 条**（均与本波改动无引用关系）：`analytics_contract_test.dart` 2 条（时间夹具过期，20 条预期仅 16 条通过）、`note_editor_local_speech_test.dart` 2 条与 `obsidian_import_screen_test.dart` 2 条（Wave 2 已记录的本机历史失败）、`mi05_release_readiness_test.dart` MI5-04 全量下临时目录删除被占用偶发失败；单独复跑 `--plain-name "MI5-04"` **1/1 通过**（`build\windows\logs\wave4_mi05_rerun.log`）。
+- **`flutter build windows --release`**（`build\windows\logs\wave4_final_release_build.log`）：**成功（93.2s）**，产出 `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录含 `local_notifier_plugin.dll`、`record_windows_plugin.dll`、`sherpa-onnx-c-api.dll`、`onnxruntime.dll`、`tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll`、`local_auth_windows_plugin.dll` 等；构建日志 **C4819 = 0 / C2220 = 0**。
+- **`dart format`**：本波全部 32 个 Dart 改动 / 新增文件 `--set-exit-if-changed` 通过（0 changed）。
+- **提交记录**（`feature/windows-desktop`，均未 push）：`3c970d0` WP-13 子代理产出 → `ca9ae7b` WP-14 子代理产出 → `317e7ec` WP-15 子代理产出 → `a113708` WP-16 子代理产出 → Wave 4 主控统一装配提交（含本文档，哈希见文末补充提交）。
+
+### 4. 审美红线核对（WINDOWS_UI_AESTHETIC_SPEC 六条）
+
+1. **禁止 Material 默认蓝焦点框、大圆角阴影卡片、底部全宽黑底 SnackBar**：桌面反馈统一走右下角 340px 纸本 Toast（`DesktopToastOverlay`，仅浮层轻阴影 + 描边，2.5s 自动消失）；桌面未新增 Material 蓝焦点或大圆角阴影卡；`SnackBarUtils` 的旧 `Icons.*` 与红底 SnackBar 仅在无 `DesktopToastScope` 的移动端回退路径保留，桌面不触达。
+2. **禁止编辑区 / 列表区铺满灰底**：编辑区仍为纯 `surface` 纸面；语音浮条、快捷键速查弹窗、更新弹窗、Toast 均为 `elevatedSurface` 纸面浮层，不改变正文 / 列表底色。
+3. **禁止 `Icons.*` 实心图标（缺图标按规范增补 `SettingsGlyph`）**：本波新增 / 改动代码 0 处新增 `Icons.*`；新增 9 个 `SettingsGlyph`（caption 三态 / zen / zoomIn / zoomOut / rotateCw / fitWindow / error），标题栏、状态栏、灯箱、禅模式、语音浮条、速查表、更新弹窗、诊断入口全部走线框图标；`editor_voice_bar.dart` 注释也明确禁用 `Icons.*`。
+4. **禁止移动端全屏页直接塞进宽屏而不限宽**：编辑区正文 740 / 禅模式 1040 维持不变；内嵌工作区 `maxContentWidth: 1040`；快捷键速查弹窗、更新弹窗、语音浮条均有最大宽约束（窄宽 360 / 600 测试无溢出）。
+5. **禁止可点击元素缺少 `MouseCursor.click`、悬停反馈或 `tooltip`**：语音浮条、快捷键速查、更新弹窗、纸本 Toast 关闭 / 操作按钮、诊断导出行均带 click 光标 + hover 反馈 + Tooltip / Semantics；设置目录新增项复用 `_SettingsRailItem` 既有 hover / 选中竖线 / Semantics。
+6. **不得出现文字裁切 / RenderFlex overflow / 像素对齐模糊**：`desktop_toast_overlay_test` 360 窄宽、`desktop_shortcuts_dialog_test` 360 窄宽、`desktop_wave4_assembly_test`、`editor_voice_bar_test` 均无异常 / 无溢出；`desktop_shell_test` 全分辨率（800×600 / 1280×720 / 1366×768 / 1920×1080）通过；Windows ClearType 字体回退栈统一在 `applyDesktopTypography` 配置。
+
+### 5. 遗留项 / 风险（待人工真机 QA 与视觉走查）
+
+- **安装包脚本未实跑**：`scripts/windows/inkpaper_setup.iss` 未用 ISCC 编译、`scripts/windows/package_installer.ps1` 未实际打包 `.exe` / `.zip` / `SHA256SUMS.txt`；`.github/workflows/windows-desktop.yml` 未在 GitHub 实际触发过 PR / Tag 流水线。需在有 Inno Setup 与 GitHub Runner 的环境验证。
+- **离线语音仅单测 / Widget 测试**：真实 Windows 麦克风采集、Sherpa-ONNX 模型下载与路径、无麦克风/权限拒绝/模型下载中的端到端行为尚未在 Release 真机点验；模型权重不随包，需要首次启动后在「离线语音模型」下载。
+- **更新与诊断 UI 未真机点验**：桌面更新查询真实发布接口、下载 SHA256 校验、拉起安装器、`about_screen.dart` 导出诊断日志按钮尚未在 Release 真机走通；目前由可注入 Adapter 单测 / Widget 测试覆盖。
+- **全量测试遗留**：`analytics_contract_test` 2 条时间夹具过期、`note_editor_local_speech_test` 2 条、`obsidian_import_screen_test` 2 条为既有失败；`mi05_release_readiness_test` MI5-04 在全量下偶发临时目录占用，单跑通过。均未在本波修改。
+- **真机 QA 清单**：Release 真机验证离线语音浮条、纸本 Toast 对 `SnackBarUtils` 的接管、`Ctrl+/` 速查表、设置目录滚动、更新弹窗、诊断日志导出、安装包安装/卸载保留用户数据、URL Scheme 唤起；并覆盖 100% / 125% / 150% DPI 视觉走查。

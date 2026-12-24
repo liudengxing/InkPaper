@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/platform/desktop_clipboard_service.dart';
+import 'package:inkpaper/platform/desktop_speech_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
@@ -25,6 +26,7 @@ import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_status_bar.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_tag_suggestions.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_trigger_detector.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_voice_bar.dart';
 import 'package:inkpaper/screens/desktop/editor/markdown_smart_editing.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
@@ -137,6 +139,15 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   TextRange _aiRange = TextRange.empty;
   String _aiSelectedText = '';
 
+  // ── Wave 4 / WP-13：Windows 离线语音速记（Sherpa-ONNX） ──────────────────
+  final DesktopSpeechService _speech = DesktopSpeechService.instance;
+  StreamSubscription<double>? _voiceLevelSub;
+  Timer? _voiceTicker;
+  bool _voiceBarOpen = false;
+  double _voiceLevel = 0;
+  DesktopSpeechAvailability? _voiceAvailability;
+  String? _voiceError;
+
   bool get isDraft => widget.note == null;
 
   /// 当前是否有未保存修改。
@@ -155,6 +166,8 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     _dirty = widget.note == null && _controller.text.trim().isNotEmpty;
     _controller.addListener(_handleTextChanged);
     _focusNode.onKeyEvent = _handleEditorKeyEvent;
+    _speech.addListener(_handleSpeechChanged);
+    _voiceLevelSub = _speech.levelStream.listen(_handleVoiceLevel);
     if (widget.autoFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -180,6 +193,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       _closeAutocomplete(silent: true);
       _aiBarOpen = false;
       _aiSession++;
+      _resetVoiceState(cancelService: true);
       final incoming = widget.note?.content ?? widget.draftContent ?? '';
       _savedContent = (widget.note?.content ?? '').trimRight();
       _controller.value = TextEditingValue(
@@ -214,11 +228,202 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _voiceTicker?.cancel();
+    _voiceTicker = null;
+    unawaited(_voiceLevelSub?.cancel());
+    _speech.removeListener(_handleSpeechChanged);
+    if (_voiceBarOpen) {
+      unawaited(_speech.cancel());
+    }
+    _voiceBarOpen = false;
     _controller.removeListener(_handleTextChanged);
     _controller.dispose();
     _focusNode.onKeyEvent = null;
     _focusNode.dispose();
     super.dispose();
+  }
+
+  // ── Wave 4 / WP-13：语音速记控制 ─────────────────────────────────────────
+
+  /// 供外壳（全局速记 / 快捷入口）启动编辑区语音速记。
+  Future<void> startVoiceInput() async {
+    if (!mounted) {
+      return;
+    }
+    if (_voiceBarOpen &&
+        (_speech.state == DesktopSpeechState.recording ||
+            _speech.state == DesktopSpeechState.preparing)) {
+      return;
+    }
+    _closeInlineAi();
+    _voiceTicker?.cancel();
+    if (_voiceBarOpen) {
+      unawaited(_speech.cancel());
+    }
+    setState(() {
+      _voiceBarOpen = true;
+      _voiceLevel = 0;
+      _voiceAvailability = null;
+      _voiceError = null;
+    });
+
+    final availability = await _speech.checkAvailability();
+    if (!mounted || !_voiceBarOpen) {
+      return;
+    }
+    if (availability != DesktopSpeechAvailability.available) {
+      setState(() {
+        _voiceAvailability = availability;
+        _voiceError = null;
+      });
+      return;
+    }
+
+    final started = await _speech.start();
+    if (!mounted || !_voiceBarOpen) {
+      return;
+    }
+    if (started != DesktopSpeechAvailability.available) {
+      setState(() {
+        _voiceAvailability = started;
+        _voiceError = _speech.lastError;
+      });
+      return;
+    }
+    setState(() {
+      _voiceAvailability = null;
+      _voiceError = null;
+    });
+    _startVoiceTicker();
+  }
+
+  void _handleSpeechChanged() {
+    if (!mounted || !_voiceBarOpen) {
+      return;
+    }
+    final state = _speech.state;
+    if (state == DesktopSpeechState.error) {
+      _voiceTicker?.cancel();
+      _voiceTicker = null;
+      setState(() {
+        _voiceAvailability = _speech.availability;
+        _voiceError = _speech.lastError;
+      });
+      return;
+    }
+    if (state == DesktopSpeechState.completed ||
+        state == DesktopSpeechState.idle) {
+      _voiceTicker?.cancel();
+      _voiceTicker = null;
+    }
+    setState(() {});
+  }
+
+  void _handleVoiceLevel(double level) {
+    if (!mounted || !_voiceBarOpen) {
+      return;
+    }
+    // 电平只写字段，不逐帧 setState：由 120ms ticker 聚合刷新波形。
+    _voiceLevel = level.clamp(0.0, 1.0);
+  }
+
+  void _startVoiceTicker() {
+    _voiceTicker?.cancel();
+    _voiceTicker = Timer.periodic(const Duration(milliseconds: 120), (_) {
+      if (!mounted || !_voiceBarOpen) {
+        return;
+      }
+      if (_speech.state == DesktopSpeechState.recording) {
+        setState(() {});
+      }
+    });
+  }
+
+  Future<void> _handleVoiceTap() async {
+    if (!_voiceBarOpen) {
+      await startVoiceInput();
+      return;
+    }
+    final state = _speech.state;
+    if (state == DesktopSpeechState.recording) {
+      await _stopVoiceCapture();
+      return;
+    }
+    if (state == DesktopSpeechState.completed && _speech.hasFinalText) {
+      _insertVoiceText(_speech.finalText);
+      return;
+    }
+    _closeVoiceBar();
+  }
+
+  Future<void> _stopVoiceCapture() async {
+    _voiceTicker?.cancel();
+    _voiceTicker = null;
+    if (_speech.state != DesktopSpeechState.recording &&
+        _speech.state != DesktopSpeechState.transcribing) {
+      return;
+    }
+    await _speech.stop();
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _voiceAvailability = _speech.state == DesktopSpeechState.error
+          ? _speech.availability
+          : null;
+      _voiceError = _speech.state == DesktopSpeechState.error
+          ? (_speech.lastError ?? '转写失败，请重试')
+          : null;
+    });
+  }
+
+  void _insertVoiceText(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) {
+      _closeVoiceBar();
+      return;
+    }
+    final value = _controller.value;
+    final length = value.text.length;
+    final selection = value.selection;
+    final start = selection.isValid ? selection.start.clamp(0, length) : length;
+    final end = selection.isValid ? selection.end.clamp(start, length) : length;
+    final newText = value.text.replaceRange(start, end, trimmed);
+    _closeVoiceBar();
+    _setTextAndSelection(
+      newText,
+      TextSelection.collapsed(offset: start + trimmed.length),
+    );
+    _focusNode.requestFocus();
+  }
+
+  void _openVoiceModelSettings() {
+    _closeVoiceBar();
+    if (!mounted) {
+      return;
+    }
+    unawaited(context.pushNamed('voiceModelSettings'));
+  }
+
+  void _resetVoiceState({required bool cancelService}) {
+    _voiceTicker?.cancel();
+    _voiceTicker = null;
+    final shouldCancel = cancelService && _voiceBarOpen;
+    _voiceBarOpen = false;
+    _voiceAvailability = null;
+    _voiceError = null;
+    _voiceLevel = 0;
+    if (shouldCancel) {
+      unawaited(_speech.cancel());
+    }
+  }
+
+  void _closeVoiceBar() {
+    if (!mounted) {
+      _resetVoiceState(cancelService: true);
+      return;
+    }
+    setState(() => _resetVoiceState(cancelService: true));
   }
 
   void _handleTextChanged() {
@@ -847,6 +1052,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       }
     }
     _closeAutocomplete(silent: true);
+    if (_voiceBarOpen) {
+      _closeVoiceBar();
+    }
     setState(() {
       _aiBarOpen = true;
       _aiContinueWrite = continueWrite;
@@ -1556,6 +1764,29 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                     ),
                   ),
                 ),
+              // Wave 4 / WP-13：离线语音速记浮条（浮在编辑区底部居中）。
+              if (_voiceBarOpen)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 12,
+                  child: Center(
+                    child: EditorVoiceBar(
+                      state: _speech.state,
+                      elapsed: _speech.elapsed,
+                      partialText: _speech.partialText,
+                      finalText: _speech.finalText,
+                      amplitude: _voiceLevel,
+                      availability: _voiceAvailability,
+                      errorMessage: _voiceError,
+                      onStop: () => unawaited(_stopVoiceCapture()),
+                      onInsert: _insertVoiceText,
+                      onCancel: _closeVoiceBar,
+                      onClose: _closeVoiceBar,
+                      onRequestOpenModelSettings: _openVoiceModelSettings,
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -1712,8 +1943,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
               const SizedBox(width: 2),
               DesktopPaperIconButton(
                 tooltip: widget.zenMode ? '退出禅模式 (Esc)' : '禅模式 (Ctrl+Shift+Z)',
-                glyph:
-                    widget.zenMode ? SettingsGlyph.eye : SettingsGlyph.eyeOff,
+                glyph: SettingsGlyph.zen,
                 selected: widget.zenMode,
                 onTap: widget.onToggleZenMode,
               ),
@@ -1902,6 +2132,13 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             glyph: SettingsGlyph.attachment,
             tooltip: '插入附件',
             onTap: () => unawaited(_pickAttachments()),
+          ),
+          _ToolDivider(),
+          _ToolButton(
+            glyph: SettingsGlyph.mic,
+            tooltip: _voiceBarOpen ? '语音速记（进行中）' : '语音速记（离线）',
+            color: _voiceBarOpen ? DesktopTokens.accent(context) : null,
+            onTap: () => unawaited(_handleVoiceTap()),
           ),
           const SizedBox(width: 6),
           Text(
@@ -2137,6 +2374,7 @@ class _ToolButton extends StatelessWidget {
     this.glyph,
     this.label,
     this.labelStyle,
+    this.color,
   });
 
   final String tooltip;
@@ -2144,10 +2382,11 @@ class _ToolButton extends StatelessWidget {
   final SettingsGlyph? glyph;
   final String? label;
   final TextStyle? labelStyle;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
-    final iconColor = SettingsPalette.icon(context);
+    final iconColor = color ?? SettingsPalette.icon(context);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),

@@ -163,7 +163,7 @@ class EditorStatusBar extends StatelessWidget {
           const SizedBox(width: 8),
           _ZoomButton(
             tooltip: '缩小字号',
-            label: '-',
+            glyph: SettingsGlyph.zoomOut,
             onTap: onZoomChanged == null
                 ? null
                 : () => onZoomChanged!(clampZoom(zoom - zoomStep)),
@@ -179,7 +179,7 @@ class EditorStatusBar extends StatelessWidget {
           ),
           _ZoomButton(
             tooltip: '放大字号',
-            label: '+',
+            glyph: SettingsGlyph.zoomIn,
             onTap: onZoomChanged == null
                 ? null
                 : () => onZoomChanged!(clampZoom(zoom + zoomStep)),
@@ -249,16 +249,16 @@ class _ModeButton extends StatelessWidget {
   }
 }
 
-/// 状态栏缩放 +/- 文字按钮。
+/// 状态栏缩放线框按钮。
 class _ZoomButton extends StatelessWidget {
   const _ZoomButton({
     required this.tooltip,
-    required this.label,
+    required this.glyph,
     required this.onTap,
   });
 
   final String tooltip;
-  final String label;
+  final SettingsGlyph glyph;
   final VoidCallback? onTap;
 
   @override
@@ -283,12 +283,10 @@ class _ZoomButton extends StatelessWidget {
                 width: 28,
                 height: 28,
                 child: Center(
-                  child: Text(
-                    label,
-                    style: DesktopText.rowMeta(context).copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: SettingsPalette.icon(context),
-                    ),
+                  child: SettingsIcon(
+                    glyph,
+                    size: 16,
+                    color: SettingsPalette.icon(context),
                   ),
                 ),
               ),

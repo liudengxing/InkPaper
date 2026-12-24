@@ -18,6 +18,7 @@ import 'package:inkpaper/screens/desktop/shell/desktop_command_palette.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_actions.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_body.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_shortcuts.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_shortcuts_dialog.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_title_bar.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_workspace_panel.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
@@ -27,7 +28,6 @@ import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/webdav_auto_sync_scheduler.dart';
 import 'package:inkpaper/utils/logger.dart';
-import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:provider/provider.dart';
 
 /// 桌面端主壳：组装三栏布局、全局快捷键与生命周期；状态落在 `state/` 下
@@ -356,13 +356,17 @@ class _DesktopShellState extends State<DesktopShell>
       return;
     }
     _handledActionToken = token;
-    if (widget.quickNoteVoice) {
-      SnackBarUtils.showInfo(context, '桌面端暂不支持语音速记，请输入文字或使用附件');
-    }
-    if (widget.openQuickNote) {
+    if (widget.openQuickNote || widget.quickNoteVoice) {
       final tag = widget.quickNoteTag?.trim().replaceAll('#', '');
       final seed = (tag != null && tag.isNotEmpty) ? '#$tag ' : '';
       await _startNewNote(seed: seed);
+      if (!mounted) {
+        return;
+      }
+      if (widget.quickNoteVoice) {
+        // Wave 4 / WP-13：简洁速记语音入口改为启动编辑区离线语音速记。
+        unawaited(_editorKey.currentState?.startVoiceInput());
+      }
     }
   }
 
@@ -816,6 +820,17 @@ class _DesktopShellState extends State<DesktopShell>
     unawaited(provider.toggleDarkMode());
   }
 
+  /// Ctrl+/：打开纸本快捷键速查表。
+  Future<void> _showShortcutsDialog() async {
+    if (!mounted) {
+      return;
+    }
+    await showDesktopShortcutsDialog(context);
+    if (mounted) {
+      _shellFocusNode.requestFocus();
+    }
+  }
+
   /// 打开全局命令面板（Ctrl+K / Ctrl+P）：数据源 = 笔记列表 + 标签树 + 内置命令。
   Future<void> _openCommandPalette() async {
     if (_paletteOpen || !mounted) {
@@ -898,6 +913,7 @@ class _DesktopShellState extends State<DesktopShell>
         onFocusGlobalSearch: _focusGlobalSearch,
         onOpenCommandPalette: () => unawaited(_openCommandPalette()),
         onToggleZenMode: _toggleZenMode,
+        onShowShortcuts: () => unawaited(_showShortcutsDialog()),
         onSave: () => unawaited(_editorKey.currentState?.flushSave()),
         onSelectSection: (section) => unawaited(_selectSection(section)),
         onRefresh: () => unawaited(_refresh()),

@@ -816,18 +816,34 @@ void main() {
       reason: '根页不应出现返回箭头',
     );
 
-    // 左侧目录切换一级页：关于。
-    await tester.tap(
-      find.byKey(const ValueKey('desktop-settings-rail-/settings/about')),
+    // 左侧目录切换一级页：关于（Wave 4 新增「离线语音模型」后目录可滚动，
+    // 720 高度下「关于」位于首屏下方，先滚到可见再点击）。
+    final aboutEntry = find.byKey(
+      const ValueKey('desktop-settings-rail-/settings/about'),
     );
+    await tester.ensureVisible(aboutEntry);
+    await tester.pumpAndSettle();
+    await tester.tap(aboutEntry);
     await tester.pumpAndSettle();
     expect(find.byType(AboutScreen), findsOneWidget);
     expect(find.byType(PreferencesScreen), findsNothing);
 
     // 回到偏好设置，再打开二级页：侧边栏定制。
-    await tester.tap(
-      find.byKey(const ValueKey('desktop-settings-rail-/preferences')),
+    final railScrollable = find
+        .descendant(
+          of: find.byKey(const Key('desktop-settings-rail')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final preferencesEntry = find.byKey(
+      const ValueKey('desktop-settings-rail-/preferences'),
     );
+    await tester.scrollUntilVisible(
+      preferencesEntry,
+      -160,
+      scrollable: railScrollable,
+    );
+    await tester.tap(preferencesEntry);
     await tester.pumpAndSettle();
     expect(find.byType(PreferencesScreen), findsOneWidget);
     final contentScrollable = find

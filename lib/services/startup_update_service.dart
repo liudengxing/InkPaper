@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:inkpaper/config/app_config.dart';
+import 'package:inkpaper/platform/desktop_update_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/services/update_check_diagnostics.dart';
 import 'package:inkpaper/services/update_check_service.dart';
 import 'package:inkpaper/utils/logger.dart';
+import 'package:inkpaper/widgets/desktop_update_dialog.dart';
 import 'package:inkpaper/widgets/update_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -88,7 +90,12 @@ class StartupUpdateService {
   static Future<void> checkOnLaunch({
     required NavigatorState? Function() navigatorState,
   }) async {
-    // 桌面端暂未接入桌面安装包更新，不弹出 Android APK 更新提示。
+    // Windows 桌面端走安装包更新（下载 exe、校验 SHA256、拉起安装器）。
+    if (PlatformCapabilities.isWindows) {
+      await _checkDesktopOnLaunch(navigatorState: navigatorState);
+      return;
+    }
+    // 其它桌面平台暂未接入应用内更新，不弹出 Android APK 更新提示。
     if (PlatformCapabilities.isDesktop) {
       return;
     }
@@ -167,6 +174,92 @@ class StartupUpdateService {
       _log.debug('Startup update check skipped', data: {'error': '$e'});
     } finally {
       service.dispose();
+    }
+  }
+
+  /// Windows 桌面端开屏检查：与移动端共用首启 / 节流 / 静默闸门与诊断落盘，
+  /// 差异只在检查服务与更新弹窗换成安装器流程。
+  static Future<void> _checkDesktopOnLaunch({
+    required NavigatorState? Function() navigatorState,
+  }) async {
+    final service = DesktopUpdateService.instance;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(AppConfig.prefKeyFirstLaunch) ?? true) {
+        return;
+      }
+      final diagnostics = UpdateCheckDiagnostics.fromPrefs(prefs);
+      final currentVersion = AppInfoService.version;
+      if (!shouldCheckNow(
+        now: DateTime.now(),
+        lastCheckAt: diagnostics.lastCheckAt,
+        lastCheckVersion: diagnostics.lastCheckVersion,
+        currentVersion: currentVersion,
+        postponeUntil: diagnostics.latestVersion == diagnostics.skippedVersion
+            ? diagnostics.postponeUntil
+            : null,
+      )) {
+        return;
+      }
+
+      await Future<void>.delayed(launchDelay);
+      final result = await service.checkForUpdate();
+      if (!result.ok || result.info == null) {
+        final message =
+            result.cancelled ? '已取消检查更新' : (result.error ?? '检查更新失败');
+        await UpdateCheckDiagnostics.recordFailure(
+          message,
+          auto: true,
+          currentVersion: currentVersion,
+        );
+        _log.warning(
+          'Desktop startup update check failed',
+          data: {'error': message},
+        );
+        return;
+      }
+
+      final info = result.info!;
+      await UpdateCheckDiagnostics.recordSuccess(
+        desktopUpdateInfoToCheckResult(info),
+        auto: true,
+      );
+
+      final postponed = UpdateCheckDiagnostics.fromPrefs(prefs);
+      if (!shouldPrompt(
+        latestVersion: info.latestVersion,
+        currentVersion: info.currentVersion,
+        skippedVersion: postponed.skippedVersion,
+        postponeUntil: postponed.postponeUntil,
+      )) {
+        _log.info(
+          'Desktop startup update check found nothing to prompt',
+          data: {
+            'current': info.currentVersion,
+            'latest': info.latestVersion,
+            'skipped': postponed.skippedVersion,
+          },
+        );
+        return;
+      }
+
+      final context = navigatorState()?.context;
+      if (context == null || !context.mounted) {
+        return;
+      }
+      _log.info(
+        'Prompting desktop update',
+        data: {'latest': info.latestVersion, 'source': info.sourceId},
+      );
+      await showDesktopUpdateDialog(
+        context,
+        info,
+        onPostpone: () => unawaited(
+          UpdateCheckDiagnostics.recordSkipped(info.latestVersion),
+        ),
+      );
+    } on Object catch (e) {
+      _log.debug('Desktop startup update check skipped', data: {'error': '$e'});
     }
   }
 }

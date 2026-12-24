@@ -318,12 +318,12 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
                 _LightboxToolButton(
                   tooltip: '放大',
                   onTap: () => _zoomBy(1.2),
-                  glyph: SettingsGlyph.plus,
+                  glyph: SettingsGlyph.zoomIn,
                 ),
                 _LightboxToolButton(
                   tooltip: '缩小',
                   onTap: () => _zoomBy(1 / 1.2),
-                  glyph: SettingsGlyph.arrowDown,
+                  glyph: SettingsGlyph.zoomOut,
                 ),
                 _LightboxToolButton(
                   tooltip: '实际大小',
@@ -333,12 +333,12 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
                 _LightboxToolButton(
                   tooltip: '适应窗口',
                   onTap: _fitWindow,
-                  glyph: SettingsGlyph.split,
+                  glyph: SettingsGlyph.fitWindow,
                 ),
                 _LightboxToolButton(
                   tooltip: '顺时针旋转 90°',
                   onTap: _rotate,
-                  glyph: SettingsGlyph.refresh,
+                  glyph: SettingsGlyph.rotateCw,
                 ),
                 const _ToolbarDivider(),
                 _LightboxToolButton(

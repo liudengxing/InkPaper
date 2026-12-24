@@ -252,14 +252,22 @@ class DesktopTitleBar extends StatelessWidget {
           tooltip: '最小化',
           semantics: '最小化窗口',
           onTap: onMinimize,
-          child: const _CaptionShape(kind: _CaptionKind.minimize),
+          child: SettingsIcon(
+            SettingsGlyph.captionMinimize,
+            size: 16,
+            color: DesktopTokens.icon(context),
+          ),
         ),
         _CaptionButton(
           tooltip: isMaximized ? '还原' : '最大化',
           semantics: isMaximized ? '还原窗口' : '最大化窗口',
           onTap: onMaximizeToggle,
-          child: _CaptionShape(
-            kind: isMaximized ? _CaptionKind.restore : _CaptionKind.maximize,
+          child: SettingsIcon(
+            isMaximized
+                ? SettingsGlyph.captionRestore
+                : SettingsGlyph.captionMaximize,
+            size: 16,
+            color: DesktopTokens.icon(context),
           ),
         ),
         _CaptionButton(
@@ -527,90 +535,4 @@ class _HoverSurfaceState extends State<_HoverSurface> {
       ),
     );
   }
-}
-
-/// 原生风格窗口小图标：最小化横线 / 最大化方框 / 还原双方框。
-///
-/// `SettingsGlyph` 当前没有窗口专用的 caption 图标（缺口见 WP-04 回报），
-/// 这里按 1.5px 线框语言用自绘几何形状表达，不使用 Material `Icons.*`。
-enum _CaptionKind { minimize, maximize, restore }
-
-class _CaptionShape extends StatelessWidget {
-  const _CaptionShape({required this.kind});
-
-  final _CaptionKind kind;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 16,
-      height: 16,
-      child: CustomPaint(
-        painter: _CaptionShapePainter(
-          kind: kind,
-          color: DesktopTokens.icon(context),
-        ),
-      ),
-    );
-  }
-}
-
-class _CaptionShapePainter extends CustomPainter {
-  _CaptionShapePainter({required this.kind, required this.color});
-
-  final _CaptionKind kind;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..strokeCap = StrokeCap.round
-      ..isAntiAlias = true;
-
-    switch (kind) {
-      case _CaptionKind.minimize:
-        final y = size.height / 2;
-        canvas.drawLine(
-          Offset(size.width * 0.2, y),
-          Offset(size.width * 0.8, y),
-          paint,
-        );
-      case _CaptionKind.maximize:
-        canvas.drawRect(
-          Rect.fromLTWH(
-            size.width * 0.22,
-            size.height * 0.22,
-            size.width * 0.56,
-            size.height * 0.56,
-          ),
-          paint,
-        );
-      case _CaptionKind.restore:
-        canvas.drawRect(
-          Rect.fromLTWH(
-            size.width * 0.18,
-            size.height * 0.34,
-            size.width * 0.48,
-            size.height * 0.48,
-          ),
-          paint,
-        );
-        canvas.drawRect(
-          Rect.fromLTWH(
-            size.width * 0.34,
-            size.height * 0.18,
-            size.width * 0.48,
-            size.height * 0.48,
-          ),
-          paint,
-        );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_CaptionShapePainter oldDelegate) =>
-      oldDelegate.kind != kind || oldDelegate.color != color;
 }

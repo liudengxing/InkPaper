@@ -21,6 +21,7 @@ import 'package:inkpaper/screens/recently_deleted_screen.dart';
 import 'package:inkpaper/screens/security_settings_screen.dart';
 import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/screens/user_agreement_screen.dart';
+import 'package:inkpaper/screens/voice_model_settings_screen.dart';
 import 'package:inkpaper/screens/webdav_settings_screen.dart';
 import 'package:inkpaper/screens/weread_sync_screen.dart';
 import 'package:inkpaper/services/database_service.dart';
@@ -66,6 +67,11 @@ List<DesktopSettingsGroup> buildDesktopSettingsGroups(BuildContext context) {
           location: '/ai-settings',
           label: l10n?.aiSettings ?? 'AI 设置',
           glyph: SettingsGlyph.sparkle,
+        ),
+        const DesktopSettingsEntry(
+          location: '/voice-model-settings',
+          label: '离线语音模型',
+          glyph: SettingsGlyph.mic,
         ),
       ],
     ),
@@ -166,6 +172,8 @@ Widget buildDesktopSettingsDestination(String location) {
       return const SidebarCustomizationScreen();
     case '/ai-settings':
       return const AiSettingsScreen();
+    case '/voice-model-settings':
+      return const VoiceModelSettingsScreen();
     case '/settings/import-export':
       return const ImportExportMainScreen();
     case '/settings/local-backup-restore':

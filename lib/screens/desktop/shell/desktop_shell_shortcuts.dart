@@ -12,6 +12,7 @@ import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 /// - `Ctrl/⌘+Shift+F`：任意位置聚焦全局搜索（[onFocusGlobalSearch]）。
 /// - `Ctrl/⌘+K` 或 `Ctrl/⌘+P`：打开命令面板（[onOpenCommandPalette]）。
 /// - `Ctrl/⌘+Shift+Z`：切换禅模式（[onToggleZenMode]）。
+/// - `Ctrl/⌘+/`：打开纸本快捷键速查表（[onShowShortcuts]）。
 /// - `Ctrl/⌘+H`：打开文内替换（由编辑区 FocusNode 自己拦截，不在此映射）。
 Map<ShortcutActivator, VoidCallback> buildDesktopShellShortcuts({
   required VoidCallback onNewNote,
@@ -24,6 +25,7 @@ Map<ShortcutActivator, VoidCallback> buildDesktopShellShortcuts({
   VoidCallback? onFocusGlobalSearch,
   VoidCallback? onOpenCommandPalette,
   VoidCallback? onToggleZenMode,
+  VoidCallback? onShowShortcuts,
 }) {
   final escapeAction = onEscape ?? onClearSearch;
   return <ShortcutActivator, VoidCallback>{
@@ -77,6 +79,12 @@ Map<ShortcutActivator, VoidCallback> buildDesktopShellShortcuts({
     const SingleActivator(LogicalKeyboardKey.digit4, control: true): () =>
         onSelectSection(DesktopSection.todo),
     const SingleActivator(LogicalKeyboardKey.f5): onRefresh,
+    if (onShowShortcuts != null) ...{
+      const SingleActivator(LogicalKeyboardKey.slash, control: true):
+          onShowShortcuts,
+      const SingleActivator(LogicalKeyboardKey.slash, meta: true):
+          onShowShortcuts,
+    },
     const SingleActivator(LogicalKeyboardKey.escape): escapeAction,
   };
 }

@@ -53,8 +53,8 @@ abstract final class PlatformCapabilities {
   /// 应用内更新（下载 APK 并安装）只在 Android 上可用。
   static bool get hasInAppApkUpdate => isAndroid;
 
-  /// 语音输入（record + 权限申请）在 Windows 上没有完整实现。
-  static bool get hasSpeechInput => isAndroid || isIOS;
+  /// 语音输入（record + sherpa_onnx 离线转写）：移动端与 Windows 桌面端可用。
+  static bool get hasSpeechInput => isAndroid || isIOS || isWindows;
 
   /// 桌面小组件（AppWidgetProvider）只在 Android 上存在。
   static bool get hasHomeWidgets => isAndroid;

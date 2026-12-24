@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_typography.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/widgets/note_action_card.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
@@ -9,6 +10,30 @@ class SnackBarUtils {
   /// 所有提示条共用的圆角：撤销条原本 26、普通条 25，差 1dp 也能看出边缘不齐。
   static const double _toastRadius = 26;
 
+  /// 桌面端反馈路由：根层挂了 [DesktopToastScope]（仅 Windows）时转右下角
+  /// 纸本 Toast；移动端 / 未挂载 scope 的测试环境返回 false 并保留原 SnackBar。
+  static bool _tryDesktopToast(
+    BuildContext context,
+    String message, {
+    required DesktopToastLevel level,
+    String? actionLabel,
+    VoidCallback? onAction,
+    Duration? duration,
+  }) {
+    final controller = DesktopToastScope.of(context);
+    if (controller == null) {
+      return false;
+    }
+    controller.show(
+      title: message,
+      level: level,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      duration: duration,
+    );
+    return true;
+  }
+
   /// [duration] 仅对有阅读价值的多行结果（备份/恢复统计等）需要放长，
   /// 普通一句话提示保持默认 1.5 秒。
   static void showSuccess(
@@ -16,6 +41,14 @@ class SnackBarUtils {
     String message, {
     Duration duration = const Duration(milliseconds: 1500),
   }) {
+    if (_tryDesktopToast(
+      context,
+      message,
+      level: DesktopToastLevel.success,
+      duration: duration,
+    )) {
+      return;
+    }
     _showCustomSnackBar(
       context,
       message,
@@ -32,6 +65,16 @@ class SnackBarUtils {
     Duration duration = const Duration(milliseconds: 1500),
     int maxLines = 2,
   }) {
+    if (_tryDesktopToast(
+      context,
+      message,
+      level: DesktopToastLevel.error,
+      actionLabel: onRetry == null ? null : '重试',
+      onAction: onRetry,
+      duration: duration,
+    )) {
+      return;
+    }
     if (onRetry != null) {
       _showErrorWithRetry(context, message, onRetry);
     } else {
@@ -47,6 +90,9 @@ class SnackBarUtils {
   }
 
   static void showInfo(BuildContext context, String message) {
+    if (_tryDesktopToast(context, message, level: DesktopToastLevel.info)) {
+      return;
+    }
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     _showCustomSnackBar(
       context,
@@ -62,6 +108,14 @@ class SnackBarUtils {
     String message, {
     Duration duration = const Duration(milliseconds: 1500),
   }) {
+    if (_tryDesktopToast(
+      context,
+      message,
+      level: DesktopToastLevel.warning,
+      duration: duration,
+    )) {
+      return;
+    }
     _showCustomSnackBar(
       context,
       message,
@@ -83,6 +137,14 @@ class SnackBarUtils {
     Color? backgroundColor,
     Duration duration = const Duration(seconds: 2),
   }) {
+    if (_tryDesktopToast(
+      context,
+      message,
+      level: DesktopToastLevel.info,
+      duration: duration,
+    )) {
+      return;
+    }
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) {
       return;
@@ -240,6 +302,14 @@ class SnackBarUtils {
     IconData? icon,
     Duration duration = const Duration(milliseconds: 2400),
   }) {
+    if (_tryDesktopToast(
+      context,
+      message,
+      level: DesktopToastLevel.info,
+      duration: duration,
+    )) {
+      return;
+    }
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) {
       return;
@@ -404,6 +474,16 @@ class SnackBarUtils {
     IconData? icon,
     Duration duration = const Duration(milliseconds: 2800),
   }) {
+    if (_tryDesktopToast(
+      context,
+      message,
+      level: DesktopToastLevel.info,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      duration: duration,
+    )) {
+      return;
+    }
     final messenger = ScaffoldMessenger.of(context)..clearSnackBars();
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
 

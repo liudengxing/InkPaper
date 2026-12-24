@@ -20,6 +20,7 @@ import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
+import 'package:inkpaper/screens/desktop/desktop_typography.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/analytics/analytics_worker_entry.dart';
 import 'package:inkpaper/services/app_info_service.dart';
@@ -798,15 +799,24 @@ class _ThemeCache {
   static final Map<String, ThemeData> _cache = {};
 
   static ThemeData getTheme(String mode, bool isDark, String fontFamily) {
-    final key = '${mode}_${isDark}_$fontFamily';
+    final desktop = PlatformCapabilities.isWindows;
+    final key = '${mode}_${isDark}_${fontFamily}_desktop_$desktop';
     if (!_cache.containsKey(key)) {
-      _cache[key] = AppTheme.getTheme(mode, isDark, fontFamily: fontFamily);
+      final base = AppTheme.getTheme(mode, isDark, fontFamily: fontFamily);
+      // WP-14：Windows 桌面端应用 ClearType 中英混排回退栈 + 6px 细纸本滚动条；
+      // 移动端 / 默认测试平台保持原主题零回归。
+      _cache[key] =
+          desktop ? applyDesktopTypography(base, fontFamily: fontFamily) : base;
     }
     return _cache[key]!;
   }
 }
 
 class _MyAppState extends State<MyApp> {
+  /// WP-14：桌面端右下角纸本 Toast 控制器（仅 Windows 挂载）。
+  final DesktopToastController _desktopToastController =
+      DesktopToastController();
+
   @override
   void initState() {
     super.initState();
@@ -816,6 +826,12 @@ class _MyAppState extends State<MyApp> {
         FlutterNativeSplash.remove();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _desktopToastController.dispose();
+    super.dispose();
   }
 
   @override
@@ -963,15 +979,28 @@ class _MyAppState extends State<MyApp> {
                   child: child ?? const SizedBox.shrink(),
                 );
 
-                return MediaQuery(
+                final lockGate = AppLockGate(
+                  controller: widget.appLockController,
+                  child: routeChild,
+                );
+                final content = MediaQuery(
                   data: MediaQuery.of(context).copyWith(
                     textScaler: TextScaler.linear(clampedFontScale),
                   ),
                   // 门禁放在 Navigator 之上：冷启动、深链、热启动回到前台都
                   // 先看到锁屏，下层路由的状态原样保留。
-                  child: AppLockGate(
-                    controller: widget.appLockController,
-                    child: routeChild,
+                  child: lockGate,
+                );
+                if (!PlatformCapabilities.isWindows) {
+                  return content;
+                }
+                // WP-14：桌面端在根层挂载纸本 Toast 宿主，高频操作反馈由
+                // SnackBarUtils 自动路由到右下角悬浮卡片。
+                return DesktopToastScope(
+                  controller: _desktopToastController,
+                  child: DesktopToastOverlay(
+                    controller: _desktopToastController,
+                    child: content,
                   ),
                 );
               },

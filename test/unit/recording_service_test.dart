@@ -368,6 +368,7 @@ class _DelayedStopRecordPlatform extends _FakeRecordPlatform {
     lastConfig = config;
     active.add(recorderId);
     startedRecorders.add(recorderId);
+    // ignore: close_sinks
     final c = StreamController<Uint8List>.broadcast();
     controllers[recorderId] = c;
     controller = c;

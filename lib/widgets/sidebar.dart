@@ -319,7 +319,8 @@ class _SidebarState extends State<Sidebar> {
           constraints:
               const BoxConstraints(minHeight: SettingsMetrics.singleRowHeight),
           padding: const EdgeInsets.symmetric(
-              horizontal: SettingsMetrics.rowHorizontalPadding),
+            horizontal: SettingsMetrics.rowHorizontalPadding,
+          ),
           child: Row(
             children: [
               SettingsIcon(glyph, color: itemColor),
@@ -494,9 +495,11 @@ class _SidebarState extends State<Sidebar> {
               highlightColor: Colors.transparent,
               child: Container(
                 constraints: const BoxConstraints(
-                    minHeight: SettingsMetrics.singleRowHeight),
+                  minHeight: SettingsMetrics.singleRowHeight,
+                ),
                 padding: const EdgeInsets.symmetric(
-                    horizontal: SettingsMetrics.rowHorizontalPadding),
+                  horizontal: SettingsMetrics.rowHorizontalPadding,
+                ),
                 child: Row(
                   children: [
                     SettingsIcon(
@@ -687,7 +690,8 @@ class _SidebarState extends State<Sidebar> {
           constraints:
               const BoxConstraints(minHeight: SettingsMetrics.singleRowHeight),
           padding: const EdgeInsets.symmetric(
-              horizontal: SettingsMetrics.rowHorizontalPadding),
+            horizontal: SettingsMetrics.rowHorizontalPadding,
+          ),
           child: Row(
             children: [
               SettingsIcon(
@@ -1032,7 +1036,11 @@ class _SidebarState extends State<Sidebar> {
         count > 999 ? '999+' : '$count',
         maxLines: 1,
         style: TextStyle(
-            fontSize: 12, height: 1.25, letterSpacing: 0, color: color),
+          fontSize: 12,
+          height: 1.25,
+          letterSpacing: 0,
+          color: color,
+        ),
       );
 
   List<_SidebarTagRow> _buildSidebarTagRows(

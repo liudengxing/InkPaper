@@ -358,7 +358,7 @@ void main() {
           'params': const {
             'numThreads': 3,
             'sampleRate': 16000,
-            'language': 'zh'
+            'language': 'zh',
           },
         });
 
@@ -392,8 +392,10 @@ void main() {
         installed.where((d) => d.modelId == removed.modelId),
         hasLength(1),
       );
-      expect(installed.firstWhere((d) => d.modelId == removed.modelId).params,
-          removed.params);
+      expect(
+        installed.firstWhere((d) => d.modelId == removed.modelId).params,
+        removed.params,
+      );
 
       await store.uninstall(removed);
       expect(await store.isInstalled(removed), isFalse);
@@ -720,8 +722,11 @@ void main() {
         engineLoader: (config) => _FakeEngine(),
       );
       expect(await svc.ensureEngine(), isNotNull);
-      expect(counting.verifyCalls, lessThanOrEqualTo(1),
-          reason: '首次只应校验真正选中的候选，不应校验所有已安装模型');
+      expect(
+        counting.verifyCalls,
+        lessThanOrEqualTo(1),
+        reason: '首次只应校验真正选中的候选，不应校验所有已安装模型',
+      );
       counting.verifyCalls = 0;
       expect(await svc.ensureEngine(), isNotNull);
       expect(counting.verifyCalls, 0, reason: '同一引擎再次开始录音不应重复校验已安装模型');

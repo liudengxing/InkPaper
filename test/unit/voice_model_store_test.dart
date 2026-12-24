@@ -270,13 +270,21 @@ void main() {
     test('修复 04：非法路径段（穿越/分隔符/保留名）被拒绝且不能删任意目录', () async {
       final s = store();
       await expectLater(
-          s.modelDir('../evil', 'r1'), throwsA(isA<FormatException>()));
+        s.modelDir('../evil', 'r1'),
+        throwsA(isA<FormatException>()),
+      );
       await expectLater(
-          s.modelDir('a/b', 'r1'), throwsA(isA<FormatException>()));
+        s.modelDir('a/b', 'r1'),
+        throwsA(isA<FormatException>()),
+      );
       await expectLater(
-          s.modelDir('model', '..'), throwsA(isA<FormatException>()));
+        s.modelDir('model', '..'),
+        throwsA(isA<FormatException>()),
+      );
       await expectLater(
-          s.modelDir('CON', 'r1'), throwsA(isA<FormatException>()));
+        s.modelDir('CON', 'r1'),
+        throwsA(isA<FormatException>()),
+      );
 
       // 即使伪造一个非法描述符，uninstall 也不能越界删除。
       const evil = VoiceModelDescriptor(
@@ -303,7 +311,7 @@ void main() {
         'params': const {
           'numThreads': 3,
           'sampleRate': 16000,
-          'language': 'zh'
+          'language': 'zh',
         },
       });
       final r2 = VoiceModelDescriptor.fromJson({
@@ -317,15 +325,17 @@ void main() {
         await dir.create(recursive: true);
         final bytes = utf8.encode('weight-${d.revision}');
         await File('${dir.path}/weight.bin').writeAsBytes(bytes);
-        await File('${dir.path}/manifest.json').writeAsString(jsonEncode({
-          'files': [
-            {
-              'name': 'weight.bin',
-              'bytes': bytes.length,
-              'sha256': sha256.convert(bytes).toString(),
-            }
-          ]
-        }));
+        await File('${dir.path}/manifest.json').writeAsString(
+          jsonEncode({
+            'files': [
+              {
+                'name': 'weight.bin',
+                'bytes': bytes.length,
+                'sha256': sha256.convert(bytes).toString(),
+              }
+            ],
+          }),
+        );
         await s.recordInstalled(d);
       }
       final installed = await s.installedModels();
@@ -359,9 +369,13 @@ void main() {
         });
       });
       for (final d in all) {
-        await writeModel(s, d: d, files: {
-          'weight.bin': [1, 2, i2(d)]
-        });
+        await writeModel(
+          s,
+          d: d,
+          files: {
+            'weight.bin': [1, 2, i2(d)],
+          },
+        );
       }
       // 安装索引与扫描迁移同时发生，必须共用串行队列与隔离临时文件。
       await Future.wait([
@@ -404,9 +418,13 @@ void main() {
         });
       });
       for (final d in all) {
-        await writeModel(s, d: d, files: {
-          'weight.bin': [1, 2, 3]
-        });
+        await writeModel(
+          s,
+          d: d,
+          files: {
+            'weight.bin': [1, 2, 3],
+          },
+        );
         await s.recordInstalled(d);
       }
       await Future.wait([
@@ -417,7 +435,7 @@ void main() {
       final idx = File('${tmpRoot.path}/voice_models/installed_index.json');
       final decoded =
           jsonDecode(await idx.readAsString()) as Map<String, dynamic>;
-      final models = (decoded['models'] as List);
+      final models = decoded['models'] as List;
       expect(models, hasLength(5));
       final ids = models
           .map((e) => ((e as Map)['descriptor'] as Map)['modelId'] as String)
@@ -433,13 +451,17 @@ void main() {
         'params': const {
           'numThreads': 4,
           'sampleRate': 16000,
-          'language': 'zh'
+          'language': 'zh',
         },
       });
       final original = store();
-      await writeModel(original, d: d, files: {
-        'weight.bin': [1, 2, 3]
-      });
+      await writeModel(
+        original,
+        d: d,
+        files: {
+          'weight.bin': [1, 2, 3],
+        },
+      );
       await original.recordInstalled(d);
       expect(await original.verify(d), isTrue);
       final dir = await original.modelDir(d.modelId, d.revision);
@@ -464,12 +486,12 @@ void main() {
       final d = VoiceModelDescriptor.fromJson({
         ...descriptor.toJson(),
         'label': '已下架的多语言模型',
-        'languages': ['zh', 'en', 'ja'],
+        'languages': const ['zh', 'en', 'ja'],
         'streaming': false,
         'sizeBytes': 1234,
         'sha256': sha256.convert([8, 9]).toString(),
         'recognizerFamily': 'sense-voice',
-        'sources': [
+        'sources': const [
           {
             'id': 'mirror',
             'url': 'https://example.com/model.tar.bz2',
@@ -481,13 +503,17 @@ void main() {
         'params': const {
           'numThreads': 3,
           'sampleRate': 16000,
-          'language': 'ja'
+          'language': 'ja',
         },
       });
       final original = store();
-      await writeModel(original, d: d, files: {
-        'model.int8.onnx': [5, 6, 7]
-      });
+      await writeModel(
+        original,
+        d: d,
+        files: {
+          'model.int8.onnx': [5, 6, 7],
+        },
+      );
       await original.recordInstalled(d);
       expect(VoiceModelCatalog.find(d.modelId), isNull);
       final index = File('${tmpRoot.path}/voice_models/installed_index.json');
@@ -497,18 +523,26 @@ void main() {
 
       final restarted = store();
       final installed = await restarted.installedModels();
-      expect(installed.single.toJson(), d.toJson(),
-          reason: '磁盘扫描不能推断下架模型曾经的语言、参数、来源与摘要');
+      expect(
+        installed.single.toJson(),
+        d.toJson(),
+        reason: '磁盘扫描不能推断下架模型曾经的语言、参数、来源与摘要',
+      );
       expect(await restarted.verify(d), isTrue);
       final decoded = jsonDecode(await index.readAsString()) as Map;
-      expect((decoded['models'] as List).single['descriptor'], d.toJson());
+      final firstModel =
+          (decoded['models'] as List).single as Map<String, dynamic>;
+      expect(firstModel['descriptor'], d.toJson());
     });
 
     test('扫描与索引隔离 .staging / .old 未发布目录，不当作已安装模型', () async {
       final s = store();
-      await writeModel(s, files: {
-        'weight.bin': [1, 2, 3]
-      });
+      await writeModel(
+        s,
+        files: {
+          'weight.bin': [1, 2, 3],
+        },
+      );
       final realDir = await s.modelDir(descriptor.modelId, descriptor.revision);
       final manifest =
           await File('${realDir.path}/manifest.json').readAsString();

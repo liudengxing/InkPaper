@@ -563,9 +563,12 @@ void main() {
         throw StateError('loader boom');
       });
       expect(
-          await failing.installArchiveBytes(
-              _withArchive(d(), newPayload), newPayload),
-          isNull);
+        await failing.installArchiveBytes(
+          _withArchive(d(), newPayload),
+          newPayload,
+        ),
+        isNull,
+      );
       expect(seenDir, isNotNull);
       expect(await s.verify(d()), isTrue, reason: '旧版本校验仍应通过');
       expect(
@@ -731,8 +734,11 @@ void main() {
       final stopwatch = Stopwatch()..start();
       expect(await taskA.done, isFalse);
       stopwatch.stop();
-      expect(stopwatch.elapsedMilliseconds, lessThan(1500),
-          reason: '取消应立刻断开请求');
+      expect(
+        stopwatch.elapsedMilliseconds,
+        lessThan(1500),
+        reason: '取消应立刻断开请求',
+      );
       expect(await taskB.done, isTrue);
       final partA =
           File('${tmpRoot.path}/voice_model_${dA.modelId}_${dA.revision}.part');
@@ -777,7 +783,6 @@ void main() {
       final dl = VoiceModelDownloader(
         store: VoiceModelStore(supportDirectory: () async => tmpRoot),
         tempDirectory: () async => tmpRoot,
-        idleTimeout: const Duration(seconds: 30),
       );
       final task = dl.startDownload(d);
       await gotHeaders.future.timeout(const Duration(seconds: 3));
@@ -931,7 +936,6 @@ void main() {
       final dl = VoiceModelDownloader(
         store: VoiceModelStore(supportDirectory: () async => tmpRoot),
         tempDirectory: () async => tmpRoot,
-        idleTimeout: const Duration(seconds: 30),
       );
       final future = dl.downloadVad(
         vadStore: VoiceVadStore(supportDirectory: () async => tmpRoot),
@@ -1195,8 +1199,11 @@ void main() {
       expect(rangeHits, greaterThan(2));
       expect(starts.first, 10);
       for (var i = 1; i < starts.length; i++) {
-        expect(starts[i], greaterThan(starts[i - 1]),
-            reason: '每次续传必须从上一次结束位置继续');
+        expect(
+          starts[i],
+          greaterThan(starts[i - 1]),
+          reason: '每次续传必须从上一次结束位置继续',
+        );
       }
       expect(await part.readAsBytes(), payload);
     });
@@ -1244,8 +1251,11 @@ void main() {
           ((payload.length - 10) + chunkSize - 1) ~/ chunkSize;
       expect(rangeHits, expectedChunks, reason: '不能在第一个 206 分片后就提前做整包 SHA');
       expect(fullHits, 1, reason: '整包 SHA 失败后应尝试无 Range 回退');
-      expect(await part.readAsBytes(), payload.sublist(0, 10),
-          reason: '无法定位坏分片时退回进入该源之前的原始前缀');
+      expect(
+        await part.readAsBytes(),
+        payload.sublist(0, 10),
+        reason: '无法定位坏分片时退回进入该源之前的原始前缀',
+      );
     });
 
     test('分段 206 中途异常断流：回退完整请求仍失败时抛 HttpException，不误判成功', () async {
@@ -1291,8 +1301,11 @@ void main() {
       await srv.close(force: true);
       expect(rangeHits, 2);
       expect(fullHits, 1, reason: '分片断流后应回退完整请求一次');
-      expect(await part.readAsBytes(), payload.sublist(0, 18),
-          reason: '只回滚第二个异常分片，保留已完整接收的第一段');
+      expect(
+        await part.readAsBytes(),
+        payload.sublist(0, 18),
+        reason: '只回滚第二个异常分片，保留已完整接收的第一段',
+      );
     });
 
     test('206 响应带 Content-Length 中途关闭 Socket：响应流抛 HttpException 时回退一次完整请求',
@@ -1346,8 +1359,11 @@ void main() {
       await srv.close(force: true);
       expect(rangeHits, 2);
       expect(fullHits, 1, reason: '响应流断流后应回退完整请求一次');
-      expect(await part.readAsBytes(), payload.sublist(0, 18),
-          reason: '只回滚第二个异常分片，保留已完整接收的第一段');
+      expect(
+        await part.readAsBytes(),
+        payload.sublist(0, 18),
+        reason: '只回滚第二个异常分片，保留已完整接收的第一段',
+      );
     });
 
     test('错误 Content-Range 尚未写入任何字节 + 完整请求 503 → 保留已有有效残片', () async {

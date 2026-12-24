@@ -350,7 +350,8 @@ class LocalVoiceInputService {
       if (rate != kVoiceModelSampleRate) {
         lastFailure = '不支持的采样率：$rate（仅支持 $kVoiceModelSampleRate）';
         debugPrint(
-            'LocalVoiceInputService: 跳过模型 ${descriptor.modelId}：$lastFailure');
+          'LocalVoiceInputService: 跳过模型 ${descriptor.modelId}：$lastFailure',
+        );
         continue;
       }
 
@@ -395,7 +396,8 @@ class LocalVoiceInputService {
       if (!verified) {
         lastFailure = '模型文件校验失败：${descriptor.modelId}/${descriptor.revision}';
         debugPrint(
-            'LocalVoiceInputService: 模型 ${descriptor.modelId}/${descriptor.revision} 校验失败');
+          'LocalVoiceInputService: 模型 ${descriptor.modelId}/${descriptor.revision} 校验失败',
+        );
         continue;
       }
 

@@ -318,10 +318,14 @@ void main() {
     await tester.pump();
     final action = find.byKey(const ValueKey('home_ask_notes'));
     expect(tester.getSize(action), const Size(48, 48));
-    expect(find.descendant(of: action, matching: find.byType(Image)),
-        findsOneWidget);
     expect(
-        find.descendant(of: action, matching: find.text('问笔记')), findsNothing);
+      find.descendant(of: action, matching: find.byType(Image)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: action, matching: find.text('问笔记')),
+      findsNothing,
+    );
     final button = tester.widget<IconButton>(action);
     expect(button.style?.backgroundColor?.resolve({}), Colors.transparent);
     expect(button.style?.side?.resolve({}), BorderSide.none);

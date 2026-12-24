@@ -19,7 +19,7 @@ class _CatalogSnapshot {
 }
 
 class _CatalogVersion {
-  const _CatalogVersion({this.updatedAt, required this.revisions});
+  const _CatalogVersion({required this.revisions, this.updatedAt});
 
   final DateTime? updatedAt;
   final Map<String, String> revisions;
@@ -445,7 +445,7 @@ class VoiceModelCatalogService {
       }
       final st = await f.stat();
       final age = _clock().difference(st.modified);
-      return age.isNegative ? false : age >= _refreshInterval;
+      return !age.isNegative && age >= _refreshInterval;
     } on Object {
       return true;
     }
@@ -532,7 +532,8 @@ class VoiceModelCatalogService {
       for (final e in modelsJson) {
         try {
           final d = VoiceModelDescriptor.fromJson(
-              Map<String, dynamic>.from(e as Map));
+            Map<String, dynamic>.from(e as Map),
+          );
           final invalid = validateVoiceModelDescriptorForCatalog(d);
           if (invalid != null) {
             debugPrint('VoiceModelCatalogService: 跳过无效模型条目 $invalid');

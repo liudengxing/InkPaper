@@ -702,7 +702,7 @@ class VoiceModelDownloader {
         return false;
       }
       if (++chunkRequests > maxChunkRequests) {
-        throw HttpException('续传分片请求过多');
+        throw const HttpException('续传分片请求过多');
       }
       final client = _httpClientFactory();
       client.connectionTimeout = firstByteTimeout;
@@ -813,7 +813,7 @@ class VoiceModelDownloader {
               );
             }
             if (writeStart + responseBytes > d.sizeBytes) {
-              throw HttpException('下载内容超出模型大小');
+              throw const HttpException('下载内容超出模型大小');
             }
             sink.add(chunk);
             received = writeStart + responseBytes;
@@ -849,7 +849,7 @@ class VoiceModelDownloader {
         }
         existing = writeStart + responseBytes;
         if (existing > d.sizeBytes) {
-          throw HttpException('下载内容超出模型大小');
+          throw const HttpException('下载内容超出模型大小');
         }
         if (existing == d.sizeBytes) {
           // 只有累计到完整模型大小后才做整包 SHA-256 校验。
@@ -977,7 +977,7 @@ class VoiceModelDownloader {
   ) async {
     final task = _activeTasks[d.key];
     _lastInstallResults.remove(d.key);
-    if (task?.isCancelled == true) {
+    if (task?.isCancelled ?? false) {
       if (task != null) {
         _unregisterGlobalTask(d.key, task);
         if (identical(_activeTasks[d.key], task)) {
@@ -994,12 +994,12 @@ class VoiceModelDownloader {
           return recorded;
         }
         // 取消优先级最高：自检失败与用户取消同时发生时不得误报为校验/安装失败。
-        if (task?.isCancelled == true) {
+        if (task?.isCancelled ?? false) {
           return const VoiceModelInstallResult.cancelled();
         }
         return recorded;
       }
-      if (task?.isCancelled == true) {
+      if (task?.isCancelled ?? false) {
         return const VoiceModelInstallResult.cancelled();
       }
       if (path != null) {
@@ -1007,7 +1007,7 @@ class VoiceModelDownloader {
       }
       return const VoiceModelInstallResult.validationFailed();
     } on Object catch (e) {
-      if (task?.isCancelled == true) {
+      if (task?.isCancelled ?? false) {
         return const VoiceModelInstallResult.cancelled();
       }
       debugPrint('VoiceModelDownloader: 安装过程抛出异常 $e');
@@ -1019,7 +1019,7 @@ class VoiceModelDownloader {
     VoiceModelDescriptor d, {
     VoiceModelDownloadTask? task,
   }) async {
-    bool cancelled() => task?.isCancelled == true;
+    bool cancelled() => task?.isCancelled ?? false;
     if (cancelled()) {
       return const VoiceModelInstallResult.cancelled();
     }
@@ -1127,7 +1127,7 @@ class VoiceModelDownloader {
     List<int> bytes, {
     VoiceModelDownloadTask? task,
   }) async {
-    bool cancelled() => task?.isCancelled == true;
+    bool cancelled() => task?.isCancelled ?? false;
     if (cancelled()) {
       return const VoiceModelInstallResult.cancelled();
     }

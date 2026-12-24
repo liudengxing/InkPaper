@@ -328,8 +328,11 @@ void main() {
           );
           expect(lastFinal.text, marker);
         }
-        expect(engine.liveDetectorCount, 0,
-            reason: '第 ${i + 1} 轮结束后活跃检测器必须回到基线 0');
+        expect(
+          engine.liveDetectorCount,
+          0,
+          reason: '第 ${i + 1} 轮结束后活跃检测器必须回到基线 0',
+        );
         expect(d.disposeCalls, 1, reason: '第 ${i + 1} 轮检测器应恰好释放一次');
       }
       expect(detectors.length, 30);

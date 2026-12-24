@@ -272,12 +272,14 @@ class _PartialFontResponse extends StreamView<List<int>>
     implements HttpClientResponse {
   _PartialFontResponse(this.bytes, {required this.cut})
       : contentLength = bytes.length,
-        super(Stream<List<int>>.multi((sink) async {
-          sink.add(bytes.sublist(0, cut));
-          await Future<void>.delayed(Duration.zero);
-          sink.add(bytes.sublist(cut));
-          await sink.close();
-        }));
+        super(
+          Stream<List<int>>.multi((sink) async {
+            sink.add(bytes.sublist(0, cut));
+            await Future<void>.delayed(Duration.zero);
+            sink.add(bytes.sublist(cut));
+            await sink.close();
+          }),
+        );
   final List<int> bytes;
   final int cut;
   @override

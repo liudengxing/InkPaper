@@ -264,17 +264,21 @@ void main() {
       final svc = serviceWith(client);
       expect(await svc.fetchRemote(), isNull);
       expect(await old.readAsString(), oldText);
-      expect((await svc.loadCached())!.single.modelId,
-          VoiceModelCatalog.defaultModelId);
+      expect(
+        (await svc.loadCached())!.single.modelId,
+        VoiceModelCatalog.defaultModelId,
+      );
     });
 
     test('重复模型 ID → 整份拒绝，不写入缓存', () async {
       final client = MockClient(
         (_) async => http.Response.bytes(
-          utf8.encode(_catalogJson([
-            VoiceModelCatalog.lightweight,
-            VoiceModelCatalog.lightweight,
-          ])),
+          utf8.encode(
+            _catalogJson([
+              VoiceModelCatalog.lightweight,
+              VoiceModelCatalog.lightweight,
+            ]),
+          ),
           200,
         ),
       );
@@ -300,7 +304,7 @@ void main() {
       final badUrl = VoiceModelDescriptor.fromJson({
         ...VoiceModelCatalog.standardZh.toJson(),
         'modelId': 'bad-url',
-        'sources': [
+        'sources': const [
           {'id': 'x', 'url': 'javascript:alert(1)', 'label': 'bad'},
         ],
       });
@@ -360,8 +364,10 @@ void main() {
       final models = await svc.fetchRemote();
       expect(models, isNotNull);
       expect(await old.readAsString(), oldText);
-      expect((await svc.loadCached())!.single.modelId,
-          VoiceModelCatalog.defaultModelId);
+      expect(
+        (await svc.loadCached())!.single.modelId,
+        VoiceModelCatalog.defaultModelId,
+      );
     });
   });
 
@@ -381,20 +387,23 @@ void main() {
     test('旧响应迟到：新版 r2 先返回后，旧版 r1 不得覆盖磁盘缓存与内存清单', () async {
       final started = Completer<void>();
       final release = Completer<void>();
-      VoiceModelCatalogService service(int n) =>
-          serviceWith(MockClient((_) async {
-            if (n == 1) {
-              started.complete();
-              await release.future;
-            }
-            return http.Response.bytes(
-              utf8.encode(versionedCatalog(
-                '2026-12-2${n}T00:00:00Z',
-                'r$n',
-              )),
-              200,
-            );
-          }));
+      VoiceModelCatalogService service(int n) => serviceWith(
+            MockClient((_) async {
+              if (n == 1) {
+                started.complete();
+                await release.future;
+              }
+              return http.Response.bytes(
+                utf8.encode(
+                  versionedCatalog(
+                    '2026-12-2${n}T00:00:00Z',
+                    'r$n',
+                  ),
+                ),
+                200,
+              );
+            }),
+          );
       final a = service(1);
       final b = service(2);
       final slow = a.fetchRemote();
@@ -423,19 +432,20 @@ void main() {
     test('相同 updatedAt 时按请求顺序保护：后发请求已提交后旧请求不得回写', () async {
       final started = Completer<void>();
       final release = Completer<void>();
-      VoiceModelCatalogService service(String revision) =>
-          serviceWith(MockClient((_) async {
-            if (revision == 'r1') {
-              started.complete();
-              await release.future;
-            }
-            return http.Response.bytes(
-              utf8.encode(
-                versionedCatalog('2026-12-20T00:00:00Z', revision),
-              ),
-              200,
-            );
-          }));
+      VoiceModelCatalogService service(String revision) => serviceWith(
+            MockClient((_) async {
+              if (revision == 'r1') {
+                started.complete();
+                await release.future;
+              }
+              return http.Response.bytes(
+                utf8.encode(
+                  versionedCatalog('2026-12-20T00:00:00Z', revision),
+                ),
+                200,
+              );
+            }),
+          );
       final a = service('r1');
       final b = service('r2');
       final slow = a.fetchRemote();
@@ -456,17 +466,21 @@ void main() {
     });
 
     test('新请求失败：保留已缓存的新版清单与当前激活版本，不触发回退', () async {
-      final online = serviceWith(MockClient(
-        (_) async => http.Response.bytes(
-          utf8.encode(versionedCatalog('2026-12-22T00:00:00Z', 'r2')),
-          200,
+      final online = serviceWith(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(versionedCatalog('2026-12-22T00:00:00Z', 'r2')),
+            200,
+          ),
         ),
-      ));
+      );
       expect((await online.fetchRemote())!.single.revision, 'r2');
 
-      final offline = serviceWith(MockClient(
-        (_) async => throw const SocketException('offline'),
-      ));
+      final offline = serviceWith(
+        MockClient(
+          (_) async => throw const SocketException('offline'),
+        ),
+      );
       expect(await offline.fetchRemote(), isNull);
       expect((await offline.loadCached())!.single.revision, 'r2');
       expect(
@@ -484,17 +498,21 @@ void main() {
     test('较新请求失败后，更早发出的旧响应迟到也不落地', () async {
       final started = Completer<void>();
       final release = Completer<void>();
-      final slowService = serviceWith(MockClient((_) async {
-        started.complete();
-        await release.future;
-        return http.Response.bytes(
-          utf8.encode(versionedCatalog('2026-12-21T00:00:00Z', 'r1')),
-          200,
-        );
-      }));
-      final failingNewer = serviceWith(MockClient(
-        (_) async => throw const SocketException('offline'),
-      ));
+      final slowService = serviceWith(
+        MockClient((_) async {
+          started.complete();
+          await release.future;
+          return http.Response.bytes(
+            utf8.encode(versionedCatalog('2026-12-21T00:00:00Z', 'r1')),
+            200,
+          );
+        }),
+      );
+      final failingNewer = serviceWith(
+        MockClient(
+          (_) async => throw const SocketException('offline'),
+        ),
+      );
       final slow = slowService.fetchRemote();
       await started.future;
       expect(await failingNewer.fetchRemote(), isNull);
@@ -509,19 +527,23 @@ void main() {
     });
 
     test('离线缓存恢复：冷启动读取 r2 缓存并激活，旧云端响应仍不能覆盖', () async {
-      final writer = serviceWith(MockClient(
-        (_) async => http.Response.bytes(
-          utf8.encode(versionedCatalog('2026-12-22T00:00:00Z', 'r2')),
-          200,
+      final writer = serviceWith(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(versionedCatalog('2026-12-22T00:00:00Z', 'r2')),
+            200,
+          ),
         ),
-      ));
+      );
       expect(await writer.fetchRemote(), isNotNull);
 
       // 模拟冷启动内存为空，只保留磁盘缓存。
       VoiceModelCatalog.setActive(null);
-      final offline = serviceWith(MockClient(
-        (_) async => throw const SocketException('offline'),
-      ));
+      final offline = serviceWith(
+        MockClient(
+          (_) async => throw const SocketException('offline'),
+        ),
+      );
       final restored = await offline.loadLocal();
       expect(restored.single.revision, 'r2');
       expect(
@@ -530,12 +552,14 @@ void main() {
       );
 
       // 甚至收到旧版 r1 响应，也不能倒退缓存/内存。
-      final staleSource = serviceWith(MockClient(
-        (_) async => http.Response.bytes(
-          utf8.encode(versionedCatalog('2026-12-21T00:00:00Z', 'r1')),
-          200,
+      final staleSource = serviceWith(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(versionedCatalog('2026-12-21T00:00:00Z', 'r1')),
+            200,
+          ),
         ),
-      ));
+      );
       await staleSource.fetchRemote();
       expect((await staleSource.loadCached())!.single.revision, 'r2');
       expect(
@@ -546,23 +570,27 @@ void main() {
 
     test('缓存写入失败（内存已激活 r2、磁盘仍为 r1）：loadCached/loadLocal/resolve 不得降级',
         () async {
-      final writer1 = serviceWith(MockClient(
-        (_) async => http.Response.bytes(
-          utf8.encode(versionedCatalog('2026-12-21T00:00:00Z', 'r1')),
-          200,
+      final writer1 = serviceWith(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(versionedCatalog('2026-12-21T00:00:00Z', 'r1')),
+            200,
+          ),
         ),
-      ));
+      );
       expect((await writer1.fetchRemote())!.single.revision, 'r1');
 
       // 占位目录让 r2 的缓存临时文件写入失败，磁盘保持 r1。
       final tmpPath = '${(await cacheFile()).path}.tmp';
       await Directory(tmpPath).create();
-      final writer2 = serviceWith(MockClient(
-        (_) async => http.Response.bytes(
-          utf8.encode(versionedCatalog('2026-12-22T00:00:00Z', 'r2')),
-          200,
+      final writer2 = serviceWith(
+        MockClient(
+          (_) async => http.Response.bytes(
+            utf8.encode(versionedCatalog('2026-12-22T00:00:00Z', 'r2')),
+            200,
+          ),
         ),
-      ));
+      );
       expect((await writer2.fetchRemote())!.single.revision, 'r2');
       expect(
         VoiceModelCatalog.find(VoiceModelCatalog.lightweight.modelId)?.revision,
@@ -577,9 +605,11 @@ void main() {
         'r2',
       );
 
-      final offline = serviceWith(MockClient(
-        (_) async => throw const SocketException('offline'),
-      ));
+      final offline = serviceWith(
+        MockClient(
+          (_) async => throw const SocketException('offline'),
+        ),
+      );
       expect((await offline.resolve()).single.revision, 'r2');
       expect(
         VoiceModelCatalog.find(VoiceModelCatalog.lightweight.modelId)?.revision,
@@ -601,19 +631,22 @@ void main() {
     });
 
     test('同 updatedAt/revision 仅参数修改且缓存写入失败：内存参数必须保持生效', () async {
-      VoiceModelCatalogService service(int threads) =>
-          serviceWith(MockClient((_) async {
-            final m = VoiceModelCatalog.lightweight.toJson()
-              ..['params'] = {'numThreads': threads, 'sampleRate': 16000};
-            return http.Response.bytes(
-              utf8.encode(jsonEncode({
-                'schemaVersion': 1,
-                'updatedAt': '2026-12-21T00:00:00Z',
-                'models': [m],
-              })),
-              200,
-            );
-          }));
+      VoiceModelCatalogService service(int threads) => serviceWith(
+            MockClient((_) async {
+              final m = VoiceModelCatalog.lightweight.toJson()
+                ..['params'] = {'numThreads': threads, 'sampleRate': 16000};
+              return http.Response.bytes(
+                utf8.encode(
+                  jsonEncode({
+                    'schemaVersion': 1,
+                    'updatedAt': '2026-12-21T00:00:00Z',
+                    'models': [m],
+                  }),
+                ),
+                200,
+              );
+            }),
+          );
       final a = service(1);
       final b = service(2);
       expect(
@@ -640,18 +673,22 @@ void main() {
     });
 
     test('同 updatedAt/revision 仅名称修改且缓存写入失败：内存名称必须保持生效', () async {
-      VoiceModelCatalogService service(int n) =>
-          serviceWith(MockClient((_) async {
-            final m = VoiceModelCatalog.lightweight.toJson()..['label'] = 'r$n';
-            return http.Response.bytes(
-              utf8.encode(jsonEncode({
-                'schemaVersion': 1,
-                'updatedAt': '2026-12-21T00:00:00Z',
-                'models': [m],
-              })),
-              200,
-            );
-          }));
+      VoiceModelCatalogService service(int n) => serviceWith(
+            MockClient((_) async {
+              final m = VoiceModelCatalog.lightweight.toJson()
+                ..['label'] = 'r$n';
+              return http.Response.bytes(
+                utf8.encode(
+                  jsonEncode({
+                    'schemaVersion': 1,
+                    'updatedAt': '2026-12-21T00:00:00Z',
+                    'models': [m],
+                  }),
+                ),
+                200,
+              );
+            }),
+          );
       final a = service(1);
       final b = service(2);
       expect((await a.fetchRemote())!.single.label, 'r1');
@@ -713,7 +750,9 @@ void main() {
       expect(requests, 1);
       expect(models.single.modelId, VoiceModelCatalog.defaultModelId);
       expect(
-          VoiceModelCatalog.find(VoiceModelCatalog.defaultModelId), isNotNull);
+        VoiceModelCatalog.find(VoiceModelCatalog.defaultModelId),
+        isNotNull,
+      );
     });
 
     test('缓存未过期 → 不发请求（避免每次启动都联网）', () async {
@@ -729,7 +768,6 @@ void main() {
         client: client,
         supportDirectory: () async => tmpRoot,
         catalogUrl: 'https://example.test/catalog.json',
-        refreshInterval: const Duration(hours: 24),
       );
       await svc.resolve(preferRemote: false);
       expect(requests, 0);

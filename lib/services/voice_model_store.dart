@@ -80,7 +80,7 @@ bool isSafeVoicePathSegment(String value) {
   if (value == '.' || value == '..' || value.contains('..')) {
     return false;
   }
-  if (value.contains('/') || value.contains('\\') || value.contains('\x00')) {
+  if (value.contains('/') || value.contains(r'\') || value.contains('\x00')) {
     return false;
   }
   if (value.endsWith('.') || value.endsWith(' ')) {
@@ -605,7 +605,9 @@ class VoiceModelStore {
 
   /// 进程在旧目录换名后、候选发布前中断时，恢复已验证的上一版。
   Future<Directory> recoverModelDirectory(
-      String modelId, String revision) async {
+    String modelId,
+    String revision,
+  ) async {
     final dir = await modelDir(modelId, revision);
     if (dir.existsSync()) {
       return dir;
@@ -690,8 +692,9 @@ class VoiceModelStore {
     final pattern = RegExp(r'^installed_index\.json\.\d+\.\d+\.\d+\.bak$');
     final backups = await target.parent
         .list(followLinks: false)
-        .where((entry) =>
-            entry is File && pattern.hasMatch(p.basename(entry.path)))
+        .where(
+          (entry) => entry is File && pattern.hasMatch(p.basename(entry.path)),
+        )
         .cast<File>()
         .toList();
     backups

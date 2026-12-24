@@ -263,8 +263,12 @@ class AnalyticsCoordinator {
   Future<bool> isOptedInForDisplay({
     required ConsentState consent,
   }) async {
-    if (_disposed) return false;
-    if (consent.allowsCollection) return true;
+    if (_disposed) {
+      return false;
+    }
+    if (consent.allowsCollection) {
+      return true;
+    }
     return consent.status == ConsentStatus.declined &&
         consent.welcomeSeen &&
         consent.declinedAt != null;
@@ -505,9 +509,11 @@ class AnalyticsCoordinator {
     _allowed = false;
     _observer.dispose();
     _uploader.cancel();
-    return _serializeConsent(() => _withdrawConsentBody(
-          clearIdentityOnlyIfBuildEnabled: false,
-        ));
+    return _serializeConsent(
+      () => _withdrawConsentBody(
+        clearIdentityOnlyIfBuildEnabled: false,
+      ),
+    );
   }
 
   /// 用户在首次提示里选择「暂不参与」。
@@ -594,8 +600,10 @@ class AnalyticsCoordinator {
     }
   }
 
-  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(ConsentState target,
-      {bool readIdentity = true}) async {
+  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(
+    ConsentState target, {
+    bool readIdentity = true,
+  }) async {
     final failures = <String>[];
     // 系统 cancel 可能很慢。返回后在跨实例锁内重新验证清理对象。
     await _cancelWorker(failures);

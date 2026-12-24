@@ -42,7 +42,9 @@ subprojects {
 // "org.jetbrains.kotlin.gradle.tasks.KotlinCompile_Decorated"，全等永远匹配不到。
 gradle.projectsEvaluated {
     rootProject.allprojects { p ->
-        p.tasks.each { t ->
+        // 只配置实际需要的任务。遍历全部任务会强制创建插件的单测任务，
+        // 当 Windows 的工程与 Pub 缓存跨盘时，AGP 计算相对路径会失败。
+        p.tasks.configureEach { t ->
             if (t.class.name.toLowerCase().contains('kotlincompile')) {
                 t.kotlinOptions.languageVersion = '1.8'
                 t.kotlinOptions.apiVersion = '1.8'

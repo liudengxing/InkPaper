@@ -146,6 +146,15 @@ void main() {
         ),
       );
 
+  VoiceInputController makeOn(RecordingService service) => VoiceInputController(
+        recordingService: service,
+        recognition: LocalRecognitionController(engine: _FakeEngine()),
+        writerFactory: (sessionId) => RecordingWriter(
+          file: File('${tmp.path}/$sessionId.wav'),
+          sampleRate: 16000,
+        ),
+      );
+
   Uint8List pcm(int n) => Uint8List.fromList(List.filled(n, 1));
 
   test('start → recording 状态；feed 后 partial 文字更新', () async {
@@ -308,6 +317,82 @@ void main() {
     fake.startGate = null;
     expect(await c.start(), isTrue);
     await c.cancel();
+  });
+
+  test('修复 04：原生 startStream 未返回时取消并立刻重新录音，后一次录音必须成功', () async {
+    final shared = RecordingService();
+    final gate = Completer<void>();
+    fake.startGate = gate;
+    final a = makeOn(shared);
+    final aStart = a.start();
+    await Future<void>.delayed(Duration.zero);
+    expect(a.phase, VoiceInputPhase.starting);
+
+    // A 的 startStream 还卡在原生层：取消 A 后马上用新控制器 B 重新录音。
+    await a.cancel();
+    expect(a.phase, VoiceInputPhase.cancelled);
+    fake.startGate = null;
+    final b = makeOn(shared);
+    final bStart = b.start();
+
+    // 现在才放行 A 的旧原生启动。
+    gate.complete();
+    expect(await aStart, isFalse);
+    expect(await bStart, isTrue, reason: 'A 的取消不能把 B 的启动挡住');
+    expect(b.phase, VoiceInputPhase.recording);
+    expect(shared.isRecording, isTrue);
+
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    expect(b.text, '你好', reason: 'B 必须持有新的麦克风会话');
+    await b.cancel();
+    expect(shared.isRecording, isFalse);
+  });
+
+  test('修复 02：过期控制器（未取得会话）cancel 不影响后来者录音', () async {
+    final shared = RecordingService();
+    // A 的 createController 延迟完成后的旧控制器实例（从未 start，没有会话）。
+    final staleA = makeOn(shared);
+    final b = makeOn(shared);
+    expect(await b.start(), isTrue);
+    expect(shared.isRecording, isTrue);
+
+    // 旧控制器被取消：不能调用全局 cancel 把 B 的麦克风关掉。
+    await staleA.cancel();
+    expect(shared.isRecording, isTrue, reason: 'B 的会话必须仍然存活');
+
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    expect(b.text, '你好');
+
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    final draft = await b.stop();
+    expect(draft, isNotNull);
+    expect(draft!.text, '你好呀');
+    expect(draft.recordingReady, isTrue);
+    expect(File(draft.recordingPath!).existsSync(), isTrue);
+    expect(shared.isRecording, isFalse);
+  });
+
+  test('修复 02：A 取消后 B 开始，A 迟到的停止请求不关闭 B', () async {
+    final shared = RecordingService();
+    final a = makeOn(shared);
+    expect(await a.start(), isTrue);
+    await a.cancel();
+    // 用 A 旧会话 id 的迟到 stop/cancel 不应影响 B。
+    final oldId = (await shared.start())!.sessionId;
+    await shared.stop(sessionId: oldId);
+    final b = makeOn(shared);
+    expect(await b.start(), isTrue);
+    await shared.stop(sessionId: oldId);
+    await shared.cancel(sessionId: oldId);
+    expect(shared.isRecording, isTrue);
+    fake.controller!.add(pcm(320));
+    await Future<void>.delayed(Duration.zero);
+    expect(b.text, '你好');
+    await b.cancel();
+    expect(shared.isRecording, isFalse);
   });
 
   test('discardDraft 删除临时录音文件', () async {

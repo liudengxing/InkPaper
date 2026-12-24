@@ -72,9 +72,11 @@ class VoiceInputController extends ChangeNotifier {
     RecordingService? recordingService,
     LocalRecognitionController? recognition,
     RecordingWriterFactory? writerFactory,
+    Duration stopTimeout = const Duration(seconds: 5),
   })  : _recording = recordingService ?? RecordingService.instance,
         _recognition = recognition,
-        _writerFactory = writerFactory;
+        _writerFactory = writerFactory,
+        _stopTimeout = stopTimeout;
 
   final RecordingService _recording;
 
@@ -82,6 +84,9 @@ class VoiceInputController extends ChangeNotifier {
   final LocalRecognitionController? _recognition;
 
   final RecordingWriterFactory? _writerFactory;
+
+  /// 等平台停止录音/取消的超时（测试可缩短）。
+  final Duration _stopTimeout;
 
   VoiceInputPhase _phase = VoiceInputPhase.idle;
   VoiceInputPhase get phase => _phase;
@@ -134,6 +139,9 @@ class VoiceInputController extends ChangeNotifier {
   /// 启动过程中被取消：等启动的异步步骤落地后立即释放麦克风，不进入录音态。
   bool _cancelRequested = false;
 
+  /// 本次 start 的启动取消令牌：用于原生 startStream 尚未返回时同步取消。
+  Object? _startCancelToken;
+
   /// 启动一次语音输入。成功返回 true。
   Future<bool> start() async {
     if (_started) {
@@ -144,6 +152,8 @@ class VoiceInputController extends ChangeNotifier {
     _cancelRequested = false;
 
     _error = null;
+    _sessionId = null;
+    _recordingPath = null;
     _committedText = '';
     _partialText = '';
     _soundLevel = 0;
@@ -155,16 +165,24 @@ class VoiceInputController extends ChangeNotifier {
     _phase = VoiceInputPhase.starting;
     notifyListeners();
 
-    final session = await _recording.start();
+    final startToken = Object();
+    _startCancelToken = startToken;
+    final session = await _recording.startWithToken(startToken);
+    if (identical(_startCancelToken, startToken)) {
+      _startCancelToken = null;
+    }
     if (_cancelRequested) {
-      // 启动期间用户已取消：把可能已经拿到的麦克风立刻关掉。
+      // 启动期间用户已取消：只关掉本次 start 拿到的会话，不能误伤后续会话。
       if (session != null) {
         try {
-          await _recording.stop();
+          await _recording.stop(sessionId: session.sessionId);
         } on Object catch (e) {
           debugPrint('VoiceInputController: 取消启动时停止录音失败 $e');
         }
       }
+      try {
+        _recognition?.cancel();
+      } on Object catch (_) {}
       _error = '已取消';
       _phase = VoiceInputPhase.cancelled;
       _started = false;
@@ -197,7 +215,10 @@ class VoiceInputController extends ChangeNotifier {
       final opened = await writer.open();
       if (_cancelRequested) {
         try {
-          await _recording.stop();
+          await _recording.stop(sessionId: session.sessionId);
+        } on Object catch (_) {}
+        try {
+          rec?.cancel();
         } on Object catch (_) {}
         await writer.abort();
         _writer = null;
@@ -229,7 +250,13 @@ class VoiceInputController extends ChangeNotifier {
         });
       }
       _recordingBytes += chunk.data.length;
-      rec?.feed(chunk.data);
+      if (rec != null) {
+        try {
+          rec.feed(chunk.data);
+        } on Object catch (e) {
+          debugPrint('VoiceInputController: 当前音频块本地识别失败 $e');
+        }
+      }
     });
     _levelSub = _recording.levels.listen((level) {
       _soundLevel = level;
@@ -266,6 +293,10 @@ class VoiceInputController extends ChangeNotifier {
     if (_phase == VoiceInputPhase.starting) {
       // 还在启动阶段：让 start() 落地后自行收尾释放麦克风。
       _cancelRequested = true;
+      final startToken = _startCancelToken;
+      if (startToken != null) {
+        _recording.cancelStart(startToken);
+      }
       return null;
     }
     if (_phase != VoiceInputPhase.recording) {
@@ -274,9 +305,10 @@ class VoiceInputController extends ChangeNotifier {
     _phase = VoiceInputPhase.finishing;
     notifyListeners();
 
+    final sessionId = _sessionId;
     try {
-      await _recording.stop().timeout(
-            const Duration(seconds: 5),
+      await _recording.stop(sessionId: sessionId).timeout(
+            _stopTimeout,
             onTimeout: () => 0,
           );
     } on Object catch (e) {
@@ -289,13 +321,16 @@ class VoiceInputController extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
 
-    // 识别收尾：inputFinished → 取最后文字。
+    // 识别收尾：inputFinished → 取最后文字；异常也必须释放会话。
     final rec = _recognition;
     if (rec != null) {
       try {
         rec.end();
       } on Object catch (e) {
         debugPrint('VoiceInputController: 识别收尾失败 $e');
+        try {
+          rec.cancel();
+        } on Object catch (_) {}
       }
       await _cancelSubscription(_recognitionSub);
       _recognitionSub = null;
@@ -303,7 +338,7 @@ class VoiceInputController extends ChangeNotifier {
 
     // 写入收尾：先把队列里的写做完，再 finish 回填 WAV 长度。
     try {
-      await _writeQueue.timeout(const Duration(seconds: 5));
+      await _writeQueue.timeout(_stopTimeout);
     } on Object catch (_) {}
     final w = _writer;
     _writer = null;
@@ -331,13 +366,23 @@ class VoiceInputController extends ChangeNotifier {
     _draft = draft;
     _phase = VoiceInputPhase.awaitingConfirm;
     _started = false;
+    _sessionId = null;
     notifyListeners();
     return draft;
   }
 
   /// 取消：作废会话、释放麦克风、删临时文件。
+  ///
+  /// 只取消本控制器自己持有的录音会话；从未拿到会话（比如准备阶段就被取消的
+  /// 过期控制器）时绝不碰全局麦克风，避免把后来者的录音一起关掉。
   Future<void> cancel() async {
     _cancelRequested = true;
+    final startToken = _startCancelToken;
+    if (startToken != null) {
+      // 原生 startStream 可能还未返回：同步标记取消，避免本次启动留下会话，
+      // 也避免等它落地后才排到下一次录音之后去 stop。
+      _recording.cancelStart(startToken);
+    }
     _timer?.cancel();
     _timer = null;
     await _cancelSubscription(_chunkSub);
@@ -347,17 +392,24 @@ class VoiceInputController extends ChangeNotifier {
     await _cancelSubscription(_recognitionSub);
     _recognitionSub = null;
 
-    try {
-      // 无论处于 starting 还是 recording，都确保麦克风被释放（无会话时是 no-op）。
-      await _recording.cancel().timeout(
-            const Duration(seconds: 5),
-            onTimeout: () => 0,
-          );
-    } on Object catch (e) {
-      debugPrint('VoiceInputController: 取消录音失败 $e');
+    final ownedSessionId = _sessionId;
+    if (ownedSessionId != null) {
+      try {
+        await _recording.cancel(sessionId: ownedSessionId).timeout(
+              _stopTimeout,
+              onTimeout: () {},
+            );
+      } on Object catch (e) {
+        debugPrint('VoiceInputController: 取消录音失败 $e');
+      }
     }
     try {
-      await _writeQueue.timeout(const Duration(seconds: 5));
+      _recognition?.cancel();
+    } on Object catch (e) {
+      debugPrint('VoiceInputController: 取消识别会话失败 $e');
+    }
+    try {
+      await _writeQueue.timeout(_stopTimeout);
     } on Object catch (_) {}
     try {
       await _writer?.abort();
@@ -367,6 +419,7 @@ class VoiceInputController extends ChangeNotifier {
     _phase = VoiceInputPhase.cancelled;
     _started = false;
     _draft = null;
+    _sessionId = null;
     _partialText = '';
     _committedText = '';
     notifyListeners();

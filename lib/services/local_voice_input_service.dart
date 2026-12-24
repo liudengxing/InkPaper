@@ -72,6 +72,7 @@ class LocalVoiceInputService {
     RecordingStorageService? storage,
     RecordingService? recordingService,
     String? voiceModelId,
+    String? voiceModelRevision,
     LocalSpeechEngine Function(VoiceEngineConfig config)? engineLoader,
     VoiceVadStore? vadStore,
   })  : _modelStore = modelStore ?? VoiceModelStore(),
@@ -80,6 +81,7 @@ class LocalVoiceInputService {
         _storage = storage ?? RecordingStorageService(),
         _recordingService = recordingService ?? RecordingService.instance,
         _voiceModelId = voiceModelId,
+        _voiceModelRevision = voiceModelRevision,
         _engineLoader = engineLoader,
         _vadStore = vadStore ?? VoiceVadStore();
 
@@ -92,6 +94,7 @@ class LocalVoiceInputService {
   final RecordingStorageService _storage;
   final RecordingService _recordingService;
   final String? _voiceModelId;
+  final String? _voiceModelRevision;
 
   /// C2：多语言模型的共享 Silero VAD 权重。
   final VoiceVadStore _vadStore;
@@ -126,6 +129,18 @@ class LocalVoiceInputService {
   LocalSpeechEngine? _engine;
   Future<LocalSpeechEngine?>? _loadingFuture;
 
+  /// 当前引擎身份指纹（ID + 修订 + 完整参数），同 ID 调参时才换引擎（修复 07）。
+  String? _engineKey;
+
+  /// 被新引擎替换、但可能仍被当前录音会话引用的旧引擎。
+  ///
+  /// 不在替换瞬间强制释放（当前会话仍需旧引擎），而是在最后一个使用它的
+  /// 会话结束后立即释放（修复 09），避免长期占着模型内存到服务销毁。
+  final Set<LocalSpeechEngine> _retiredEngines =
+      Set<LocalSpeechEngine>.identity();
+  final Set<LocalSpeechEngine> _disposedEngines =
+      Set<LocalSpeechEngine>.identity();
+
   /// 引擎是否已加载（调试/测试用）。
   bool get isEngineLoaded => _engine != null;
 
@@ -151,6 +166,12 @@ class LocalVoiceInputService {
   String? _lastError;
 
   String? get lastError => _lastError;
+
+  /// 回退提示（修复 06）：选中的模型加载失败并回退到其它可用模型时非空，
+  /// 明确告诉用户实际使用的是哪个模型。成功加载主模型后清空。
+  String? _fallbackNotice;
+
+  String? get fallbackNotice => _fallbackNotice;
 
   /// 查描述符：当前清单查不到时刷新一次清单（缓存优先）再查。
   Future<VoiceModelDescriptor?> _lookupDescriptor(String modelId) async {
@@ -179,71 +200,100 @@ class LocalVoiceInputService {
     return (descriptor: d, path: path);
   }
 
-  /// 解析模型目录：选中的模型（已安装且校验通过）→ 否则回退默认模型（已安装）。
-  /// 都没有 → null 并置 [needsModelDownload]。
-  Future<({VoiceModelDescriptor descriptor, String path})?>
-      _resolveModel() async {
-    _needsModelDownload = false;
-    _resolvedDescriptor = null;
-    _resolvedModelId = null;
+  Future<List<VoiceModelDescriptor>> _installedModelsSafe() async {
+    try {
+      return await _modelStore.installedModels();
+    } on Object catch (e) {
+      debugPrint('LocalVoiceInputService: 读取已安装模型索引失败 $e');
+      return const [];
+    }
+  }
 
-    final wantedId = _voiceModelId ?? VoiceModelCatalog.defaultModel?.modelId;
-    if (wantedId != null) {
-      final wanted = await _lookupDescriptor(wantedId);
-      if (wanted != null) {
-        final path = await _modelStore.installedPath(wanted);
-        if (path != null && await _modelStore.verifyQuick(wanted)) {
-          return _useResolved(wanted, path);
+  Future<List<VoiceModelDescriptor>> _installedModelsForSafe(String id) async {
+    try {
+      return await _modelStore.installedModelsFor(id);
+    } on Object catch (e) {
+      debugPrint('LocalVoiceInputService: 读取模型 $id 的本地修订失败 $e');
+      return const [];
+    }
+  }
+
+  /// 解析候选模型（按优先级）：选中模型（当前清单 + 本地索引旧修订）→
+  /// 默认模型 → 其它已安装模型。这里只排序与去重（按完整引擎指纹），
+  /// 不在预解析阶段校验全部已安装模型；校验延迟到真正尝试某个候选时执行。
+  ///
+  /// 修复 03：云端清单升级 r2 或下架模型后，本地索引里的 r1 仍是候选，离线可用。
+  /// 修复 03（二轮）：同 modelId+revision 的云端参数更新失败时，本地索引里
+  /// 上一次可用的完整参数是独立候选，不能按 `id@revision` 被去重掉。
+  /// 修复 08：校验只对实际尝试到的候选执行，避免每次开始录音都哈希所有模型。
+  Future<List<VoiceModelDescriptor>> _resolveCandidates() async {
+    final ordered = <VoiceModelDescriptor>[];
+    final seen = <String>{};
+    void add(VoiceModelDescriptor? d) {
+      if (d == null) {
+        return;
+      }
+      if (seen.add(_engineFingerprint(d))) {
+        ordered.add(d);
+      }
+    }
+
+    final wantedId = _voiceModelId ??
+        VoiceModelCatalog.defaultModel?.modelId ??
+        VoiceModelCatalog.defaultModelId;
+    final wanted = await _lookupDescriptor(wantedId);
+    final installedWanted = await _installedModelsForSafe(wantedId);
+    if (_voiceModelRevision != null &&
+        _voiceModelRevision!.isNotEmpty &&
+        wanted?.revision != _voiceModelRevision) {
+      // 配置里明确选了旧修订（云端当前已是 r2）：优先本地的选中修订。
+      for (final d in installedWanted) {
+        if (d.revision == _voiceModelRevision) {
+          add(d);
         }
-        debugPrint('LocalVoiceInputService: 模型 $wantedId 未安装或校验失败');
-      } else {
-        debugPrint('LocalVoiceInputService: 模型 $wantedId 不在当前清单里');
+      }
+    }
+    add(wanted);
+    for (final d in installedWanted) {
+      add(d);
+    }
+
+    final defaultId = VoiceModelCatalog.defaultModel?.modelId ??
+        VoiceModelCatalog.defaultModelId;
+    if (defaultId != wantedId) {
+      add(VoiceModelCatalog.find(defaultId) ?? VoiceModelCatalog.defaultModel);
+      for (final d in await _installedModelsForSafe(defaultId)) {
+        add(d);
       }
     }
 
-    // 回退：默认模型（以前由随包内置模型承担的角色），同样要求已安装。
-    final fallback = VoiceModelCatalog.defaultModel;
-    if (fallback != null && fallback.modelId != wantedId) {
-      final path = await _modelStore.installedPath(fallback);
-      if (path != null && await _modelStore.verifyQuick(fallback)) {
-        debugPrint('LocalVoiceInputService: 回退到默认模型 ${fallback.modelId}');
-        return _useResolved(fallback, path);
-      }
+    // 最后兜底：其它任何已安装模型（避免模型下架后完全不可用）。
+    for (final d in await _installedModelsSafe()) {
+      add(d);
     }
-
-    _needsModelDownload = true;
-    return null;
+    return ordered;
   }
 
-  /// 多语言模型缺 VAD 时回退到已安装的默认模型（避免再次缺 VAD，跳过 sense-voice）。
-  Future<({VoiceModelDescriptor descriptor, String path})?>
-      _tryFallbackDefault({
-    required String excludeId,
-  }) async {
-    final fallback = VoiceModelCatalog.defaultModel;
-    if (fallback == null || fallback.modelId == excludeId) {
-      return null;
+  /// 引擎指纹：ID + 修订 + SHA + 模型族 + 完整参数（修复 07）。
+  String _engineFingerprint(VoiceModelDescriptor d) {
+    final keys = d.params.keys.toList()..sort();
+    final buf = StringBuffer(
+      '${d.modelId}|${d.revision}|${d.sha256}|${d.recognizerFamily}|',
+    );
+    for (final k in keys) {
+      buf.write('$k=${d.params[k]};');
     }
-    if (fallback.recognizerFamily == 'sense-voice') {
-      return null;
-    }
-    final path = await _modelStore.installedPath(fallback);
-    if (path == null || !await _modelStore.verifyQuick(fallback)) {
-      return null;
-    }
-    return _useResolved(fallback, path);
+    return buf.toString();
   }
 
-  /// 确保模型就绪、引擎已加载；并发调用自动复用同一次加载，失败返回 null。
+  /// 确保模型就绪、引擎已加载；并发调用自动复用同一次加载，失败返回 null
+  /// （原因见 [needsModelDownload]）。
   Future<LocalSpeechEngine?> ensureEngine() {
-    if (_engine != null) {
-      return Future<LocalSpeechEngine?>.value(_engine);
-    }
     final inFlight = _loadingFuture;
     if (inFlight != null) {
       return inFlight;
     }
-    final future = _loadEngineOnce();
+    final future = _ensureEngineImpl();
     _loadingFuture = future;
     future.whenComplete(() {
       if (identical(_loadingFuture, future)) {
@@ -253,55 +303,167 @@ class LocalVoiceInputService {
     return future;
   }
 
-  Future<LocalSpeechEngine?> _loadEngineOnce() async {
+  Future<LocalSpeechEngine?> _ensureEngineImpl() async {
+    final previousDescriptor = _resolvedDescriptor;
     _lastError = null;
-    ({VoiceModelDescriptor descriptor, String path})? resolved;
+    _fallbackNotice = null;
+    _needsModelDownload = false;
+    _resolvedDescriptor = null;
+    _resolvedModelId = null;
+
+    List<VoiceModelDescriptor> candidates;
     try {
-      resolved = await _resolveModel();
+      candidates = await _resolveCandidates();
     } on Object catch (e) {
       // 解析模型（读目录/校验文件）也可能抛 I/O 异常：不能让异常穿透到 UI 静默失败。
       debugPrint('LocalVoiceInputService: 解析模型失败 $e');
       _lastError = '模型解析失败：$e';
       return null;
     }
-    if (resolved == null) {
+    if (candidates.isEmpty) {
+      _needsModelDownload = true;
       return null;
     }
-    try {
-      var descriptor = resolved.descriptor;
-      var dirPath = resolved.path;
 
-      // C2 多语言模型：要先有共享 Silero VAD 权重才能加载（没装 → 回退默认模型）。
+    // 快速路径（修复 08）：当前已加载引擎与首候选完整指纹一致且模型目录仍在，
+    // 直接复用，不再对已安装模型逐个做摘要校验。
+    if (_engine != null && _engineKey != null && previousDescriptor != null) {
+      final leading = candidates.first;
+      if (_engineFingerprint(leading) == _engineKey &&
+          await _modelStore.isInstalled(leading)) {
+        final path = await _modelStore.installedPath(leading);
+        if (path != null) {
+          _useResolved(leading, path);
+          return _engine;
+        }
+      }
+    }
+
+    final verifiedPaths = <String, bool>{};
+    Object? lastFailure;
+    for (var i = 0; i < candidates.length; i++) {
+      final descriptor = candidates[i];
+      final isFallback = i > 0;
+
+      // 修复 05：只支持 16000 Hz，其它采样率的候选直接拒绝并尝试下一个。
+      final rate = descriptor.intParam('sampleRate', kVoiceModelSampleRate);
+      if (rate != kVoiceModelSampleRate) {
+        lastFailure = '不支持的采样率：$rate（仅支持 $kVoiceModelSampleRate）';
+        debugPrint(
+            'LocalVoiceInputService: 跳过模型 ${descriptor.modelId}：$lastFailure');
+        continue;
+      }
+
+      String? vadPath;
       if (descriptor.recognizerFamily == 'sense-voice') {
-        _vadPath = await _vadStore.readyPath();
-        if (_vadPath == null) {
-          debugPrint('LocalVoiceInputService: 多语言模型缺少 VAD 权重，尝试默认模型');
-          final fallback = await _tryFallbackDefault(
-            excludeId: descriptor.modelId,
-          );
-          if (fallback == null) {
-            _needsModelDownload = true;
-            _lastError = '多语言模型缺少 Silero VAD 权重';
-            return null;
-          }
-          descriptor = fallback.descriptor;
-          dirPath = fallback.path;
+        vadPath = await _vadStore.readyPath();
+        if (vadPath == null) {
+          lastFailure = '多语言模型缺少 Silero VAD 权重';
+          debugPrint('LocalVoiceInputService: 多语言模型缺少 VAD 权重，尝试下一个模型');
+          continue;
         }
       }
 
-      final config = _buildConfig(
-        descriptor,
-        dirPath,
-        vadPath: descriptor.recognizerFamily == 'sense-voice' ? _vadPath : null,
-      );
-      final engine = _loadEngine(config);
-      _engine = engine;
-      return engine;
-    } on Object catch (e) {
-      debugPrint('LocalVoiceInputService: 引擎加载失败 $e');
-      _lastError = '引擎加载失败：$e';
-      return null;
+      final String? dirPath;
+      try {
+        dirPath = await _modelStore.installedPath(descriptor);
+      } on Object catch (e) {
+        debugPrint('LocalVoiceInputService: 解析模型失败 $e');
+        _lastError = '模型解析失败：$e';
+        return null;
+      }
+      if (dirPath == null) {
+        debugPrint(
+          'LocalVoiceInputService: 模型 ${descriptor.modelId}/${descriptor.revision} 未安装',
+        );
+        continue;
+      }
+
+      // 同一目录在同一次解析里只校验一次（云端参数更新与本地旧参数共用模型文件）。
+      final verifyKey = '${descriptor.modelId}/${descriptor.revision}/$dirPath';
+      var verified = verifiedPaths[verifyKey];
+      if (verified == null) {
+        try {
+          verified = await _modelStore.verify(descriptor);
+        } on Object catch (e) {
+          debugPrint('LocalVoiceInputService: 解析模型失败 $e');
+          _lastError = '模型解析失败：$e';
+          return null;
+        }
+        verifiedPaths[verifyKey] = verified;
+      }
+      if (!verified) {
+        lastFailure = '模型文件校验失败：${descriptor.modelId}/${descriptor.revision}';
+        debugPrint(
+            'LocalVoiceInputService: 模型 ${descriptor.modelId}/${descriptor.revision} 校验失败');
+        continue;
+      }
+
+      final key = _engineFingerprint(descriptor);
+      if (_engine != null && _engineKey == key) {
+        _useResolved(descriptor, dirPath);
+        if (isFallback) {
+          _fallbackNotice =
+              '已回退到「${descriptor.label}」${lastFailure == null ? '' : '：$lastFailure'}';
+        }
+        return _engine;
+      }
+
+      try {
+        final config = _buildConfig(descriptor, dirPath, vadPath: vadPath);
+        final engine = _loadEngine(config);
+        final old = _engine;
+        _engine = engine;
+        _engineKey = key;
+        _useResolved(descriptor, dirPath);
+        if (old != null && !identical(old, engine)) {
+          _retireEngine(old);
+        }
+        if (isFallback) {
+          _fallbackNotice =
+              '已回退到「${descriptor.label}」${lastFailure == null ? '' : '：$lastFailure'}';
+        }
+        return engine;
+      } on Object catch (e) {
+        lastFailure = '引擎加载失败：$e';
+        debugPrint('LocalVoiceInputService: 引擎加载失败（${descriptor.modelId}）$e');
+        continue;
+      }
     }
+
+    _lastError = lastFailure?.toString() ?? '没有可用的本地语音模型';
+    if (lastFailure == null || !_lastError!.startsWith('引擎加载失败')) {
+      // 没有安装候选、缺少 VAD 权重、采样率不受支持等情况：用户需要下载/切换可用模型。
+      _needsModelDownload = true;
+    }
+    return null;
+  }
+
+  void _disposeEngineOnce(LocalSpeechEngine engine) {
+    if (!_disposedEngines.add(engine)) {
+      return;
+    }
+    try {
+      engine.dispose();
+    } on Object catch (_) {}
+  }
+
+  void _disposeRetiredEngine(LocalSpeechEngine engine) {
+    if (!_retiredEngines.remove(engine)) {
+      return;
+    }
+    _disposeEngineOnce(engine);
+  }
+
+  void _retireEngine(LocalSpeechEngine old) {
+    _retiredEngines.add(old);
+    final tracker = speechEngineSessionTrackerFor(old);
+    if (tracker.activeSessions <= 0) {
+      _disposeRetiredEngine(old);
+      return;
+    }
+    // 等最后一个使用旧引擎的识别会话结束（free / cancel / feed 异常）再释放。
+    tracker.onAllSessionsReleased = () => _disposeRetiredEngine(old);
   }
 
   /// 用模型配置（`descriptor.params`）组装引擎配置。缺省值 = 识别器默认值。
@@ -310,13 +472,19 @@ class LocalVoiceInputService {
     String dirPath, {
     String? vadPath,
   }) {
+    final rate = d.intParam('sampleRate', kVoiceModelSampleRate);
+    if (rate != kVoiceModelSampleRate) {
+      throw UnsupportedError(
+        '不支持的采样率：$rate（仅支持 $kVoiceModelSampleRate）',
+      );
+    }
     return VoiceEngineConfig(
       modelDir: dirPath,
       files: _manifestFileNames(dirPath),
       recognizerFamily: d.recognizerFamily,
       numThreads: d.intParam('numThreads', 2),
       language: d.stringParam('language', ''),
-      sampleRate: d.intParam('sampleRate', 16000),
+      sampleRate: rate,
       vadModelPath: vadPath,
       vadThreshold: d.doubleParam('vadThreshold', 0.5),
       vadMinSilenceDuration: d.doubleParam('vadMinSilenceDuration', 0.5),
@@ -359,9 +527,6 @@ class LocalVoiceInputService {
       sampleRate: config.sampleRate,
     );
   }
-
-  /// 共享 VAD 权重的路径（ensureEngine 前由 [resolveVadPath] 解析）。
-  String? _vadPath;
 
   /// 解析共享 VAD 权重（多语言模型需要）：没装 / 校验不过 → null。
   Future<String?> resolveVadPath() async {
@@ -420,8 +585,16 @@ class LocalVoiceInputService {
   }
 
   void dispose() {
-    _engine?.dispose();
+    final current = _engine;
     _engine = null;
+    _engineKey = null;
+    if (current != null) {
+      _disposeEngineOnce(current);
+    }
+    for (final e in _retiredEngines.toList()) {
+      _disposeEngineOnce(e);
+    }
+    _retiredEngines.clear();
     if (_ownsCatalogService) {
       _catalogService?.dispose();
       _catalogService = null;
@@ -429,19 +602,41 @@ class LocalVoiceInputService {
     }
   }
 
-  /// 试加载一个模型（方案 2.2-4：用户选用时先检查兼容性，再试加载）。
+  /// 试加载一个已安装模型（方案 2.2-4：用户选用时先检查兼容性，再试加载）。
   ///
   /// 返回 null = 试加载通过；否则返回失败原因的文案。只读目录，不改任何状态。
-  /// 现在只做「能否用配置参数载入」这一项；短样本自检。
   Future<String?> probeModel(
     VoiceModelDescriptor d, {
     LocalSpeechEngine Function(VoiceEngineConfig config)? engineLoader,
   }) async {
-    final path = await _modelStore.installedPath(d);
+    String? path;
+    try {
+      path = await _modelStore.installedPath(d);
+    } on Object catch (e) {
+      return '模型路径非法：$e';
+    }
     if (path == null) {
       return '未安装';
     }
-    if (!await _modelStore.verifyQuick(d)) {
+    return probeModelDirectory(d, path, engineLoader: engineLoader);
+  }
+
+  /// 试加载指定目录里的候选模型（下载安装前的可用性验证，修复 06）。
+  ///
+  /// 返回 null = 通过；否则返回失败原因。只读目录，不改任何安装状态。
+  Future<String?> probeModelDirectory(
+    VoiceModelDescriptor d,
+    String dirPath, {
+    LocalSpeechEngine Function(VoiceEngineConfig config)? engineLoader,
+  }) async {
+    if (!await Directory(dirPath).exists()) {
+      return '未安装';
+    }
+    final rate = d.intParam('sampleRate', kVoiceModelSampleRate);
+    if (rate != kVoiceModelSampleRate) {
+      return '不支持的采样率：$rate（仅支持 $kVoiceModelSampleRate）';
+    }
+    if (!await _modelStore.verifyDirectory(dirPath)) {
       return '模型文件损坏';
     }
     try {
@@ -452,13 +647,17 @@ class LocalVoiceInputService {
           return '缺少 Silero VAD 权重';
         }
       }
-      final config = _buildConfig(d, path, vadPath: vadPath);
+      final config = _buildConfig(d, dirPath, vadPath: vadPath);
       final loader = engineLoader ?? _engineLoader;
       if (loader != null) {
         final engine = loader(config);
-        final selfTestError = _runShortSelfTest(engine);
-        engine.dispose();
-        return selfTestError;
+        try {
+          // 方案 2.2-4：加载通过后再跑一次短样本自检（合成 0.3s 静音 PCM16），
+          // 确认能真正跑一轮解码而不崩。能挡住「文件校验过、但权重/词表坏到推理才炸」的模型。
+          return _runShortSelfTest(engine);
+        } finally {
+          engine.dispose();
+        }
       }
       // 方案 2.2-4：把加载 70~160MB ONNX 权重与 0.3s 静音自检放到后台 Isolate，
       // 避免在设置页切换模型时阻塞 UI 主线程。

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/voice_perf_metrics.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
@@ -214,12 +215,17 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
     required SenseVoiceDecoder decoder,
     required SpeechSegmentDetector detector,
     VoicePerfMetrics? metrics,
+    void Function()? onRelease,
   })  : _decoder = decoder,
         _detector = detector,
-        _metrics = metrics;
+        _metrics = metrics,
+        _onRelease = onRelease;
 
   final SenseVoiceDecoder _decoder;
   final SpeechSegmentDetector _detector;
+
+  /// 会话释放回调（由引擎传入，用于把检测器从活跃集合中移除并释放）。
+  final void Function()? _onRelease;
 
   /// 可选性能采集（方案 §7.1）：记录每段解码耗时与音频时长，用于算 RTF。
   final VoicePerfMetrics? _metrics;
@@ -230,6 +236,9 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
   /// 这一轮是否刚产出了一段（→ isEndpoint）。
   bool _endpoint = false;
 
+  /// 会话是否已释放（保证 free 幂等，避免重复释放原生对象）。
+  bool _freed = false;
+
   @override
   String get text => _text;
 
@@ -238,6 +247,9 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
 
   @override
   void acceptPcm16(Uint8List data) {
+    if (_freed) {
+      return;
+    }
     _endpoint = false;
     _detector.accept(pcm16ToFloat32(data));
     _decodeNewSegments();
@@ -245,6 +257,9 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
 
   @override
   void inputFinished() {
+    if (_freed) {
+      return;
+    }
     _endpoint = false;
     _decodeNewSegments();
     final tail = _detector.flush();
@@ -289,6 +304,9 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
 
   @override
   String takeFinalAndReset() {
+    if (_freed) {
+      return '';
+    }
     final t = _text;
     _text = '';
     _endpoint = false;
@@ -297,8 +315,20 @@ class SenseVoiceSpeechSession implements LocalSpeechEngineSession {
 
   @override
   void free() {
-    // 会话级资源：VAD 缓冲的段没取走的（丢弃即可）。
-    _detector.drain();
+    if (_freed) {
+      return;
+    }
+    _freed = true;
+    _text = '';
+    _endpoint = false;
+    final onRelease = _onRelease;
+    if (onRelease != null) {
+      onRelease();
+      return;
+    }
+    try {
+      _detector.dispose();
+    } on Object catch (_) {}
   }
 }
 
@@ -317,7 +347,12 @@ class SherpaSenseVoiceSpeechEngine implements LocalSpeechEngine {
   final SenseVoiceDecoder _decoder;
   final SpeechSegmentDetector Function() _detectorFactory;
   final VoicePerfMetrics? _metrics;
-  final List<SpeechSegmentDetector> _live = [];
+  final Set<SpeechSegmentDetector> _live = {};
+  bool _disposed = false;
+
+  /// 当前仍存活的会话级检测器数量（测试/诊断用）。
+  @visibleForTesting
+  int get liveDetectorCount => _live.length;
 
   /// 用模型目录 + silero_vad.onnx 的路径直接加载（生产路径）。
   static SherpaSenseVoiceSpeechEngine load({
@@ -353,19 +388,40 @@ class SherpaSenseVoiceSpeechEngine implements LocalSpeechEngine {
 
   @override
   LocalSpeechEngineSession beginSession() {
+    if (_disposed) {
+      throw StateError('识别引擎已释放');
+    }
     final d = _detectorFactory();
     _live.add(d);
     return SenseVoiceSpeechSession(
       decoder: _decoder,
       detector: d,
       metrics: _metrics,
+      onRelease: () {
+        // 会话释放：从活跃集合移除并释放它自己的检测器。引擎已释放时
+        // 检测器已由 dispose 统一释放，这里不再重复释放（幂等）。
+        if (_disposed) {
+          return;
+        }
+        if (_live.remove(d)) {
+          try {
+            d.dispose();
+          } on Object catch (_) {}
+        }
+      },
     );
   }
 
   @override
   void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
     for (final d in _live) {
-      d.dispose();
+      try {
+        d.dispose();
+      } on Object catch (_) {}
     }
     _live.clear();
     _decoder.dispose();

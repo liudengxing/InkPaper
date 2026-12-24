@@ -48,9 +48,17 @@ class RecordingChunk {
 /// 禁止同时开启文件录音和第二路麦克风。
 ///
 /// 默认格式：PCM16 / 单声道 / 16 kHz（16 kHz × 单声道 × 2 字节 ≈ 1.92 MB/分钟）。
+///
+/// 并发约定（修复 02）：
+/// - 所有 start / stop / cancel 都经过同一条串行队列，不会交错执行；
+/// - 每个会话由唯一的 `sessionId` 标识所有权，按会话停止/取消只影响自己的会话；
+/// - 平台 stop 迟到时仍在队列内完成收尾，后来者开始后不会被过期请求关掉。
 class RecordingService {
-  RecordingService({AudioRecorder? recorder})
-      : _recorder = recorder ?? AudioRecorder();
+  RecordingService({
+    AudioRecorder? recorder,
+    AudioRecorder Function()? recorderFactory,
+  })  : _recorder = recorder,
+        _recorderFactory = recorderFactory ?? AudioRecorder.new;
 
   /// 全局单例：同一时刻只能有一路采集。
   static final RecordingService instance = RecordingService();
@@ -59,7 +67,12 @@ class RecordingService {
   static const int sampleRate = 16000;
   static const int numChannels = 1;
 
-  final AudioRecorder _recorder;
+  // 延迟创建 AudioRecorder：单例被用来查询 isRecording（例如设置页切换模型）
+  // 时不应触碰原生插件通道；只有真正需要权限/采集时才创建。
+  AudioRecorder? _recorder;
+  final AudioRecorder Function() _recorderFactory;
+
+  AudioRecorder _ensureRecorder() => _recorder ??= _recorderFactory();
 
   /// 采集订阅。只有一个。
   // ignore: cancel_subscriptions
@@ -68,6 +81,9 @@ class RecordingService {
   /// 当前会话（null = 空闲）。
   RecordingSession? _session;
   bool _paused = false;
+
+  /// 操作串行队列：保证 start/stop/cancel 不交错。
+  Future<void> _operationTail = Future<void>.value();
 
   /// 音频块广播：写入端与识别端各自订阅。
   final StreamController<RecordingChunk> _chunkController =
@@ -126,46 +142,103 @@ class RecordingService {
   /// 音量广播流（0~1）。
   Stream<double> get levels => _levelController.stream;
 
+  /// 把一次操作排进串行队列。前一个操作即使抛错也不阻断后续操作。
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _operationTail = _operationTail.then((_) async {
+      try {
+        completer.complete(await action());
+      } on Object catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   /// 是否已授权麦克风。
-  Future<bool> hasPermission() => _recorder.hasPermission();
+  Future<bool> hasPermission() => _ensureRecorder().hasPermission();
 
   /// 请求/检查麦克风权限（与旧 `SpeechService.checkPermission` 语义一致）。
   Future<bool> ensurePermission() async {
-    if (await _recorder.hasPermission()) {
+    final recorder = _ensureRecorder();
+    if (await recorder.hasPermission()) {
       return true;
     }
-    return _recorder.hasPermission();
+    return recorder.hasPermission();
   }
 
-  /// 启动采集。已有会话时返回 false（唯一麦克风持有者）。
+  /// 启动采集。已有会话时返回 null（唯一麦克风持有者）。
   ///
   /// 成功返回本次 [RecordingSession]；失败返回 null 并在 [lastError] 给出原因。
-  Future<RecordingSession?> start() async {
-    if (_session != null) {
-      lastError = '录音已在进行中';
-      return null;
-    }
-    lastError = null;
+  Future<RecordingSession?> start() => startWithToken(null);
+
+  /// 启动采集并持有可同步取消的启动令牌。
+  ///
+  /// 原生 `startStream` 尚未返回时调用方取消：令牌会被立即标记，队列轮到此
+  /// 启动完成时直接释放录音器并返回 null，避免残留会话占住后续重新录音。
+  Future<RecordingSession?> startWithToken(Object? cancelToken) =>
+      _enqueue(() => _startLocked(cancelToken));
+
+  /// 同步标记某次尚在队列/原生启动中的 start 已取消（不等待串行队列）。
+  void cancelStart(Object cancelToken) {
+    _cancelledStartTokens.add(cancelToken);
+  }
+
+  final Set<Object> _cancelledStartTokens = <Object>{};
+
+  Future<RecordingSession?> _startLocked(Object? cancelToken) async {
+    bool cancelledStart() =>
+        cancelToken != null && _cancelledStartTokens.contains(cancelToken);
 
     try {
-      if (!await _recorder.hasPermission()) {
+      if (cancelledStart()) {
+        lastError = '已取消';
+        return null;
+      }
+      if (_session != null) {
+        lastError = '录音已在进行中';
+        return null;
+      }
+      lastError = null;
+
+      final recorder = _ensureRecorder();
+      if (!await recorder.hasPermission()) {
         lastError = '没有麦克风权限';
         return null;
       }
+      if (cancelledStart()) {
+        lastError = '已取消';
+        return null;
+      }
       // 上次异常收尾可能留下录音器仍在录制：先清掉，避免 "already recording"。
-      try {
-        if (await _recorder.isRecording()) {
-          await _recorder.stop();
-        }
-      } on Object catch (_) {}
+      // 这里不加超时：record 插件内部有全局信号量，提前放弃只会让后续
+      // start/stop 全部排队卡死；串行队列会保证上一步完整收尾。
+      if (await recorder.isRecording()) {
+        await recorder.stop();
+      }
+      if (cancelledStart()) {
+        lastError = '已取消';
+        return null;
+      }
 
-      final stream = await _recorder.startStream(
+      final stream = await recorder.startStream(
         const RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: sampleRate,
           numChannels: numChannels,
         ),
       );
+
+      if (cancelledStart()) {
+        // 等待原生 startStream 期间已取消：不能留下会话，先关闭新流并释放录制器。
+        lastError = '已取消';
+        try {
+          final sub = stream.listen(null);
+          await sub.cancel().timeout(const Duration(seconds: 2));
+        } on Object catch (_) {}
+        await _stopRecorder(recorder);
+        return null;
+      }
 
       final now = DateTime.now();
       _paused = false;
@@ -200,46 +273,72 @@ class RecordingService {
       debugPrint('RecordingService: 启动失败 $e');
       await _disposeStream();
       return null;
+    } finally {
+      if (cancelToken != null) {
+        _cancelledStartTokens.remove(cancelToken);
+      }
     }
   }
 
   /// 停止采集并释放麦克风。返回本次会话累计的字节数（0 = 没在录）。
-  Future<int> stop() async {
+  ///
+  /// 传 [sessionId] 时只停止该会话；当前会话已属于别人则返回 0（无所有权 no-op）。
+  Future<int> stop({String? sessionId}) =>
+      _enqueue(() => _stopLocked(sessionId));
+
+  Future<int> _stopLocked(String? sessionId) async {
     final session = _session;
     if (session == null) {
       return 0;
     }
+    if (sessionId != null && session.sessionId != sessionId) {
+      // 过期控制器不能关闭后来者持有的麦克风。
+      return 0;
+    }
+    final bytes = _totalBytes;
     _session = null;
     _paused = false;
     _sessionClock.stop();
     await _disposeStream();
+    final recorder = _recorder;
+    if (recorder != null) {
+      await _stopRecorder(recorder);
+    }
+    return bytes;
+  }
+
+  Future<void> _stopRecorder(AudioRecorder recorder) async {
     try {
-      final recording = await _recorder.isRecording().timeout(
-            const Duration(seconds: 2),
-            onTimeout: () => true,
-          );
-      if (recording) {
-        await _recorder.stop().timeout(const Duration(seconds: 3));
+      if (!await recorder.isRecording()) {
+        return;
       }
+      // 串行队列保证这里真正完成后再执行下一次 start；
+      // 迟到的平台收尾先于下一次会话，不会关掉新会话的麦克风。
+      await recorder.stop();
     } on Object catch (e) {
       debugPrint('RecordingService: 停止失败 $e');
     }
-    return _totalBytes;
   }
 
   /// 取消：立刻作废会话并释放麦克风，不保留任何结果。
-  Future<void> cancel() async {
-    await stop();
+  ///
+  /// 传 [sessionId] 时只取消该会话（修复 02：避免过期会话取消下一次录音）。
+  Future<void> cancel({String? sessionId}) async {
+    await stop(sessionId: sessionId);
   }
 
   /// 释放整个服务（页面销毁时）。
   Future<void> dispose() async {
     await stop();
+    final recorder = _recorder;
+    if (recorder != null) {
+      try {
+        await recorder.dispose();
+      } on Object catch (_) {}
+    }
+    _recorder = null;
     await _chunkController.close();
     await _levelController.close();
-    try {
-      await _recorder.dispose();
-    } on Object catch (_) {}
   }
 
   /// 最近一次错误原因（界面提示用）。

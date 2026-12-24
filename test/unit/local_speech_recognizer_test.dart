@@ -153,4 +153,37 @@ void main() {
     await c.dispose();
     expect(engine.disposed, isTrue);
   });
+
+  test('feed 推理异常时释放识别会话，不泄漏原生资源', () {
+    final engine = _ThrowingFeedEngine();
+    final c = LocalRecognitionController(engine: engine);
+    c.begin('s1');
+    expect(() => c.feed(_bytes()), throwsA(isA<StateError>()));
+    expect(engine.session.freed, isTrue);
+    expect(c.isActive, isFalse);
+  });
+}
+
+class _ThrowingFeedEngine implements LocalSpeechEngine {
+  final session = _ThrowingFeedSession();
+  @override
+  LocalSpeechEngineSession beginSession() => session;
+  @override
+  void dispose() {}
+}
+
+class _ThrowingFeedSession implements LocalSpeechEngineSession {
+  bool freed = false;
+  @override
+  void acceptPcm16(Uint8List data) => throw StateError('inference failed');
+  @override
+  String get text => '';
+  @override
+  bool get isEndpoint => false;
+  @override
+  void inputFinished() {}
+  @override
+  String takeFinalAndReset() => '';
+  @override
+  void free() => freed = true;
 }

@@ -12,6 +12,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/database_platform.dart';
+import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
@@ -121,6 +122,13 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 桌面端把 SQLite 切到 FFI 实现；Android/iOS 保持原生 sqflite 插件，空操作。
   await initializePlatformDatabase();
+  // WP-03：桌面窗口服务初始化（读取关闭偏好、注册关闭拦截、开启防丢稿拦截）。
+  // 非 Windows 环境自动短路；任何异常都不阻塞启动。
+  try {
+    await DesktopWindowService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopWindow').warning('窗口服务初始化失败: $error');
+  }
   LicenseRegistry.addLicense(() async* {
     const bodyFontLicenses = {
       'Source Han Serif': 'SourceHanSerif-OFL.txt',
@@ -507,6 +515,16 @@ Future<void> _initializeApp() async {
       appLockController: appLockController,
     ),
   );
+
+  // WP-03：首帧拉起后恢复上次窗口几何（越界自动居中 1360×860）并显示窗口。
+  // 关闭防丢回调由 DesktopShell 挂载时注入；这里失败只记日志，不影响使用。
+  unawaited(() async {
+    try {
+      await DesktopWindowService.instance.applyRestoredGeometry();
+    } on Object catch (error) {
+      Log.custom('DesktopWindow').warning('恢复窗口几何失败: $error');
+    }
+  }());
 
   // 🚀 大厂标准：记录应用运行
   PerformanceMonitorService().trackAppLaunch('app_running');

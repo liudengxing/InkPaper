@@ -2,15 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/note_model.dart';
-import 'package:inkpaper/services/note_search_pager.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
+import 'package:inkpaper/services/note_search_pager.dart';
 
-Note _note(String id, String content) => Note(
-      id: id,
-      content: content,
-      createdAt: DateTime(2026, 1, 1),
-      updatedAt: DateTime(2026, 1, 1),
-    );
+Note _note(String id, String content) {
+  final time = DateTime(2026);
+  return Note(id: id, content: content, createdAt: time, updatedAt: time);
+}
 
 NoteSearchPage _page(List<Note> notes) =>
     NoteSearchPage(notes: notes, hasMore: false);
@@ -23,8 +21,11 @@ void main() {
       );
       addTearDown(controller.dispose);
       var calls = 0;
-      Future<NoteSearchPage> fetcher(String query,
-          {String? afterCreatedAt, String? afterId}) async {
+      Future<NoteSearchPage> fetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) async {
         calls++;
         return _page(const []);
       }
@@ -42,8 +43,11 @@ void main() {
       );
       addTearDown(controller.dispose);
       var calls = 0;
-      Future<NoteSearchPage> fetcher(String query,
-          {String? afterCreatedAt, String? afterId}) async {
+      Future<NoteSearchPage> fetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) async {
         calls++;
         return _page(const []);
       }
@@ -54,6 +58,36 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1));
       expect(calls, 1);
       expect(controller.trimmedQuery, 'abc');
+    });
+
+    testWidgets('输入新关键词立即通知，loading=true，结果仍为旧值直到防抖触发', (tester) async {
+      final controller = DesktopSearchController(
+        debounceDuration: const Duration(milliseconds: 1),
+      );
+      addTearDown(controller.dispose);
+      final completer = Completer<NoteSearchPage>();
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+      Future<NoteSearchPage> fetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) =>
+          completer.future;
+
+      controller.onChanged('hello', fetcher: fetcher);
+
+      // 防抖窗口内：关键词与 loading 态已即时反映，结果还没回来。
+      expect(controller.trimmedQuery, 'hello');
+      expect(controller.loading, isTrue);
+      expect(controller.results, isEmpty);
+      expect(notifications, greaterThan(0));
+
+      // 防抖窗口结束后才真正取数。
+      await tester.pump(const Duration(milliseconds: 1));
+      completer.complete(_page([_note('x', '命中')]));
+      await tester.pump();
+      expect(controller.results.map((n) => n.id), ['x']);
     });
   });
 
@@ -66,14 +100,20 @@ void main() {
 
       final oldCompleter = Completer<NoteSearchPage>();
       final newCompleter = Completer<NoteSearchPage>();
-      final oldNote = _note('old', '旧关键词命中的旧笔记');
-      final newNote = _note('new', '新关键词命中的新笔记');
+      final oldNote = _note('old', '旧关键词命中的旧');
+      final newNote = _note('new', '新关键词命中的新');
 
-      Future<NoteSearchPage> oldFetcher(String query,
-              {String? afterCreatedAt, String? afterId}) =>
+      Future<NoteSearchPage> oldFetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) =>
           oldCompleter.future;
-      Future<NoteSearchPage> newFetcher(String query,
-              {String? afterCreatedAt, String? afterId}) =>
+      Future<NoteSearchPage> newFetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) =>
           newCompleter.future;
 
       controller.onChanged('old', fetcher: oldFetcher);
@@ -101,8 +141,11 @@ void main() {
         debounceDuration: const Duration(milliseconds: 1),
       );
       addTearDown(controller.dispose);
-      Future<NoteSearchPage> fetcher(String query,
-              {String? afterCreatedAt, String? afterId}) async =>
+      Future<NoteSearchPage> fetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) async =>
           _page([_note('x', '命中')]);
 
       controller.onChanged('kw', fetcher: fetcher);

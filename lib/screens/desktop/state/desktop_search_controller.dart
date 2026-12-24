@@ -70,6 +70,9 @@ class DesktopSearchController extends ChangeNotifier {
       _query = query;
       _searchSeq++;
       _loading = true;
+      // 关键词一变立即通知：防抖窗口内 UI 先反映新关键词与 loading 态，
+      // 结果仍保留旧值，直到 Timer 触发 runSearch 后再更新。
+      notifyListeners();
     }
     _debounce = Timer(
       debounceDuration,

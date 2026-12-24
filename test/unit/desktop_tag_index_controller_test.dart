@@ -2,13 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 
-Note _note(String id, List<String> tags) => Note(
-      id: id,
-      content: '#${tags.join(' #')} 正文',
-      createdAt: DateTime(2026, 1, 1),
-      updatedAt: DateTime(2026, 1, 1),
-      tags: tags,
-    );
+Note _note(String id, List<String> tags) {
+  final time = DateTime(2026);
+  return Note(
+    id: id,
+    content: '#${tags.join(' #')} 正文',
+    createdAt: time,
+    updatedAt: time,
+    tags: tags,
+  );
+}
 
 void main() {
   group('DesktopTagIndexController 标签计数', () {
@@ -57,7 +60,7 @@ void main() {
     test('重建抛异常时保留旧计数，不清空界面', () async {
       var shouldFail = false;
       final notes = [
-        _note('a', ['工作'])
+        _note('a', ['工作']),
       ];
       final controller = DesktopTagIndexController(
         fetchVisibleNotes: () async {
@@ -82,7 +85,7 @@ void main() {
     test('toggleExpanded 在展开 / 收起之间切换', () async {
       final controller = DesktopTagIndexController(
         fetchVisibleNotes: () async => [
-          _note('a', ['工作'])
+          _note('a', ['工作']),
         ],
       );
       addTearDown(controller.dispose);
@@ -97,7 +100,7 @@ void main() {
     test('retireTagPrefix 退役旧标签及其子路径的展开态', () async {
       final controller = DesktopTagIndexController(
         fetchVisibleNotes: () async => [
-          _note('a', ['工作/子项'])
+          _note('a', ['工作/子项']),
         ],
       );
       addTearDown(controller.dispose);

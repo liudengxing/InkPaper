@@ -3,12 +3,15 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 
-Note _note(String id) => Note(
-      id: id,
-      content: '正文 $id',
-      createdAt: DateTime(2026, 1, 1),
-      updatedAt: DateTime(2026, 1, 1),
-    );
+Note _note(String id) {
+  final time = DateTime(2026);
+  return Note(
+    id: id,
+    content: '正文 $id',
+    createdAt: time,
+    updatedAt: time,
+  );
+}
 
 void main() {
   group('DesktopWorkspaceController 选择态', () {

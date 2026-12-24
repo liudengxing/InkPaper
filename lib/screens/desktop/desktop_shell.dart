@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_tray_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
@@ -14,6 +16,7 @@ import 'package:inkpaper/screens/desktop/shell/desktop_command_palette.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_actions.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_body.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_shortcuts.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_title_bar.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
@@ -74,11 +77,14 @@ class _DesktopShellState extends State<DesktopShell> {
     _workspace.addListener(_onWorkspaceChanged);
     _lastZenMode = _layout.zenMode;
     _layout.addListener(_onLayoutChanged);
-    // WP-03：壳挂载后注入关闭防丢回调（关闭前 flush 编辑器未保存修改）。
-    // 托盘回调待 WP-04 接通，当前最小化到托盘偏好自动回退为退出。
+    // WP-03 + Wave 2：壳挂载后注入关闭防丢回调与关闭到托盘回调（关闭前 flush
+    // 编辑器未保存修改；偏好为「最小化到托盘」时隐藏窗口驻留托盘）。
     DesktopWindowService.instance.configureCloseHandlers(
       flushSave: _flushEditor,
+      onMinimizeToTray: _minimizeToTray,
+      onExit: _exitApplication,
     );
+    _initDesktopServices();
     unawaited(_layout.load());
     WidgetsBinding.instance
         .addPostFrameCallback((_) => unawaited(_bootstrap()));
@@ -217,6 +223,107 @@ class _DesktopShellState extends State<DesktopShell> {
     }
   }
 
+  // ── Wave 2 装配：自定义标题栏 / 系统托盘 / 全局速记热键 ────────────────────
+
+  /// 注入托盘与热键回调并确保后端就绪（test 环境平台通道缺失时静默降级）。
+  void _initDesktopServices() {
+    DesktopTrayService.instance.configureCallbacks(
+      onShowWindow: _showMainWindow,
+      onNewNote: _trayNewNote,
+      onQuickCapture: _quickCapture,
+      onExit: _exitFromTray,
+    );
+    DesktopHotkeyService.instance.configureCallbacks(
+      onQuickCapture: _quickCapture,
+    );
+    unawaited(_ensureDesktopServices());
+  }
+
+  Future<void> _ensureDesktopServices() async {
+    try {
+      await DesktopTrayService.instance.ensureInitialized();
+    } on Object catch (error) {
+      Log.custom('DesktopTray').warning('托盘初始化失败: $error');
+    }
+    try {
+      await DesktopHotkeyService.instance.ensureInitialized();
+    } on Object catch (error) {
+      Log.custom('DesktopHotkey').warning('热键初始化失败: $error');
+    }
+  }
+
+  /// 从托盘 / 热键唤起主窗口并聚焦。
+  Future<void> _showMainWindow() async {
+    await DesktopWindowService.instance.showAndFocus();
+    unawaited(DesktopWindowService.instance.refreshMaximized());
+  }
+
+  /// 关闭到托盘：保留进程与界面状态，仅隐藏窗口（托盘驻留）。
+  Future<void> _minimizeToTray() async {
+    await _flushEditor();
+    await DesktopWindowService.instance.hideWindow();
+    try {
+      await DesktopTrayService.instance.show();
+    } on Object catch (error) {
+      Log.custom('DesktopTray').warning('托盘驻留失败: $error');
+    }
+  }
+
+  /// 退出收尾：落盘编辑器并注销托盘图标 / 全局热键。
+  Future<void> _exitApplication() async {
+    await _flushEditor();
+    try {
+      await DesktopTrayService.instance.dispose();
+    } on Object catch (error) {
+      Log.custom('DesktopTray').warning('托盘释放失败: $error');
+    }
+    try {
+      await DesktopHotkeyService.instance.dispose();
+    } on Object catch (error) {
+      Log.custom('DesktopHotkey').warning('热键释放失败: $error');
+    }
+  }
+
+  /// 托盘菜单「退出」：收尾后真正销毁窗口（不经过原生关闭信号）。
+  Future<void> _exitFromTray() async {
+    await _exitApplication();
+    await DesktopWindowService.instance.destroyWindow();
+  }
+
+  void _focusEditorSoon() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _editorKey.currentState?.focusEditor();
+      }
+    });
+  }
+
+  /// 托盘「新建速记」：唤起主窗口（退出设置页）并新建草稿。
+  Future<void> _trayNewNote() async {
+    await _showMainWindow();
+    if (!mounted) {
+      return;
+    }
+    if (_workspace.settingsOpen) {
+      _workspace.closeSettings();
+    }
+    await _startNewNote();
+    _focusEditorSoon();
+  }
+
+  /// 全局热键 `Ctrl+Shift+N` / 托盘「快速速记」：唤起窗口并新建速记。
+  Future<void> _quickCapture() async {
+    await _showMainWindow();
+    if (!mounted) {
+      return;
+    }
+    if (_workspace.settingsOpen) {
+      _workspace.closeSettings();
+    }
+    await _startNewNote();
+    _focusEditorSoon();
+  }
+
   Future<void> _selectNote(Note note) async {
     if (_workspace.selectedNoteId == note.id && !_workspace.creatingDraft) {
       return;
@@ -337,6 +444,15 @@ class _DesktopShellState extends State<DesktopShell> {
         }
       });
     }
+  }
+
+  /// 标题栏左侧折叠按钮：禅模式下先退出禅模式；否则切换导航折叠态。
+  void _toggleNavFromTitleBar() {
+    if (_layout.zenMode) {
+      _toggleZenMode();
+      return;
+    }
+    _layout.setNavCollapsed(!_layout.navCollapsed);
   }
 
   /// 聚焦全局搜索框并全选已有内容。
@@ -499,37 +615,76 @@ class _DesktopShellState extends State<DesktopShell> {
           autofocus: true,
           child: Scaffold(
             backgroundColor: Theme.of(context).colorScheme.surface,
-            body: _workspace.settingsOpen
-                ? DesktopSettingsPage(
-                    initialLocation: _workspace.settingsLocation,
-                    onExit: _closeSettings,
-                  )
-                : DesktopShellBody(
-                    searchController: _searchController,
-                    searchFocusNode: _searchFocusNode,
-                    editorKey: _editorKey,
-                    syncing: _syncing,
-                    onNewNote: () => unawaited(_startNewNote()),
-                    onSelectSection: (section) =>
-                        unawaited(_selectSection(section)),
-                    onSelectTag: (tag) => unawaited(_selectTag(tag)),
-                    onSelectNote: (note) => unawaited(_selectNote(note)),
-                    onNoteContextMenu: (note, position) =>
-                        unawaited(_actions().noteContextMenu(note, position)),
-                    onTagContextMenu: (tag, position) =>
-                        unawaited(_actions().tagContextMenu(tag, position)),
-                    onLoadMore: _loadMore,
-                    onRefresh: () => unawaited(_refresh()),
-                    onSyncNow: () => unawaited(_syncNow()),
-                    onOpenRoute: _openRoute,
-                    onOpenSettings: () => _openSettings('/preferences'),
-                    onOpenWebDav: () => _openSettings('/webdav-settings'),
-                    onEditorCreated: _onDraftCreated,
-                    onEditorDeleted: (note) => unawaited(_onNoteDeleted(note)),
-                    onCancelDraft: _cancelDraft,
-                    onTagTap: (tag) => unawaited(_selectTag(tag)),
-                    onToggleZenMode: _toggleZenMode,
-                  ),
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
+                // 中隐藏）；禅模式下保留极简顶栏以承载拖动与窗口按钮。
+                ListenableBuilder(
+                  listenable: Listenable.merge(<Listenable>[
+                    _layout,
+                    DesktopWindowService.instance.isMaximizedNotifier,
+                  ]),
+                  builder: (context, _) {
+                    final window = DesktopWindowService.instance;
+                    return DesktopTitleBar(
+                      navCollapsed: _layout.navCollapsed,
+                      syncState: _syncing
+                          ? DesktopTitleSyncState.syncing
+                          : DesktopTitleSyncState.idle,
+                      isMaximized: window.isMaximized,
+                      onToggleNav: _toggleNavFromTitleBar,
+                      onOpenCommandPalette: () =>
+                          unawaited(_openCommandPalette()),
+                      onMinimize: () => unawaited(window.minimizeWindow()),
+                      onMaximizeToggle: () =>
+                          unawaited(window.toggleMaximizeWindow()),
+                      onClose: () => unawaited(window.requestClose()),
+                      onBeginDrag: () =>
+                          unawaited(window.startDraggingWindow()),
+                      onDoubleTapTitle: () =>
+                          unawaited(window.toggleMaximizeWindow()),
+                    );
+                  },
+                ),
+                Expanded(
+                  child: _workspace.settingsOpen
+                      ? DesktopSettingsPage(
+                          initialLocation: _workspace.settingsLocation,
+                          onExit: _closeSettings,
+                        )
+                      : DesktopShellBody(
+                          searchController: _searchController,
+                          searchFocusNode: _searchFocusNode,
+                          editorKey: _editorKey,
+                          syncing: _syncing,
+                          onNewNote: () => unawaited(_startNewNote()),
+                          onSelectSection: (section) =>
+                              unawaited(_selectSection(section)),
+                          onSelectTag: (tag) => unawaited(_selectTag(tag)),
+                          onSelectNote: (note) => unawaited(_selectNote(note)),
+                          onNoteContextMenu: (note, position) => unawaited(
+                            _actions().noteContextMenu(note, position),
+                          ),
+                          onTagContextMenu: (tag, position) => unawaited(
+                            _actions().tagContextMenu(tag, position),
+                          ),
+                          onLoadMore: _loadMore,
+                          onRefresh: () => unawaited(_refresh()),
+                          onSyncNow: () => unawaited(_syncNow()),
+                          onOpenRoute: _openRoute,
+                          onOpenSettings: () => _openSettings('/preferences'),
+                          onOpenWebDav: () => _openSettings('/webdav-settings'),
+                          onEditorCreated: _onDraftCreated,
+                          onEditorDeleted: (note) =>
+                              unawaited(_onNoteDeleted(note)),
+                          onCancelDraft: _cancelDraft,
+                          onTagTap: (tag) => unawaited(_selectTag(tag)),
+                          onToggleZenMode: _toggleZenMode,
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

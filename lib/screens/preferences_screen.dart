@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/imported_interface_font.dart';
+import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_window_service.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/font_download_screen.dart';
 import 'package:inkpaper/screens/settings_navigation.dart';
@@ -277,6 +280,8 @@ class PreferencesScreen extends StatelessWidget {
             ),
           ],
         ),
+        // Wave 2：Windows 桌面端专属配置（关闭行为 / 全局速记热键）。
+        if (PlatformCapabilities.isDesktop) const _DesktopPreferencesSection(),
         SettingsSection(
           title: l10n?.other ?? '其他',
           children: [
@@ -714,5 +719,105 @@ class PreferencesScreen extends StatelessWidget {
       default:
         return l10n?.languageSystem ?? '跟随系统';
     }
+  }
+}
+
+/// Wave 2：Windows 桌面端专属配置区块。
+///
+/// 仅桌面宿主渲染（`PlatformCapabilities.isDesktop`）：
+/// - 关闭行为：最小化到托盘 / 退出（`DesktopWindowService.setCloseAction`）；
+/// - 全局速记热键 `Ctrl+Shift+N` 开关（`DesktopHotkeyService.setEnabled`），
+///   注册失败（被其他应用占用等）时在该行副标题给出降级原因。
+class _DesktopPreferencesSection extends StatefulWidget {
+  const _DesktopPreferencesSection();
+
+  @override
+  State<_DesktopPreferencesSection> createState() =>
+      _DesktopPreferencesSectionState();
+}
+
+class _DesktopPreferencesSectionState
+    extends State<_DesktopPreferencesSection> {
+  bool _minimizeToTray = false;
+  bool _hotkeyEnabled = true;
+  bool _hotkeyBusy = false;
+  DesktopHotkeyStatus _hotkeyStatus = DesktopHotkeyStatus.idle;
+  String? _hotkeyError;
+
+  @override
+  void initState() {
+    super.initState();
+    final window = DesktopWindowService.instance;
+    _minimizeToTray = window.closeAction == DesktopCloseAction.minimizeToTray;
+    final hotkey = DesktopHotkeyService.instance;
+    _hotkeyEnabled = hotkey.isEnabled;
+    _hotkeyStatus = hotkey.status;
+    _hotkeyError = hotkey.lastError;
+  }
+
+  Future<void> _setMinimizeToTray(bool value) async {
+    setState(() => _minimizeToTray = value);
+    await DesktopWindowService.instance.setCloseAction(
+      value ? DesktopCloseAction.minimizeToTray : DesktopCloseAction.exit,
+    );
+  }
+
+  Future<void> _setHotkeyEnabled(bool value) async {
+    setState(() => _hotkeyBusy = true);
+    final service = DesktopHotkeyService.instance;
+    try {
+      await service.setEnabled(value);
+    } on Object catch (error) {
+      _hotkeyError = error.toString();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _hotkeyBusy = false;
+      _hotkeyEnabled = service.isEnabled;
+      _hotkeyStatus = service.status;
+      _hotkeyError = service.lastError;
+    });
+  }
+
+  String get _hotkeySubtitle {
+    if (!_hotkeyEnabled) {
+      return '已关闭：不会在后台注册 Ctrl+Shift+N 全局速记热键';
+    }
+    switch (_hotkeyStatus) {
+      case DesktopHotkeyStatus.active:
+        return '已生效：任意应用中按 Ctrl+Shift+N 唤起窗口并新建速记';
+      case DesktopHotkeyStatus.failed:
+        return '注册失败（可能被其他应用占用）${_hotkeyError == null ? '' : '：$_hotkeyError'}';
+      case DesktopHotkeyStatus.idle:
+      case DesktopHotkeyStatus.disabled:
+        return '任意应用中按 Ctrl+Shift+N 唤起窗口并新建速记';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsSection(
+      title: '桌面端',
+      children: [
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.devices,
+          title: '关闭窗口时最小化到托盘',
+          subtitle: _minimizeToTray
+              ? '已开启：点击关闭仅隐藏窗口并驻留系统托盘，可从托盘菜单退出'
+              : '已关闭：点击关闭直接退出应用',
+          value: _minimizeToTray,
+          onChanged: _setMinimizeToTray,
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.key,
+          title: '全局速记热键 (Ctrl+Shift+N)',
+          subtitle: _hotkeySubtitle,
+          value: _hotkeyEnabled,
+          onChanged: _hotkeyBusy ? null : _setHotkeyEnabled,
+        ),
+      ],
+    );
   }
 }

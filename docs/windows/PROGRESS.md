@@ -416,3 +416,73 @@ test/unit/
 - **`simple_memo_content.dart` / `memos_markdown_renderer.dart`** 新增可选 `onImageTap`，移动端不传时行为不变；`desktop_editor_pane.dart` 引入 `warning` 后头部「有未保存的修改」由 accent 改为 `#B87D28 / #E0B05C`。
 - 真机仍需人工复核：单实例唤起（双开 exe）、窗口坐标记忆与越界回退、关闭拦截落盘、系统剪贴板贴图、文件拖入与 `.md` 弹窗、灯箱另存为对话框、命令面板中文输入法下的方向键行为。
 - 本轮未跑全量 `flutter test`（既有 `home_shortcut_pills_test.dart` 挂起为历史遗留）；Android Debug 构建因 Gradle 网络受限未验证。
+
+---
+
+## Wave 2 并发交付与主控装配（WP-04 / WP-07 / WP-09）（2026-12-24）
+
+### 0. 依赖前置（提交 `742bdf2`）
+
+- `chore(windows): Wave 2 预装托盘与全局热键插件`：`pubspec.yaml` 新增 `tray_manager: ^0.5.3`（经典 C++ 插件）与 `hotkey_manager: ^0.2.3`（经典联邦，Windows 实现 `hotkey_manager_windows`）；0.8.x / 0.3.0 起为 nativeapi 重写且要求 `sdk ^3.14 / flutter >=3.50`，与本项目不兼容，不采用。
+- `flutter pub get` +9 包；`scripts/windows/setup_symlinks.ps1` 重建 21 个 Junction（失败 0）；`flutter analyze` 101 issues 不变；`flutter build windows --debug` 81.7s 通过，产出 `tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll`，无 C4819 / C2220。
+
+### 1. 三路并发子代理产出（文件独占白名单，零越界）
+
+| WP | 新增文件 | 行数 | 测试 | 要点 |
+| --- | --- | --- | --- | --- |
+| WP-04（2A） | `lib/screens/desktop/shell/desktop_title_bar.dart` | 614 | `desktop_title_bar_test` 13 | 38px 自绘标题栏：`kDesktopTitleBarHeight=38`、`kDesktopCaptionButtonWidth=44`；折叠导航 / 品牌 / 命令框（260–360×26，`Ctrl K`）/ 同步状态点 / 最小化·最大化·关闭（CustomPaint 线框 + `SettingsGlyph.close`）；`DesktopTitleSyncState {idle,syncing,error}` |
+| | `lib/platform/desktop_tray_service.dart` | 398 | `desktop_tray_service_test` 11 | `DesktopTrayAction {showWindow,newNote,quickCapture,exit}`；可注入 `DesktopTrayAdapter`；`kDefaultTrayIconAssetPath='assets/images/app_icon.ico'`；`configureCallbacks(...)`、`ensureInitialized / setEnabled / show / hide / updateStatus / dispose` |
+| | `lib/platform/desktop_hotkey_service.dart` | 261 | `desktop_hotkey_service_test` 9 | `DesktopHotkeyStatus {idle,active,disabled,failed}`；`SharedPreferences` 偏好键 `desktop.hotkey.quickCaptureEnabled`；默认 `Ctrl+Shift+N`（`HotKeyScope.system`）；注册失败降级 `failed` 不抛异常 |
+| WP-07（2B） | `editor/editor_trigger_detector.dart`、`editor/editor_tag_suggestions.dart`、`editor/editor_slash_commands.dart`、`editor/editor_autocomplete_overlay.dart`、`editor/editor_inline_ai_bar.dart` | 检测器 / 建议 / 8 条斜杠命令 / 浮层 / AI 条 | `editor_trigger_detector_test` 15、`editor_tag_suggestions_test` 9、`editor_slash_commands_test` 14、`editor_autocomplete_overlay_test` 5、`editor_inline_ai_bar_test` 5 | `#` 标签与 `/` 斜杠触发检测；子序列匹配标签建议；标题/待办/引用/代码块/分割线/插图/日期/AI 续写 8 条命令；浮层锚点计算（`resolveAutocompleteOffset` / `attachEditorOverlay`）；`EditorInlineAiBar` 支持润色/总结/扩写/提取待办/续写，替换、插入下方、丢弃 |
+| WP-09（2C） | `list/desktop_list_keyboard.dart`、`list/desktop_batch_action_bar.dart`、`list/desktop_filter_bar.dart` | 键盘状态机 / 批量条 / 筛选条 | `desktop_list_keyboard_test` 19、`desktop_filter_test` 14、`desktop_filter_highlight_test` 10、`desktop_batch_action_bar_test` 4、`desktop_filter_bar_test` 6 | 纯函数键盘模型（↑↓ Enter Delete Ctrl/Shift Click Ctrl+A）；`DesktopNoteFilter`（含图片 / 含待办 / 已置顶 / 时间范围：全部、今天、近 7 天、近 30 天、自定义）与 `applyNoteFilter`；`highlightSearchTerms` 关键词高亮；底部批量条（加标签 / 置顶 / 导出 Markdown / 删除 / 取消选择） |
+
+合计新增 **23 个未跟踪源码 / 测试文件、134 条新测试**；子代理阶段全部通过（`+134`），主控装配前未提交。
+
+### 2. 主控统一装配与决策拍板
+
+- **决策**：① 复制 `windows/runner/resources/app_icon.ico` → `assets/images/app_icon.ico`（8108 字节，与源 SHA 一致；`pubspec.yaml` 的 `assets:` 已包含 `assets/images/`，无需改动；不动 Android 图标）；② 本轮**不改** `settings_icons.dart` 与 `ai_enhanced_service.dart`：`polish / expand / extractTodos` 在装配层映射到 `continueWriting(customPrompt: ...)`，`summarize` 走 `generateSummary`（<200 字报错时回退 `continueWriting` 要点总结）；③ `DesktopWorkspaceController` 新增 `setMultiSelect(Set<String> ids)` 原子替换多选集合并 `notifyListeners`。
+- **标题栏 + 托盘 + 热键**：
+  - `lib/main.dart`：在 `DesktopWindowService.ensureInitialized()` 后 try/catch 初始化 `DesktopTrayService`、`DesktopHotkeyService`（失败只记日志）。
+  - `lib/platform/desktop_window_service.dart`：`waitUntilReadyToShow` 后调用 `setTitleBarStyle(TitleBarStyle.hidden, windowButtonVisibility: false)`（**未改动 Win32 窗口类名与 `kInkPaperWindowTitle`**）；适配器新增 `unmaximize / minimize / startDragging / setTitleBarStyleHidden`；同步监听 `onWindowMaximize / onWindowUnmaximize` 写入 `isMaximizedNotifier`；新增 `minimizeWindow / toggleMaximizeWindow / startDraggingWindow / showAndFocus / hideWindow / requestClose / refreshMaximized / destroyWindow`（非 Windows `_enabled` 短路 + try/catch）；单测新增「标题栏窗口控制」6 条（共 18 条）。
+  - `lib/screens/desktop/desktop_shell.dart`：`configureCloseHandlers(flushSave, onMinimizeToTray, onExit)` 真正接通：最小化到托盘 = 隐藏窗口 + 托盘 `show`；退出前 `tray.dispose()` + `hotkey.dispose()`；托盘 `onShowWindow / onNewNote / onQuickCapture / onExit` 全接通，`onExit` 走 flush → dispose → `destroyWindow`；顶部挂 `DesktopTitleBar`（禅模式隐藏；`navCollapsed` 联动折叠按钮；点击命令框打开 `Ctrl+K` 命令面板；同步点状态由 `_syncState` 驱动；`ListenableBuilder` 监听 `isMaximizedNotifier` 切换最大化/还原图标）；初始化顺序 try/catch。
+  - `lib/screens/preferences_screen.dart`：仅 `PlatformCapabilities.isDesktop` 展示「桌面端」分组：关闭窗口时最小化到托盘开关（`DesktopWindowService.closeAction / setCloseAction`）与全局速记热键 `Ctrl+Shift+N` 开关（`DesktopHotkeyService.isEnabled / setEnabled`，注册失败副标题给出原因）。
+- **编辑区补全与行内 AI（`desktop_editor_pane.dart`）**：
+  - `_refreshAutocomplete()` 挂在文本监听，composing 期间跳过、预览模式不触发；标签候选取 `DesktopTagIndexController.tagCounts.keys`，斜杠走 `filterSlashCommands`；浮层用 `resolveAutocompleteOffset` 锚定光标且 `takeFocus: false` **不抢焦点**（`EditorAutocompleteOverlay` / `SlashCommandMenu` 增加 `takeFocus` 可选参数，默认 `true` 兼容原测试）。
+  - `_handleEditorKeyEvent` 在浮层打开时优先截获 ↑↓ / Enter / Tab / Esc（循环选中、提交、关闭）；`Ctrl+J` 呼出 `EditorInlineAiBar`（斜杠「AI 续写」触发 `continueWrite: true`）；接通替换选区 / 插入下方 / 丢弃；补全提交后通过 `setState(_clearAutocompleteState)` 立即收起浮层。
+- **列表键盘流 + 多选批量 + 筛选高亮（`desktop_note_list.dart`、`desktop_note_list_connector.dart`）**：
+  - 列表接入 `DesktopListKeyboardState`（↑↓ Enter Delete Ctrl+Click Shift+Click Ctrl+A、Esc 清多选）；连接器持有 `_listFocusNode`、`_filter`、`_anchorId`、`_statusMessage`（2.5s 内联提示，替代 SnackBar）；可见列表经 `applyNoteFilter` 过滤，筛选态空态文案区分。
+  - 搜索框下方接入 `DesktopFilterBar`（**改为 `Wrap` 以适配窄栏**），列表标题/摘要使用 `highlightSearchTerms` 高亮；底部 `DesktopBatchActionBar` 只在多选非空时渲染：批量加标签（`SettingsDialog` + 逐条 `updateNote` 追加 `#tag`，跳过已有）、批量置顶（逐条 `togglePinStatus` 跳过已置顶）、批量删除（二次确认 → 逐条 `deleteNote` → 清多选 + 状态提示）、批量导出 Markdown（按顺序拼 `.md`，`FilePicker.platform.saveFile` 落盘）。
+- **装配期修复**：① `desktop_filter_bar.dart` 由 `Row` 改 `Wrap`——原 `Row` 在 316 宽列表列中溢出 103px（DESK-03/04/05/07/08 回归全部报 RenderFlex overflow），改后窄栏 240px 也不溢出；② 编辑区接受补全后浮层残留——原实现先 `_clearAutocompleteState()` 未触发重建，改 `setState(_clearAutocompleteState)`；③ 清理连接器中未使用的 `provider` 局部变量与 `unawaited(void)` 误用。
+
+### 3. 验证记录（2026-12-24）
+
+- `flutter analyze`：**101 issues = 0 error + 1 预存 warning（`analytics_coordinator.dart:520 _withdrawConsent`，与 `main` 基线一致）+ 100 预存 info**；本波新增 / 改动文件 **0 error / 0 warning / 0 info**。
+- `flutter test --concurrency=1`（Wave 2 相关的 16 个测试文件，日志 `build\windows\logs\wave2_test_final.log`）：**172/172 全绿**——`desktop_wave2_assembly_test` 4（新增装配级集成）、`desktop_shell_test` 16、`desktop_title_bar_test` 13、`desktop_batch_action_bar_test` 4、`desktop_filter_bar_test` 6、`editor_autocomplete_overlay_test` 5、`editor_inline_ai_bar_test` 5、`desktop_window_service_test` 18、`desktop_tray_service_test` 11、`desktop_hotkey_service_test` 9、`desktop_list_keyboard_test` 19、`desktop_filter_test` 14、`desktop_filter_highlight_test` 10、`editor_trigger_detector_test` 15、`editor_tag_suggestions_test` 9、`editor_slash_commands_test` 14。
+- 新增装配级集成测试 `test/widget_tests/desktop_wave2_assembly_test.dart` 4 条：
+  - `W2-INT-01` 标题栏折叠按钮联动 + 命令框打开命令面板；
+  - `W2-INT-02` 筛选条过滤 + `Ctrl+Click` 多选唤出批量条 + 删除二次确认（取消不删）+ 取消选择隐藏；
+  - `W2-INT-03` 编辑区输入 `#工` 弹出标签补全，焦点仍在正文 `EditableText`，Enter 提交为 `#工作/项目 ` 且浮层收起；
+  - `W2-INT-04` 240px 窄栏下筛选条 + 批量条同时展示无溢出。
+- 其余 Wave 0/1 桌面回归（find/replace、Markdown 智能编辑、媒体剪贴板/导入、布局/搜索/标签索引/工作区控制器、命令面板、编辑组件、灯箱、分隔线、`webdav_folder_sync`）：单独复跑全部通过（`+223` 与 `+48`）。
+- 全量 `flutter test --concurrency=1` 分段实测（日志 `wave2_fulltest_2.log` / `wave2_fulltest_rest.log`）：
+  - 前 214 个文件：`+2692`，其中 2 条失败均为 `analytics_contract_test.dart`（夹具写死 2026-11-20 起的日期，客户端按真实当前时间 2026-12-24 判定过期 → 20 条只接受 16 条，**与本波无关、未改 analytics**）；随后在既有 `home_shortcut_pills_test.dart` 第 1 条用例后挂起（历史遗留，已终止进程）。
+  - 挂起文件之后的 53 个文件：`+320`，4 条失败均位于未改动的移动端/导入页测试（`note_editor_local_speech_test` 2 条、`obsidian_import_screen_test` 2 条），在本 Windows 宿主机单独重跑同样失败，与本波改动文件无引用关系。
+- `flutter build windows --release`：**成功**（126.1s，日志 `build\windows\logs\wave2_release_build.log`），产出 `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录确认含 `tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll` 与 `data\flutter_assets\assets\images\app_icon.ico`（8108 字节，与 `windows/runner/resources/app_icon.ico` SHA 一致）。
+- `dart format`：本波改动 / 新增 Dart 文件全部格式化通过。
+
+### 4. 审美红线核对（WINDOWS_UI_AESTHETIC_SPEC 六条）
+
+1. **禁用 Material `Icons.*`**：本波新增 / 改动代码 0 处 `Icons.*`（全部 `SettingsGlyph` 线框图标；标题栏 caption 按钮按 1.5px 线框自绘 `CustomPaint`）。
+2. **禁 Material 蓝焦点 / 大圆角阴影卡 / 底部全宽黑 SnackBar**：焦点与选中统一 `DesktopTokens.accent`；浮层为纸面 `elevatedSurface` + 1px hairline + 轻投影；批量操作反馈走内联 `statusMessage` 而非新增 SnackBar。
+3. **编辑区 / 列表区不铺灰底**：列表面板保持纸面，仅选中行首 2px 竖线 + 极浅 `selectedWash`；标题栏背景 `elevatedSurface` + 底部 1px hairline。
+4. **单栏阅读限宽**：编辑区 740 / 禅模式 1040 维持 Wave 1 设置不变；标题栏、筛选条、批量条不加全宽文本块。
+5. **可点击元素有 `MouseCursor.click` / hover / tooltip**：标题栏按钮（折叠 / 命令框 / caption）、筛选芯片、批量按钮、补全浮层行均有 `MouseRegion(cursor: click)` + hover 高亮 + Tooltip / Semantics；拖动层非点击元素不设 click 光标。
+6. **不得溢出**：`W2-INT-04` 在 240px 窄栏下筛选条（`Wrap` 折行）与批量条（横向滚动）同时展示 `takeException() == null`；`desktop_shell_test` 在 800×600 / 1366×768 / 1920×1080 无溢出。
+
+### 5. 遗留项 / 风险
+
+- 托盘、全局热键、隐藏原生标题栏与最大化/还原同步目前仅经 fake adapter 与 widget 测试验证，**尚未在真实 Windows 桌面做人工实机验收**（托盘菜单点击、关闭到托盘、双击/拖动标题栏、Ctrl+Shift+N 在其他应用前台时唤起）。
+- `EditorInlineAiBar` 只做非流式一次性返回；AI 真实接口未联调；中文输入法下组合词与浮层方向键行为未真机验证（composing 期间已跳过刷新）。
+- `DesktopDateRange.custom` 目前只有数据模型与筛选逻辑，尚无自定义日期选择 UI。
+- 批量导出 Markdown 的 `FilePicker.platform.saveFile` 与批量加标签 / 删除流程仅 widget 测试覆盖到对话框与回调层，未在 Release 真机上点验系统保存对话框。
+- 全量测试中的 2 条 `analytics_contract_test`（时间夹具过期）与 4 条移动端既有测试（`note_editor_local_speech_test`、`obsidian_import_screen_test`）在本机为既有失败；`home_shortcut_pills_test` 仍挂起；均未在 Wave 2 范围内修改。

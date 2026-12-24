@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 // ignore: depend_on_referenced_packages
 import 'package:screen_retriever/screen_retriever.dart';
@@ -131,6 +132,12 @@ class SharedPreferencesDesktopWindowStore implements DesktopWindowStore {
 abstract class DesktopWindowListener {
   /// 原生关闭信号触发时回调。
   void onWindowClose();
+
+  /// 窗口最大化（含双击标题栏 / 系统菜单 / Snap）时回调。
+  void onWindowMaximize();
+
+  /// 窗口退出最大化（还原）时回调。
+  void onWindowUnmaximize();
 }
 
 /// 真实窗口能力抽象接口。
@@ -152,6 +159,15 @@ abstract class DesktopWindowAdapter {
   Future<bool> isMaximized();
 
   Future<void> maximize();
+
+  Future<void> unmaximize();
+
+  Future<void> minimize();
+
+  Future<void> startDragging();
+
+  /// 隐藏原生标题栏（保留系统窗口边框与阴影，改用自绘纸本标题栏）。
+  Future<void> setTitleBarStyleHidden();
 
   Future<void> show();
 
@@ -198,6 +214,21 @@ class WindowManagerDesktopWindowAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> maximize() => windowManager.maximize();
+
+  @override
+  Future<void> unmaximize() => windowManager.unmaximize();
+
+  @override
+  Future<void> minimize() => windowManager.minimize();
+
+  @override
+  Future<void> startDragging() => windowManager.startDragging();
+
+  @override
+  Future<void> setTitleBarStyleHidden() => windowManager.setTitleBarStyle(
+        TitleBarStyle.hidden,
+        windowButtonVisibility: false,
+      );
 
   @override
   Future<void> show() => windowManager.show();
@@ -257,6 +288,12 @@ class _WindowManagerListenerDelegate with WindowListener {
 
   @override
   void onWindowClose() => _delegate.onWindowClose();
+
+  @override
+  void onWindowMaximize() => _delegate.onWindowMaximize();
+
+  @override
+  void onWindowUnmaximize() => _delegate.onWindowUnmaximize();
 }
 
 /// 桌面窗口服务：几何记忆 + 多屏安全校验 + 关闭防丢拦截。
@@ -313,8 +350,17 @@ class DesktopWindowService {
   bool _closing = false;
   DesktopCloseAction _closeAction = DesktopCloseAction.exit;
 
+  /// 窗口最大化状态（标题栏「最大化 / 还原」按钮图标随此值切换）。
+  ///
+  /// 启动恢复时按持久化状态初始化，之后由 `onWindowMaximize` /
+  /// `onWindowUnmaximize` 通知以及 [toggleMaximizeWindow] 同步更新。
+  final ValueNotifier<bool> isMaximizedNotifier = ValueNotifier<bool>(false);
+
   /// 当前关闭行为偏好（默认退出）。
   DesktopCloseAction get closeAction => _closeAction;
+
+  /// 当前是否处于最大化状态。
+  bool get isMaximized => isMaximizedNotifier.value;
 
   /// 关闭流程是否正在进行（防重入判定用）。
   bool get isClosing => _closing;
@@ -354,12 +400,117 @@ class DesktopWindowService {
     );
 
     await _adapter.waitUntilReadyToShow();
+    // 自绘纸本标题栏：隐藏原生标题栏（仅改样式，不动 Win32 窗口类名与标题，
+    // WP-03 的 FindWindowW 单实例唤起不受影响）。
+    await _adapter.setTitleBarStyleHidden();
     await _adapter.setBounds(resolved);
     if (maximized) {
       await _adapter.maximize();
     }
+    isMaximizedNotifier.value = maximized;
     await _adapter.show();
     await _adapter.focus();
+  }
+
+  /// 标题栏「最小化」按钮：走原生最小化（不进托盘）。
+  Future<void> minimizeWindow() async {
+    if (!_enabled) {
+      return;
+    }
+    try {
+      await _adapter.minimize();
+    } on Object {
+      // 平台通道不可用（测试环境）时静默忽略。
+    }
+  }
+
+  /// 标题栏「最大化 / 还原」按钮：切换最大化状态并同步 [isMaximizedNotifier]。
+  Future<void> toggleMaximizeWindow() async {
+    if (!_enabled) {
+      return;
+    }
+    try {
+      final maximized = await _adapter.isMaximized();
+      if (maximized) {
+        await _adapter.unmaximize();
+      } else {
+        await _adapter.maximize();
+      }
+      isMaximizedNotifier.value = !maximized;
+    } on Object {
+      // 平台通道不可用（测试环境）时静默忽略。
+    }
+  }
+
+  /// 标题栏空白区拖动 / 双击：交给原生开始拖动窗口。
+  Future<void> startDraggingWindow() async {
+    if (!_enabled) {
+      return;
+    }
+    try {
+      await _adapter.startDragging();
+    } on Object {
+      // 忽略。
+    }
+  }
+
+  /// 从托盘 / 全局热键唤起：显示并聚焦主窗口。
+  Future<void> showAndFocus() async {
+    if (!_enabled) {
+      return;
+    }
+    try {
+      await _adapter.show();
+      await _adapter.focus();
+    } on Object {
+      // 忽略。
+    }
+  }
+
+  /// 关闭到托盘：窗口隐藏（进程与界面状态保留）。
+  Future<void> hideWindow() async {
+    if (!_enabled) {
+      return;
+    }
+    try {
+      await _adapter.hide();
+    } on Object {
+      // 忽略。
+    }
+  }
+
+  /// 自绘标题栏关闭按钮：复用关闭防丢流程（Alt+F4 / 原生关闭走同一条路径）。
+  Future<void> requestClose() async {
+    if (!_enabled) {
+      return;
+    }
+    await _handleWindowClose();
+  }
+
+  /// 主动同步一次最大化状态（例如从托盘还原后兜底校准）。
+  Future<bool> refreshMaximized() async {
+    if (!_enabled) {
+      return isMaximizedNotifier.value;
+    }
+    try {
+      final maximized = await _adapter.isMaximized();
+      isMaximizedNotifier.value = maximized;
+      return maximized;
+    } on Object {
+      return isMaximizedNotifier.value;
+    }
+  }
+
+  /// 真正销毁窗口（托盘「退出」等不经过原生关闭信号的退出路径使用）。
+  Future<void> destroyWindow() async {
+    if (!_enabled) {
+      return;
+    }
+    try {
+      await _adapter.destroy();
+    } on Object {
+      // 窗口已销毁 / 通道不可用时忽略。
+    }
   }
 
   /// 注入关闭流程所需回调。
@@ -583,5 +734,15 @@ class _ServiceCloseListener implements DesktopWindowListener {
   @override
   void onWindowClose() {
     unawaited(_service._handleWindowClose());
+  }
+
+  @override
+  void onWindowMaximize() {
+    _service.isMaximizedNotifier.value = true;
+  }
+
+  @override
+  void onWindowUnmaximize() {
+    _service.isMaximizedNotifier.value = false;
   }
 }

@@ -12,6 +12,8 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/database_platform.dart';
+import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_tray_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -128,6 +130,19 @@ void main() async {
     await DesktopWindowService.instance.ensureInitialized();
   } on Object catch (error) {
     Log.custom('DesktopWindow').warning('窗口服务初始化失败: $error');
+  }
+  // Wave 2：系统托盘与全局速记热键（非 Windows 自动短路）。菜单动作 / 热键
+  // 回调由 DesktopShell 挂载时注入；这里先让托盘图标与热键在后端就绪，任何
+  // 异常只记日志，不阻塞启动。
+  try {
+    await DesktopTrayService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopTray').warning('托盘服务初始化失败: $error');
+  }
+  try {
+    await DesktopHotkeyService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopHotkey').warning('热键服务初始化失败: $error');
   }
   LicenseRegistry.addLicense(() async* {
     const bodyFontLicenses = {

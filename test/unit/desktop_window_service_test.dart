@@ -79,6 +79,27 @@ class FakeWindowAdapter implements DesktopWindowAdapter {
   }
 
   @override
+  Future<void> unmaximize() async {
+    maximized = false;
+    calls.add('unmaximize');
+  }
+
+  @override
+  Future<void> minimize() async {
+    calls.add('minimize');
+  }
+
+  @override
+  Future<void> startDragging() async {
+    calls.add('startDragging');
+  }
+
+  @override
+  Future<void> setTitleBarStyleHidden() async {
+    calls.add('setTitleBarStyleHidden');
+  }
+
+  @override
   Future<void> show() async {
     calls.add('show');
   }
@@ -360,6 +381,99 @@ void main() {
         DesktopCloseAction.minimizeToTray.name,
       );
       expect(service.closeAction, DesktopCloseAction.minimizeToTray);
+    });
+  });
+
+  group('标题栏窗口控制（Wave 2）', () {
+    test('几何恢复前隐藏原生标题栏，且顺序在 waitUntilReadyToShow 之后', () async {
+      final adapter = FakeWindowAdapter();
+      final service = _buildService(adapter: adapter);
+
+      await service.applyRestoredGeometry();
+
+      final readyIndex = adapter.calls.indexOf('waitUntilReadyToShow');
+      final hiddenIndex = adapter.calls.indexOf('setTitleBarStyleHidden');
+      final showIndex = adapter.calls.indexOf('show');
+      expect(hiddenIndex, greaterThan(readyIndex));
+      expect(hiddenIndex, lessThan(showIndex));
+    });
+
+    test('最大化 / 还原事件同步到 isMaximizedNotifier', () async {
+      final adapter = FakeWindowAdapter();
+      final service = _buildService(adapter: adapter);
+      await service.ensureInitialized();
+
+      adapter.listeners.single.onWindowMaximize();
+      expect(service.isMaximized, isTrue);
+
+      adapter.listeners.single.onWindowUnmaximize();
+      expect(service.isMaximized, isFalse);
+    });
+
+    test('toggleMaximizeWindow 在最大化与还原间切换并同步通知器', () async {
+      final adapter = FakeWindowAdapter();
+      final service = _buildService(adapter: adapter);
+
+      await service.toggleMaximizeWindow();
+      expect(adapter.maximized, isTrue);
+      expect(service.isMaximized, isTrue);
+
+      await service.toggleMaximizeWindow();
+      expect(adapter.maximized, isFalse);
+      expect(service.isMaximized, isFalse);
+    });
+
+    test('最小化 / 开始拖动 / 唤起聚焦 / 隐藏 走适配器', () async {
+      final adapter = FakeWindowAdapter();
+      final service = _buildService(adapter: adapter);
+
+      await service.minimizeWindow();
+      await service.startDraggingWindow();
+      await service.hideWindow();
+      await service.showAndFocus();
+
+      expect(
+        adapter.calls,
+        containsAll(
+          <String>['minimize', 'startDragging', 'hide', 'show', 'focus'],
+        ),
+      );
+    });
+
+    test('requestClose 复用关闭防丢流程并走最小化到托盘回调', () async {
+      final adapter = FakeWindowAdapter();
+      var toTray = false;
+      final service = _buildService(
+        adapter: adapter,
+        onMinimizeToTray: () async {
+          toTray = true;
+        },
+      );
+      await service.setCloseAction(DesktopCloseAction.minimizeToTray);
+
+      await service.requestClose();
+
+      expect(toTray, isTrue);
+      expect(adapter.destroyed, isFalse);
+    });
+
+    test('非 Windows 环境全部动作短路，不触碰适配器', () async {
+      final adapter = FakeWindowAdapter();
+      final service = DesktopWindowService(
+        adapter: adapter,
+        store: FakeWindowStore(),
+        isWindows: false,
+      );
+
+      await service.applyRestoredGeometry();
+      await service.minimizeWindow();
+      await service.toggleMaximizeWindow();
+      await service.startDraggingWindow();
+      await service.showAndFocus();
+      await service.hideWindow();
+      await service.requestClose();
+
+      expect(adapter.calls, isEmpty);
     });
   });
 }

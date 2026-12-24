@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/list/desktop_batch_action_bar.dart';
+import 'package:inkpaper/screens/desktop/list/desktop_filter_bar.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -37,6 +40,18 @@ class DesktopNoteList extends StatefulWidget {
     this.isSearchMode = false,
     this.emptyTitle = '还没有笔记',
     this.emptyHint = '点击「新建笔记」或按 Ctrl+N 开始记录',
+    this.searchQuery = '',
+    this.multiSelectIds = const <String>{},
+    this.filter = const DesktopNoteFilter(),
+    this.onFilterChanged,
+    this.onCtrlSelect,
+    this.onShiftSelect,
+    this.onBatchAddTags,
+    this.onBatchPin,
+    this.onBatchExportMarkdown,
+    this.onBatchDelete,
+    this.onClearMultiSelect,
+    this.statusMessage,
   });
 
   final String title;
@@ -60,6 +75,30 @@ class DesktopNoteList extends StatefulWidget {
   final bool isSearchMode;
   final String emptyTitle;
   final String emptyHint;
+
+  /// 当前搜索关键词（用于列表标题 / 摘要的命中高亮）。
+  final String searchQuery;
+
+  /// 多选集合（`DesktopWorkspaceController.multiSelectIds`）。
+  final Set<String> multiSelectIds;
+
+  /// 当前高级筛选条件；[onFilterChanged] 为空时不显示筛选条（独立使用场景）。
+  final DesktopNoteFilter filter;
+  final ValueChanged<DesktopNoteFilter>? onFilterChanged;
+
+  /// `Ctrl+Click` / `Shift+Click` 多选回调；为空时退化为普通单击。
+  final ValueChanged<Note>? onCtrlSelect;
+  final ValueChanged<Note>? onShiftSelect;
+
+  /// 批量操作回调（底部批量操作条）。
+  final ValueChanged<Set<String>>? onBatchAddTags;
+  final ValueChanged<Set<String>>? onBatchPin;
+  final ValueChanged<Set<String>>? onBatchExportMarkdown;
+  final ValueChanged<Set<String>>? onBatchDelete;
+  final VoidCallback? onClearMultiSelect;
+
+  /// 一次性内联状态提示（批量操作结果等），为空不显示。
+  final String? statusMessage;
 
   @override
   State<DesktopNoteList> createState() => _DesktopNoteListState();
@@ -94,6 +133,9 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final hasBatch = widget.multiSelectIds.isNotEmpty &&
+        widget.onBatchDelete != null &&
+        widget.onClearMultiSelect != null;
     return ColoredBox(
       color: scheme.surface,
       child: Column(
@@ -101,9 +143,41 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
         children: [
           _buildHeader(context),
           _buildSearchField(context),
+          if (widget.onFilterChanged != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: DesktopFilterBar(
+                filter: widget.filter,
+                onChanged: widget.onFilterChanged!,
+              ),
+            ),
           DesktopTokens.hairlineDivider(context),
+          if (widget.statusMessage != null) _buildStatusRow(context),
           Expanded(child: _buildList(context)),
+          if (hasBatch)
+            DesktopBatchActionBar(
+              selectedIds: widget.multiSelectIds,
+              totalCount: widget.totalCount,
+              onAddTags: widget.onBatchAddTags ?? (_) {},
+              onPin: widget.onBatchPin ?? (_) {},
+              onExportMarkdown: widget.onBatchExportMarkdown ?? (_) {},
+              onDelete: widget.onBatchDelete!,
+              onClearSelection: widget.onClearMultiSelect!,
+            ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildStatusRow(BuildContext context) {
+    final muted = DesktopTokens.muted(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Text(
+        widget.statusMessage!,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: DesktopText.meta(context).copyWith(color: muted),
       ),
     );
   }
@@ -302,7 +376,15 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           key: ValueKey('desktop-note-tile-${note.id}'),
           note: note,
           selected: note.id == widget.selectedNoteId,
+          multiSelected: widget.multiSelectIds.contains(note.id),
+          searchQuery: widget.searchQuery,
           onTap: () => widget.onSelect(note),
+          onCtrlTap: widget.onCtrlSelect == null
+              ? null
+              : () => widget.onCtrlSelect!(note),
+          onShiftTap: widget.onShiftSelect == null
+              ? null
+              : () => widget.onShiftSelect!(note),
           onSecondaryTap: (position) => widget.onContextMenu(note, position),
         );
       },
@@ -333,12 +415,24 @@ class _NoteListTile extends StatefulWidget {
     required this.onTap,
     required this.onSecondaryTap,
     super.key,
+    this.multiSelected = false,
+    this.searchQuery = '',
+    this.onCtrlTap,
+    this.onShiftTap,
   });
 
   final Note note;
   final bool selected;
+
+  /// 是否位于批量多选集合中（与当前编辑焦点 [selected] 区分）。
+  final bool multiSelected;
+
+  /// 搜索关键词：非空时标题与摘要命中片段高亮。
+  final String searchQuery;
   final VoidCallback onTap;
   final ValueChanged<Offset> onSecondaryTap;
+  final VoidCallback? onCtrlTap;
+  final VoidCallback? onShiftTap;
 
   @override
   State<_NoteListTile> createState() => _NoteListTileState();
@@ -352,8 +446,13 @@ class _NoteListTileState extends State<_NoteListTile> {
     final accent = DesktopTokens.accent(context);
     final note = widget.note;
     final selected = widget.selected;
+    final multiSelected = widget.multiSelected;
+    final highlighted = selected || multiSelected;
+    final query = widget.searchQuery.trim();
     final title = DesktopNoteText.titleOf(note.content);
     final snippet = DesktopNoteText.snippetOf(note.content);
+    final titleStyle = DesktopText.rowTitle(context, selected: selected);
+    final snippetStyle = DesktopText.rowSnippet(context);
     final todos = TodoParser.countTodos(note.content);
     final hasTodo = (todos['total'] ?? 0) > 0;
     final pending = todos['pending'] ?? 0;
@@ -366,13 +465,30 @@ class _NoteListTileState extends State<_NoteListTile> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
+        onTap: () {
+          final keyboard = HardwareKeyboard.instance;
+          if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+            final ctrl = widget.onCtrlTap;
+            if (ctrl != null) {
+              ctrl();
+              return;
+            }
+          }
+          if (keyboard.isShiftPressed) {
+            final shift = widget.onShiftTap;
+            if (shift != null) {
+              shift();
+              return;
+            }
+          }
+          widget.onTap();
+        },
         onSecondaryTapDown: (details) =>
             widget.onSecondaryTap(details.globalPosition),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 90),
           decoration: BoxDecoration(
-            color: selected
+            color: highlighted
                 ? DesktopTokens.selectedWash(context)
                 : _hovered
                     ? DesktopTokens.hover(context)
@@ -389,7 +505,7 @@ class _NoteListTileState extends State<_NoteListTile> {
               children: [
                 Container(
                   width: 2,
-                  color: selected ? accent : Colors.transparent,
+                  color: highlighted ? accent : Colors.transparent,
                 ),
                 Expanded(
                   child: Padding(
@@ -409,14 +525,20 @@ class _NoteListTileState extends State<_NoteListTile> {
                                 ),
                               ),
                             Expanded(
-                              child: Text(
-                                title,
+                              child: Text.rich(
+                                TextSpan(
+                                  children: highlightSearchTerms(
+                                    title,
+                                    query,
+                                    baseStyle: titleStyle,
+                                    highlightStyle: titleStyle.copyWith(
+                                      color: accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: DesktopText.rowTitle(
-                                  context,
-                                  selected: selected,
-                                ),
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -429,11 +551,20 @@ class _NoteListTileState extends State<_NoteListTile> {
                         if (snippet.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 3),
-                            child: Text(
-                              snippet,
+                            child: Text.rich(
+                              TextSpan(
+                                children: highlightSearchTerms(
+                                  snippet,
+                                  query,
+                                  baseStyle: snippetStyle,
+                                  highlightStyle: snippetStyle.copyWith(
+                                    color: accent,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: DesktopText.rowSnippet(context),
                             ),
                           ),
                         if (tags.isNotEmpty || hasTodo)

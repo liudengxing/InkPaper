@@ -137,7 +137,20 @@ class DesktopWorkspaceController extends ChangeNotifier {
 
   /// 清空多选集合。
   void clearMultiSelect() {
+    if (_multiSelectIds.isEmpty) {
+      return;
+    }
     _multiSelectIds.clear();
+    notifyListeners();
+  }
+
+  /// 原子替换多选集合（`Shift+Click` 连续区间选 / `Ctrl+A` 全选用）。
+  ///
+  /// 一次性写入并只广播一次，避免逐条 toggle 造成中间态重建。
+  void setMultiSelect(Set<String> ids) {
+    _multiSelectIds
+      ..clear()
+      ..addAll(ids);
     notifyListeners();
   }
 

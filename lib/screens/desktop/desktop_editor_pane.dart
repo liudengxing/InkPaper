@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
@@ -16,10 +17,17 @@ import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_drop_zone.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_image_lightbox.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_media_import.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_autocomplete_overlay.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_find_replace_bar.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_inline_ai_bar.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_slash_commands.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_status_bar.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_tag_suggestions.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_trigger_detector.dart';
 import 'package:inkpaper/screens/desktop/editor/markdown_smart_editing.dart';
+import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
+import 'package:inkpaper/services/ai_enhanced_service.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
@@ -105,6 +113,26 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   /// 剪贴板贴图服务（Ctrl+V 先查图片，无图回退纯文本粘贴）。
   final DesktopClipboardService _clipboardService = DesktopClipboardService();
 
+  // ── Wave 2：`#` 标签补全 / `/` 斜杠命令 / Ctrl+J 行内 AI 写作条 ─────────────
+  static const EditorTriggerDetector _triggerDetector = EditorTriggerDetector();
+  static final AIEnhancedService _aiService = AIEnhancedService();
+
+  /// 正文 Stack 的 Key：把浮层锚定到光标所在位置并约束在编辑区内。
+  final GlobalKey _editorStackKey =
+      GlobalKey(debugLabel: 'desktop-editor-stack');
+
+  EditorTrigger? _autocompleteTrigger;
+  List<TagSuggestion> _tagSuggestions = const <TagSuggestion>[];
+  List<SlashCommand> _slashCommands = const <SlashCommand>[];
+  int _autocompleteIndex = 0;
+  String _autocompleteQuery = '';
+
+  bool _aiBarOpen = false;
+  bool _aiContinueWrite = false;
+  int _aiSession = 0;
+  TextRange _aiRange = TextRange.empty;
+  String _aiSelectedText = '';
+
   bool get isDraft => widget.note == null;
 
   EditorViewMode get _viewMode =>
@@ -142,6 +170,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       // 切换笔记时收起文内查找浮条，视图模式保持用户当前选择。
       _findOpen = false;
       _findShowReplace = false;
+      _closeAutocomplete(silent: true);
+      _aiBarOpen = false;
+      _aiSession++;
       final incoming = widget.note?.content ?? widget.draftContent ?? '';
       _savedContent = (widget.note?.content ?? '').trimRight();
       _controller.value = TextEditingValue(
@@ -192,6 +223,8 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     if (_dirty && !isDraft) {
       _debounce = Timer(_autoSaveDelay, () => unawaited(_save()));
     }
+    // 光标 / 文本变化后重新检测 `#`、`/` 触发区间（输入过滤词时实时刷新候选）。
+    _refreshAutocomplete();
   }
 
   /// 供外壳在切换笔记 / 关闭前调用：立刻落盘尚未保存的修改。
@@ -353,6 +386,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
 
   /// 切换编辑器三态视图：注入回调时交给壳层布局控制器持久化，否则仅本地切换。
   void _setViewMode(EditorViewMode mode) {
+    if (mode == EditorViewMode.preview) {
+      _closeAutocomplete();
+    }
     if (widget.onViewModeChanged != null) {
       widget.onViewModeChanged!(mode);
     } else {
@@ -376,6 +412,17 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
 
   /// 编辑区当前是否持有键盘焦点（壳层用于区分 Ctrl+F 作用域）。
   bool get hasEditorFocus => _focusNode.hasFocus;
+
+  /// 供壳层在托盘 / 全局热键唤起后把焦点落回正文（纯阅读态先切回纯编辑）。
+  void focusEditor() {
+    if (!mounted) {
+      return;
+    }
+    if (_viewMode == EditorViewMode.preview) {
+      _setViewMode(EditorViewMode.edit);
+    }
+    _focusNode.requestFocus();
+  }
 
   /// 文内查找浮条是否打开。
   bool get isFindOpen => _findOpen;
@@ -427,6 +474,33 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final text = _controller.text;
     final selection = _controller.selection;
 
+    // 补全浮层打开期间优先截获导航 / 提交 / 关闭键；焦点始终留在正文
+    // `TextField` 内，用户可继续输入过滤词与中文输入法组词。
+    if (_autocompleteTrigger != null) {
+      final count = _autocompleteItemCount;
+      if (key == LogicalKeyboardKey.arrowDown ||
+          key == LogicalKeyboardKey.arrowUp) {
+        if (count > 0) {
+          final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+          setState(() {
+            _autocompleteIndex = (_autocompleteIndex + delta + count) % count;
+          });
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.escape) {
+        _closeAutocomplete();
+        return KeyEventResult.handled;
+      }
+      final isCommitKey = key == LogicalKeyboardKey.enter ||
+          key == LogicalKeyboardKey.numpadEnter ||
+          key == LogicalKeyboardKey.tab;
+      if (isCommitKey && !ctrl && !alt && !shift && count > 0) {
+        _acceptAutocomplete(_autocompleteIndex);
+        return KeyEventResult.handled;
+      }
+    }
+
     if (ctrl && !alt) {
       MarkdownFormatAction? action;
       if (key == LogicalKeyboardKey.keyB) {
@@ -457,6 +531,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         openFind(showReplace: true);
         return KeyEventResult.handled;
       }
+      if (key == LogicalKeyboardKey.keyJ && !shift) {
+        _openInlineAi(continueWrite: false);
+        return KeyEventResult.handled;
+      }
       // 其余 Ctrl 组合（Ctrl+S / Ctrl+N / Ctrl+Shift+F / Ctrl+Shift+Z 等）不拦截。
       return KeyEventResult.ignored;
     }
@@ -478,6 +556,450 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
+  }
+
+  // ── `#` 标签补全 / `/` 斜杠命令浮层 ─────────────────────────────────────────
+
+  int get _autocompleteItemCount =>
+      _autocompleteTrigger?.kind == EditorTriggerKind.tag
+          ? _tagSuggestions.length
+          : _slashCommands.length;
+
+  /// 读取标签候选：优先取 `DesktopTagIndexController.tagCounts` 的完整路径集合
+  /// （包含未展开的父级路径）；面板脱离壳层独立使用时回退当前笔记已有标签。
+  List<String> _tagCandidates() {
+    DesktopTagIndexController? tagIndex;
+    try {
+      tagIndex =
+          Provider.of<DesktopTagIndexController?>(context, listen: false);
+    } on Object {
+      tagIndex = null;
+    }
+    final keys = tagIndex?.tagCounts.keys;
+    if (keys != null && keys.isNotEmpty) {
+      return keys.toList(growable: false);
+    }
+    return const <String>[];
+  }
+
+  void _clearAutocompleteState() {
+    _autocompleteTrigger = null;
+    _tagSuggestions = const <TagSuggestion>[];
+    _slashCommands = const <SlashCommand>[];
+    _autocompleteIndex = 0;
+    _autocompleteQuery = '';
+  }
+
+  void _closeAutocomplete({bool silent = false}) {
+    if (_autocompleteTrigger == null) {
+      return;
+    }
+    if (silent || !mounted) {
+      _clearAutocompleteState();
+      return;
+    }
+    setState(_clearAutocompleteState);
+  }
+
+  /// 根据当前正文与光标位置刷新补全浮层；无触发时自动收起。
+  void _refreshAutocomplete() {
+    if (!mounted) {
+      return;
+    }
+    final value = _controller.value;
+    // 输入法组词中（composing 非空）不切换候选，避免打断中文输入。
+    if (value.composing.isValid && !value.composing.isCollapsed) {
+      return;
+    }
+    final trigger = _viewMode == EditorViewMode.preview
+        ? null
+        : _triggerDetector.detect(value.text, value.selection);
+    if (trigger == null) {
+      _closeAutocomplete();
+      return;
+    }
+    var tagItems = const <TagSuggestion>[];
+    var slashItems = const <SlashCommand>[];
+    if (trigger.kind == EditorTriggerKind.tag) {
+      tagItems = suggestTags(_tagCandidates(), trigger.query);
+      if (tagItems.isEmpty) {
+        _closeAutocomplete();
+        return;
+      }
+    } else {
+      slashItems = filterSlashCommands(trigger.query);
+    }
+    final count = trigger.kind == EditorTriggerKind.tag
+        ? tagItems.length
+        : slashItems.length;
+    final sameTrigger = _autocompleteTrigger != null &&
+        _autocompleteTrigger!.kind == trigger.kind &&
+        _autocompleteTrigger!.start == trigger.start;
+    final queryUnchanged = trigger.query == _autocompleteQuery;
+    setState(() {
+      _autocompleteTrigger = trigger;
+      _tagSuggestions = tagItems;
+      _slashCommands = slashItems;
+      _autocompleteQuery = trigger.query;
+      _autocompleteIndex = sameTrigger && queryUnchanged && count > 0
+          ? _autocompleteIndex.clamp(0, count - 1)
+          : 0;
+    });
+  }
+
+  /// 提交当前高亮的候选项（Enter / Tab / 鼠标点击）。
+  void _acceptAutocomplete(int index) {
+    final trigger = _autocompleteTrigger;
+    if (trigger == null) {
+      return;
+    }
+    final text = _controller.text;
+    if (trigger.start < 0 || trigger.end > text.length) {
+      _closeAutocomplete();
+      return;
+    }
+    if (trigger.kind == EditorTriggerKind.tag) {
+      if (index < 0 || index >= _tagSuggestions.length) {
+        return;
+      }
+      final replacement = '#${_tagSuggestions[index].fullPath} ';
+      final newText =
+          text.replaceRange(trigger.start, trigger.end, replacement);
+      setState(_clearAutocompleteState);
+      _setTextAndSelection(
+        newText,
+        TextSelection.collapsed(offset: trigger.start + replacement.length),
+      );
+      _focusNode.requestFocus();
+      return;
+    }
+    if (index < 0 || index >= _slashCommands.length) {
+      return;
+    }
+    final result = executeSlashCommand(
+      command: _slashCommands[index],
+      text: text,
+      trigger: trigger,
+    );
+    switch (result.kind) {
+      case SlashCommandKind.insertText:
+        final newText = result.newText;
+        final newSelection = result.newSelection;
+        if (newText == null || newSelection == null) {
+          return;
+        }
+        setState(_clearAutocompleteState);
+        _setTextAndSelection(newText, newSelection);
+        _focusNode.requestFocus();
+      case SlashCommandKind.requestImage:
+        _removeAutocompleteTriggerText(trigger);
+        unawaited(_pickImages());
+      case SlashCommandKind.requestAiContinue:
+        _removeAutocompleteTriggerText(trigger);
+        _openInlineAi(continueWrite: true);
+    }
+  }
+
+  void _removeAutocompleteTriggerText(EditorTrigger trigger) {
+    final text = _controller.text;
+    if (trigger.start < 0 || trigger.end > text.length) {
+      setState(_clearAutocompleteState);
+      return;
+    }
+    final newText = text.replaceRange(trigger.start, trigger.end, '');
+    setState(_clearAutocompleteState);
+    _setTextAndSelection(
+      newText,
+      TextSelection.collapsed(offset: trigger.start),
+    );
+  }
+
+  /// 找到正文 `RenderEditable`（用于把浮层锚定到光标位置）。
+  static RenderEditable? _findRenderEditable(RenderObject? node) {
+    if (node == null) {
+      return null;
+    }
+    if (node is RenderEditable) {
+      return node;
+    }
+    RenderEditable? found;
+    node.visitChildren((child) {
+      found ??= _findRenderEditable(child);
+    });
+    return found;
+  }
+
+  Offset? _caretGlobalPosition() {
+    final editable =
+        _findRenderEditable(_focusNode.context?.findRenderObject());
+    if (editable == null || !editable.hasSize) {
+      return null;
+    }
+    final textLength = _controller.text.length;
+    final selection = _controller.selection;
+    final offset = selection.isValid
+        ? selection.extentOffset.clamp(0, textLength)
+        : textLength;
+    try {
+      final caret = editable.getLocalRectForCaret(TextPosition(offset: offset));
+      return editable.localToGlobal(caret.bottomLeft);
+    } on Object {
+      return null;
+    }
+  }
+
+  /// 补全浮层：以光标位置为锚点，限制在编辑区 Stack 内并自动防溢出翻转。
+  Widget _buildAutocompleteLayer(BuildContext context) {
+    final trigger = _autocompleteTrigger!;
+    final stackBox =
+        _editorStackKey.currentContext?.findRenderObject() as RenderBox?;
+    final viewport = stackBox != null && stackBox.hasSize
+        ? stackBox.size
+        : MediaQuery.sizeOf(context);
+    const panelWidth = 320.0;
+    const estimatedHeight = 280.0;
+    var anchor = const Rect.fromLTWH(24, 24, 1, 1);
+    final caretGlobal = _caretGlobalPosition();
+    if (caretGlobal != null && stackBox != null && stackBox.hasSize) {
+      final local = stackBox.globalToLocal(caretGlobal);
+      anchor = Rect.fromLTWH(local.dx, local.dy, 1, 1);
+    }
+    final offset = resolveAutocompleteOffset(
+      anchor: anchor,
+      panelSize: const Size(panelWidth, estimatedHeight),
+      screenSize: viewport,
+      margin: 8,
+    );
+    final isTag = trigger.kind == EditorTriggerKind.tag;
+    final Widget panel;
+    if (isTag) {
+      panel = EditorAutocompleteOverlay(
+        items: _tagSuggestions,
+        selectedIndex: _autocompleteIndex,
+        width: panelWidth,
+        takeFocus: false,
+        onSelect: (suggestion) =>
+            _acceptAutocomplete(_tagSuggestions.indexOf(suggestion)),
+        onDismiss: _closeAutocomplete,
+        onHighlightChanged: (index) {
+          if (index != _autocompleteIndex) {
+            setState(() => _autocompleteIndex = index);
+          }
+        },
+      );
+    } else {
+      panel = SlashCommandMenu(
+        items: _slashCommands,
+        selectedIndex: _autocompleteIndex,
+        width: panelWidth,
+        takeFocus: false,
+        onSelect: (command) =>
+            _acceptAutocomplete(_slashCommands.indexOf(command)),
+        onDismiss: _closeAutocomplete,
+        onHighlightChanged: (index) {
+          if (index != _autocompleteIndex) {
+            setState(() => _autocompleteIndex = index);
+          }
+        },
+      );
+    }
+    return Positioned(left: offset.dx, top: offset.dy, child: panel);
+  }
+
+  // ── Ctrl+J 行内 AI 写作条 / 斜杠「AI 续写」 ──────────────────────────────────
+
+  /// 打开行内 AI 条：[continueWrite] 为 false 时取当前选中文本（未选中不弹出）；
+  /// 为 true 时（斜杠「AI 续写」）以整篇正文为上下文在文末续写。
+  void _openInlineAi({required bool continueWrite}) {
+    final text = _controller.text;
+    final selection = _controller.selection;
+    final TextRange range;
+    final String selected;
+    if (continueWrite) {
+      if (text.trim().isEmpty) {
+        return;
+      }
+      final cursor = selection.isValid
+          ? selection.extentOffset.clamp(0, text.length)
+          : text.length;
+      range = TextRange.collapsed(cursor);
+      selected = text;
+    } else {
+      final valid = selection.isValid &&
+          !selection.isCollapsed &&
+          selection.end <= text.length;
+      if (!valid) {
+        return;
+      }
+      range = TextRange(start: selection.start, end: selection.end);
+      selected = text.substring(range.start, range.end);
+      if (selected.trim().isEmpty) {
+        return;
+      }
+    }
+    _closeAutocomplete(silent: true);
+    setState(() {
+      _aiBarOpen = true;
+      _aiContinueWrite = continueWrite;
+      _aiRange = range;
+      _aiSelectedText = selected;
+      _aiSession++;
+    });
+  }
+
+  void _closeInlineAi() {
+    if (!_aiBarOpen || !mounted) {
+      return;
+    }
+    setState(() {
+      _aiBarOpen = false;
+      _aiSession++;
+    });
+    _focusNode.requestFocus();
+  }
+
+  /// AI 结果「替换」：用结果替换打开 AI 条时记录的选区。
+  void _applyInlineAiReplace(String result) {
+    final text = _controller.text;
+    final start = _aiRange.start.clamp(0, text.length);
+    final end = _aiRange.end.clamp(start, text.length);
+    final newText = text.replaceRange(start, end, result);
+    _closeInlineAi();
+    _setTextAndSelection(
+      newText,
+      TextSelection.collapsed(offset: start + result.length),
+    );
+  }
+
+  /// AI 结果「插入下方」：选区（或续写时的文末）所在行下方空一行插入结果。
+  void _applyInlineAiInsertBelow(String result) {
+    final text = _controller.text;
+    final String newText;
+    final int cursor;
+    if (_aiContinueWrite || text.isEmpty) {
+      final sep = text.isEmpty
+          ? ''
+          : (text.endsWith('\n\n')
+              ? ''
+              : (text.endsWith('\n') ? '\n' : '\n\n'));
+      newText = '$text$sep$result';
+      cursor = newText.length;
+    } else {
+      final anchor = _aiRange.end.clamp(0, text.length);
+      final after = text.substring(anchor);
+      final lineBreak = after.indexOf('\n');
+      final insertAt = lineBreak == -1 ? text.length : anchor + lineBreak + 1;
+      final before = text.substring(0, insertAt);
+      final rest = text.substring(insertAt);
+      if (rest.isEmpty) {
+        final sep = before.endsWith('\n\n')
+            ? ''
+            : (before.endsWith('\n') ? '\n' : '\n\n');
+        newText = '$before$sep$result';
+        cursor = newText.length;
+      } else {
+        newText = '$before$result\n\n$rest';
+        cursor = insertAt + result.length;
+      }
+    }
+    _closeInlineAi();
+    _setTextAndSelection(newText, TextSelection.collapsed(offset: cursor));
+  }
+
+  /// 行内 AI 请求：复用 `AIEnhancedService`（配置取 `AppProvider.appConfig`）。
+  ///
+  /// - 润色 / 扩写 / 提取待办 / 续写走 `continueWriting(customPrompt: ...)`；
+  /// - 总结走 `generateSummary`；`generateSummary` 为全文摘要设计，选区不足
+  ///   200 字会被直接拒绝，此时回退到续写引擎的「要点总结」提示词。
+  Future<String> _requestInlineAi(
+    InlineAiAction action,
+    String selectedText, {
+    BuildContext? context,
+  }) async {
+    final provider =
+        Provider.of<AppProvider>(context ?? this.context, listen: false);
+    final config = provider.appConfig;
+    final apiKey = config.aiApiKey;
+    final apiUrl = config.aiApiUrl;
+    final model = config.aiModel;
+    if (apiKey == null || apiKey.isEmpty || apiUrl == null || apiUrl.isEmpty) {
+      throw StateError('请先在设置中配置 AI 服务（API Key 与接口地址）');
+    }
+    final content = selectedText.trim();
+    if (content.isEmpty) {
+      throw StateError('所选内容为空，无法处理');
+    }
+    Future<String> continueWith(String prompt, {int maxLength = 400}) async {
+      final (text, error) = await _aiService.continueWriting(
+        content: content,
+        apiKey: apiKey,
+        apiUrl: apiUrl,
+        model: model,
+        maxLength: maxLength,
+        allNotes: provider.notes,
+        customPrompt: prompt,
+      );
+      if (error != null) {
+        throw StateError(error);
+      }
+      final trimmed = text?.trim() ?? '';
+      if (trimmed.isEmpty) {
+        throw StateError('AI 未返回内容');
+      }
+      return trimmed;
+    }
+
+    switch (action) {
+      case InlineAiAction.summarize:
+        final (summary, error) = await _aiService.generateSummary(
+          content: content,
+          apiKey: apiKey,
+          apiUrl: apiUrl,
+          model: model,
+          allNotes: provider.notes,
+        );
+        if (error == null && summary != null && summary.trim().isNotEmpty) {
+          return summary.trim();
+        }
+        if (content.length < 200) {
+          return continueWith(
+            '请用简洁的中文要点总结下面这段文字，保留原意，直接输出总结结果，不要解释。',
+            maxLength: 160,
+          );
+        }
+        throw StateError(error ?? 'AI 未返回内容');
+      case InlineAiAction.polish:
+        return continueWith(
+          '请润色下面这段文字：使表达更通顺、准确、精炼，保留原意与原语言，直接输出润色后的正文，不要输出解释或引号。',
+        );
+      case InlineAiAction.expand:
+        return continueWith(
+          '请扩写下面这段文字：保持原意与语气，补充细节与过渡，直接输出扩写后的正文，不要解释。',
+        );
+      case InlineAiAction.extractTodos:
+        return continueWith(
+          '请从下面这段文字中提取可执行的待办事项：每行一条，统一用「- [ ] 」开头，只输出待办列表，不要解释。',
+          maxLength: 300,
+        );
+      case InlineAiAction.continueWrite:
+        final (text, error) = await _aiService.continueWriting(
+          content: content,
+          apiKey: apiKey,
+          apiUrl: apiUrl,
+          model: model,
+          allNotes: provider.notes,
+          customPrompt:
+              config.useCustomPrompt ? config.customContinuationPrompt : null,
+        );
+        if (error != null) {
+          throw StateError(error);
+        }
+        final trimmed = text?.trim() ?? '';
+        if (trimmed.isEmpty) {
+          throw StateError('AI 未返回内容');
+        }
+        return trimmed;
+    }
   }
 
   /// Ctrl+V 拦截：剪贴板是图片时落盘并插入图片语法；返回 `false` 回退纯文本粘贴。
@@ -982,6 +1504,8 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         DesktopTokens.hairlineDivider(context),
         Expanded(
           child: Stack(
+            key: _editorStackKey,
+            clipBehavior: Clip.none,
             children: [
               Positioned.fill(child: _buildEditorArea(context, note, mode)),
               if (_findOpen)
@@ -998,6 +1522,28 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                       onCurrentMatch: _handleFindCurrentMatch,
                       onReplaceApplied: _handleFindReplaceApplied,
                       onClose: closeFind,
+                    ),
+                  ),
+                ),
+              // Wave 2：`#` 标签补全 / `/` 斜杠命令浮层（不抢焦点，锚定光标）。
+              if (_autocompleteTrigger != null)
+                _buildAutocompleteLayer(context),
+              // Wave 2：Ctrl+J 行内 AI 写作条（浮在编辑区底部居中）。
+              if (_aiBarOpen)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 12,
+                  child: Center(
+                    child: EditorInlineAiBar(
+                      key: ValueKey<int>(_aiSession),
+                      selectedText: _aiSelectedText,
+                      continueWrite: _aiContinueWrite,
+                      onReplace: _applyInlineAiReplace,
+                      onInsertBelow: _applyInlineAiInsertBelow,
+                      onDiscard: _closeInlineAi,
+                      onClose: _closeInlineAi,
+                      aiRequest: _requestInlineAi,
                     ),
                   ),
                 ),

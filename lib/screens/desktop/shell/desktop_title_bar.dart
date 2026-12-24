@@ -18,6 +18,9 @@
 // 中央命令触发框 260~360 × 26；右侧三个窗口按钮 44 × 38。
 // ============================================================================
 
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show kPrimaryButton, PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -29,8 +32,8 @@ const double kDesktopTitleBarHeight = 38;
 const double kDesktopCaptionButtonWidth = 44;
 
 /// 中央命令触发框宽度下限 / 上限。
-const double kDesktopCommandBoxMinWidth = 260;
-const double kDesktopCommandBoxMaxWidth = 360;
+const double kDesktopCommandBoxMinWidth = 160;
+const double kDesktopCommandBoxMaxWidth = 380;
 
 /// 中央命令触发框高度。
 const double kDesktopCommandBoxHeight = 26;
@@ -58,6 +61,8 @@ class DesktopTitleBar extends StatelessWidget {
     this.isMaximized = false,
     this.brandLabel = 'InkPaper',
     this.commandHint = '搜索或输入命令…',
+    this.zenMode = false,
+    this.onExitZenMode,
     this.onToggleNav,
     this.onBack,
     this.onOpenCommandPalette,
@@ -90,6 +95,12 @@ class DesktopTitleBar extends StatelessWidget {
   /// 非空时左侧渲染「返回上一页」按钮替代折叠侧边栏按钮（用于二级路由页）。
   final VoidCallback? onBack;
 
+  /// 禅模式：隐藏命令框、品牌文案与同步状态点，仅保留退出按钮、拖动区与窗口三键。
+  final bool zenMode;
+
+  /// 退出禅模式回调；为空时回退到 [onToggleNav]。
+  final VoidCallback? onExitZenMode;
+
   /// 打开命令面板回调。
   final VoidCallback? onOpenCommandPalette;
 
@@ -112,45 +123,68 @@ class DesktopTitleBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       label: '窗口标题栏',
-      child: Stack(
-        children: <Widget>[
-          // 背景层：纸本表面 + 底部发丝线。
-          Container(
-            height: kDesktopTitleBarHeight,
-            decoration: BoxDecoration(
-              color: DesktopTokens.elevatedSurface(context),
-              border: Border(
-                bottom: BorderSide(
-                  color: DesktopTokens.hairline(context),
-                ),
-              ),
-            ),
-          ),
-          // 拖动 / 双击层：位于控件之下，空白区域才命中，避免与内层点击识别器
-          // 在同一手势 arena 竞争。
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanStart: (_) => onBeginDrag?.call(),
-              onDoubleTap: onDoubleTapTitle,
-            ),
-          ),
-          // 上层控件：左侧折叠 + 品牌、中央命令框、右侧状态点与窗口按钮。
-          SizedBox(
-            height: kDesktopTitleBarHeight,
-            child: Row(
+      child: SizedBox(
+        height: kDesktopTitleBarHeight,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : MediaQuery.sizeOf(context).width;
+            const leftReserved = 180.0;
+            final rightReserved = zenMode ? 132.0 : 170.0;
+            final commandWidth =
+                (maxWidth - leftReserved - rightReserved).clamp(
+              kDesktopCommandBoxMinWidth,
+              kDesktopCommandBoxMaxWidth,
+            );
+            return Stack(
               children: <Widget>[
-                _buildLeft(context),
-                Expanded(
-                  child: Center(
-                    child: _buildCommandBox(context),
+                // 背景层：与导航栏统一的 navSurface 纸面 + 底部发丝线。
+                Positioned.fill(
+                  child: Container(
+                    height: kDesktopTitleBarHeight,
+                    decoration: BoxDecoration(
+                      color: DesktopTokens.navSurface(context),
+                      border: Border(
+                        bottom: BorderSide(
+                          color: DesktopTokens.hairline(context),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                _buildRight(context),
+                // 拖动 / 双击层：位于控件之下，Listener 在按下瞬间触发拖动，
+                // 不受手势竞技场约 18px slop 阈值影响，双击第二击不重复进入拖动。
+                Positioned.fill(
+                  child: _TitleBarDragSurface(
+                    onBeginDrag: onBeginDrag,
+                    onDoubleTap: onDoubleTapTitle,
+                  ),
+                ),
+                // 中央命令框：相对整条标题栏精确居中，不受左右区宽度差影响。
+                if (!zenMode)
+                  Positioned.fill(
+                    child: Center(
+                      child: _buildCommandBox(context, commandWidth),
+                    ),
+                  ),
+                // 上层控件：左右贴边排布，优先命中避免窄窗重叠时误触命令框。
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  height: kDesktopTitleBarHeight,
+                  child: zenMode ? _buildZenLeft(context) : _buildLeft(context),
+                ),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  height: kDesktopTitleBarHeight,
+                  child: _buildRight(context),
+                ),
               ],
-            ),
-          ),
-        ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -212,43 +246,67 @@ class DesktopTitleBar extends StatelessWidget {
     );
   }
 
+  // ── 禅模式左侧：极简退出禅模式入口 ──────────────────────────────────────
+
+  Widget _buildZenLeft(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Tooltip(
+        message: '退出禅模式',
+        child: InkWell(
+          onTap: onExitZenMode ?? onToggleNav,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SettingsIcon(
+                  SettingsGlyph.zen,
+                  size: 15,
+                  color: DesktopTokens.icon(context),
+                ),
+                const SizedBox(width: 6),
+                Text('退出禅模式', style: DesktopText.meta(context)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // ── 中央：命令面板触发框 ────────────────────────────────────────────────
 
-  Widget _buildCommandBox(BuildContext context) {
+  Widget _buildCommandBox(BuildContext context, double width) {
     return Tooltip(
       message: '打开命令面板 (Ctrl+K)',
       child: _HoverSurface(
         onTap: onOpenCommandPalette,
         semantics: '打开命令面板 (Ctrl+K)',
         hoverColor: DesktopTokens.hover(context),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minWidth: kDesktopCommandBoxMinWidth,
-            maxWidth: kDesktopCommandBoxMaxWidth,
-          ),
-          child: SizedBox(
-            height: kDesktopCommandBoxHeight,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(
-                children: <Widget>[
-                  SettingsIcon(
-                    SettingsGlyph.search,
-                    size: 14,
-                    color: DesktopTokens.faint(context),
+        child: SizedBox(
+          width: width,
+          height: kDesktopCommandBoxHeight,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: <Widget>[
+                SettingsIcon(
+                  SettingsGlyph.search,
+                  size: 14,
+                  color: DesktopTokens.faint(context),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    commandHint,
+                    overflow: TextOverflow.ellipsis,
+                    style: DesktopText.meta(context),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      commandHint,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopText.meta(context),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  const _KeyCap(label: 'Ctrl K'),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                const _KeyCap(label: 'Ctrl K'),
+              ],
             ),
           ),
         ),
@@ -262,8 +320,10 @@ class DesktopTitleBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        _SyncDot(state: syncState),
-        const SizedBox(width: 4),
+        if (!zenMode) ...<Widget>[
+          _SyncDot(state: syncState),
+          const SizedBox(width: 4),
+        ],
         _CaptionButton(
           tooltip: '最小化',
           semantics: '最小化窗口',
@@ -298,6 +358,68 @@ class DesktopTitleBar extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 标题栏拖动层：`Listener` 左键按下立即回调 `onBeginDrag`，不依赖平移手势
+/// 阈值；300ms 内的第二次相邻按下视为双击第二击，不重复进入原生拖动循环，
+/// 交由 `GestureDetector.onDoubleTap` 触发最大化 / 还原切换。
+class _TitleBarDragSurface extends StatefulWidget {
+  const _TitleBarDragSurface({
+    this.onBeginDrag,
+    this.onDoubleTap,
+  });
+
+  final VoidCallback? onBeginDrag;
+  final VoidCallback? onDoubleTap;
+
+  @override
+  State<_TitleBarDragSurface> createState() => _TitleBarDragSurfaceState();
+}
+
+class _TitleBarDragSurfaceState extends State<_TitleBarDragSurface> {
+  static const Duration _doubleTapWindow = Duration(milliseconds: 300);
+
+  bool _secondTapExpected = false;
+  Timer? _windowTimer;
+
+  void _handlePointerDown(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.mouse &&
+        (event.buttons & kPrimaryButton) == 0) {
+      return;
+    }
+    // 用 Timer 跟踪双击窗口：真实环境与 Widget 测试的假时钟（pump）天然同步，
+    // 不依赖 DateTime.now() 墙钟（测试泵帧推进假时间时墙钟不前进）。
+    final isSecondTap = _secondTapExpected;
+    _windowTimer?.cancel();
+    if (isSecondTap) {
+      _secondTapExpected = false;
+      return;
+    }
+    _secondTapExpected = true;
+    _windowTimer = Timer(_doubleTapWindow, () {
+      _secondTapExpected = false;
+    });
+    widget.onBeginDrag?.call();
+  }
+
+  @override
+  void dispose() {
+    _windowTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onDoubleTap: widget.onDoubleTap,
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: _handlePointerDown,
+        child: const SizedBox.expand(),
+      ),
     );
   }
 }

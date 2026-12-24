@@ -76,22 +76,30 @@ void main() {
       expect(find.text('Ctrl K'), findsOneWidget);
     });
 
-    testWidgets('命令框宽在 260~360 之间、高 26', (tester) async {
+    testWidgets('命令框宽在 160~380 之间、高 26 且相对整条标题栏居中', (tester) async {
       await _pump(tester);
-
-      final constrained = find.byWidgetPredicate(
-        (widget) =>
-            widget is ConstrainedBox &&
-            widget.constraints.minWidth == kDesktopCommandBoxMinWidth &&
-            widget.constraints.maxWidth == kDesktopCommandBoxMaxWidth,
-      );
-      expect(constrained, findsOneWidget);
 
       final box = find.byWidgetPredicate(
         (widget) =>
             widget is SizedBox && widget.height == kDesktopCommandBoxHeight,
       );
       expect(box, findsOneWidget);
+      final size = tester.getSize(box);
+      expect(
+        size.width,
+        inInclusiveRange(
+          kDesktopCommandBoxMinWidth,
+          kDesktopCommandBoxMaxWidth,
+        ),
+      );
+      expect(size.width, kDesktopCommandBoxMaxWidth);
+      expect(
+        tester.getCenter(box).dx,
+        moreOrLessEquals(
+          tester.getCenter(find.byType(DesktopTitleBar)).dx,
+          epsilon: 0.5,
+        ),
+      );
     });
 
     testWidgets('三个窗口按钮均带 Tooltip 与 Semantics', (tester) async {
@@ -228,7 +236,7 @@ void main() {
       );
     });
 
-    testWidgets('标题栏背景取自 elevatedSurface token', (tester) async {
+    testWidgets('标题栏背景取自 navSurface token', (tester) async {
       await _pump(tester);
 
       final container = tester.widget<Container>(
@@ -242,7 +250,7 @@ void main() {
       final barContext = tester.element(find.byType(DesktopTitleBar));
       expect(
         decoration?.color,
-        DesktopTokens.elevatedSurface(barContext),
+        DesktopTokens.navSurface(barContext),
       );
     });
   });

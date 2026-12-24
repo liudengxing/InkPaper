@@ -551,11 +551,8 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
   // 关闭防丢回调由 DesktopShell 挂载时注入；这里失败只记日志，不影响使用。
   unawaited(() async {
     try {
-      await DesktopWindowService.instance.applyRestoredGeometry();
-      if (startMinimized) {
-        // 开机静默启动（--minimized）：恢复几何后立即隐藏，驻留托盘。
-        await DesktopWindowService.instance.hideWindow();
-      }
+      await DesktopWindowService.instance
+          .applyRestoredGeometry(showOnReady: !startMinimized);
     } on Object catch (error) {
       Log.custom('DesktopWindow').warning('恢复窗口几何失败: $error');
     }

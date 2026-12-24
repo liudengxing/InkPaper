@@ -65,6 +65,13 @@ class DesktopTokens {
     return dark ? const Color(0xFF252525) : const Color(0xFFFFFFFF);
   }
 
+  /// 导航栏与标题栏纸面底色：浅色 #FAF9F7，深色 #1A1A1A，
+  /// 与正文纸面 `scheme.surface` 形成克制的明暗微区分。
+  static Color navSurface(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFF1A1A1A) : const Color(0xFFFAF9F7);
+  }
+
   static Color selectedWash(BuildContext context) =>
       accent(context).withValues(alpha: 0.055);
 

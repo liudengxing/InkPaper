@@ -72,9 +72,8 @@ class DesktopNavPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Material(
-      color: scheme.surface,
+      color: DesktopTokens.navSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -96,7 +95,8 @@ class DesktopNavPanel extends StatelessWidget {
                   glyph: SettingsGlyph.book,
                   label: '全部笔记',
                   collapsed: collapsed,
-                  selected: section == DesktopSection.all,
+                  selected: view == DesktopWorkspaceView.notes &&
+                      section == DesktopSection.all,
                   trailing: totalNotes > 0 ? '$totalNotes' : null,
                   tooltip: '全部笔记',
                   onTap: () => onSelectSection(DesktopSection.all),
@@ -105,7 +105,8 @@ class DesktopNavPanel extends StatelessWidget {
                   glyph: SettingsGlyph.clock,
                   label: '最近笔记',
                   collapsed: collapsed,
-                  selected: section == DesktopSection.recent,
+                  selected: view == DesktopWorkspaceView.notes &&
+                      section == DesktopSection.recent,
                   tooltip: '最近笔记',
                   onTap: () => onSelectSection(DesktopSection.recent),
                 ),
@@ -113,7 +114,8 @@ class DesktopNavPanel extends StatelessWidget {
                   glyph: SettingsGlyph.pin,
                   label: '置顶笔记',
                   collapsed: collapsed,
-                  selected: section == DesktopSection.pinned,
+                  selected: view == DesktopWorkspaceView.notes &&
+                      section == DesktopSection.pinned,
                   tooltip: '置顶笔记',
                   onTap: () => onSelectSection(DesktopSection.pinned),
                 ),
@@ -261,7 +263,9 @@ class DesktopNavPanel extends StatelessWidget {
     final rows = <Widget>[];
     final hasChildren = node.children.isNotEmpty;
     final expanded = expandedTags.contains(node.path);
-    final selected = section == DesktopSection.tag && activeTag == node.path;
+    final selected = view == DesktopWorkspaceView.notes &&
+        section == DesktopSection.tag &&
+        activeTag == node.path;
     final accent = DesktopTokens.accent(context);
     final iconColor = selected ? accent : DesktopTokens.icon(context);
 

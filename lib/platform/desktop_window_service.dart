@@ -385,8 +385,9 @@ class DesktopWindowService {
   /// 恢复上次保存的窗口位置 / 尺寸 / 最大化状态；越界则居中回退默认尺寸。
   ///
   /// 应在 `runApp` 之后、首帧就绪时机调用；内部会 `waitUntilReadyToShow`、
-  /// 应用几何、按需最大化，最后 `show()` + `focus()`。
-  Future<void> applyRestoredGeometry() async {
+  /// 应用几何、按需最大化。`showOnReady` 为 true 时最后 `show()` + `focus()`；
+  /// 为 false（开机静默启动 `--minimized`）时仅 `hide()`，不闪现窗口或抢焦点。
+  Future<void> applyRestoredGeometry({bool showOnReady = true}) async {
     if (!_enabled) {
       return;
     }
@@ -408,8 +409,12 @@ class DesktopWindowService {
       await _adapter.maximize();
     }
     isMaximizedNotifier.value = maximized;
-    await _adapter.show();
-    await _adapter.focus();
+    if (showOnReady) {
+      await _adapter.show();
+      await _adapter.focus();
+    } else {
+      await _adapter.hide();
+    }
   }
 
   /// 标题栏「最小化」按钮：走原生最小化（不进托盘）。

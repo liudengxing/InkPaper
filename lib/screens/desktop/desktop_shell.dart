@@ -951,23 +951,30 @@ class _DesktopShellState extends State<DesktopShell>
                   ]),
                   builder: (context, _) {
                     final window = DesktopWindowService.instance;
-                    return DesktopTitleBar(
-                      navCollapsed: _layout.navCollapsed,
-                      syncState: _syncing
-                          ? DesktopTitleSyncState.syncing
-                          : DesktopTitleSyncState.idle,
-                      isMaximized: window.isMaximized,
-                      onToggleNav: _toggleNavFromTitleBar,
-                      onOpenCommandPalette: () =>
-                          unawaited(_openCommandPalette()),
-                      onMinimize: () => unawaited(window.minimizeWindow()),
-                      onMaximizeToggle: () =>
-                          unawaited(window.toggleMaximizeWindow()),
-                      onClose: () => unawaited(window.requestClose()),
-                      onBeginDrag: () =>
-                          unawaited(window.startDraggingWindow()),
-                      onDoubleTapTitle: () =>
-                          unawaited(window.toggleMaximizeWindow()),
+                    return Selector<AppProvider, bool>(
+                      selector: (_, p) => p.lastWebDavResult?.success == false,
+                      builder: (context, lastSyncFailed, _) => DesktopTitleBar(
+                        navCollapsed: _layout.navCollapsed,
+                        zenMode: _layout.zenMode,
+                        syncState: _syncing
+                            ? DesktopTitleSyncState.syncing
+                            : (lastSyncFailed || _conflictCount > 0
+                                ? DesktopTitleSyncState.error
+                                : DesktopTitleSyncState.idle),
+                        isMaximized: window.isMaximized,
+                        onToggleNav: _toggleNavFromTitleBar,
+                        onExitZenMode: _toggleZenMode,
+                        onOpenCommandPalette: () =>
+                            unawaited(_openCommandPalette()),
+                        onMinimize: () => unawaited(window.minimizeWindow()),
+                        onMaximizeToggle: () =>
+                            unawaited(window.toggleMaximizeWindow()),
+                        onClose: () => unawaited(window.requestClose()),
+                        onBeginDrag: () =>
+                            unawaited(window.startDraggingWindow()),
+                        onDoubleTapTitle: () =>
+                            unawaited(window.toggleMaximizeWindow()),
+                      ),
                     );
                   },
                 ),

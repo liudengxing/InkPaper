@@ -398,6 +398,35 @@ void main() {
       expect(hiddenIndex, lessThan(showIndex));
     });
 
+    test('静默启动 showOnReady: false 时恢复几何与最大化状态并隐藏，不 show/focus', () async {
+      final adapter = FakeWindowAdapter();
+      final store = FakeWindowStore()
+        ..bools[DesktopWindowService.keyMaximized] = true;
+      final service = _buildService(adapter: adapter, store: store);
+      await service.ensureInitialized();
+
+      await service.applyRestoredGeometry(showOnReady: false);
+
+      expect(adapter.calls, contains('setTitleBarStyleHidden'));
+      expect(adapter.maximized, isTrue);
+      expect(service.isMaximizedNotifier.value, isTrue);
+      expect(adapter.calls, isNot(contains('show')));
+      expect(adapter.calls, isNot(contains('focus')));
+      expect(adapter.calls.last, 'hide');
+    });
+
+    test('默认 showOnReady: true 行为不变：应用几何后 show + focus 且不 hide', () async {
+      final adapter = FakeWindowAdapter();
+      final service = _buildService(adapter: adapter);
+      await service.ensureInitialized();
+
+      await service.applyRestoredGeometry();
+
+      expect(adapter.calls.last, 'focus');
+      expect(adapter.calls, contains('show'));
+      expect(adapter.calls, isNot(contains('hide')));
+    });
+
     test('最大化 / 还原事件同步到 isMaximizedNotifier', () async {
       final adapter = FakeWindowAdapter();
       final service = _buildService(adapter: adapter);

@@ -624,7 +624,7 @@ test/unit/
   - **既有历史 / 环境失败 7 条**（均与本波改动无引用关系）：`analytics_contract_test.dart` 2 条（时间夹具过期，20 条预期仅 16 条通过）、`note_editor_local_speech_test.dart` 2 条与 `obsidian_import_screen_test.dart` 2 条（Wave 2 已记录的本机历史失败）、`mi05_release_readiness_test.dart` MI5-04 全量下临时目录删除被占用偶发失败；单独复跑 `--plain-name "MI5-04"` **1/1 通过**（`build\windows\logs\wave4_mi05_rerun.log`）。
 - **`flutter build windows --release`**（`build\windows\logs\wave4_final_release_build.log`）：**成功（93.2s）**，产出 `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录含 `local_notifier_plugin.dll`、`record_windows_plugin.dll`、`sherpa-onnx-c-api.dll`、`onnxruntime.dll`、`tray_manager_plugin.dll`、`hotkey_manager_windows_plugin.dll`、`local_auth_windows_plugin.dll` 等；构建日志 **C4819 = 0 / C2220 = 0**。
 - **`dart format`**：本波全部 32 个 Dart 改动 / 新增文件 `--set-exit-if-changed` 通过（0 changed）。
-- **提交记录**（`feature/windows-desktop`，均未 push）：`3c970d0` WP-13 子代理产出 → `ca9ae7b` WP-14 子代理产出 → `317e7ec` WP-15 子代理产出 → `a113708` WP-16 子代理产出 → Wave 4 主控统一装配提交（含本文档，哈希见文末补充提交）。
+- **提交记录**（`feature/windows-desktop`，均未 push）：`3c970d0` WP-13 子代理产出 → `ca9ae7b` WP-14 子代理产出 → `317e7ec` WP-15 子代理产出 → `a113708` WP-16 子代理产出 → `3051ec9` Wave 4 主控统一装配（含本文档；本补充提交补齐最终哈希与验证记录）。
 
 ### 4. 审美红线核对（WINDOWS_UI_AESTHETIC_SPEC 六条）
 

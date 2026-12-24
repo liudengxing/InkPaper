@@ -39,6 +39,7 @@ class DesktopNavPanel extends StatelessWidget {
     required this.onOpenSettings,
     required this.onSyncNow,
     required this.onOpenWebDav,
+    this.showBrand = false,
     super.key,
   });
 
@@ -66,155 +67,153 @@ class DesktopNavPanel extends StatelessWidget {
   final VoidCallback onSyncNow;
   final VoidCallback onOpenWebDav;
 
+  /// 是否在导航栏内部渲染品牌头；壳层默认 false（品牌由标题栏承载）。
+  final bool showBrand;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Material(
       color: scheme.surface,
-      child: SizedBox(
-        width: collapsed
-            ? DesktopTokens.navCollapsedWidth
-            : DesktopTokens.navExpandedWidth,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildBrand(context),
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                collapsed ? 12 : 16,
-                4,
-                collapsed ? 12 : 16,
-                10,
-              ),
-              child: _NewNoteButton(onTap: onNewNote, collapsed: collapsed),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showBrand) _buildBrand(context) else const SizedBox(height: 10),
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              collapsed ? 12 : 16,
+              showBrand ? 4 : 0,
+              collapsed ? 12 : 16,
+              10,
             ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                children: [
-                  _NavItem(
-                    glyph: SettingsGlyph.book,
-                    label: '全部笔记',
-                    collapsed: collapsed,
-                    selected: section == DesktopSection.all,
-                    trailing: totalNotes > 0 ? '$totalNotes' : null,
-                    tooltip: '全部笔记',
-                    onTap: () => onSelectSection(DesktopSection.all),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.clock,
-                    label: '最近笔记',
-                    collapsed: collapsed,
-                    selected: section == DesktopSection.recent,
-                    tooltip: '最近笔记',
-                    onTap: () => onSelectSection(DesktopSection.recent),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.pin,
-                    label: '置顶笔记',
-                    collapsed: collapsed,
-                    selected: section == DesktopSection.pinned,
-                    tooltip: '置顶笔记',
-                    onTap: () => onSelectSection(DesktopSection.pinned),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.checklist,
-                    label: '待办事项',
-                    collapsed: collapsed,
-                    selected: view == DesktopWorkspaceView.todo,
-                    tooltip: '待办事项',
-                    onTap: () => onSelectView(DesktopWorkspaceView.todo),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.trash,
-                    label: '最近删除',
-                    collapsed: collapsed,
-                    selected: view == DesktopWorkspaceView.trash,
-                    trailing: trashCount > 0 ? '$trashCount' : null,
-                    tooltip: '最近删除',
-                    onTap: () => onSelectView(DesktopWorkspaceView.trash),
-                  ),
-                  if (!collapsed) ...[
-                    const SizedBox(height: 14),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 0, 4, 6),
-                      child: Row(
-                        children: [
-                          Text('标签', style: DesktopText.sectionLabel(context)),
-                          const Spacer(),
-                          if (tagTree.isNotEmpty)
-                            Tooltip(
-                              message: '在「全部笔记」中管理标签',
-                              child: SettingsIcon(
-                                SettingsGlyph.tag,
-                                size: 14,
-                                color: DesktopTokens.faint(context),
-                              ),
+            child: _NewNoteButton(onTap: onNewNote, collapsed: collapsed),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+              children: [
+                _NavItem(
+                  glyph: SettingsGlyph.book,
+                  label: '全部笔记',
+                  collapsed: collapsed,
+                  selected: section == DesktopSection.all,
+                  trailing: totalNotes > 0 ? '$totalNotes' : null,
+                  tooltip: '全部笔记',
+                  onTap: () => onSelectSection(DesktopSection.all),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.clock,
+                  label: '最近笔记',
+                  collapsed: collapsed,
+                  selected: section == DesktopSection.recent,
+                  tooltip: '最近笔记',
+                  onTap: () => onSelectSection(DesktopSection.recent),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.pin,
+                  label: '置顶笔记',
+                  collapsed: collapsed,
+                  selected: section == DesktopSection.pinned,
+                  tooltip: '置顶笔记',
+                  onTap: () => onSelectSection(DesktopSection.pinned),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.checklist,
+                  label: '待办事项',
+                  collapsed: collapsed,
+                  selected: view == DesktopWorkspaceView.todo,
+                  tooltip: '待办事项',
+                  onTap: () => onSelectView(DesktopWorkspaceView.todo),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.trash,
+                  label: '最近删除',
+                  collapsed: collapsed,
+                  selected: view == DesktopWorkspaceView.trash,
+                  trailing: trashCount > 0 ? '$trashCount' : null,
+                  tooltip: '最近删除',
+                  onTap: () => onSelectView(DesktopWorkspaceView.trash),
+                ),
+                if (!collapsed) ...[
+                  const SizedBox(height: 14),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 0, 4, 6),
+                    child: Row(
+                      children: [
+                        Text('标签', style: DesktopText.sectionLabel(context)),
+                        const Spacer(),
+                        if (tagTree.isNotEmpty)
+                          Tooltip(
+                            message: '在「全部笔记」中管理标签',
+                            child: SettingsIcon(
+                              SettingsGlyph.tag,
+                              size: 14,
+                              color: DesktopTokens.faint(context),
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
-                    if (tagTree.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          '还没有标签，在笔记里输入 #标签',
-                          style: DesktopText.meta(context),
-                        ),
-                      )
-                    else
-                      for (final node in tagTree)
-                        ..._buildTagRows(context, node, 0),
-                  ],
+                  ),
+                  if (tagTree.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      child: Text(
+                        '还没有标签，在笔记里输入 #标签',
+                        style: DesktopText.meta(context),
+                      ),
+                    )
+                  else
+                    for (final node in tagTree)
+                      ..._buildTagRows(context, node, 0),
                 ],
-              ),
+              ],
             ),
-            DesktopTokens.hairlineDivider(context),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Column(
-                children: [
-                  _NavItem(
-                    glyph: SettingsGlyph.shuffle,
-                    label: '随机漫步',
-                    collapsed: collapsed,
-                    selected: view == DesktopWorkspaceView.randomWalk,
-                    tooltip: '随机漫步',
-                    onTap: () => onSelectView(DesktopWorkspaceView.randomWalk),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.sparkle,
-                    label: 'AI 洞察',
-                    collapsed: collapsed,
-                    selected: view == DesktopWorkspaceView.aiInsight,
-                    tooltip: 'AI 洞察',
-                    onTap: () => onSelectView(DesktopWorkspaceView.aiInsight),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.chat,
-                    label: '问笔记',
-                    collapsed: collapsed,
-                    selected: view == DesktopWorkspaceView.noteChat,
-                    tooltip: '问笔记',
-                    onTap: () => onSelectView(DesktopWorkspaceView.noteChat),
-                  ),
-                  _NavItem(
-                    glyph: SettingsGlyph.settings,
-                    label: '设置',
-                    collapsed: collapsed,
-                    tooltip: '设置',
-                    onTap: onOpenSettings,
-                  ),
-                ],
-              ),
+          ),
+          DesktopTokens.hairlineDivider(context),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Column(
+              children: [
+                _NavItem(
+                  glyph: SettingsGlyph.shuffle,
+                  label: '随机漫步',
+                  collapsed: collapsed,
+                  selected: view == DesktopWorkspaceView.randomWalk,
+                  tooltip: '随机漫步',
+                  onTap: () => onSelectView(DesktopWorkspaceView.randomWalk),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.sparkle,
+                  label: 'AI 洞察',
+                  collapsed: collapsed,
+                  selected: view == DesktopWorkspaceView.aiInsight,
+                  tooltip: 'AI 洞察',
+                  onTap: () => onSelectView(DesktopWorkspaceView.aiInsight),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.chat,
+                  label: '问笔记',
+                  collapsed: collapsed,
+                  selected: view == DesktopWorkspaceView.noteChat,
+                  tooltip: '问笔记',
+                  onTap: () => onSelectView(DesktopWorkspaceView.noteChat),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.settings,
+                  label: '设置',
+                  collapsed: collapsed,
+                  tooltip: '设置',
+                  onTap: onOpenSettings,
+                ),
+              ],
             ),
-            DesktopTokens.hairlineDivider(context),
-            _buildSyncCard(context),
-          ],
-        ),
+          ),
+          DesktopTokens.hairlineDivider(context),
+          _buildSyncCard(context),
+        ],
       ),
     );
   }
@@ -589,17 +588,21 @@ class _NewNoteButton extends StatelessWidget {
                         color: onAccent,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        '新建笔记',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          height: 1.3,
-                          letterSpacing: 0.2,
-                          color: onAccent,
+                      Expanded(
+                        child: Text(
+                          '新建笔记',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.3,
+                            letterSpacing: 0.2,
+                            color: onAccent,
+                          ),
                         ),
                       ),
-                      const Spacer(),
+                      const SizedBox(width: 4),
                       Text(
                         'Ctrl+N',
                         style: TextStyle(

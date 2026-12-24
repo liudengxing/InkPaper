@@ -59,6 +59,7 @@ class DesktopEditorPane extends StatefulWidget {
     this.zenMode = false,
     this.onToggleZenMode,
     this.onDirtyChanged,
+    this.onOpenVoiceModelSettings,
   });
 
   final Note? note;
@@ -83,6 +84,9 @@ class DesktopEditorPane extends StatefulWidget {
 
   /// 未保存脏状态变化回调（供编辑区多标签显示脏标记）。
   final ValueChanged<bool>? onDirtyChanged;
+
+  /// 打开离线语音模型设置（桌面壳注入设置工作区内跳转，避免 push 路由盖住标题栏）。
+  final VoidCallback? onOpenVoiceModelSettings;
 
   @override
   State<DesktopEditorPane> createState() => DesktopEditorPaneState();
@@ -402,7 +406,12 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     if (!mounted) {
       return;
     }
-    unawaited(context.pushNamed('voiceModelSettings'));
+    final openSettings = widget.onOpenVoiceModelSettings;
+    if (openSettings != null) {
+      openSettings();
+    } else {
+      unawaited(context.pushNamed('voiceModelSettings'));
+    }
   }
 
   void _resetVoiceState({required bool cancelService}) {

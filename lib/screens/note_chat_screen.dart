@@ -8,6 +8,8 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/services/notes_qa_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/notes_context_builder.dart';
@@ -21,9 +23,16 @@ import 'package:provider/provider.dart';
 
 /// 「问笔记」：以全库笔记为资料跟 AI 对话。
 class NoteChatScreen extends StatefulWidget {
-  const NoteChatScreen({super.key, this.service});
+  const NoteChatScreen({
+    super.key,
+    this.service,
+    this.embedded = false,
+  });
 
   final NotesQaService? service;
+
+  /// 桌面内嵌工作区模式：不挂载移动端抽屉与 AppBar，功能收进顶部轻量工具行。
+  final bool embedded;
 
   @override
   State<NoteChatScreen> createState() => _NoteChatScreenState();
@@ -387,82 +396,78 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
       key: _scaffoldKey,
       backgroundColor: backgroundColor,
       resizeToAvoidBottomInset: true,
-      drawer: const Sidebar(),
-      drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.2,
-      appBar: AppBar(
-        backgroundColor: backgroundColor,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        surfaceTintColor: Colors.transparent,
-        automaticallyImplyLeading: false,
-        leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
-        centerTitle: true,
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              AppLocalizationsSimple.of(context)?.askNotes ?? '问笔记',
-              style: TextStyle(
-                color: textColor,
-                fontWeight: FontWeight.w600,
-                fontSize: 18,
+      drawer: widget.embedded ? null : const Sidebar(),
+      drawerEdgeDragWidth:
+          widget.embedded ? null : MediaQuery.of(context).size.width * 0.2,
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              backgroundColor: backgroundColor,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              surfaceTintColor: Colors.transparent,
+              automaticallyImplyLeading: false,
+              leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
+              centerTitle: true,
+              title: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    AppLocalizationsSimple.of(context)?.askNotes ?? '问笔记',
+                    style: TextStyle(
+                      color: textColor,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 18,
+                    ),
+                  ),
+                  if (_lastContext != null)
+                    Text(
+                      // 有截断时把"装了多少 / 总共多少"说清楚，别让人以为全读了；
+                      // 检索命中时再补一句"其中多少条和这次问题相关"
+                      _contextLabel(_lastContext!),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDarkMode ? Colors.grey[500] : Colors.grey[600],
+                      ),
+                    ),
+                ],
               ),
-            ),
-            if (_lastContext != null)
-              Text(
-                // 有截断时把"装了多少 / 总共多少"说清楚，别让人以为全读了；
-                // 检索命中时再补一句"其中多少条和这次问题相关"
-                _contextLabel(_lastContext!),
-                style: TextStyle(
-                  fontSize: 11,
-                  color: isDarkMode ? Colors.grey[500] : Colors.grey[600],
+              actions: [
+                // 笔记范围选择入口
+                TextButton.icon(
+                  onPressed: _isSending ? null : _pickRange,
+                  icon: Icon(
+                    Icons.date_range_outlined,
+                    size: 18,
+                    color: iconColor,
+                  ),
+                  label: Text(
+                    _rangeButtonLabel,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: iconColor,
+                      fontWeight: (_range.isActive || _selectedTags.isNotEmpty)
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                    ),
+                  ),
                 ),
-              ),
-          ],
-        ),
-        actions: [
-          // 笔记范围选择入口
-          TextButton.icon(
-            onPressed: _isSending ? null : _pickRange,
-            icon: Icon(
-              Icons.date_range_outlined,
-              size: 18,
-              color: iconColor,
+                if (_messages.isNotEmpty)
+                  IconButton(
+                    tooltip: '清空对话',
+                    icon: Icon(
+                      Icons.delete_outline_rounded,
+                      color: iconColor,
+                      size: 22,
+                    ),
+                    onPressed: _isSending ? null : _clearChat,
+                  ),
+                const SizedBox(width: 4),
+              ],
             ),
-            label: Text(
-              _rangeButtonLabel,
-              style: TextStyle(
-                fontSize: 13,
-                color: iconColor,
-                fontWeight: (_range.isActive || _selectedTags.isNotEmpty)
-                    ? FontWeight.w600
-                    : FontWeight.w400,
-              ),
-            ),
-          ),
-          if (_messages.isNotEmpty)
-            IconButton(
-              tooltip: '清空对话',
-              icon: Icon(
-                Icons.delete_outline_rounded,
-                color: iconColor,
-                size: 22,
-              ),
-              onPressed: _isSending
-                  ? null
-                  : () {
-                      setState(() {
-                        _messages.clear();
-                        _history.clear();
-                        _lastContext = null;
-                      });
-                    },
-            ),
-          const SizedBox(width: 4),
-        ],
-      ),
       body: Column(
         children: [
+          if (widget.embedded) _buildEmbeddedToolbar(),
           Expanded(
             child: Stack(
               fit: StackFit.expand,
@@ -489,6 +494,84 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
             ),
           ),
           _buildInputBar(isDarkMode),
+        ],
+      ),
+    );
+  }
+
+  void _clearChat() {
+    setState(() {
+      _messages.clear();
+      _history.clear();
+      _lastContext = null;
+    });
+  }
+
+  /// 内嵌模式下的单行纸本工具行：上下文范围标签、范围筛选与清空对话。
+  Widget _buildEmbeddedToolbar() {
+    final accent = DesktopTokens.accent(context);
+    final hasActiveRange = _range.isActive || _selectedTags.isNotEmpty;
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: DesktopTokens.hairline(context)),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _lastContext == null
+                ? const SizedBox.shrink()
+                : Text(
+                    _contextLabel(_lastContext!),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DesktopText.meta(context).copyWith(fontSize: 11.5),
+                  ),
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: _isSending ? null : _pickRange,
+            child: SizedBox(
+              height: 32,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SettingsIcon(
+                      SettingsGlyph.filter,
+                      size: 15,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      _rangeButtonLabel,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: accent,
+                        fontWeight:
+                            hasActiveRange ? FontWeight.w600 : FontWeight.w400,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_messages.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            DesktopPaperIconButton(
+              tooltip: '清空对话',
+              glyph: SettingsGlyph.trash,
+              size: 30,
+              iconSize: 16,
+              color: accent,
+              onTap: _isSending ? null : _clearChat,
+            ),
+          ],
         ],
       ),
     );

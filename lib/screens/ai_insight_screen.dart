@@ -6,6 +6,9 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/insight_lens.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_pushed_route_frame.dart';
 import 'package:inkpaper/screens/insight_history_screen.dart';
 import 'package:inkpaper/services/ai_insight_service.dart';
 import 'package:inkpaper/services/insight_history_service.dart';
@@ -16,6 +19,7 @@ import 'package:inkpaper/widgets/insight_live_output.dart';
 import 'package:inkpaper/widgets/insight_reasoning_panel.dart';
 import 'package:inkpaper/widgets/insight_source_sheet.dart';
 import 'package:inkpaper/widgets/insight_summary_card.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
 import 'package:provider/provider.dart';
@@ -48,7 +52,10 @@ enum _InsightRange {
 /// 模板一行一条（图标 36dp 槽 + 标题描述 + 箭头）、行间距 10、主按钮 48 高。
 /// 唯一不抄的是玻璃——纯色底上真玻璃只会发灰（LESSONS §5.5）。
 class AiInsightScreen extends StatefulWidget {
-  const AiInsightScreen({super.key});
+  const AiInsightScreen({super.key, this.embedded = false});
+
+  /// 桌面内嵌工作区模式：不挂载移动端抽屉与 AppBar，顶部保留轻量工具行。
+  final bool embedded;
 
   @override
   State<AiInsightScreen> createState() => _AiInsightScreenState();
@@ -287,65 +294,134 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       child: Scaffold(
         key: _scaffoldKey,
         backgroundColor: backgroundColor,
-        drawer: const Sidebar(),
-        drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.2,
-        appBar: AppBar(
-          backgroundColor: backgroundColor,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          surfaceTintColor: Colors.transparent,
-          automaticallyImplyLeading: false,
-          leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
-          centerTitle: true,
-          title: Text(
-            l10n?.aiInsight ?? 'AI 洞察',
-            style: TextStyle(
-              color: textColor,
-              fontWeight: FontWeight.w600,
-              fontSize: 18,
-            ),
-          ),
-          actions: [
-            if (showResult)
-              IconButton(
-                tooltip: '返回',
-                icon: Icon(Icons.close_rounded, color: iconColor),
-                onPressed: _backToPicker,
+        drawer: widget.embedded ? null : const Sidebar(),
+        drawerEdgeDragWidth:
+            widget.embedded ? null : MediaQuery.of(context).size.width * 0.2,
+        appBar: widget.embedded
+            ? null
+            : AppBar(
+                backgroundColor: backgroundColor,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                surfaceTintColor: Colors.transparent,
+                automaticallyImplyLeading: false,
+                leading: AppBarNavButton.menu(context, onPressed: _openDrawer),
+                centerTitle: true,
+                title: Text(
+                  l10n?.aiInsight ?? 'AI 洞察',
+                  style: TextStyle(
+                    color: textColor,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 18,
+                  ),
+                ),
+                actions: [
+                  if (showResult)
+                    IconButton(
+                      tooltip: '返回',
+                      icon: Icon(Icons.close_rounded, color: iconColor),
+                      onPressed: _backToPicker,
+                    ),
+                  const SizedBox(width: 4),
+                ],
               ),
-            const SizedBox(width: 4),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.embedded) _buildEmbeddedToolbar(showResult),
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: _switchDuration,
+                switchInCurve: Curves.easeOutCubic,
+                switchOutCurve: Curves.easeInCubic,
+                // 进出两页叠在一起做交叉淡入，避免切换瞬间页面高度塌一下
+                layoutBuilder: (current, previous) => Stack(
+                  alignment: Alignment.topCenter,
+                  children: [...previous, if (current != null) current],
+                ),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.02),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+                child: KeyedSubtree(
+                  // 生成中 → 结果也算一次切换，重新渐入一遍
+                  key: ValueKey(
+                    showResult
+                        ? (_generating
+                            ? 'gen'
+                            : (_error != null ? 'error' : 'result'))
+                        : 'picker',
+                  ),
+                  child:
+                      showResult ? _buildResultArea(l10n) : _buildPicker(l10n),
+                ),
+              ),
+            ),
           ],
         ),
-        body: AnimatedSwitcher(
-          duration: _switchDuration,
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
-          // 进出两页叠在一起做交叉淡入，避免切换瞬间页面高度塌一下
-          layoutBuilder: (current, previous) => Stack(
-            alignment: Alignment.topCenter,
-            children: [...previous, if (current != null) current],
-          ),
-          transitionBuilder: (child, animation) => FadeTransition(
-            opacity: animation,
-            child: SlideTransition(
-              position: Tween<Offset>(
-                begin: const Offset(0, 0.02),
-                end: Offset.zero,
-              ).animate(animation),
-              child: child,
-            ),
-          ),
-          child: KeyedSubtree(
-            // 生成中 → 结果也算一次切换，重新渐入一遍
-            key: ValueKey(
-              showResult
-                  ? (_generating
-                      ? 'gen'
-                      : (_error != null ? 'error' : 'result'))
-                  : 'picker',
-            ),
-            child: showResult ? _buildResultArea(l10n) : _buildPicker(l10n),
-          ),
+      ),
+    );
+  }
+
+  /// 内嵌模式下的单行纸本工具行：历史入口 + 结果态返回视角列表，无返回箭头/汉堡菜单。
+  Widget _buildEmbeddedToolbar(bool showResult) {
+    final accent = DesktopTokens.accent(context);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: DesktopTokens.hairline(context)),
         ),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (showResult) ...[
+            DesktopPaperIconButton(
+              tooltip: '返回视角列表',
+              glyph: SettingsGlyph.chevronLeft,
+              size: 30,
+              iconSize: 16,
+              onTap: _backToPicker,
+            ),
+            const SizedBox(width: 6),
+          ],
+          Tooltip(
+            message: '历史记录',
+            child: InkWell(
+              onTap: _openHistory,
+              child: SizedBox(
+                height: 32,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SettingsIcon(
+                        SettingsGlyph.history,
+                        size: 15,
+                        color: accent,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '历史',
+                        style: DesktopText.body(context)
+                            .copyWith(fontSize: 12.5, color: accent),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -501,6 +577,19 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   ///
   /// 不做角标计数——每次进页面都要异步查一次，为了一个数字多一次读库
   /// 不值得；点进去看就是了。
+  void _openHistory() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => widget.embedded
+            ? const DesktopPushedRouteFrame(
+                title: '洞察历史',
+                child: InsightHistoryScreen(),
+              )
+            : const InsightHistoryScreen(),
+      ),
+    );
+  }
+
   Widget _buildHistoryEntry() {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -508,11 +597,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       width: 88,
       height: 52,
       child: _rowCard(
-        onTap: () => Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const InsightHistoryScreen(),
-          ),
-        ),
+        onTap: _openHistory,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

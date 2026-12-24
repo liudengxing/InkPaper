@@ -59,6 +59,7 @@ class DesktopTitleBar extends StatelessWidget {
     this.brandLabel = 'InkPaper',
     this.commandHint = '搜索或输入命令…',
     this.onToggleNav,
+    this.onBack,
     this.onOpenCommandPalette,
     this.onMinimize,
     this.onMaximizeToggle,
@@ -85,6 +86,9 @@ class DesktopTitleBar extends StatelessWidget {
 
   /// 折叠 / 展开侧边栏回调。
   final VoidCallback? onToggleNav;
+
+  /// 非空时左侧渲染「返回上一页」按钮替代折叠侧边栏按钮（用于二级路由页）。
+  final VoidCallback? onBack;
 
   /// 打开命令面板回调。
   final VoidCallback? onOpenCommandPalette;
@@ -157,16 +161,28 @@ class DesktopTitleBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        _CaptionIconButton(
-          tooltip: navCollapsed ? '展开侧边栏' : '折叠侧边栏',
-          semantics: '切换侧边栏',
-          onTap: onToggleNav,
-          child: SettingsIcon(
-            navCollapsed ? SettingsGlyph.menu : SettingsGlyph.sidebar,
-            size: 17,
-            color: DesktopTokens.icon(context),
+        if (onBack != null)
+          _CaptionIconButton(
+            tooltip: '返回',
+            semantics: '返回上一页',
+            onTap: onBack,
+            child: SettingsIcon(
+              SettingsGlyph.chevronLeft,
+              size: 17,
+              color: DesktopTokens.icon(context),
+            ),
+          )
+        else
+          _CaptionIconButton(
+            tooltip: navCollapsed ? '展开侧边栏' : '折叠侧边栏',
+            semantics: '切换侧边栏',
+            onTap: onToggleNav,
+            child: SettingsIcon(
+              navCollapsed ? SettingsGlyph.menu : SettingsGlyph.sidebar,
+              size: 17,
+              color: DesktopTokens.icon(context),
+            ),
           ),
-        ),
         const SizedBox(width: 8),
         Padding(
           padding: const EdgeInsets.only(left: 4),

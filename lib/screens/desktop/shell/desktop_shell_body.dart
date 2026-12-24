@@ -52,6 +52,7 @@ class DesktopShellBody extends StatelessWidget {
     required this.onCancelDraft,
     required this.onTagTap,
     this.onToggleZenMode,
+    this.onOpenVoiceModelSettings,
     super.key,
   });
 
@@ -86,6 +87,7 @@ class DesktopShellBody extends StatelessWidget {
   final VoidCallback onCancelDraft;
   final ValueChanged<String> onTagTap;
   final VoidCallback? onToggleZenMode;
+  final VoidCallback? onOpenVoiceModelSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -95,7 +97,8 @@ class DesktopShellBody extends StatelessWidget {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final compact = width < DesktopTokens.compactBreakpoint;
-        final collapsed = width < DesktopTokens.navCollapseBreakpoint;
+        final collapsed =
+            layout.navCollapsed || width < DesktopTokens.navCollapseBreakpoint;
         final zen = layout.zenMode;
 
         final navWidth =
@@ -113,6 +116,7 @@ class DesktopShellBody extends StatelessWidget {
           onViewModeChanged: layout.setViewMode,
           zenMode: zen,
           onToggleZenMode: onToggleZenMode,
+          onOpenVoiceModelSettings: onOpenVoiceModelSettings,
           dirtyNotifier: editorDirtyNotifier,
           onSelectTab: onSelectTab,
           onCloseTab: onCloseTab,

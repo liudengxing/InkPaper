@@ -52,7 +52,7 @@ class DesktopWorkspacePanel extends StatelessWidget {
           maxContentWidth: 1040,
           scrollable: false,
           padding: EdgeInsets.fromLTRB(0, 0, 0, 0),
-          child: RandomWalkScreen(),
+          child: RandomWalkScreen(embedded: true),
         );
       case DesktopWorkspaceView.aiInsight:
         return const DesktopEmbeddedWorkspace(
@@ -60,7 +60,7 @@ class DesktopWorkspacePanel extends StatelessWidget {
           maxContentWidth: 1040,
           scrollable: false,
           padding: EdgeInsets.fromLTRB(0, 0, 0, 0),
-          child: AiInsightScreen(),
+          child: AiInsightScreen(embedded: true),
         );
       case DesktopWorkspaceView.noteChat:
         return const DesktopEmbeddedWorkspace(
@@ -68,7 +68,7 @@ class DesktopWorkspacePanel extends StatelessWidget {
           maxContentWidth: 1040,
           scrollable: false,
           padding: EdgeInsets.fromLTRB(0, 0, 0, 0),
-          child: NoteChatScreen(),
+          child: NoteChatScreen(embedded: true),
         );
       case DesktopWorkspaceView.syncConflict:
         return _SyncConflictWorkspace(onLocalMutation: onLocalMutation);

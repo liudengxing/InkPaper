@@ -5,13 +5,14 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
-import 'package:inkpaper/screens/desktop/desktop_shell.dart';
 import 'package:inkpaper/screens/about_screen.dart';
 import 'package:inkpaper/screens/ai_insight_screen.dart';
 import 'package:inkpaper/screens/ai_settings_screen.dart';
 import 'package:inkpaper/screens/analytics_consent_screen.dart';
 import 'package:inkpaper/screens/cognitive_map_view.dart';
 import 'package:inkpaper/screens/data_cleanup_screen.dart';
+import 'package:inkpaper/screens/desktop/desktop_shell.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_pushed_route_frame.dart';
 import 'package:inkpaper/screens/donation_screen.dart';
 import 'package:inkpaper/screens/draft_box_screen.dart';
 import 'package:inkpaper/screens/feedback_screen.dart';
@@ -482,7 +483,12 @@ class AppRouter {
               return buildSlideTransition(
                 context: context,
                 state: state,
-                child: NoteDetailScreen(noteId: noteId),
+                child: PlatformCapabilities.isDesktop
+                    ? DesktopPushedRouteFrame(
+                        title: '笔记详情',
+                        child: NoteDetailScreen(noteId: noteId),
+                      )
+                    : NoteDetailScreen(noteId: noteId),
               );
             },
             routes: [
@@ -495,7 +501,12 @@ class AppRouter {
                   return buildSlideTransition(
                     context: context,
                     state: state,
-                    child: NoteDetailScreen(noteId: noteId),
+                    child: PlatformCapabilities.isDesktop
+                        ? DesktopPushedRouteFrame(
+                            title: '笔记详情',
+                            child: NoteDetailScreen(noteId: noteId),
+                          )
+                        : NoteDetailScreen(noteId: noteId),
                   );
                 },
               ),
@@ -584,7 +595,12 @@ class AppRouter {
             context: context,
             state: state,
             begin: const Offset(0, 0.06),
-            child: NoteEditHistoryScreen(noteId: noteId),
+            child: PlatformCapabilities.isDesktop
+                ? DesktopPushedRouteFrame(
+                    title: '历史版本',
+                    child: NoteEditHistoryScreen(noteId: noteId),
+                  )
+                : NoteEditHistoryScreen(noteId: noteId),
           );
         },
       ),

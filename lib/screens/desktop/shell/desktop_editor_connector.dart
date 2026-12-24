@@ -31,6 +31,7 @@ class DesktopEditorConnector extends StatelessWidget {
     this.onCloseTab,
     this.onCloseOthers,
     this.onCloseAll,
+    this.onOpenVoiceModelSettings,
     super.key,
   });
 
@@ -48,6 +49,7 @@ class DesktopEditorConnector extends StatelessWidget {
   final ValueChanged<String>? onCloseTab;
   final ValueChanged<String>? onCloseOthers;
   final VoidCallback? onCloseAll;
+  final VoidCallback? onOpenVoiceModelSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -93,6 +95,7 @@ class DesktopEditorConnector extends StatelessWidget {
                     onViewModeChanged: onViewModeChanged,
                     zenMode: zenMode,
                     onToggleZenMode: onToggleZenMode,
+                    onOpenVoiceModelSettings: onOpenVoiceModelSettings,
                     onDirtyChanged: dirtyNotifier == null
                         ? null
                         : (dirty) => dirtyNotifier!.value = dirty,

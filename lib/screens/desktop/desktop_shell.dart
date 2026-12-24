@@ -1019,6 +1019,8 @@ class _DesktopShellState extends State<DesktopShell>
                           onCancelDraft: _cancelDraft,
                           onTagTap: (tag) => unawaited(_selectTag(tag)),
                           onToggleZenMode: _toggleZenMode,
+                          onOpenVoiceModelSettings: () =>
+                              _openSettings('/voice-model-settings'),
                         ),
                 ),
               ],

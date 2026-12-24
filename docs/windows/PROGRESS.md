@@ -237,3 +237,108 @@ pwsh -NoProfile -File scripts\windows\build_release.ps1              # 全流程
 - `scripts\windows\build_release.ps1` 默认参数（Windows PowerShell 5.1，含 `flutter pub get`）：pub get 退出码 0 → setup_symlinks 16/16 正常 → analyze error=0 / warning=1 放行 → test 20/20 → build 成功（02:11），无 C4819/C2220。
 - `dart format --output=none --set-exit-if-changed`（7 个冲突 Dart 文件）：通过；`.githooks/pre-commit` 在合并提交时通过。
 - 未触碰原工作区 `F:\VibeCoding Project\InkPaper`；`android/` 仅随 `main` 自身提交带入，未做额外改动；`DatabaseService` 表结构未变更。
+
+---
+
+## WP-02 DesktopShell 状态拆解与性能隔离（✅ 完成 · 2026-12-24）
+
+| 项 | 内容 |
+| --- | --- |
+| WP 编号 | `WP-02`（Wave 0 第 2 步，串行单子代理；未创建子代理，未开启 WP-03 及之后任务，未预装插件，未 push） |
+| 分支 / 基线 | `feature/windows-desktop`，HEAD 基线 `762006f`（已合入 main@392432e，版本 1.1.159+10262）；提交信息前缀 `refactor(desktop)`，提交号见 `git log` |
+| 目标 | 把 1226 行巨型 `DesktopShell` 拆为清晰状态层 + 视图壳；顶层 `build()` 移除 `context.watch<AppProvider>()`，各栏按需 `Selector` 精准订阅，避免无关状态变化整棵三栏树重建 |
+| 结果 | `desktop_shell.dart` 由 1226 行降至 **390 行**；既有 11 条 widget 测试 **11/11 零回归**；新增 Controller 单测 **19/19 通过**；`flutter analyze` 0 error，唯一 warning 为既有基线 `_withdrawConsent`；`flutter build windows --debug` 成功 |
+
+### 1. 新目录结构
+
+```
+lib/screens/desktop/
+├── desktop_shell.dart                 # 重构后视图壳（390 行）：组装三栏、全局快捷键、生命周期
+├── desktop_nav_panel.dart            # 既有，未改动
+├── desktop_note_list.dart            # 既有，未改动
+├── desktop_editor_pane.dart           # 既有，未改动
+├── desktop_style.dart / desktop_paper.dart / desktop_tag_tree.dart
+├── desktop_settings_page.dart / desktop_tag_actions.dart / desktop_note_text.dart
+├── state/                            # 新增：4 个轻量 ChangeNotifier
+│   ├── desktop_workspace_controller.dart
+│   ├── desktop_layout_controller.dart
+│   ├── desktop_search_controller.dart
+│   └── desktop_tag_index_controller.dart
+└── shell/                            # 新增：纯展示连接器 / 组装体 / 交互辅助
+    ├── desktop_nav_connector.dart
+    ├── desktop_note_list_connector.dart
+    ├── desktop_editor_connector.dart
+    ├── desktop_shell_body.dart
+    ├── desktop_shell_actions.dart
+    ├── desktop_shell_shortcuts.dart
+    └── desktop_note_visibility.dart
+
+test/unit/
+├── desktop_workspace_controller_test.dart
+├── desktop_search_controller_test.dart
+├── desktop_tag_index_controller_test.dart
+└── desktop_layout_controller_test.dart
+```
+
+### 2. 4 个 Controller 对外接口摘要
+
+**`DesktopWorkspaceController`**（`state/desktop_workspace_controller.dart`，无注入依赖）
+- 构造：`DesktopWorkspaceController()`
+- 可读状态：`section`（`DesktopSection`）、`activeTag`、`selectedNoteId`、`cachedSelectedNote`、`creatingDraft`、`draftSeed`、`multiSelectIds`（不可变视图）、`settingsOpen`、`settingsLocation`、`hasSelection`
+- 公开方法：`selectSection(DesktopSection)`、`selectTag(String)`、`selectNote(Note)`、`startNewNote({String? seed})`、`cancelDraft()`、`onDraftCreated(Note)`、`onNoteDeleted(Note)`、`clearSelection()`、`openSettings(String location)`、`closeSettings()`、`toggleMultiSelect(String)`、`clearMultiSelect()`、`retagActiveTag(String oldTag, String newTag)`
+
+**`DesktopLayoutController`**（`state/desktop_layout_controller.dart`，存储可注入，可单测）
+- 存储接口：`abstract class DesktopLayoutStore { Future<double?> readDouble(String); Future<void> writeDouble(String, double); Future<bool?> readBool(String); Future<void> writeBool(String, bool); }`；生产实现 `SharedPreferencesDesktopLayoutStore`（默认走 `SharedPreferences.getInstance()`）
+- 构造：`DesktopLayoutController({DesktopLayoutStore? store})`
+- 持久化 key：`desktop.layout.navWidth`、`desktop.layout.listWidth`、`desktop.layout.navCollapsed`、`desktop.layout.zenMode`、`desktop.layout.editorPreview`
+- 安全默认 / 钳制：左栏默认 224（180–320）、中栏默认 316（240–460）；折叠 / 禅模式 / 预览模式默认 false；读取或写入异常均回退默认值、不阻塞界面
+- 可读状态：`navWidth`、`listWidth`、`navCollapsed`、`zenMode`、`previewMode`、`isLoaded`
+- 公开方法：`load()`、`setNavWidth(double)`、`setListWidth(double)`、`setNavCollapsed(bool)`、`setZenMode(bool)`、`setPreviewMode(bool)`
+
+**`DesktopSearchController`**（`state/desktop_search_controller.dart`，取数函数注入）
+- 取数类型：`typedef DesktopSearchFetcher = Future<NoteSearchPage> Function(String query, {String? afterCreatedAt, String? afterId})`
+- 构造：`DesktopSearchController({Duration debounceDuration = const Duration(milliseconds: 220)})`
+- 可读状态：`query`、`trimmedQuery`、`isSearching`、`results`（不可变）、`hasMore`、`loading`、`searchSeq`
+- 公开方法：`onChanged(String value, {required DesktopSearchFetcher fetcher})`（220ms 防抖）、`clear()`、`runSearch({required bool reset, required DesktopSearchFetcher fetcher})`（`_searchSeq` 序号竞态保护）、`loadMore({required DesktopSearchFetcher fetcher})`、`dispose()`
+
+**`DesktopTagIndexController`**（`state/desktop_tag_index_controller.dart`，可见笔记取数注入）
+- 取数类型：`typedef DesktopVisibleNotesFetcher = Future<List<Note>> Function()`
+- 构造：`DesktopTagIndexController({required DesktopVisibleNotesFetcher fetchVisibleNotes})`
+- 可读状态：`tagCounts`（不可变）、`expandedTags`（不可变）、`isLoading`、`tagTree`
+- 公开方法：`refreshIfRevisionChanged(int currentRevision, {required bool isInitialized})`（监听 `DatabaseService.notesRevision` 后排微任务重建）、`onOptimisticDelete()`（乐观删除后主动重建，刷新标签计数）、`reload()`（带重入排队 `_reloadPending`）、`toggleExpanded(String)`、`expandParents(List<String>)`、`retireTagPrefix(String)`、`tagExists(String)`
+
+### 3. 改动 / 新增文件清单
+
+- 修改：`lib/screens/desktop/desktop_shell.dart`（1226 → 390 行；未改动 `desktop_nav_panel.dart` / `desktop_note_list.dart` / `desktop_editor_pane.dart`，三者仅经既有 props 接线，无最小改动）
+- 新增 `state/`：4 个 Controller（见上）
+- 新增 `shell/`：
+  - `desktop_nav_connector.dart`：`Consumer2<Workspace, TagIndex>` + `Selector<AppProvider, _NavSlice>`（订阅总笔记数 / WebDAV 配置 / 上次结果）
+  - `desktop_note_list_connector.dart`：`Consumer2<Workspace, Search>` + `Selector<AppProvider, _ListSlice>`（订阅笔记集合 / 排序 / 加载态 / 续页态）
+  - `desktop_editor_connector.dart`：`Consumer2<Workspace, Search>` + `Selector<AppProvider, Note?>`（按选中 id 精准订阅笔记内容）
+  - `desktop_shell_body.dart`：窗口断点 + 紧凑 / 三栏组装体；紧凑态用 `Consumer<Workspace>` 判定是否让位给编辑区
+  - `desktop_shell_actions.dart`：笔记 / 标签右键菜单、标签重命名 / 删除、刷新、续页、WebDAV 立即同步、分享内容落库
+  - `desktop_shell_shortcuts.dart`：全局快捷键映射构建（Ctrl/⌘+N、Ctrl/⌘+F、Ctrl/⌘+S、Ctrl+1~4、F5、Esc）
+  - `desktop_note_visibility.dart`：分区 / 标签 / 搜索态可见列表纯函数 + 标题 / 空态文案
+- 新增测试：`test/unit/desktop_workspace_controller_test.dart`（6）、`desktop_search_controller_test.dart`（4）、`desktop_tag_index_controller_test.dart`（5）、`desktop_layout_controller_test.dart`（4），合计 19 条
+
+### 4. 订阅方式与顶层 build 核验
+
+- 顶层 `desktop_shell.dart` 的 `build()` 已**无** `context.watch<AppProvider>()`、`Provider.of<AppProvider>(context)`（非 listen:false）；唯一 `Provider.of` 已在 `didChangeDependencies` 改为 `context.read<AppProvider>()`（仅用于挂 Provider 监听，不触发重建）。
+- Provider 侧切片订阅全部位于 `shell/` 连接器：导航 `_NavSlice`、列表 `_ListSlice`、编辑区 `Note?`；工作区 / 标签索引 / 搜索状态由对应 `Consumer` / `Consumer2` 隔离。
+- 壳层仅保留一个到 `DesktopWorkspaceController` 的监听（设置工作区显隐与 location 等壳层分支状态触发重建）；各栏内部状态订阅不受影响。
+
+### 5. 验证记录（2026-12-24）
+
+- `dart format`：改动 / 新增 Dart 文件全部格式化通过（pre-commit 钩子 `dart format --output=none --set-exit-if-changed`）。
+- `flutter analyze lib/screens/desktop/ test/unit/`：0 error / 0 warning / 0 info；全量 `flutter analyze`：**0 error**，warning 1（既有 `lib/services/analytics/analytics_coordinator.dart:520 _withdrawConsent`，本轮未改该文件），其余为既有 info。
+- `flutter test test/widget_tests/desktop_shell_test.dart`：**11/11 全部通过**（既有测试文件未改动、零回归；快捷键与纸本视觉兼容）。
+- 新增 Controller 单测：**19/19 全部通过**——搜索 220ms 防抖（窗口内不取数、连续输入只触发一次）、`_searchSeq` 迟到结果丢弃、清空重置；删除笔记后标签计数刷新、重建异常保留旧计数、展开态退役；布局宽度 / 折叠 / 禅模式 / 预览模式经内存 fake 存储持久化并可被新实例读回、越界钳制、读取失败回退默认；工作区选择 / 草稿 / 设置 / 标签跟随。
+- `flutter build windows --debug`：成功，产物 `build\windows\x64\runner\Debug\inkpaper.exe`（约 72.3s）。
+- 白名单核验：未改 `pubspec.yaml` / `pubspec.lock` / `android/` / `windows/` / `lib/models/` / `lib/providers/` / `lib/services/` / 既有测试文件；未引入新依赖；原仓库 `F:\VibeCoding Project\InkPaper` 全程只读。
+
+### 6. 遗留项 / 风险
+
+- `DesktopLayoutController` 已持有宽度 / 折叠 / 禅模式 / 预览模式并接入持久化，但左 / 中栏拖拽改宽、左栏折叠 toggle 的 UI 尚未接线（属 WP-08 分栏拖拽）；当前宽度仍按既有断点硬编码计算。
+- 编辑器预览模式当前仍由 `DesktopEditorPane` 内部状态持有；Controller 的 `previewMode` 已持久化预留，待 WP-06 编辑区重写时真正接通。
+- 多选集合 `multiSelectIds` 为占位状态，批量操作 UI 留给 WP-09。
+- 本轮未跑全量 `flutter test`（既有 `home_shortcut_pills_test.dart` 挂起为历史遗留）；仅回归了桌面 widget 测试与新增 Controller 单测。

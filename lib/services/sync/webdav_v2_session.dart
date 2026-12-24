@@ -19,6 +19,7 @@ class WebDavV2Session {
   Future<WebDavV2Result> run({
     required Future<void> Function(Transaction txn, WebDavV2Revision next)
         apply,
+    Future<void> Function(WebDavV2Result result)? prepare,
     bool confirmedEmptyForCreation = false,
   }) async {
     final scope = (db.path == inMemoryDatabasePath ? db : db.path, libraryId);
@@ -40,6 +41,8 @@ class WebDavV2Session {
         edits: batch.map((item) => item.edit),
         confirmedEmptyForCreation: confirmedEmptyForCreation,
       );
+      // Download and verify attachments before opening the write transaction.
+      await prepare?.call(result);
       await db.transaction((txn) async {
         final queue = WebDavV2Queue(txn);
         await queue.replaceConflicts(result);

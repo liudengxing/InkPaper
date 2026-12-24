@@ -30,6 +30,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
 
   bool _obscurePassword = true;
   bool _enabled = false;
+  bool _syncV2Enabled = false;
   bool _autoBackup = false; // 改为自动备份
   bool _backupImages = true;
   bool _backupRecordings = false;
@@ -74,6 +75,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     _passwordController.text = config.password;
     _syncPathController.text = config.syncPath;
     _enabled = config.enabled;
+    _syncV2Enabled = config.syncV2Enabled;
     _autoBackup = config.autoSync; // 兼容旧配置
     _backupImages = config.backupImages;
     _backupRecordings = config.backupRecordings;
@@ -355,6 +357,16 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             SettingsSection(
               title: l10n?.timedBackupSettings ?? '定时备份',
               children: [
+                SettingsSwitchRow(
+                  glyph: SettingsGlyph.draft,
+                  title: '双向同步 V2（实验性）',
+                  subtitle: '默认关闭。开启后使用条件请求进行多端双向同步，切完立即生效。',
+                  value: _syncV2Enabled,
+                  onChanged: (value) {
+                    setState(() => _syncV2Enabled = value);
+                    unawaited(_persistBackupPolicy());
+                  },
+                ),
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.draft,
                   title: l10n?.backupImageAttachments ?? '备份图片附件',
@@ -664,6 +676,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         password: _passwordController.text,
         syncPath: _syncPathController.text.trim(),
         enabled: _enabled,
+        syncV2Enabled: _syncV2Enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
         backupRecordings: _backupRecordings,
@@ -709,6 +722,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     try {
       await appProvider.updateWebDavBackupPolicy(
         enabled: _enabled,
+        syncV2Enabled: _syncV2Enabled,
         backupImages: _backupImages,
         backupRecordings: _backupRecordings,
         autoSync: _autoBackup,
@@ -747,6 +761,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         current.password == nextPassword &&
         current.syncPath == nextSyncPath &&
         current.enabled == _enabled &&
+        current.syncV2Enabled == _syncV2Enabled &&
         current.autoSync == _autoBackup &&
         current.backupImages == _backupImages &&
         current.backupRecordings == _backupRecordings &&
@@ -760,6 +775,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       password: nextPassword,
       syncPath: nextSyncPath,
       enabled: _enabled,
+      syncV2Enabled: _syncV2Enabled,
       autoSync: _autoBackup,
       backupImages: _backupImages,
       backupRecordings: _backupRecordings,
@@ -799,6 +815,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         password: _passwordController.text,
         syncPath: _syncPathController.text.trim(),
         enabled: _enabled,
+        syncV2Enabled: _syncV2Enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
         backupRecordings: _backupRecordings,
@@ -1251,6 +1268,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         password: _passwordController.text,
         syncPath: _syncPathController.text.trim(),
         enabled: _enabled,
+        syncV2Enabled: _syncV2Enabled,
         autoSync: _autoBackup,
         backupImages: _backupImages,
         backupRecordings: _backupRecordings,

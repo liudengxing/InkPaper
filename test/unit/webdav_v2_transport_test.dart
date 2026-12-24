@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/webdav_config.dart';
+import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/sync/webdav_v2_http.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 const _config = WebDavConfig(
   serverUrl: 'https://example.invalid/dav',
@@ -30,6 +35,80 @@ void main() {
   });
 
   tearDown(() => transport.close());
+
+  test(
+      'explicit setup, two real note databases, automatic pull and missing manifest protection',
+      () async {
+    sqfliteFfiInit();
+    final root = await Directory.systemTemp.createTemp('ip_v2_setup');
+    addTearDown(() => root.delete(recursive: true));
+    final service = DatabaseService();
+    final config = _config.copyWith(enabled: true);
+    transport.close();
+    transport = HttpOverrides.runWithHttpOverrides(
+      () => WebDavV2HttpTransport(config),
+      _ClientOverride(server),
+    );
+    final client = WebDavV2Client(
+      service,
+      config,
+      transport: transport,
+      backupRoot: root,
+    );
+    Future<Database> open() async {
+      final db = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          singleInstance: false,
+          version: DatabaseService.schemaVersion,
+          onCreate: (db, _) => DatabaseService.createSchema(db),
+        ),
+      );
+      addTearDown(db.close);
+      DatabaseService.debugOverrideDatabase(db);
+      return db;
+    }
+
+    final a = await open();
+    addTearDown(() => DatabaseService.debugOverrideDatabase(null));
+    await expectLater(client.sync(), throwsA(isA<WebDavV2SetupRequired>()));
+    expect(server.requests, isEmpty);
+    final now = DateTime(2026, 12, 20);
+    await service.saveNote(
+      Note(id: 'note-a', content: '手机正文', createdAt: now, updatedAt: now),
+    );
+    await client.sync(allowSetup: true);
+    expect(server.files, contains('${_root}manifest.json'));
+    final b = await open();
+    await client.sync(allowSetup: true);
+    final imported = (await service.getNotes()).single;
+    expect(imported.content, '手机正文');
+    await service.saveNote(
+      imported.copyWith(
+        content: '电脑编辑',
+        updatedAt: now.add(const Duration(minutes: 1)),
+      ),
+    );
+    await client.sync();
+    DatabaseService.debugOverrideDatabase(a);
+    await client.sync();
+    expect((await service.getNotes()).single.content, '电脑编辑');
+    expect(
+      await root.list(recursive: true).where((f) => f is File).length,
+      2,
+    );
+    DatabaseService.debugOverrideDatabase(b);
+    server.files.remove('${_root}manifest.json');
+    await expectLater(client.sync(allowSetup: true), throwsStateError);
+    expect(server.files.containsKey('${_root}manifest.json'), isFalse);
+    final changed = WebDavV2Client(
+      service,
+      config.copyWith(username: 'other'),
+      transport: transport,
+      backupRoot: root,
+    );
+    await expectLater(changed.sync(), throwsA(isA<WebDavV2SetupRequired>()));
+  });
 
   test('creates scoped collections and preserves conditional headers',
       () async {
@@ -337,6 +416,15 @@ class _MemoryDav {
     }
     final path = request.path;
     switch (request.method) {
+      case 'PROPFIND':
+        final locations = {
+          path,
+          ...collections.where((key) => key.startsWith(path)),
+          ...files.keys.where((key) => key.startsWith(path)),
+        };
+        final xml =
+            '<d:multistatus xmlns:d="DAV:">${locations.map((location) => '<d:response><d:href>${Uri(path: location)}</d:href></d:response>').join()}</d:multistatus>';
+        return _Response(207, chunks: Stream.value(utf8.encode(xml)));
       case 'MKCOL':
         return _Response(
           collections.add(path)

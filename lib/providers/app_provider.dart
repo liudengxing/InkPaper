@@ -29,6 +29,7 @@ import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
 import 'package:inkpaper/services/recording_cleanup_service.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
+import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/unified_reference_manager.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart';
@@ -2751,9 +2752,12 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
         _webDavStore.config = storedConfig.copyWith(password: resolvedPassword);
 
-        // 如果启用了 WebDAV，初始化服务
         if (_webDavStore.config.enabled && _webDavStore.config.isValid) {
-          await _initializeWebDavService();
+          if (_webDavStore.config.syncV2Enabled) {
+            _startWebDavAutoBackup();
+          } else {
+            await _initializeWebDavService();
+          }
         }
       }
     } on Object catch (_) {
@@ -2784,7 +2788,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
       // 🔧 改进：保存配置时不立即连接服务器，避免网络问题导致保存失败
       // 只在明确需要时才初始化（如执行备份/恢复操作）
-      if (!skipInitialize) {
+      if (!skipInitialize && !config.syncV2Enabled) {
         // 重新初始化服务（可能抛出网络异常）
         if (config.enabled && config.isValid) {
           await _initializeWebDavService();
@@ -2797,6 +2801,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
             oldConfig.password != config.password ||
             oldConfig.syncPath != config.syncPath ||
             oldConfig.enabled != config.enabled ||
+            oldConfig.syncV2Enabled != config.syncV2Enabled ||
             oldConfig.backupImages != config.backupImages;
 
         if (connectionChanged) {
@@ -2824,6 +2829,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     required bool autoSync,
     required int autoSyncInterval,
     bool? enabled,
+    bool? syncV2Enabled,
     bool? backupImages,
     bool? backupRecordings,
   }) async {
@@ -2834,6 +2840,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
     final updated = _webDavStore.config.copyWith(
       enabled: enabled,
+      syncV2Enabled: syncV2Enabled,
       backupImages: backupImages,
       backupRecordings: backupRecordings,
       autoSync: autoSync,
@@ -2908,17 +2915,43 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   }
 
   /// 执行 WebDAV 同步
-  Future<SyncStats?> syncWithWebDav() async {
-    if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
+  /// 执行 WebDAV 同步。默认走 V1（[WebDavSyncEngine]），仅当 `syncV2Enabled == true`
+  /// 时走 opt-in 的 [WebDavV2Client]。
+  Future<SyncStats?> syncWithWebDav({
+    WebDavConfig? candidate,
+    Future<bool> Function()? confirmV2Setup,
+  }) async {
+    final config = candidate ?? _webDavStore.config;
+    if (!config.enabled || !config.isValid) {
       return null;
     }
 
     _beginWebDavTransfer();
     try {
-      if (_webDavStore.syncEngine == null) {
-        await _initializeWebDavService();
+      if (candidate != null) {
+        await updateWebDavConfig(config, skipInitialize: true);
       }
-      final stats = await _webDavStore.syncEngine!.sync();
+      SyncStats stats;
+      if (config.syncV2Enabled) {
+        final client = WebDavV2Client(_databaseService, config);
+        try {
+          stats = await client.sync();
+        } on WebDavV2SetupRequired {
+          if (confirmV2Setup == null) {
+            rethrow;
+          }
+          if (!await confirmV2Setup() ||
+              !identical(_webDavStore.config, config)) {
+            return null;
+          }
+          stats = await client.sync(allowSetup: true);
+        }
+      } else {
+        if (_webDavStore.syncEngine == null) {
+          await _initializeWebDavService();
+        }
+        stats = await _webDavStore.syncEngine!.sync();
+      }
 
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
       // 只刷新已浏览的窗口：整库回填会把分页状态归零，滑到底按第 1 页

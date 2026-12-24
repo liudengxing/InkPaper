@@ -123,7 +123,7 @@ class WebDavV2Conflict {
 }
 
 class WebDavV2Manifest {
-  factory WebDavV2Manifest._decode(List<int> bytes) {
+  factory WebDavV2Manifest.decode(List<int> bytes) {
     final json = _decodeObject(bytes);
     final protocol = json['protocol'];
     if (protocol is! int) {
@@ -474,7 +474,7 @@ class WebDavV2 {
     if (!isWebDavV2StrongEtag(etag)) {
       throw const WebDavV2Exception(WebDavV2Failure.invalidEtag);
     }
-    final manifest = WebDavV2Manifest._decode(response.body);
+    final manifest = WebDavV2Manifest.decode(response.body);
     if (manifest.libraryId != libraryId) {
       throw const WebDavV2Exception(WebDavV2Failure.libraryMismatch);
     }

@@ -120,6 +120,7 @@ dependencies:
 
   # 加密库
   crypto: ^3.0.3
+  xml: ^6.6.1
   pointycastle: ^3.9.1
   
   # HTTP 解析

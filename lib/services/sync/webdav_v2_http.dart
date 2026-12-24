@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/services/sync/webdav_v2.dart';
+import 'package:xml/xml.dart';
 
 enum WebDavV2ProbeFailure {
   requestFailed,
@@ -82,6 +83,48 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
   final int _revisionMaxBytes;
   final HttpClient _client;
   final Set<String> _knownCollections = <String>{};
+
+  /// A missing manifest alone is not proof that it is safe to initialize.
+  Future<bool> namespaceIsEmpty() async {
+    final reply = await _request('PROPFIND', ['']);
+    if (reply.statusCode == 404) {
+      return true;
+    }
+    if (reply.statusCode != 207) {
+      return false;
+    }
+    final root = XmlDocument.parse(utf8.decode(reply.body)).rootElement;
+    if (root.name.local != 'multistatus') {
+      return false;
+    }
+    var sawSelf = false;
+    for (final child in root.childElements) {
+      if (child.name.local != 'response') {
+        return false;
+      }
+      final href = child.childElements
+          .where((e) => e.name.local == 'href')
+          .single
+          .innerText;
+      final location =
+          _namespace.replace(path: '${_namespace.path}/').resolve(href);
+      final parts = location.pathSegments.where((s) => s.isNotEmpty).toList();
+      final base = _namespace.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (location.origin != _namespace.origin ||
+          parts.length < base.length ||
+          !List.generate(base.length, (i) => parts[i] == base[i])
+              .every((e) => e)) {
+        return false;
+      }
+      if (parts.length == base.length) {
+        sawSelf = true;
+      } else if (parts.length != base.length + 1 ||
+          parts.last != _probeDirectory) {
+        return false;
+      }
+    }
+    return sawSelf;
+  }
 
   void close() => _client.close(force: true);
 
@@ -308,6 +351,9 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
         },
       );
       request.followRedirects = false;
+      if (method == 'PROPFIND') {
+        request.headers.set('Depth', '1');
+      }
       request.headers.set(HttpHeaders.authorizationHeader, _authorization);
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       if (method == 'GET') {
@@ -343,7 +389,8 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
         );
       }
       final etags = response.headers[HttpHeaders.etagHeader];
-      final acceptsBody = method == 'GET' && _isSuccessful(status);
+      final acceptsBody =
+          (method == 'GET' || method == 'PROPFIND') && _isSuccessful(status);
       final limit = _objectLimit(segments);
       if (acceptsBody && response.contentLength > limit) {
         await response.listen(null).cancel();

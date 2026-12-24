@@ -3,6 +3,22 @@ import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 
 void main() {
+  group('WebDavConfig.syncV2Enabled', () {
+    test('新配置与未带开关的旧配置默认关闭', () {
+      expect(const WebDavConfig().syncV2Enabled, isFalse);
+      expect(WebDavConfig.fromJson({}).syncV2Enabled, isFalse);
+    });
+
+    test('JSON 和 copyWith 保留并可更新 V2 开关', () {
+      final config = const WebDavConfig().copyWith(syncV2Enabled: true);
+      final restored = WebDavConfig.fromJson(config.toJson());
+
+      expect(restored.syncV2Enabled, isTrue);
+      expect(restored.copyWith(password: '').syncV2Enabled, isTrue);
+      expect(restored.copyWith(syncV2Enabled: false).syncV2Enabled, isFalse);
+    });
+  });
+
   group('WebDavConfig.backupImages', () {
     test('默认开启图片附件备份', () {
       const config = WebDavConfig();

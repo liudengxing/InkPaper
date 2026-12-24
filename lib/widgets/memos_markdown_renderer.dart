@@ -25,6 +25,7 @@ class MemosMarkdownRenderer extends StatelessWidget {
     this.referenceNotes,
     this.gridImages = false,
     this.imagePaths,
+    this.onImageTap,
   });
 
   MemosMarkdownRenderer.fromNote({
@@ -40,6 +41,7 @@ class MemosMarkdownRenderer extends StatelessWidget {
     this.referenceNotes,
     this.gridImages = false,
     this.imagePaths,
+    this.onImageTap,
     bool appendResourceImages = true,
   })  : note = note,
         content = appendResourceImages
@@ -64,6 +66,9 @@ class MemosMarkdownRenderer extends StatelessWidget {
   /// 详情页会把结果缓存下来，避免每次重建重跑正则。
   final List<String>? imagePaths;
 
+  /// 正文图片点击回调（桌面端挂载纸本灯箱）；为空时沿用内置图片查看器。
+  final void Function(String imagePath)? onImageTap;
+
   @override
   Widget build(BuildContext context) => SimpleMemoContent(
         content: content,
@@ -73,6 +78,7 @@ class MemosMarkdownRenderer extends StatelessWidget {
         maxLines: maxLines,
         note: note,
         onCheckboxTap: onCheckboxTap,
+        onImageTap: onImageTap,
         highlightQuery: highlightQuery,
         referenceNotes: referenceNotes,
         compactHeadings: mode == MemosMarkdownMode.cardPreview,

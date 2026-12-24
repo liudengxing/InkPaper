@@ -187,3 +187,53 @@ P0–P4、P6 自动化测试、P7 Windows Release 构建与独立环境运行验
 | 第 1 段 122 个文件 | 🟡 2461 通过 / 1 偶发失败 | 1 个失败单独重跑 24/24 通过；因既有文件挂起中断 |
 | 第 2 段 88 个文件 | ✅ 955 通过 | 排除已知挂起的既有文件 |
 | `test/widget_tests/home_shortcut_pills_test.dart` | ⏳ 挂起 | 既有文件，与本轮改动无关，未纳入统计 |
+
+---
+
+## WP-01 主干合入与 Windows 构建脚手架自动化（✅ 完成 · 2026-12-24）
+
+| 项 | 内容 |
+| --- | --- |
+| WP 编号 | `WP-01`（Wave 0 第 1 步，串行；本阶段未开启 `WP-02` 或任何并发子代理） |
+| 分支 / 提交 | `feature/windows-desktop`；合并提交 `426973a`（`Merge branch 'main' into feature/windows-desktop`，将 `main@392432e` 合入原 `2522ef8`）；脚本与本文档由紧随其后的 `chore(windows): 新增 Windows 构建脚手架脚本并记录 WP-01 进度` 提交落盘 |
+| 基线版本 | `1.1.159+10262`（合入 `main` / `feat/release-automation` 领先的 80 个提交，含 `sherpa_onnx ^2.0.4`、本地语音多语言/VAD、设置自动保存、纸本图标与弹层组件等） |
+| 测试结果 | `flutter analyze` 0 error（1 条既有 warning `_withdrawConsent`，与 `main` 一致；100 条 info 均为既有）；`flutter test test/widget_tests/desktop_shell_test.dart` 11/11；`test/unit/webdav_folder_sync_test.dart` 9/9（合跑 `+20`）；受冲突影响页面额外回归 58/58；`scripts\windows\build_release.ps1`（Windows PowerShell 5.1，默认参数含 `flutter pub get`；`-SkipPubGet` 与默认调用各跑通一次）全流程成功：analyze 0 error → test 20/20 → `flutter build windows --release` 约 101–102s 成功，无 C4819/C2220 |
+| 构建产物 | `build\windows\x64\runner\Release\inkpaper.exe`；Release 目录 48 个文件 / 67.54 MB（新增 `onnxruntime.dll` 17.8 MB、`sherpa-onnx-c-api.dll` 5.86 MB、`dartjni.dll`、`native_assets.json`）；构建日志 `build\windows\logs\build_release_20261224_143314.log` |
+| 遗留项 | ① 已核实 `PlatformCapabilities.hasSpeechInput` 仍为 `isAndroid \|\| isIOS`，桌面端不暴露语音输入 UI，`sherpa_onnx` 本轮仅通过编译链接随包携带原生 DLL，真正的桌面离线语音适配留给 `WP-13`；② Release 体积因新增 ONNX 运行时从约 44 MB 增至约 67.5 MB（语音模型权重按主干设计不随包）；③ 既有挂起测试 `home_shortcut_pills_test.dart` 等历史遗留未在本轮处理 |
+
+### 1. 合并与冲突处理（8 个冲突文件）
+
+- `analysis_options.yaml`：同时保留 `windows/**`（桌面端）与 `staging/**`（主干冒烟目录）。
+- `lib/screens/ai_settings_screen.dart`：采用主干 1.1.159 的自动保存（`_scheduleAutoSave` / `_persistFields`），移除旧手动保存的 SnackBar / `Navigator.pop`；删除不再使用的 `settings_navigation.dart` 导入。
+- `lib/screens/feedback_screen.dart`：保留主干 `SettingsDialog` 按钮结构，成功回调接入 `closeSettingsDestination(context)`（桌面设置工作区内收栈；其他平台回落 `context.pop()`），无需 `go_router` 导入。
+- `lib/screens/local_backup_restore_screen.dart`：目录取桌面平台适配 `getAppDataDirectory()`，同时保留主干新增的 `NoteRecordingRepository` 录音打包参数。
+- `lib/screens/privacy_policy_screen.dart`：`AppBarNavButton.close(context, onPressed: () => closeSettingsDestination(context))`（主干线框按钮 + 桌面设置收栈语义）。
+- `lib/screens/random_review_screen.dart`：采用主干 `AppBarNavButton.menu(context, …)` 并按其签名去掉多余的 `icon:` 参数。
+- `lib/screens/webdav_settings_screen.dart`：采用主干自动保存 `_persistCurrentConfig`（`await _appProvider.updateWebDavConfig(config, skipInitialize: true)`），保留桌面端专属「双向同步」入口；删除未使用的 `settings_navigation.dart` 导入。
+- `lib/widgets/settings_icons.dart`：合并主干新增 `menu` / `search` 与桌面端 10 个线框图标（`more/chat/checklist/quote/list/codeBlock/rule/attachment/sort/openExternal`），去除两侧重复添加的 `SettingsGlyph.search` 圆形定义。
+
+合并后自动生成项：`windows/flutter/generated_plugins.cmake` 的 `FLUTTER_FFI_PLUGIN_LIST` 新增 `sherpa_onnx_windows`；`pubspec.lock` 随 `pub get` 更新（`sherpa_onnx` 系列 10 条等）。`lib/screens/desktop/`、`lib/platform/`、`lib/services/webdav_folder_sync.dart` 未产生冲突，保持原样。
+
+### 2. 新增 Windows 构建脚手架
+
+- `scripts/windows/setup_symlinks.ps1`：读取 `.flutter-plugins-dependencies` 中 `plugins.windows`（当前 16 个），把缺失/损坏/指向错误的 `windows\flutter\ephemeral\.plugin_symlinks\<插件>` 用 NTFS Junction 重建（`New-Item -ItemType Junction`，失败回退 `mklink /J`，无需管理员权限）；再对照 `windows\flutter\generated_plugins.cmake` 校验 10 个真正参与 CMake 的插件（含 FFI：`jni`、`sherpa_onnx_windows`）。支持 `-VerifyOnly` 只校验不修改、`-ProjectRoot` 指定工程根目录。实测：校验模式先报 15 个缺失 → 实跑新建 15 个 Junction（`audioplayers_windows` 由 `flutter pub get` 建为符号链接）→ 再次校验 16/16 正常。
+- `scripts/windows/build_release.ps1`：串联 `flutter pub get`（若因 `.plugin_symlinks` 创建失败，会自动先跑 `setup_symlinks.ps1` 并重试一次）→ `setup_symlinks.ps1` → `flutter analyze`（门禁：0 error；既有 info/warning 打印计数但不阻塞）→ `flutter test`（默认 `test/widget_tests/desktop_shell_test.dart` + `test/unit/webdav_folder_sync_test.dart`，可用 `-TestFiles` 覆盖）→ `flutter build windows --release`（门禁：无 C4819/C2220，产物 `inkpaper.exe` 存在）；输出同步写入 `build\windows\logs\build_release_<时间戳>.log`；支持 `-SkipPubGet` / `-SkipAnalyze` / `-SkipTests`。已在 Windows PowerShell 5.1（`powershell.exe -NoProfile -ExecutionPolicy Bypass`）下验证。
+
+用法：
+
+```powershell
+cd 'F:\VibeCoding Project\InkPaper-Windows'
+pwsh -NoProfile -File scripts\windows\setup_symlinks.ps1            # 修复缺失/损坏的插件 Junction
+pwsh -NoProfile -File scripts\windows\setup_symlinks.ps1 -VerifyOnly # 只校验
+pwsh -NoProfile -File scripts\windows\build_release.ps1              # 全流程：pub get → Junction → analyze → 测试 → Release 构建
+```
+
+### 3. 验证记录（2026-12-24）
+
+- `flutter analyze`：101 issues，其中 **error 0**、warning 1（`_withdrawConsent` 未引用，`main@392432e` 同样存在）、其余为既有 info。
+- `flutter test test/widget_tests/desktop_shell_test.dart test/unit/webdav_folder_sync_test.dart`：`+20: All tests passed!`（11 + 9）。
+- 受合并冲突影响页面的额外回归测试（`feedback_screen` / `settings_icons` / `settings_kit` / `ai_settings_screen` / `local_backup_restore_default` / `random_review_ui` / `note_chat_scope` / `home_feed_options` / `home_search_paging` / `welcome_privacy_navigation`）：`+58: All tests passed!`。
+- `scripts\windows\build_release.ps1 -SkipPubGet`（Windows PowerShell 5.1）：analyze 0 error → test 20/20 → build 101.2s 成功，无 C4819/C2220，总耗时 02:12。
+- `scripts\windows\build_release.ps1` 默认参数（Windows PowerShell 5.1，含 `flutter pub get`）：pub get 退出码 0 → setup_symlinks 16/16 正常 → analyze error=0 / warning=1 放行 → test 20/20 → build 成功（02:11），无 C4819/C2220。
+- `dart format --output=none --set-exit-if-changed`（7 个冲突 Dart 文件）：通过；`.githooks/pre-commit` 在合并提交时通过。
+- 未触碰原工作区 `F:\VibeCoding Project\InkPaper`；`android/` 仅随 `main` 自身提交带入，未做额外改动；`DatabaseService` 表结构未变更。

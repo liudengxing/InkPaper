@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
@@ -53,7 +54,6 @@ class DesktopEditorConnector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<AppProvider>();
     return Consumer2<DesktopWorkspaceController, DesktopSearchController>(
       builder: (context, workspace, search, _) {
         final selectedId = workspace.selectedNoteId;
@@ -110,49 +110,65 @@ class DesktopEditorConnector extends StatelessWidget {
           return editor;
         }
 
-        Widget buildTabs(bool activeDirty) {
-          final tabs = <DesktopEditorTab>[];
-          for (final id in openIds) {
-            final note = provider.getNoteById(id) ??
-                _firstWhere(search.results, id) ??
-                (workspace.cachedSelectedNote?.id == id
-                    ? workspace.cachedSelectedNote
-                    : null);
-            tabs.add(
-              DesktopEditorTab(
-                id: id,
-                title:
-                    note == null ? '笔记' : DesktopNoteText.titleOf(note.content),
-                isDirty: id == selectedId && activeDirty,
-              ),
-            );
-          }
-          return DesktopEditorTabs(
-            tabs: tabs,
-            activeId: selectedId,
-            onSelect: onSelectTab ?? (_) {},
-            onClose: onCloseTab ?? (_) {},
-            onCloseOthers: onCloseOthers,
-            onCloseAll: onCloseAll,
-          );
-        }
+        return Selector<AppProvider, Map<String, String>>(
+          selector: (_, provider) => <String, String>{
+            for (final id in openIds)
+              if (provider.getNoteById(id) != null)
+                id: DesktopNoteText.titleOf(provider.getNoteById(id)!.content),
+          },
+          shouldRebuild: (a, b) => !mapEquals(a, b),
+          builder: (context, tabTitles, _) {
+            Widget buildTabs(bool activeDirty) {
+              final tabs = <DesktopEditorTab>[];
+              for (final id in openIds) {
+                final title = tabTitles[id] ??
+                    _titleFromSearch(search.results, id) ??
+                    '笔记';
+                tabs.add(
+                  DesktopEditorTab(
+                    id: id,
+                    title: title,
+                    isDirty: id == selectedId && activeDirty,
+                  ),
+                );
+              }
+              return DesktopEditorTabs(
+                tabs: tabs,
+                activeId: selectedId,
+                onSelect: onSelectTab ?? (_) {},
+                onClose: onCloseTab ?? (_) {},
+                onCloseOthers: onCloseOthers,
+                onCloseAll: onCloseAll,
+              );
+            }
 
-        final notifier = dirtyNotifier;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (notifier != null)
-              ValueListenableBuilder<bool>(
-                valueListenable: notifier,
-                builder: (context, dirty, _) => buildTabs(dirty),
-              )
-            else
-              buildTabs(editorKey.currentState?.isDirty ?? false),
-            Expanded(child: editor),
-          ],
+            final notifier = dirtyNotifier;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (notifier != null)
+                  ValueListenableBuilder<bool>(
+                    valueListenable: notifier,
+                    builder: (context, dirty, _) => buildTabs(dirty),
+                  )
+                else
+                  buildTabs(editorKey.currentState?.isDirty ?? false),
+                Expanded(child: editor),
+              ],
+            );
+          },
         );
       },
     );
+  }
+
+  String? _titleFromSearch(List<Note> notes, String id) {
+    for (final note in notes) {
+      if (note.id == id) {
+        return DesktopNoteText.titleOf(note.content);
+      }
+    }
+    return null;
   }
 
   Note? _firstWhere(List<Note> notes, String id) {

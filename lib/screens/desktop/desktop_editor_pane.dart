@@ -1869,11 +1869,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   Widget _buildHeader(BuildContext context, Note? note) {
     final warning = DesktopTokens.warning(context);
     final viewMode = _viewMode;
-    final title = isDraft
-        ? (_controller.text.trim().isEmpty
-            ? '新建笔记'
-            : DesktopNoteText.titleOf(_controller.text))
-        : DesktopNoteText.titleOf(note!.content);
     final statusColor = _saving
         ? SettingsPalette.subtitle(context)
         : _dirty
@@ -1897,11 +1892,21 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: DesktopText.title(context).copyWith(fontSize: 18),
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _controller,
+              builder: (context, value, _) {
+                final title = value.text.trim().isEmpty
+                    ? (isDraft
+                        ? '新建笔记'
+                        : DesktopNoteText.titleOf(note!.content))
+                    : DesktopNoteText.titleOf(value.text);
+                return Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DesktopText.title(context).copyWith(fontSize: 18),
+                );
+              },
             ),
           ),
           const SizedBox(width: 12),
@@ -2035,7 +2040,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Widget _buildTagRow(BuildContext context, List<String> tags) {
-    final chars = DesktopNoteText.characterCount(_controller.text);
     final note = widget.note;
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
@@ -2051,13 +2055,13 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
               onRemove: () => _removeTag(tag),
             ),
           _AddTagChip(onTap: _addTag),
-          const SizedBox(width: 2),
-          Text(
-            note == null
-                ? '$chars 字'
-                : '$chars 字 · 创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
-            style: DesktopText.rowMeta(context),
-          ),
+          if (note != null) ...[
+            const SizedBox(width: 2),
+            Text(
+              '创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
+              style: DesktopText.rowMeta(context),
+            ),
+          ],
         ],
       ),
     );

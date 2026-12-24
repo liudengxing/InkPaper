@@ -912,6 +912,18 @@ class DatabaseService {
     return List.generate(maps.length, (i) => Note.fromMap(maps[i]));
   }
 
+  /// 桌面提醒轮询专用窄查询：只查未删除且 `reminder_time` 非空的笔记，
+  /// 避免每 30 秒把整张笔记表扫进内存再过滤提醒字段。
+  Future<List<Note>> getNotesWithReminders() async {
+    final db = await database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      viewActiveNotes,
+      where: 'reminder_time IS NOT NULL',
+      orderBy: 'reminder_time ASC',
+    );
+    return maps.map(Note.fromMap).toList();
+  }
+
   /// 桌面小组件统计用的窄列读取（整库）。
   ///
   /// 快照只用到正文、三个时间字段、标签和几个状态位。关系列表是同步写进来的

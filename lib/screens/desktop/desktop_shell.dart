@@ -40,6 +40,8 @@ class DesktopShell extends StatefulWidget {
     this.quickNoteTag,
     this.quickNoteActionToken,
     this.quickNoteVoice = false,
+    this.reminderLoader,
+    this.reminderNotifier,
   });
 
   final String? sharedContent;
@@ -48,8 +50,40 @@ class DesktopShell extends StatefulWidget {
   final String? quickNoteActionToken;
   final bool quickNoteVoice;
 
+  /// 自定义提醒数据源（默认走 [DatabaseService.getNotesWithReminders] 窄查询）。
+  final Future<List<Note>> Function()? reminderLoader;
+
+  /// 自定义提醒派发器（默认走系统通知服务）；测试注入可精确计数派发次数。
+  final Future<void> Function(Note note)? reminderNotifier;
+
   @override
   State<DesktopShell> createState() => _DesktopShellState();
+}
+
+/// 桌面提醒去重键：包含提醒时间戳，笔记改期后新提醒时间可再次触发。
+String desktopReminderDedupKey(Note note, DateTime reminderTime) =>
+    '${note.id}|${reminderTime.toIso8601String()}';
+
+/// 从候选笔记中筛出本轮应触发的到点提醒：
+/// - `reminderTime != null` 且已到点（`<= now`）；
+/// - 跳过已在 [triggeredKeys] 中的 `'id|iso8601'` 去重键（改期后键变化可再触发）。
+List<Note> selectDueDesktopReminders(
+  Iterable<Note> candidates,
+  DateTime now,
+  Set<String> triggeredKeys,
+) {
+  final due = <Note>[];
+  for (final note in candidates) {
+    final reminder = note.reminderTime;
+    if (reminder == null || reminder.isAfter(now)) {
+      continue;
+    }
+    if (triggeredKeys.contains(desktopReminderDedupKey(note, reminder))) {
+      continue;
+    }
+    due.add(note);
+  }
+  return due;
 }
 
 class _DesktopShellState extends State<DesktopShell>
@@ -88,7 +122,6 @@ class _DesktopShellState extends State<DesktopShell>
     _search = DesktopSearchController();
     _tagIndex =
         DesktopTagIndexController(fetchVisibleNotes: _fetchVisibleNotes);
-    _workspace.addListener(_onWorkspaceChanged);
     _lastZenMode = _layout.zenMode;
     _layout.addListener(_onLayoutChanged);
     _autoSyncScheduler = WebDavAutoSyncScheduler(onSync: _handleAutoSync);
@@ -164,7 +197,6 @@ class _DesktopShellState extends State<DesktopShell>
     _reminderTimer = null;
     DesktopNotificationService.instance.configureCallbacks();
     _provider?.removeListener(_onProviderChanged);
-    _workspace.removeListener(_onWorkspaceChanged);
     _layout.removeListener(_onLayoutChanged);
     _autoSyncScheduler.removeListener(_onSchedulerChanged);
     _autoSyncScheduler.dispose();
@@ -271,31 +303,48 @@ class _DesktopShellState extends State<DesktopShell>
     if (!provider.isInitialized) {
       return;
     }
+    final loader = widget.reminderLoader ??
+        () => DatabaseService().getNotesWithReminders();
+    final List<Note> candidates;
+    try {
+      candidates = await loader();
+    } on Object catch (error) {
+      Log.custom('DesktopNotification').warning('提醒窄查询失败: $error');
+      return;
+    }
+    if (!mounted) {
+      return;
+    }
     final now = DateTime.now();
-    final due = <Note>[];
-    for (final note in List<Note>.of(provider.notes)) {
+    final due = selectDueDesktopReminders(candidates, now, _triggeredReminders);
+    for (final note in due) {
       final reminderTime = note.reminderTime;
-      if (reminderTime == null ||
-          reminderTime.isAfter(now) ||
-          _triggeredReminders.contains(note.id)) {
+      if (reminderTime == null) {
         continue;
       }
-      due.add(note);
-    }
-    for (final note in due) {
+      final key = desktopReminderDedupKey(note, reminderTime);
+      final notifier = widget.reminderNotifier;
+      if (notifier != null) {
+        try {
+          await notifier(note);
+        } on Object catch (error) {
+          Log.custom('DesktopNotification').warning('桌面提醒派发失败: $error');
+        }
+        _triggeredReminders.add(key);
+        continue;
+      }
       final title = DesktopNoteText.titleOf(note.content).trim();
       final snippet = DesktopNoteText.snippetOf(note.content).trim();
-      final reminderTime = note.reminderTime;
       final identifier = await DesktopNotificationService.instance.show(
         title: title.isEmpty ? '笔记提醒' : title,
         body: snippet.isEmpty ? '提醒时间到了' : snippet,
         noteId: note.id,
-        reminderId: reminderTime?.toIso8601String(),
+        reminderId: reminderTime.toIso8601String(),
       );
       // 平台不支持/未初始化时 show 返回 null，也记入内存去重避免每轮重试。
       if (identifier != null ||
           !DesktopNotificationService.instance.isPlatformEnabled) {
-        _triggeredReminders.add(note.id);
+        _triggeredReminders.add(key);
       }
     }
   }
@@ -367,12 +416,6 @@ class _DesktopShellState extends State<DesktopShell>
         // Wave 4 / WP-13：简洁速记语音入口改为启动编辑区离线语音速记。
         unawaited(_editorKey.currentState?.startVoiceInput());
       }
-    }
-  }
-
-  void _onWorkspaceChanged() {
-    if (mounted) {
-      setState(() {});
     }
   }
 
@@ -930,110 +973,132 @@ class _DesktopShellState extends State<DesktopShell>
         ChangeNotifierProvider.value(value: _search),
         ChangeNotifierProvider.value(value: _tagIndex),
       ],
-      child: CallbackShortcuts(
-        bindings: _workspace.settingsOpen
-            ? const <ShortcutActivator, VoidCallback>{}
-            : _shortcuts(),
-        child: Focus(
-          focusNode: _shellFocusNode,
-          autofocus: true,
-          child: Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.surface,
-            body: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
-                // 中隐藏）；禅模式下保留极简顶栏以承载拖动与窗口按钮。
-                ListenableBuilder(
-                  listenable: Listenable.merge(<Listenable>[
-                    _layout,
-                    DesktopWindowService.instance.isMaximizedNotifier,
-                  ]),
-                  builder: (context, _) {
-                    final window = DesktopWindowService.instance;
-                    return Selector<AppProvider, bool>(
-                      selector: (_, p) => p.lastWebDavResult?.success == false,
-                      builder: (context, lastSyncFailed, _) => DesktopTitleBar(
-                        navCollapsed: _layout.navCollapsed,
-                        zenMode: _layout.zenMode,
-                        syncState: _syncing
-                            ? DesktopTitleSyncState.syncing
-                            : (lastSyncFailed || _conflictCount > 0
-                                ? DesktopTitleSyncState.error
-                                : DesktopTitleSyncState.idle),
-                        isMaximized: window.isMaximized,
-                        onToggleNav: _toggleNavFromTitleBar,
-                        onExitZenMode: _toggleZenMode,
-                        onOpenCommandPalette: () =>
-                            unawaited(_openCommandPalette()),
-                        onMinimize: () => unawaited(window.minimizeWindow()),
-                        onMaximizeToggle: () =>
-                            unawaited(window.toggleMaximizeWindow()),
-                        onClose: () => unawaited(window.requestClose()),
-                        onBeginDrag: () =>
-                            unawaited(window.startDraggingWindow()),
-                        onDoubleTapTitle: () =>
-                            unawaited(window.toggleMaximizeWindow()),
-                      ),
-                    );
-                  },
-                ),
-                Expanded(
-                  child: _workspace.settingsOpen
-                      ? DesktopSettingsPage(
-                          initialLocation: _workspace.settingsLocation,
-                          onExit: _closeSettings,
-                        )
-                      : DesktopShellBody(
-                          searchController: _searchController,
-                          searchFocusNode: _searchFocusNode,
-                          editorKey: _editorKey,
-                          syncing: _syncing,
-                          onNewNote: () => unawaited(_startNewNote()),
-                          onSelectSection: (section) =>
-                              unawaited(_selectSection(section)),
-                          onSelectTag: (tag) => unawaited(_selectTag(tag)),
-                          onSelectNote: (note) => unawaited(_selectNote(note)),
-                          onNoteContextMenu: (note, position) => unawaited(
-                            _actions().noteContextMenu(note, position),
-                          ),
-                          onTagContextMenu: (tag, position) => unawaited(
-                            _actions().tagContextMenu(tag, position),
-                          ),
-                          onLoadMore: _loadMore,
-                          onRefresh: () => unawaited(_refresh()),
-                          onSyncNow: () => unawaited(_syncNow()),
-                          onOpenRoute: _openRoute,
-                          onOpenSettings: () => _openSettings('/preferences'),
-                          onOpenWebDav: () => _openSettings('/webdav-settings'),
-                          onSelectView: (view) => unawaited(_selectView(view)),
-                          workspacePanel: DesktopWorkspacePanel(
-                            onOpenNote: _openNoteFromWorkspace,
-                            onLocalMutation: _onLocalMutation,
-                          ),
-                          trashCount: _trashCount,
-                          conflictCount: _conflictCount,
-                          onOpenInNewTab: (note) =>
-                              unawaited(_openInNewTab(note)),
-                          editorDirtyNotifier: _editorDirtyNotifier,
-                          onSelectTab: (id) => unawaited(_selectTab(id)),
-                          onCloseTab: (id) => unawaited(_closeTab(id)),
-                          onCloseOthers: (id) => unawaited(_closeOtherTabs(id)),
-                          onCloseAll: () => unawaited(_closeAllTabs()),
-                          onEditorCreated: _onDraftCreated,
-                          onEditorDeleted: (note) =>
-                              unawaited(_onNoteDeleted(note)),
-                          onCancelDraft: _cancelDraft,
-                          onTagTap: (tag) => unawaited(_selectTag(tag)),
-                          onToggleZenMode: _toggleZenMode,
-                          onOpenVoiceModelSettings: () =>
-                              _openSettings('/voice-model-settings'),
+      child: Selector<DesktopWorkspaceController, bool>(
+        selector: (_, w) => w.settingsOpen,
+        builder: (context, settingsOpen, _) {
+          return Selector<DesktopWorkspaceController, String>(
+            selector: (_, w) => w.settingsLocation,
+            builder: (context, settingsLocation, _) {
+              return CallbackShortcuts(
+                bindings: settingsOpen
+                    ? const <ShortcutActivator, VoidCallback>{}
+                    : _shortcuts(),
+                child: Focus(
+                  focusNode: _shellFocusNode,
+                  autofocus: true,
+                  child: Scaffold(
+                    backgroundColor: Theme.of(context).colorScheme.surface,
+                    body: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
+                        // 中隐藏）；禅模式下保留极简顶栏以承载拖动与窗口按钮。
+                        ListenableBuilder(
+                          listenable: Listenable.merge(<Listenable>[
+                            _layout,
+                            DesktopWindowService.instance.isMaximizedNotifier,
+                          ]),
+                          builder: (context, _) {
+                            final window = DesktopWindowService.instance;
+                            return Selector<AppProvider, bool>(
+                              selector: (_, p) =>
+                                  p.lastWebDavResult?.success == false,
+                              builder: (context, lastSyncFailed, _) =>
+                                  DesktopTitleBar(
+                                navCollapsed: _layout.navCollapsed,
+                                zenMode: _layout.zenMode,
+                                syncState: _syncing
+                                    ? DesktopTitleSyncState.syncing
+                                    : (lastSyncFailed || _conflictCount > 0
+                                        ? DesktopTitleSyncState.error
+                                        : DesktopTitleSyncState.idle),
+                                isMaximized: window.isMaximized,
+                                onToggleNav: _toggleNavFromTitleBar,
+                                onExitZenMode: _toggleZenMode,
+                                onOpenCommandPalette: () =>
+                                    unawaited(_openCommandPalette()),
+                                onMinimize: () =>
+                                    unawaited(window.minimizeWindow()),
+                                onMaximizeToggle: () =>
+                                    unawaited(window.toggleMaximizeWindow()),
+                                onClose: () => unawaited(window.requestClose()),
+                                onBeginDrag: () =>
+                                    unawaited(window.startDraggingWindow()),
+                                onDoubleTapTitle: () =>
+                                    unawaited(window.toggleMaximizeWindow()),
+                              ),
+                            );
+                          },
                         ),
+                        Expanded(
+                          child: settingsOpen
+                              ? DesktopSettingsPage(
+                                  initialLocation: settingsLocation,
+                                  onExit: _closeSettings,
+                                )
+                              : DesktopShellBody(
+                                  searchController: _searchController,
+                                  searchFocusNode: _searchFocusNode,
+                                  editorKey: _editorKey,
+                                  syncing: _syncing,
+                                  onNewNote: () => unawaited(_startNewNote()),
+                                  onSelectSection: (section) =>
+                                      unawaited(_selectSection(section)),
+                                  onSelectTag: (tag) =>
+                                      unawaited(_selectTag(tag)),
+                                  onSelectNote: (note) =>
+                                      unawaited(_selectNote(note)),
+                                  onNoteContextMenu: (note, position) =>
+                                      unawaited(
+                                    _actions().noteContextMenu(note, position),
+                                  ),
+                                  onTagContextMenu: (tag, position) =>
+                                      unawaited(
+                                    _actions().tagContextMenu(tag, position),
+                                  ),
+                                  onLoadMore: _loadMore,
+                                  onRefresh: () => unawaited(_refresh()),
+                                  onSyncNow: () => unawaited(_syncNow()),
+                                  onOpenRoute: _openRoute,
+                                  onOpenSettings: () =>
+                                      _openSettings('/preferences'),
+                                  onOpenWebDav: () =>
+                                      _openSettings('/webdav-settings'),
+                                  onSelectView: (view) =>
+                                      unawaited(_selectView(view)),
+                                  workspacePanel: DesktopWorkspacePanel(
+                                    onOpenNote: _openNoteFromWorkspace,
+                                    onLocalMutation: _onLocalMutation,
+                                  ),
+                                  trashCount: _trashCount,
+                                  conflictCount: _conflictCount,
+                                  onOpenInNewTab: (note) =>
+                                      unawaited(_openInNewTab(note)),
+                                  editorDirtyNotifier: _editorDirtyNotifier,
+                                  onSelectTab: (id) =>
+                                      unawaited(_selectTab(id)),
+                                  onCloseTab: (id) => unawaited(_closeTab(id)),
+                                  onCloseOthers: (id) =>
+                                      unawaited(_closeOtherTabs(id)),
+                                  onCloseAll: () => unawaited(_closeAllTabs()),
+                                  onEditorCreated: _onDraftCreated,
+                                  onEditorDeleted: (note) =>
+                                      unawaited(_onNoteDeleted(note)),
+                                  onCancelDraft: _cancelDraft,
+                                  onTagTap: (tag) => unawaited(_selectTag(tag)),
+                                  onToggleZenMode: _toggleZenMode,
+                                  onOpenVoiceModelSettings: () =>
+                                      _openSettings('/voice-model-settings'),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-              ],
-            ),
-          ),
-        ),
+              );
+            },
+          );
+        },
       ),
     );
   }

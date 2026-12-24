@@ -92,7 +92,12 @@ class DesktopShellBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final layout = context.watch<DesktopLayoutController>();
-    final workspace = context.watch<DesktopWorkspaceController>();
+    // 壳层主体只关心是否切出 notes 视图（决定右栏放编辑器还是功能面板）；
+    // 选笔记、草稿态等变化由下方 Consumer 与各 Connector 自行订阅刷新。
+    final workspaceView =
+        context.select<DesktopWorkspaceController, DesktopWorkspaceView>(
+      (w) => w.view,
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -149,7 +154,7 @@ class DesktopShellBody extends StatelessWidget {
 
         // 待办中心 / 最近删除 / 随机漫步 / AI 洞察 / 问笔记 / 冲突 / 远端回收站：
         // 左栏常驻，右侧主工作区直接渲染，不再全屏路由盖住导航。
-        if (workspace.view != DesktopWorkspaceView.notes) {
+        if (workspaceView != DesktopWorkspaceView.notes) {
           return Row(
             children: [
               nav,

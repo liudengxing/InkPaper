@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_media_import.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:path/path.dart' as p;
 
 Future<Directory> _tmpDir() async {
@@ -161,7 +162,8 @@ void main() {
       // 图片落点在 images 目录，Markdown 为图片语法
       for (final image in placedImages) {
         expect(image.destPath, startsWith(imagesDir.path));
-        expect(image.markdown, startsWith('![图片](file://'));
+        expect(image.markdown, startsWith('![图片](file:///'));
+        expect(image.markdown, '![图片](${toLocalFileUri(image.destPath)})');
       }
       // 附件落点在 attachments 目录，Markdown 为回形针语法
       for (final attachment in placedAttachments) {
@@ -173,7 +175,7 @@ void main() {
           placedAttachments.firstWhere((f) => f.displayName == 'doc.pdf');
       expect(
         attachment.markdown,
-        '[📎 doc.pdf](file://${attachment.destPath})',
+        '[📎 doc.pdf](${toLocalFileUri(attachment.destPath)})',
       );
 
       // 插入文本不含 md 文件，且按 placed 顺序逐行拼接

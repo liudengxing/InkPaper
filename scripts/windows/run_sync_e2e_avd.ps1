@@ -19,6 +19,15 @@
   -WebDavUser <- INKPAPER_WEBDAV_USER（亦兼容 INKPAPER_WEBDAV_USERNAME）
   -WebDavPass <- INKPAPER_WEBDAV_PASS（亦兼容 INKPAPER_WEBDAV_PASSWORD）
 
+.PARAMETER AutoStartAvd
+  可选开关：当目标 AVD 不在线时，自动调用本机
+  F:\wibeCoding 开发文档\安卓虚拟机\android-emulator.ps1 quick -SkipInstall -SkipLaunch 启动后再复检。
+  不加此开关时保持默认行为：打印启动提示并返回非 0 退出码。
+
+.PARAMETER AvdName
+  预期 AVD 名称（默认 IntPaper_API34_AOSP_QB），脚本会比对 ro.boot.qemu.avd_name，
+  避免序列号被其他模拟器或真机占用时误操作。
+
 .EXAMPLE
   $env:INKPAPER_WEBDAV_URL  = 'https://your-webdav-host.example.com/dav/'
   $env:INKPAPER_WEBDAV_USER = 'your-username'
@@ -47,7 +56,10 @@ param(
   [int]$ObservationSeconds = 60,
   [int]$ScreenshotIntervalSeconds = 20,
   [switch]$InteractivePause,
-  [switch]$CaptureWindowsDesktop
+  [switch]$CaptureWindowsDesktop,
+  [switch]$AutoStartAvd,
+  [string]$AvdName = 'IntPaper_API34_AOSP_QB',
+  [string]$EmulatorScriptPath = 'F:\wibeCoding 开发文档\安卓虚拟机\android-emulator.ps1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -65,8 +77,12 @@ function Protect-SensitiveText {
 
 function Invoke-Adb {
   param([string[]]$Arguments)
-  $output = & $AdbPath -s $AvdSerial @Arguments 2>&1
-  return $output
+  # 局部避免 NativeCommandError 在 ErrorActionPreference=Stop 下中断 stderr 合并输出。
+  & {
+    $ErrorActionPreference = 'Continue'
+    $output = & $AdbPath -s $AvdSerial @Arguments 2>&1
+    return $output
+  }
 }
 
 function Save-AvdScreenshot {
@@ -139,17 +155,36 @@ try {
 
     # ================= 1. ADB 设备在线自检 =================
     Write-Host "=== [1/4] 检查 ADB 设备在线状态：$AvdSerial ==="
-    & $AdbPath start-server 2>&1 | Out-Null
-    $state = (& $AdbPath -s $AvdSerial get-state 2>$null | Out-String).Trim()
+    & { $ErrorActionPreference = 'Continue'; & $AdbPath start-server 2>&1 | Out-Null }
+    $state = (& { $ErrorActionPreference = 'Continue'; & $AdbPath -s $AvdSerial get-state 2>$null } | Out-String).Trim()
+    if ($state -ne 'device') {
+      if ($AutoStartAvd -and (Test-Path -LiteralPath $EmulatorScriptPath -PathType Leaf)) {
+        Write-Host "AVD 当前 '$state'，按 -AutoStartAvd 调用本机脚本启动（quick -SkipInstall -SkipLaunch）：$EmulatorScriptPath"
+        & $EmulatorScriptPath quick -SkipInstall -SkipLaunch
+        $state = (& $AdbPath -s $AvdSerial get-state 2>$null | Out-String).Trim()
+      }
+    }
     if ($state -ne 'device') {
       Write-Host "[前置检查失败] AVD 设备 $AvdSerial 不在线（当前状态：'$state'）。" -ForegroundColor Red
       Write-Host '请先启动安卓虚拟机，可直接在 PowerShell 执行以下命令后重试：' -ForegroundColor Yellow
       Write-Host '  F:\wibeCoding 开发文档\安卓虚拟机\android-emulator.ps1 quick -SkipInstall -SkipLaunch' -ForegroundColor Cyan
-      Write-Host '  （调用示例：& ''F:\wibeCoding 开发文档\安卓虚拟机\android-emulator.ps1'' quick -SkipInstall -SkipLaunch）'
+      Write-Host '  （若恢复旧快照后 ADB 长时间 offline，请先 stop 再 cold 冷启动；也可给本脚本加 -AutoStartAvd）'
       $script:stageExitCode = 1
       return
     }
-    Write-Host 'ADB 设备在线。' -ForegroundColor Green
+    $bootCompleted = (& $AdbPath -s $AvdSerial shell getprop sys.boot_completed 2>$null | Out-String).Trim()
+    if ($bootCompleted -ne '1') {
+      Write-Host "[前置检查失败] ADB 在线但系统尚未完成开机（sys.boot_completed='$bootCompleted'）。" -ForegroundColor Red
+      $script:stageExitCode = 1
+      return
+    }
+    $actualAvdName = (& $AdbPath -s $AvdSerial shell getprop ro.boot.qemu.avd_name 2>$null | Out-String).Trim()
+    if (-not [string]::IsNullOrWhiteSpace($actualAvdName) -and $actualAvdName -ne $AvdName) {
+      Write-Host "[前置检查失败] 序列号 $AvdSerial 对应的 AVD 是 '$actualAvdName'，不是预期的 '$AvdName'。为防止误操作其他模拟器，脚本退出。" -ForegroundColor Red
+      $script:stageExitCode = 1
+      return
+    }
+    Write-Host "ADB 设备在线且已完成开机（boot_completed=1，AVD=$actualAvdName）。" -ForegroundColor Green
 
     # ================= 2. WebDAV URL + SyncPath 连通性自检 =================
     Write-Host "=== [2/4] 验证 WebDAV 连通性（URL + SyncPath）==="
@@ -308,13 +343,20 @@ try {
       -RedirectStandardError $logcatErrPath `
       -WindowStyle Hidden -PassThru
 
-    # 启动 Android 端（优先显式 MainActivity，失败回退 monkey 启动器）
+    # 启动 Android 端：按 AVD 踩坑记录指定 --display 0 与 --ez enable-impeller false，
+    # 不使用 -W 阻塞等待（首次冷启动 am start -W 约 10.8s 返回 Status: timeout 属已知现象）。
     Invoke-Adb @('shell', 'am', 'force-stop', $AndroidPackage) | Out-Null
-    $startOut = Invoke-Adb @('shell', 'am', 'start', '-n', "$AndroidPackage/.MainActivity") 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or $startOut -match 'Error|Exception') {
+    $startOut = Invoke-Adb @('shell', 'am', 'start', '--display', '0', '--ez', 'enable-impeller', 'false', '-n', "$AndroidPackage/.MainActivity") | Out-String
+    if ($LASTEXITCODE -ne 0 -or $startOut -match 'Error:') {
       Invoke-Adb @('shell', 'monkey', '-p', $AndroidPackage, '-c', 'android.intent.category.LAUNCHER', '1') | Out-Null
     }
-    Write-Host "Android 端已启动：$AndroidPackage"
+    Start-Sleep -Seconds 12
+    $pidText = (Invoke-Adb @('shell', 'pidof', $AndroidPackage) | Out-String).Trim()
+    if ([string]::IsNullOrWhiteSpace($pidText)) {
+      Write-Warning "Android App 启动后未查到 pidof（$AndroidPackage），请人工检查界面。"
+    } else {
+      Write-Host "Android 端已启动并运行（pid=$pidText）：$AndroidPackage"
+    }
 
     Write-Host "启动 Windows 端：$winExe"
     $script:winProc = Start-Process -FilePath $winExe `

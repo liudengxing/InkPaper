@@ -13,6 +13,7 @@ import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/media_paths.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/note_dedupe.dart';
@@ -1036,8 +1037,8 @@ class WebDavSyncEngine {
 
   /// 本机已有的副本（不触发网络）。
   Future<File?> _existingLocalMediaFile(String path) async {
-    if (path.startsWith('file://')) {
-      final file = File(path.replaceFirst('file://', ''));
+    if (path.toLowerCase().startsWith('file:')) {
+      final file = File(localPathFromFileUri(path));
       return await file.exists() ? file : null;
     }
 
@@ -1473,7 +1474,7 @@ class WebDavSyncEngine {
           );
           // 视频也在这里生首帧：落地后信息流/详情页直接有封面
           unawaited(ThumbCache.instance.ensure(localFile.path));
-          restoredPathMap[record.originalPath] = 'file://${localFile.path}';
+          restoredPathMap[record.originalPath] = toLocalFileUri(localFile.path);
           resourceRestored++;
           if (record.videoLike) {
             videoRestored++;

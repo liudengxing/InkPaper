@@ -246,7 +246,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
 
-    await tester.pumpWidget(_app(Scaffold(body: const SizedBox.expand())));
+    await tester.pumpWidget(_app(const Scaffold(body: SizedBox.expand())));
     await tester.pumpAndSettle();
     final pageContext = tester.element(find.byType(Scaffold));
     provider.throwSetup = false;

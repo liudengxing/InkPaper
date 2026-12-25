@@ -41,8 +41,10 @@ void main() {
   Future<void> writeModel(
     VoiceModelStore s, {
     required Map<String, List<int>> files,
+    VoiceModelDescriptor? d,
   }) async {
-    final dir = await s.modelDir(descriptor.modelId, descriptor.revision);
+    final target = d ?? descriptor;
+    final dir = await s.modelDir(target.modelId, target.revision);
     await dir.create(recursive: true);
     final entries = <Map<String, dynamic>>[];
     for (final e in files.entries) {
@@ -264,5 +266,301 @@ void main() {
       final total = await s.usedBytes();
       expect(total, greaterThan(3));
     });
+
+    test('修复 04：非法路径段（穿越/分隔符/保留名）被拒绝且不能删任意目录', () async {
+      final s = store();
+      await expectLater(
+        s.modelDir('../evil', 'r1'),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        s.modelDir('a/b', 'r1'),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        s.modelDir('model', '..'),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        s.modelDir('CON', 'r1'),
+        throwsA(isA<FormatException>()),
+      );
+
+      // 即使伪造一个非法描述符，uninstall 也不能越界删除。
+      const evil = VoiceModelDescriptor(
+        modelId: '..',
+        revision: 'evil',
+        label: 'evil',
+        languages: ['zh'],
+        streaming: true,
+        sizeBytes: 1,
+        sha256: '',
+        recognizerFamily: 'zipformer-transducer',
+        sources: [],
+      );
+      final keep = File('${tmpRoot.path}/keep.txt')..writeAsStringSync('x');
+      await s.uninstall(evil);
+      expect(keep.existsSync(), isTrue);
+      expect(await s.isInstalled(evil), isFalse);
+    });
+
+    test('修复 03：索引保留完整参数与旧版本，卸载单个修订不影响其它修订', () async {
+      final s = store();
+      final r1 = VoiceModelDescriptor.fromJson({
+        ...descriptor.toJson(),
+        'params': const {
+          'numThreads': 3,
+          'sampleRate': 16000,
+          'language': 'zh',
+        },
+      });
+      final r2 = VoiceModelDescriptor.fromJson({
+        ...descriptor.toJson(),
+        'revision': 'rev-2',
+        'label': 'v2',
+        'params': const {'numThreads': 5, 'sampleRate': 16000},
+      });
+      for (final d in [r1, r2]) {
+        final dir = await s.modelDir(d.modelId, d.revision);
+        await dir.create(recursive: true);
+        final bytes = utf8.encode('weight-${d.revision}');
+        await File('${dir.path}/weight.bin').writeAsBytes(bytes);
+        await File('${dir.path}/manifest.json').writeAsString(
+          jsonEncode({
+            'files': [
+              {
+                'name': 'weight.bin',
+                'bytes': bytes.length,
+                'sha256': sha256.convert(bytes).toString(),
+              }
+            ],
+          }),
+        );
+        await s.recordInstalled(d);
+      }
+      final installed = await s.installedModels();
+      expect(installed.length, 2);
+      expect(
+        installed.firstWhere((d) => d.revision == 'rev-1').params['numThreads'],
+        3,
+      );
+      expect(
+        installed.firstWhere((d) => d.revision == 'rev-2').params['numThreads'],
+        5,
+      );
+      final forModel = await s.installedModelsFor(descriptor.modelId);
+      expect(forModel.length, 2);
+
+      await s.uninstall(r1);
+      expect(await s.isInstalled(r1), isFalse);
+      expect(await s.isInstalled(r2), isTrue);
+      final left = await s.installedModels();
+      expect(left.single.revision, 'rev-2');
+    });
+
+    test('并发 recordInstalled / installedModels 写索引：串行化后 JSON 始终合法且不丢条目',
+        () async {
+      final s = store();
+      final all = List.generate(24, (i) {
+        return VoiceModelDescriptor.fromJson({
+          ...descriptor.toJson(),
+          'modelId': 'concurrent-$i',
+          'revision': 'r1',
+        });
+      });
+      for (final d in all) {
+        await writeModel(
+          s,
+          d: d,
+          files: {
+            'weight.bin': [1, 2, i2(d)],
+          },
+        );
+      }
+      // 安装索引与扫描迁移同时发生，必须共用串行队列与隔离临时文件。
+      await Future.wait([
+        for (final d in all) s.recordInstalled(d),
+        for (var i = 0; i < 12; i++) s.installedModels(),
+      ]);
+      final idx = File('${tmpRoot.path}/voice_models/installed_index.json');
+      final decoded = jsonDecode(await idx.readAsString());
+      expect(decoded, isA<Map<String, dynamic>>());
+      final models = ((decoded as Map<String, dynamic>)['models'] as List)
+          .cast<Map<String, dynamic>>();
+      for (final e in models) {
+        expect(e['descriptor'], isA<Map>());
+        expect((e['descriptor'] as Map)['modelId'], isA<String>());
+      }
+      expect(models.length, 24);
+      expect(
+        models
+            .map((e) => (e['descriptor'] as Map)['modelId'] as String)
+            .toSet()
+            .length,
+        24,
+      );
+      // 不应残留共享/并发临时文件。
+      final leftovers = Directory('${tmpRoot.path}/voice_models')
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.tmp'))
+          .toList();
+      expect(leftovers, isEmpty);
+    });
+
+    test('并发卸载与安装不损坏索引，且只移除对应条目', () async {
+      final s = store();
+      final all = List.generate(10, (i) {
+        return VoiceModelDescriptor.fromJson({
+          ...descriptor.toJson(),
+          'modelId': 'uninstall-concurrent-$i',
+          'revision': 'r1',
+        });
+      });
+      for (final d in all) {
+        await writeModel(
+          s,
+          d: d,
+          files: {
+            'weight.bin': [1, 2, 3],
+          },
+        );
+        await s.recordInstalled(d);
+      }
+      await Future.wait([
+        for (final d in all.take(5)) s.uninstall(d),
+        for (final d in all.skip(5)) s.recordInstalled(d),
+        s.installedModels(),
+      ]);
+      final idx = File('${tmpRoot.path}/voice_models/installed_index.json');
+      final decoded =
+          jsonDecode(await idx.readAsString()) as Map<String, dynamic>;
+      final models = decoded['models'] as List;
+      expect(models, hasLength(5));
+      final ids = models
+          .map((e) => ((e as Map)['descriptor'] as Map)['modelId'] as String)
+          .toSet();
+      for (final d in all.skip(5)) {
+        expect(ids, contains(d.modelId));
+      }
+    });
+
+    test('安装提交中断：正式目录缺失时恢复 .old 中已验证过的旧模型', () async {
+      final d = VoiceModelDescriptor.fromJson({
+        ...descriptor.toJson(),
+        'params': const {
+          'numThreads': 4,
+          'sampleRate': 16000,
+          'language': 'zh',
+        },
+      });
+      final original = store();
+      await writeModel(
+        original,
+        d: d,
+        files: {
+          'weight.bin': [1, 2, 3],
+        },
+      );
+      await original.recordInstalled(d);
+      expect(await original.verify(d), isTrue);
+      final dir = await original.modelDir(d.modelId, d.revision);
+      // 模拟正式目录已经移到 .old，新 staging 尚未发布时进程中断。
+      final backup = await dir.rename('${dir.path}.old');
+      final staging = Directory('${dir.path}.123.staging');
+      await staging.create(recursive: true);
+      await File('${staging.path}/weight.bin').writeAsBytes([9, 9, 9]);
+      expect(await dir.exists(), isFalse);
+
+      final restarted = store();
+      final installed = await restarted.installedModels();
+      expect(installed.single.toJson(), d.toJson());
+      expect(await restarted.isInstalled(d), isTrue);
+      expect(await restarted.installedPath(d), dir.path);
+      expect(await restarted.verify(d), isTrue);
+      expect(await File('${dir.path}/weight.bin').readAsBytes(), [1, 2, 3]);
+      expect(await backup.exists(), isFalse);
+    });
+
+    test('索引提交中断：仅存 .bak 时恢复已下架模型的完整描述符', () async {
+      final d = VoiceModelDescriptor.fromJson({
+        ...descriptor.toJson(),
+        'label': '已下架的多语言模型',
+        'languages': const ['zh', 'en', 'ja'],
+        'streaming': false,
+        'sizeBytes': 1234,
+        'sha256': sha256.convert([8, 9]).toString(),
+        'recognizerFamily': 'sense-voice',
+        'sources': const [
+          {
+            'id': 'mirror',
+            'url': 'https://example.com/model.tar.bz2',
+            'label': '镜像',
+          },
+        ],
+        'license': 'MIT',
+        'note': '旧版配置',
+        'params': const {
+          'numThreads': 3,
+          'sampleRate': 16000,
+          'language': 'ja',
+        },
+      });
+      final original = store();
+      await writeModel(
+        original,
+        d: d,
+        files: {
+          'model.int8.onnx': [5, 6, 7],
+        },
+      );
+      await original.recordInstalled(d);
+      expect(VoiceModelCatalog.find(d.modelId), isNull);
+      final index = File('${tmpRoot.path}/voice_models/installed_index.json');
+      // 模拟旧索引已经移成唯一命名的 .bak，新索引尚未替换就退出。
+      await index.rename('${index.path}.123.1000.0.bak');
+      expect(await index.exists(), isFalse);
+
+      final restarted = store();
+      final installed = await restarted.installedModels();
+      expect(
+        installed.single.toJson(),
+        d.toJson(),
+        reason: '磁盘扫描不能推断下架模型曾经的语言、参数、来源与摘要',
+      );
+      expect(await restarted.verify(d), isTrue);
+      final decoded = jsonDecode(await index.readAsString()) as Map;
+      final firstModel =
+          (decoded['models'] as List).single as Map<String, dynamic>;
+      expect(firstModel['descriptor'], d.toJson());
+    });
+
+    test('扫描与索引隔离 .staging / .old 未发布目录，不当作已安装模型', () async {
+      final s = store();
+      await writeModel(
+        s,
+        files: {
+          'weight.bin': [1, 2, 3],
+        },
+      );
+      final realDir = await s.modelDir(descriptor.modelId, descriptor.revision);
+      final manifest =
+          await File('${realDir.path}/manifest.json').readAsString();
+      final staging = Directory('${realDir.path}.staging');
+      await staging.create(recursive: true);
+      await File('${staging.path}/weight.bin').writeAsBytes([1, 2, 3]);
+      await File('${staging.path}/manifest.json').writeAsString(manifest);
+      final old = Directory('${realDir.path}.old');
+      await old.create(recursive: true);
+      await File('${old.path}/weight.bin').writeAsBytes([1, 2, 3]);
+      await File('${old.path}/manifest.json').writeAsString(manifest);
+
+      final installed = await s.installedModels();
+      expect(installed.map((d) => d.key).toList(), [descriptor.key]);
+      expect(installed.any((d) => d.revision.endsWith('.staging')), isFalse);
+      expect(installed.any((d) => d.revision.endsWith('.old')), isFalse);
+    });
   });
 }
+
+int i2(VoiceModelDescriptor d) => d.modelId.length;

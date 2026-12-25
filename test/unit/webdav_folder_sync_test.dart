@@ -8,8 +8,8 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/webdav_folder_sync.dart';
-import 'package:inkpaper/services/webdav_sync_engine.dart';
 import 'package:inkpaper/services/webdav_service.dart';
+import 'package:inkpaper/services/webdav_sync_engine.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -200,7 +200,6 @@ void main() {
     serverUrl: 'https://dav.example.com',
     username: 'u',
     password: 'p',
-    syncPath: '/InkPaper/',
   );
 
   void useMachine(Directory root, Database db) {
@@ -340,9 +339,13 @@ void main() {
     final idleA = await runA(4);
     final idleB = await runB(5);
     expect(
-        idleA.uploaded + idleA.downloaded + idleA.deleted + idleA.conflicts, 0);
+      idleA.uploaded + idleA.downloaded + idleA.deleted + idleA.conflicts,
+      0,
+    );
     expect(
-        idleB.uploaded + idleB.downloaded + idleB.deleted + idleB.conflicts, 0);
+      idleB.uploaded + idleB.downloaded + idleB.deleted + idleB.conflicts,
+      0,
+    );
   });
 
   test('SYNC-02 修改双向传播：A 修改 → B 获取；B 修改 → A 获取', () async {
@@ -474,7 +477,9 @@ void main() {
 
     // 远端：活动文件被删除，墓碑落入 manifest，trash 里保留可恢复的归档。
     expect(
-        dav.files.containsKey('/InkPaper/sync/notes/note-del.json'), isFalse);
+      dav.files.containsKey('/InkPaper/sync/notes/note-del.json'),
+      isFalse,
+    );
     expect(dav.files.containsKey('/InkPaper/sync/trash/note-del.json'), isTrue);
     final entry = (manifest()['notes'] as Map)[p.basename('note-del')] as Map;
     expect(entry['deleted'], isTrue);
@@ -597,7 +602,7 @@ void main() {
     useMachine(rootB, dbB);
     await DatabaseService().saveNote(makeNote('bad', 'B 的坏前身'));
     await runB(2);
-    final badFile = '/InkPaper/sync/notes/bad.json';
+    const badFile = '/InkPaper/sync/notes/bad.json';
     final badRecord =
         jsonDecode(utf8.decode(dav.files[badFile]!)) as Map<String, dynamic>;
     badRecord['content'] = '被篡改的正文';
@@ -664,7 +669,8 @@ void main() {
       File(p.join(rootA.path, 'sync_state.json')).readAsStringSync(),
     ) as Map<String, dynamic>;
     expect(
-      (state['notes'] as Map)['n1']['baseHash'],
+      ((state['notes'] as Map<String, dynamic>)['n1']
+          as Map<String, dynamic>)['baseHash'],
       isNot(
         syncNoteHash(
           content: '第二次修改',

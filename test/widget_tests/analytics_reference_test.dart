@@ -133,7 +133,6 @@ void main() {
     final coordinator = _Coordinator(buildEnabled: false, installId: reference)
       ..consent = const ConsentState(
         status: ConsentStatus.accepted,
-        declinedAt: null,
         welcomeSeen: true,
       );
     await open(tester, coordinator);

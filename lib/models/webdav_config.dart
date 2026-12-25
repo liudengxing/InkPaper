@@ -12,6 +12,7 @@ class WebDavConfig {
     this.password = '',
     this.syncPath = AppConfig.defaultWebDavPath,
     this.enabled = false,
+    this.syncV2Enabled = false,
     this.autoSyncInterval = 15,
     this.autoSync = false,
     this.backupImages = true,
@@ -26,6 +27,7 @@ class WebDavConfig {
         password: json['password'] as String? ?? '',
         syncPath: json['syncPath'] as String? ?? AppConfig.defaultWebDavPath,
         enabled: json['enabled'] as bool? ?? false,
+        syncV2Enabled: json['syncV2Enabled'] as bool? ?? false,
         autoSyncInterval: json['autoSyncInterval'] as int? ?? 15,
         autoSync: json['autoSync'] as bool? ?? false,
         backupImages: json['backupImages'] as bool? ?? true,
@@ -39,6 +41,7 @@ class WebDavConfig {
   final String password; // 密码
   final String syncPath; // 同步文件夹路径
   final bool enabled; // 是否启用 WebDAV 同步
+  final bool syncV2Enabled; // 是否使用 V2 双向同步（默认关）
   final int autoSyncInterval; // 自动同步间隔（分钟）
   final bool autoSync; // 是否自动同步
   final bool backupImages; // 是否备份笔记内图片资源
@@ -52,6 +55,7 @@ class WebDavConfig {
         'password': password,
         'syncPath': syncPath,
         'enabled': enabled,
+        'syncV2Enabled': syncV2Enabled,
         'autoSyncInterval': autoSyncInterval,
         'autoSync': autoSync,
         'backupImages': backupImages,
@@ -66,6 +70,7 @@ class WebDavConfig {
     String? password,
     String? syncPath,
     bool? enabled,
+    bool? syncV2Enabled,
     int? autoSyncInterval,
     bool? autoSync,
     bool? backupImages,
@@ -78,6 +83,7 @@ class WebDavConfig {
         password: password ?? this.password,
         syncPath: syncPath ?? this.syncPath,
         enabled: enabled ?? this.enabled,
+        syncV2Enabled: syncV2Enabled ?? this.syncV2Enabled,
         autoSyncInterval: autoSyncInterval ?? this.autoSyncInterval,
         autoSync: autoSync ?? this.autoSync,
         backupImages: backupImages ?? this.backupImages,

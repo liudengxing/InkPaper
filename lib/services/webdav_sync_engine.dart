@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/note_recording.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/webdav_service.dart';
@@ -17,7 +18,6 @@ import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/note_dedupe.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 同步状态
 enum SyncStatus {

@@ -439,15 +439,20 @@ class PreferencesScreen extends StatelessWidget {
             builder: (context, setDialogState) {
               if (shouldLoadOptions) {
                 shouldLoadOptions = false;
-                unawaited(loadOptions!().then((imported) {
-                  if (context.mounted) {
-                    setDialogState(() => availableOptions.addAll(imported));
-                  }
-                }, onError: (Object _) {
-                  if (context.mounted) {
-                    setDialogState(() => error ??= unavailable);
-                  }
-                }));
+                unawaited(
+                  loadOptions!().then(
+                    (imported) {
+                      if (context.mounted) {
+                        setDialogState(() => availableOptions.addAll(imported));
+                      }
+                    },
+                    onError: (Object _) {
+                      if (context.mounted) {
+                        setDialogState(() => error ??= unavailable);
+                      }
+                    },
+                  ),
+                );
               }
               final l10n = AppLocalizationsSimple.of(context);
               return PopScope(
@@ -487,7 +492,10 @@ class PreferencesScreen extends StatelessWidget {
                             preview: entry.key == draft
                                 ? (preview?.call(entry.key) ??
                                     switch (_choiceDescription(
-                                        l10n, glyph, entry.key)) {
+                                      l10n,
+                                      glyph,
+                                      entry.key,
+                                    )) {
                                       final description? => Text(
                                           description,
                                           style: TextStyle(
@@ -498,7 +506,8 @@ class PreferencesScreen extends StatelessWidget {
                                                 .bodyMedium
                                                 ?.fontFamily,
                                             color: SettingsPalette.subtitle(
-                                                context),
+                                              context,
+                                            ),
                                             letterSpacing: 0,
                                             fontWeight: FontWeight.w400,
                                           ),

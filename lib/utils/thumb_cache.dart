@@ -5,11 +5,11 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/native_thumb_decoder.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 本地图片的缩略图持久化缓存。
 ///

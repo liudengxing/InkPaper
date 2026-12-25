@@ -72,11 +72,7 @@ class _DesktopProvider extends AppProvider {
       Set<String>.unmodifiable(_pendingDeleted);
 
   @override
-  WebDavConfig get webDavConfig => const WebDavConfig(
-        serverUrl: '',
-        username: '',
-        password: '',
-      );
+  WebDavConfig get webDavConfig => const WebDavConfig();
 
   @override
   WebDavTransferResult? get lastWebDavResult => null;
@@ -293,9 +289,13 @@ void main() {
     expect(find.text('选择一篇笔记开始阅读或编辑'), findsOneWidget);
     expect(_editorField, findsNothing);
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-1')), findsOneWidget);
+      find.byKey(const ValueKey('desktop-note-tile-note-1')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-2')), findsOneWidget);
+      find.byKey(const ValueKey('desktop-note-tile-note-2')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
 
     // 点列表里的笔记：右侧进入编辑区，显示正文与保存状态。
@@ -369,18 +369,26 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-1')), findsOneWidget);
+      find.byKey(const ValueKey('desktop-note-tile-note-1')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-3')), findsOneWidget);
+      find.byKey(const ValueKey('desktop-note-tile-note-3')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-2')), findsNothing);
+      find.byKey(const ValueKey('desktop-note-tile-note-2')),
+      findsNothing,
+    );
     expect(find.text('搜索'), findsOneWidget);
 
     await tester.enterText(_searchField, '');
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pumpAndSettle();
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-2')), findsOneWidget);
+      find.byKey(const ValueKey('desktop-note-tile-note-2')),
+      findsOneWidget,
+    );
     expect(find.text('全部笔记'), findsWidgets);
   });
 
@@ -401,9 +409,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('#读书'), findsWidgets);
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-1')), findsOneWidget);
+      find.byKey(const ValueKey('desktop-note-tile-note-1')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-2')), findsNothing);
+      find.byKey(const ValueKey('desktop-note-tile-note-2')),
+      findsNothing,
+    );
   });
 
   testWidgets('DESK-05 删除笔记：更多菜单 → 确认 → 从列表移除并回到空态', (tester) async {
@@ -424,7 +436,9 @@ void main() {
     expect(provider.deleteCalls, 1);
     expect(provider.notes, isEmpty);
     expect(
-        find.byKey(const ValueKey('desktop-note-tile-note-1')), findsNothing);
+      find.byKey(const ValueKey('desktop-note-tile-note-1')),
+      findsNothing,
+    );
     expect(find.text('选择一篇笔记开始阅读或编辑'), findsOneWidget);
   });
 
@@ -454,8 +468,12 @@ void main() {
         _note('note-1', '分辨率检查 #测试'),
       ]);
       addTearDown(provider.dispose);
-      await _pumpShell(tester, provider,
-          width: size.width, height: size.height);
+      await _pumpShell(
+        tester,
+        provider,
+        width: size.width,
+        height: size.height,
+      );
       expect(tester.takeException(), isNull, reason: '$size 不应有布局溢出');
       expect(
         tester.getSize(find.byType(DesktopNavPanel)).width,

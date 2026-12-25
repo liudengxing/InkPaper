@@ -14,7 +14,7 @@ final _serif = FontPack.fromJson(<String, dynamic>{
   'family': 'InkPaperPreviewSerif',
   'label': '思源宋体',
   'faces': [
-    {'name': 'regular.otf', 'bytes': 23700000, 'sha256': ''}
+    {'name': 'regular.otf', 'bytes': 23700000, 'sha256': ''},
   ],
 });
 final _sans = FontPack.fromJson(<String, dynamic>{
@@ -22,7 +22,7 @@ final _sans = FontPack.fromJson(<String, dynamic>{
   'family': 'InkPaperPreviewSans',
   'label': '思源黑体',
   'faces': [
-    {'name': 'regular.otf', 'bytes': 17000000, 'sha256': ''}
+    {'name': 'regular.otf', 'bytes': 17000000, 'sha256': ''},
   ],
 });
 
@@ -85,49 +85,68 @@ void main() {
     expect(saved, [FontSource.gitee]);
     expect(_source('Gitee'), findsOneWidget);
     expect(
-        find.byKey(const ValueKey<String>('settings-font-download-demo-serif')),
-        findsOneWidget);
+      find.byKey(const ValueKey<String>('settings-font-download-demo-serif')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find
-        .byKey(const ValueKey<String>('settings-font-download-demo-serif')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('settings-font-download-demo-serif')),
+    );
     await tester.pump();
     expect(find.text('下载'), findsOneWidget);
     expect(find.byType(SettingsProgressBar), findsOneWidget);
     expect(downloads, 1);
     expect(find.text('0% · 正在下载'), findsOneWidget);
     expect(
-        find.byKey(const ValueKey<String>('settings-font-download-demo-sans')),
-        findsOneWidget);
+      find.byKey(const ValueKey<String>('settings-font-download-demo-sans')),
+      findsOneWidget,
+    );
     expect(
-        tester
-            .widget<SettingsRow>(
-                find.byKey(const ValueKey<String>('settings-font-source')))
-            .onTap,
-        isNull);
+      tester
+          .widget<SettingsRow>(
+            find.byKey(const ValueKey<String>('settings-font-source')),
+          )
+          .onTap,
+      isNull,
+    );
     final progressTile =
         find.byKey(const ValueKey<String>('settings-font-progress-demo-serif'));
     for (final clickable in tester.widgetList<InkWell>(
-        find.ancestor(of: progressTile, matching: find.byType(InkWell)))) {
+      find.ancestor(of: progressTile, matching: find.byType(InkWell)),
+    )) {
       expect(clickable.onTap, isNull);
     }
     expect(
-        tester
-            .widget<InkWell>(find.ancestor(
-                of: find.text('下载'), matching: find.byType(InkWell)))
-            .onTap,
-        isNull);
+      tester
+          .widget<InkWell>(
+            find.ancestor(
+              of: find.text('下载'),
+              matching: find.byType(InkWell),
+            ),
+          )
+          .onTap,
+      isNull,
+    );
     expect(
-        tester
-            .widget<IconButton>(find.ancestor(
-                of: find.byTooltip('关闭'), matching: find.byType(IconButton)))
-            .onPressed,
-        isNull);
+      tester
+          .widget<IconButton>(
+            find.ancestor(
+              of: find.byTooltip('关闭'),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
     // 禁用态还要发一次真实指针事件，确保行、按钮和背景点击都不能退出或再次下载。
     await tester.tap(
-        find.byKey(const ValueKey<String>('settings-font-download-demo-sans')),
-        warnIfMissed: false);
-    await tester.tap(find.byKey(const ValueKey<String>('settings-font-source')),
-        warnIfMissed: false);
+      find.byKey(const ValueKey<String>('settings-font-download-demo-sans')),
+      warnIfMissed: false,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('settings-font-source')),
+      warnIfMissed: false,
+    );
     await tester.tap(find.byTooltip('关闭'), warnIfMissed: false);
     await tester.pump();
     expect(find.byType(SettingsDialog), findsOneWidget);
@@ -141,13 +160,15 @@ void main() {
     expect(find.textContaining('下载未完成'), findsOneWidget);
     expect(find.text('下载'), findsNWidgets(2));
 
-    await tester.tap(find
-        .byKey(const ValueKey<String>('settings-font-download-demo-serif')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('settings-font-download-demo-serif')),
+    );
     await tester.pump();
     expect(find.text('0% · 正在下载'), findsOneWidget);
     expect(downloads, 2);
     await tester.tap(
-        find.byKey(const ValueKey<String>('settings-font-download-demo-sans')));
+      find.byKey(const ValueKey<String>('settings-font-download-demo-sans')),
+    );
     await tester.pump();
     expect(downloads, 2);
     await tester.runAsync(() async {
@@ -163,19 +184,24 @@ void main() {
   testWidgets('下载中随进度更新，重试从零开始且不会带回旧百分比', (tester) async {
     final pending = <Completer<bool>>[];
     final progress = <ValueChanged<double>?>[];
-    await tester.pumpWidget(_app(FontDownloadsDialog(
-      packs: [_serif, _sans],
-      source: FontSource.github,
-      prepareWithProgress: (pack, {downloadFrom, onProgress}) {
-        progress.add(onProgress);
-        final request = Completer<bool>();
-        pending.add(request);
-        return request.future;
-      },
-    )));
+    await tester.pumpWidget(
+      _app(
+        FontDownloadsDialog(
+          packs: [_serif, _sans],
+          source: FontSource.github,
+          prepareWithProgress: (pack, {downloadFrom, onProgress}) {
+            progress.add(onProgress);
+            final request = Completer<bool>();
+            pending.add(request);
+            return request.future;
+          },
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(find
-        .byKey(const ValueKey<String>('settings-font-download-demo-serif')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('settings-font-download-demo-serif')),
+    );
     await tester.pumpAndSettle();
     progress.last!(0.24);
     await tester.pumpAndSettle();
@@ -188,8 +214,9 @@ void main() {
     expect(find.textContaining('24%'), findsNothing);
 
     // 重试后：0% 立即可见，进度只增不减，100% 则在完成之前不出现。
-    await tester.tap(find
-        .byKey(const ValueKey<String>('settings-font-download-demo-serif')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('settings-font-download-demo-serif')),
+    );
     await tester.pumpAndSettle();
     expect(find.text('0% · 正在下载'), findsOneWidget);
     final retry = progress.last!;

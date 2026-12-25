@@ -7,6 +7,189 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+/// 语音模型唯一支持的采样率（修复 05）。
+///
+/// 采集（RecordingService）、WAV 写入、VAD、推理与短样本自检全部按 16 kHz 工作；
+/// 云端清单里出现其它采样率的候选一律视为无效并拒绝，避免参数与真实音频不一致。
+const int kVoiceModelSampleRate = 16000;
+
+/// 云端 catalog.json 当前支持的 schema 版本（修复 04）。
+const int kSupportedCatalogSchemaVersion = 1;
+
+/// 支持的模型族。
+const Set<String> kVoiceRecognizerFamilies = {
+  'zipformer-transducer',
+  'sense-voice',
+};
+
+const Set<String> _kSupportedParams = {
+  'numThreads',
+  'sampleRate',
+  'language',
+  'vadThreshold',
+  'vadMinSilenceDuration',
+  'vadMinSpeechDuration',
+  'vadMaxSpeechDuration',
+};
+
+const Set<String> _kSupportedLanguages = {
+  '',
+  'auto',
+  'zh',
+  'en',
+  'ja',
+  'ko',
+  'yue',
+};
+
+final RegExp _safeSegmentPattern =
+    RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$');
+final RegExp _sha256Pattern = RegExp(r'^[0-9a-fA-F]{64}$');
+final RegExp _sourceIdPattern = RegExp(r'^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$');
+
+const Set<String> _windowsReservedNames = {
+  'con',
+  'prn',
+  'aux',
+  'nul',
+  'com1',
+  'com2',
+  'com3',
+  'com4',
+  'com5',
+  'com6',
+  'com7',
+  'com8',
+  'com9',
+  'lpt1',
+  'lpt2',
+  'lpt3',
+  'lpt4',
+  'lpt5',
+  'lpt6',
+  'lpt7',
+  'lpt8',
+  'lpt9',
+};
+
+/// 模型 ID / 修订号必须是安全的单个目录名（修复 04）。
+bool isSafeVoicePathSegment(String value) {
+  if (value.isEmpty || value.length > 128) {
+    return false;
+  }
+  if (value == '.' || value == '..' || value.contains('..')) {
+    return false;
+  }
+  if (value.contains('/') || value.contains(r'\') || value.contains('\x00')) {
+    return false;
+  }
+  if (value.endsWith('.') || value.endsWith(' ')) {
+    return false;
+  }
+  final lower = value.toLowerCase();
+  // 下载器的未发布临时目录（.staging）与回滚备份（.old）不是合法模型段。
+  if (lower.endsWith('.staging') || lower.endsWith('.old')) {
+    return false;
+  }
+  if (!_safeSegmentPattern.hasMatch(value)) {
+    return false;
+  }
+  final stem = value.split('.').first.toLowerCase();
+  if (_windowsReservedNames.contains(stem)) {
+    return false;
+  }
+  return true;
+}
+
+/// 校验云端清单条目（修复 04 / 05）。返回 null 表示合法，否则返回原因。
+String? validateVoiceModelDescriptorForCatalog(VoiceModelDescriptor d) {
+  if (!isSafeVoicePathSegment(d.modelId)) {
+    return '非法 modelId: ${d.modelId}';
+  }
+  if (!isSafeVoicePathSegment(d.revision)) {
+    return '非法 revision: ${d.revision}';
+  }
+  if (d.label.trim().isEmpty || d.label.length > 200) {
+    return '非法 label';
+  }
+  if (d.languages.isEmpty ||
+      d.languages.length > 16 ||
+      d.languages.any((e) => e.trim().isEmpty || e.length > 16)) {
+    return '非法 languages';
+  }
+  if (d.sizeBytes <= 0 || d.sizeBytes > 8 * 1024 * 1024 * 1024) {
+    return '非法 sizeBytes';
+  }
+  if (!_sha256Pattern.hasMatch(d.sha256)) {
+    return '非法 sha256';
+  }
+  if (!kVoiceRecognizerFamilies.contains(d.recognizerFamily)) {
+    return '不支持的 recognizerFamily: ${d.recognizerFamily}';
+  }
+  if (d.sources.isEmpty || d.sources.length > 8) {
+    return '非法 sources 数量';
+  }
+  for (final s in d.sources) {
+    if (!_sourceIdPattern.hasMatch(s.id)) {
+      return '非法 source id: ${s.id}';
+    }
+    final uri = Uri.tryParse(s.url);
+    if (uri == null ||
+        !(uri.scheme == 'https' || uri.scheme == 'http') ||
+        uri.host.isEmpty) {
+      return '非法 source url: ${s.url}';
+    }
+    if (s.label.length > 200) {
+      return '非法 source label';
+    }
+  }
+  for (final entry in d.params.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    if (!_kSupportedParams.contains(key)) {
+      return '不支持的参数: $key';
+    }
+    switch (key) {
+      case 'numThreads':
+        if (value is! int || value < 1 || value > 8) {
+          return 'numThreads 超出范围';
+        }
+        break;
+      case 'sampleRate':
+        if (value is! int || value != kVoiceModelSampleRate) {
+          return '不支持的采样率: $value（仅支持 $kVoiceModelSampleRate）';
+        }
+        break;
+      case 'language':
+        if (value is! String || !_kSupportedLanguages.contains(value)) {
+          return '不支持的 language: $value';
+        }
+        break;
+      case 'vadThreshold':
+        if (value is! num || value < 0 || value > 1) {
+          return 'vadThreshold 超出范围';
+        }
+        break;
+      case 'vadMinSilenceDuration':
+        if (value is! num || value <= 0 || value > 10) {
+          return 'vadMinSilenceDuration 超出范围';
+        }
+        break;
+      case 'vadMinSpeechDuration':
+        if (value is! num || value <= 0 || value > 10) {
+          return 'vadMinSpeechDuration 超出范围';
+        }
+        break;
+      case 'vadMaxSpeechDuration':
+        if (value is! num || value <= 0 || value > 60) {
+          return 'vadMaxSpeechDuration 超出范围';
+        }
+        break;
+    }
+  }
+  return null;
+}
+
 /// 语音模型的目录条目（《本地语音识别与模型插件方案》4.4）。
 ///
 /// 模型列表与识别参数由云端 `catalog.json` 下发（见 voice_model_catalog_service.dart），
@@ -131,6 +314,9 @@ class VoiceModelDescriptor {
         'note': note,
         'params': params,
       };
+
+  /// 目录唯一键（ID + 修订）。
+  String get key => '$modelId@$revision';
 }
 
 /// 一个下载源：固定 URL + 可选镜像说明。
@@ -174,7 +360,7 @@ class VoiceModelCatalog {
   static const String multiLangId =
       'sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 
-  static const standardZh = VoiceModelDescriptor(
+  static const VoiceModelDescriptor standardZh = VoiceModelDescriptor(
     modelId: 'zipformer-zh-int8-2025-06-30',
     revision: '2025-06-30',
     label: '标准中文',
@@ -280,12 +466,25 @@ class VoiceModelCatalog {
   /// 运行期当前清单（云端拉取成功后由 [setActive] 替换）。
   static List<VoiceModelDescriptor> _active = optional;
 
+  /// 当前清单变更通知：设置页等监听方据此在后台刷新完成后同步界面。
+  static final ValueNotifier<List<VoiceModelDescriptor>> _activeNotifier =
+      ValueNotifier<List<VoiceModelDescriptor>>(optional);
+
   /// 当前生效的模型清单。
   static List<VoiceModelDescriptor> get models => _active;
 
+  /// 当前清单变更监听；[setActive] 真正切换清单时通知。
+  static ValueListenable<List<VoiceModelDescriptor>> get changes =>
+      _activeNotifier;
+
   /// 设置运行期清单；传 null 或空列表恢复编译期兜底清单。
   static void setActive(List<VoiceModelDescriptor>? models) {
-    _active = (models == null || models.isEmpty) ? optional : models;
+    final next = (models == null || models.isEmpty) ? optional : models;
+    if (identical(next, _active)) {
+      return;
+    }
+    _active = next;
+    _activeNotifier.value = next;
   }
 
   /// 在指定清单里按 modelId 查找；未知 id 返回 null。
@@ -370,10 +569,59 @@ class VoiceModelStore {
     _debugIsInstalled = fn;
   }
 
-  /// 模型私有目录（按 modelId/revision 隔离）。
-  Future<Directory> modelDir(String modelId, String revision) async {
+  /// 测试用：覆盖已安装模型清单（传 null 清除）。
+  static List<VoiceModelDescriptor>? Function()? _debugInstalledModels;
+
+  static void debugOverrideInstalledModels(
+    List<VoiceModelDescriptor>? Function()? fn,
+  ) {
+    _debugInstalledModels = fn;
+  }
+
+  Future<Directory> _modelsRoot() async {
     final root = await _supportDirectory();
-    return Directory(p.join(root.path, 'voice_models', modelId, revision));
+    return Directory(p.normalize(p.join(root.path, 'voice_models')));
+  }
+
+  /// 模型私有目录（按 modelId/revision 隔离）。
+  ///
+  /// 任何一段非法（路径穿越、分隔符、保留名等）都会抛出 [FormatException]，
+  /// 并且规范化后的目录必须严格位于 `voice_models` 根目录之内（修复 04）。
+  Future<Directory> modelDir(String modelId, String revision) async {
+    final base = await _modelsRoot();
+    if (!isSafeVoicePathSegment(modelId)) {
+      throw FormatException('非法模型 ID: $modelId');
+    }
+    if (!isSafeVoicePathSegment(revision)) {
+      throw FormatException('非法模型修订号: $revision');
+    }
+    final modelPath = p.normalize(p.join(base.path, modelId));
+    final dirPath = p.normalize(p.join(modelPath, revision));
+    if (!p.isWithin(base.path, modelPath) || !p.isWithin(modelPath, dirPath)) {
+      throw FormatException('模型目录越界: $modelId/$revision');
+    }
+    return Directory(dirPath);
+  }
+
+  /// 进程在旧目录换名后、候选发布前中断时，恢复已验证的上一版。
+  Future<Directory> recoverModelDirectory(
+    String modelId,
+    String revision,
+  ) async {
+    final dir = await modelDir(modelId, revision);
+    if (dir.existsSync()) {
+      return dir;
+    }
+    final backup = Directory('${dir.path}.old');
+    if (FileSystemEntity.typeSync(backup.path, followLinks: false) ==
+            FileSystemEntityType.directory &&
+        await verifyDirectory(backup.path)) {
+      // 同步复核与换名，避免并发恢复或发布后覆盖已存在的正式目录。
+      if (!dir.existsSync() && backup.existsSync()) {
+        backup.renameSync(dir.path);
+      }
+    }
+    return dir;
   }
 
   Future<bool> isInstalled(VoiceModelDescriptor d) async {
@@ -381,23 +629,387 @@ class VoiceModelStore {
     if (override != null) {
       return override(d);
     }
-    final dir = await modelDir(d.modelId, d.revision);
-    if (!await dir.exists()) {
+    try {
+      final dir = await recoverModelDirectory(d.modelId, d.revision);
+      if (!await dir.exists()) {
+        return false;
+      }
+      final manifest = File(p.join(dir.path, 'manifest.json'));
+      return await manifest.exists();
+    } on FormatException {
       return false;
     }
-    final manifest = File(p.join(dir.path, 'manifest.json'));
-    return manifest.exists();
+  }
+
+  /// 独立维护的已安装索引：记录 ID、修订、完整参数和安装时间（修复 03）。
+  ///
+  /// 即使云端清单升级（r1 → r2）或下架某个模型，本地已安装的旧描述符仍保留在
+  /// 索引里，离线冷启动也能识别、选择和显式卸载。
+  Future<File> _indexFile() async {
+    final base = await _modelsRoot();
+    return File(p.join(base.path, 'installed_index.json'));
+  }
+
+  /// 同进程内按索引文件路径共享的串行队列：安装、卸载、扫描迁移的读改写
+  /// 必须排队执行，避免多个 store 实例并发覆盖或损坏 installed_index.json。
+  static final Map<String, Future<void>> _indexQueues = {};
+  static int _indexTempCounter = 0;
+
+  Future<T> _withIndexLock<T>(
+    String path,
+    Future<T> Function() action,
+  ) {
+    final previous = _indexQueues[path] ?? Future<void>.value();
+    final completer = Completer<T>();
+    late final Future<void> current;
+    Future<void> run() async {
+      try {
+        completer.complete(await action());
+      } on Object catch (e, st) {
+        completer.completeError(e, st);
+      }
+    }
+
+    current =
+        previous.then((_) => run(), onError: (_) => run()).whenComplete(() {
+      if (identical(_indexQueues[path], current)) {
+        _indexQueues.remove(path);
+      }
+    });
+    _indexQueues[path] = current;
+    return completer.future;
+  }
+
+  /// 未发布/备份目录（下载器发布前使用 `<revision>.staging`，回滚备份用
+  /// `<revision>.old`），扫描与索引读取都必须把它们当作不存在。
+  bool _isUnpublishedDirectoryName(String value) =>
+      value.endsWith('.staging') || value.endsWith('.old');
+
+  Future<void> _restoreIndexBackup(File target) async {
+    if (await target.exists() || !await target.parent.exists()) {
+      return;
+    }
+    final pattern = RegExp(r'^installed_index\.json\.\d+\.\d+\.\d+\.bak$');
+    final backups = await target.parent
+        .list(followLinks: false)
+        .where(
+          (entry) => entry is File && pattern.hasMatch(p.basename(entry.path)),
+        )
+        .cast<File>()
+        .toList();
+    backups
+        .sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+    for (final backup in backups) {
+      try {
+        final json = jsonDecode(await backup.readAsString());
+        if (json is Map<String, dynamic> && json['models'] is List) {
+          if (!target.existsSync()) {
+            backup.renameSync(target.path);
+          }
+          return;
+        }
+      } on Object catch (e) {
+        debugPrint('VoiceModelStore: 恢复安装索引备份失败 $e');
+      }
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _readIndexEntries() async {
+    try {
+      final f = await _indexFile();
+      await _restoreIndexBackup(f);
+      if (!await f.exists()) {
+        return [];
+      }
+      final json = jsonDecode(await f.readAsString());
+      if (json is! Map<String, dynamic>) {
+        return [];
+      }
+      final raw = json['models'];
+      if (raw is! List) {
+        return [];
+      }
+      final out = <Map<String, dynamic>>[];
+      for (final e in raw) {
+        if (e is! Map) {
+          continue;
+        }
+        final m = Map<String, dynamic>.from(e);
+        final d = m['descriptor'];
+        if (d is! Map) {
+          continue;
+        }
+        final desc = Map<String, dynamic>.from(d);
+        final id = desc['modelId'];
+        final rev = desc['revision'];
+        if (id is! String ||
+            rev is! String ||
+            !isSafeVoicePathSegment(id) ||
+            !isSafeVoicePathSegment(rev) ||
+            _isUnpublishedDirectoryName(id) ||
+            _isUnpublishedDirectoryName(rev)) {
+          continue;
+        }
+        out.add(m);
+      }
+      return out;
+    } on Object catch (e) {
+      debugPrint('VoiceModelStore: 读安装索引失败 $e');
+      return [];
+    }
+  }
+
+  Future<void> _writeIndexEntries(List<Map<String, dynamic>> entries) async {
+    final f = await _indexFile();
+    await f.parent.create(recursive: true);
+    final token =
+        '$pid.${DateTime.now().microsecondsSinceEpoch}.${_indexTempCounter++}';
+    // 每次写入用独立临时文件，即使未来跨进程/异常退出也不会互相踩临时文件。
+    final tmp = File('${f.path}.$token.tmp');
+    final backup = File('${f.path}.$token.bak');
+    try {
+      final payload = jsonEncode({'version': 1, 'models': entries});
+      await tmp.writeAsString(payload, flush: true);
+      final hadOld = await f.exists();
+      if (hadOld) {
+        await f.rename(backup.path);
+      }
+      try {
+        await tmp.rename(f.path);
+      } on Object {
+        if (hadOld && await backup.exists()) {
+          try {
+            await backup.rename(f.path);
+          } on Object catch (_) {}
+        }
+        rethrow;
+      }
+    } finally {
+      try {
+        if (await tmp.exists()) {
+          await tmp.delete();
+        }
+      } on Object catch (_) {}
+      try {
+        if (await f.exists() && await backup.exists()) {
+          await backup.delete();
+        }
+      } on Object catch (_) {}
+    }
+  }
+
+  VoiceModelDescriptor? _descriptorFromEntry(Map<String, dynamic> entry) {
+    try {
+      return VoiceModelDescriptor.fromJson(
+        Map<String, dynamic>.from(entry['descriptor'] as Map),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  String _guessFamily(Directory dir) {
+    try {
+      final names = dir
+          .listSync()
+          .whereType<File>()
+          .map((f) => p.basename(f.path).toLowerCase())
+          .toList();
+      if (names.contains('model.int8.onnx')) {
+        return 'sense-voice';
+      }
+    } on Object catch (_) {}
+    return 'zipformer-transducer';
+  }
+
+  VoiceModelDescriptor? _findKnownDescriptor(String modelId, String revision) {
+    for (final list in [VoiceModelCatalog.models, VoiceModelCatalog.optional]) {
+      for (final d in list) {
+        if (d.modelId == modelId && d.revision == revision) {
+          return d;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// 扫描磁盘上的旧版本安装目录（索引引入前已存在的用户模型），补回索引。
+  Future<List<Map<String, dynamic>>> _scanDiskEntries() async {
+    final out = <Map<String, dynamic>>[];
+    try {
+      final base = await _modelsRoot();
+      if (!await base.exists()) {
+        return out;
+      }
+      await for (final modelEnt in base.list(followLinks: false)) {
+        if (modelEnt is! Directory) {
+          continue;
+        }
+        final modelId = p.basename(modelEnt.path);
+        if (!isSafeVoicePathSegment(modelId) ||
+            _isUnpublishedDirectoryName(modelId)) {
+          continue;
+        }
+        await for (final revEnt in modelEnt.list(followLinks: false)) {
+          if (revEnt is! Directory) {
+            continue;
+          }
+          var revision = p.basename(revEnt.path);
+          if (revision.endsWith('.old')) {
+            revision = revision.substring(0, revision.length - 4);
+          }
+          if (!isSafeVoicePathSegment(revision) ||
+              _isUnpublishedDirectoryName(revision)) {
+            continue;
+          }
+          final dir = await recoverModelDirectory(modelId, revision);
+          final manifest = File(p.join(dir.path, 'manifest.json'));
+          if (!await manifest.exists()) {
+            continue;
+          }
+          var descriptor = _findKnownDescriptor(modelId, revision);
+          descriptor ??= VoiceModelDescriptor(
+            modelId: modelId,
+            revision: revision,
+            label: modelId,
+            languages: const ['zh'],
+            streaming: true,
+            sizeBytes: 1,
+            sha256: '',
+            recognizerFamily: _guessFamily(dir),
+            sources: const [],
+            params: const {'sampleRate': kVoiceModelSampleRate},
+          );
+          out.add({
+            'descriptor': descriptor.toJson(),
+            'installedAt': 'legacy',
+          });
+        }
+      }
+    } on Object catch (e) {
+      debugPrint('VoiceModelStore: 扫描已安装目录失败 $e');
+    }
+    return out;
+  }
+
+  /// 已安装模型描述符清单（索引 + 磁盘迁移）。
+  ///
+  /// 包含云端已下架 / 已升级掉的旧版本条目，供设置页展示与显式卸载。
+  Future<List<VoiceModelDescriptor>> installedModels() async {
+    final override = _debugInstalledModels;
+    if (override != null) {
+      return override() ?? const [];
+    }
+    final indexFile = await _indexFile();
+    return _withIndexLock(indexFile.path, () async {
+      final indexEntries = await _readIndexEntries();
+      final diskEntries = await _scanDiskEntries();
+      final merged = <String, Map<String, dynamic>>{};
+      for (final e in diskEntries) {
+        final d = _descriptorFromEntry(e);
+        if (d != null) {
+          merged[d.key] = e;
+        }
+      }
+      // 索引里的描述符（完整参数 / 上次可用版本）优先于磁盘扫描合成项。
+      for (final e in indexEntries) {
+        final d = _descriptorFromEntry(e);
+        if (d != null) {
+          merged[d.key] = e;
+        }
+      }
+      final live = <Map<String, dynamic>>[];
+      final result = <VoiceModelDescriptor>[];
+      for (final e in merged.values) {
+        final d = _descriptorFromEntry(e);
+        if (d == null) {
+          continue;
+        }
+        try {
+          final dir = await recoverModelDirectory(d.modelId, d.revision);
+          final manifest = File(p.join(dir.path, 'manifest.json'));
+          if (!await manifest.exists()) {
+            continue;
+          }
+          live.add(e);
+          result.add(d);
+        } on Object catch (_) {}
+      }
+      // 把迁移结果写回索引（失败不影响返回）。
+      if (live.isNotEmpty) {
+        try {
+          await _writeIndexEntries(live);
+        } on Object catch (e) {
+          debugPrint('VoiceModelStore: 回写安装索引失败 $e');
+        }
+      }
+      return result;
+    });
+  }
+
+  /// 某 modelId 的已安装修订描述符，当前清单里的修订优先，其余按安装时间新→旧。
+  Future<List<VoiceModelDescriptor>> installedModelsFor(String modelId) async {
+    final all = await installedModels();
+    final matches = all.where((d) => d.modelId == modelId).toList();
+    final active = VoiceModelCatalog.find(modelId);
+    matches.sort((a, b) {
+      final aActive = active != null && a.revision == active.revision;
+      final bActive = active != null && b.revision == active.revision;
+      if (aActive != bActive) {
+        return aActive ? -1 : 1;
+      }
+      return 0;
+    });
+    return matches;
+  }
+
+  /// 记录一个已成功安装的模型描述符（下载器安装成功后调用）。
+  Future<void> recordInstalled(VoiceModelDescriptor d) async {
+    final indexFile = await _indexFile();
+    await _withIndexLock(indexFile.path, () async {
+      final entries = await _readIndexEntries();
+      entries.removeWhere((e) {
+        final desc = e['descriptor'];
+        return desc is Map &&
+            desc['modelId'] == d.modelId &&
+            desc['revision'] == d.revision;
+      });
+      entries.add({
+        'descriptor': d.toJson(),
+        'installedAt': DateTime.now().toIso8601String(),
+      });
+      await _writeIndexEntries(entries);
+    });
+  }
+
+  /// 从索引/磁盘移除某个条目（卸载时调用）；调用方必须已持有索引锁。
+  Future<void> _removeIndexEntryLocked(String modelId, String revision) async {
+    final entries = await _readIndexEntries();
+    final before = entries.length;
+    entries.removeWhere((e) {
+      final desc = e['descriptor'];
+      return desc is Map &&
+          desc['modelId'] == modelId &&
+          desc['revision'] == revision;
+    });
+    if (entries.length != before) {
+      try {
+        await _writeIndexEntries(entries);
+      } on Object catch (e) {
+        debugPrint('VoiceModelStore: 更新安装索引失败 $e');
+      }
+    }
   }
 
   /// 快速校验（运行期启动用）：只检查 manifest.json 与各文件是否存在且字节数一致。
   /// 完整 SHA-256 已在下载/导入落盘时校验过，运行期避免每次点麦都重算 80~160MB 哈希。
   Future<bool> verifyQuick(VoiceModelDescriptor d) async {
-    final dir = await modelDir(d.modelId, d.revision);
-    final manifestFile = File(p.join(dir.path, 'manifest.json'));
-    if (!await manifestFile.exists()) {
-      return false;
-    }
     try {
+      final dir = await recoverModelDirectory(d.modelId, d.revision);
+      final manifestFile = File(p.join(dir.path, 'manifest.json'));
+      if (!await manifestFile.exists()) {
+        return false;
+      }
       final manifest =
           jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
       final files = (manifest['files'] as List)
@@ -408,8 +1020,14 @@ class VoiceModelStore {
       }
       for (final f in files) {
         final name = f['name'] as String;
+        if (!isSafeVoicePathSegment(name) || p.basename(name) != name) {
+          return false;
+        }
         final bytes = f['bytes'] as int;
-        final file = File(p.join(dir.path, name));
+        final file = File(p.normalize(p.join(dir.path, name)));
+        if (!p.isWithin(p.normalize(dir.path), file.path)) {
+          return false;
+        }
         if (!await file.exists() || await file.length() != bytes) {
           return false;
         }
@@ -422,12 +1040,21 @@ class VoiceModelStore {
 
   /// 校验目录里每个文件的大小与 sha256。
   Future<bool> verify(VoiceModelDescriptor d) async {
-    final dir = await modelDir(d.modelId, d.revision);
-    final manifestFile = File(p.join(dir.path, 'manifest.json'));
-    if (!await manifestFile.exists()) {
+    try {
+      final dir = await recoverModelDirectory(d.modelId, d.revision);
+      return await verifyDirectory(dir.path);
+    } on Object {
       return false;
     }
+  }
+
+  /// 校验指定目录里 manifest.json 列出的每个文件（同时防止 manifest 内路径穿越）。
+  Future<bool> verifyDirectory(String dirPath) async {
     try {
+      final manifestFile = File(p.join(dirPath, 'manifest.json'));
+      if (!await manifestFile.exists()) {
+        return false;
+      }
       final manifest =
           jsonDecode(await manifestFile.readAsString()) as Map<String, dynamic>;
       final files = (manifest['files'] as List)
@@ -438,9 +1065,15 @@ class VoiceModelStore {
       }
       for (final f in files) {
         final name = f['name'] as String;
+        if (!isSafeVoicePathSegment(name) || p.basename(name) != name) {
+          return false;
+        }
         final bytes = f['bytes'] as int;
         final sha = (f['sha256'] as String).toLowerCase();
-        final file = File(p.join(dir.path, name));
+        final file = File(p.normalize(p.join(dirPath, name)));
+        if (!p.isWithin(p.normalize(dirPath), file.path)) {
+          return false;
+        }
         if (!await file.exists() || await file.length() != bytes) {
           return false;
         }
@@ -460,22 +1093,43 @@ class VoiceModelStore {
     if (!await isInstalled(d)) {
       return null;
     }
-    final dir = await modelDir(d.modelId, d.revision);
-    return dir.path;
+    try {
+      final dir = await modelDir(d.modelId, d.revision);
+      return dir.path;
+    } on FormatException {
+      return null;
+    }
   }
 
-  /// 卸载：只删该 modelId 的目录。
+  /// 卸载：只删该 modelId/revision 的目录，并移除本索引条目。
   Future<void> uninstall(VoiceModelDescriptor d) async {
-    final dir = await modelDir(d.modelId, d.revision);
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
+    final Directory dir;
+    try {
+      dir = await modelDir(d.modelId, d.revision);
+    } on FormatException catch (e) {
+      debugPrint('VoiceModelStore: 拒绝卸载非法路径 $e');
+      return;
     }
+    final indexFile = await _indexFile();
+    await _withIndexLock(indexFile.path, () async {
+      try {
+        final backup = Directory('${dir.path}.old');
+        if (await backup.exists()) {
+          await backup.delete(recursive: true);
+        }
+        if (await dir.exists()) {
+          await dir.delete(recursive: true);
+        }
+      } on Object catch (e) {
+        debugPrint('VoiceModelStore: 删除模型目录失败 $e');
+      }
+      await _removeIndexEntryLocked(d.modelId, d.revision);
+    });
   }
 
   /// 已安装模型总占用（字节）。
   Future<int> usedBytes() async {
-    final root = await _supportDirectory();
-    final base = Directory(p.join(root.path, 'voice_models'));
+    final base = await _modelsRoot();
     if (!await base.exists()) {
       return 0;
     }

@@ -58,7 +58,7 @@ void main() {
     }
   });
 
-  test('保存后重新加载仍保留自动备份开关与时机', () async {
+  test('保存后重新加载仍保留同步模式、自动备份开关与时机', () async {
     final first = AppProvider();
     await first.updateWebDavConfig(
       const WebDavConfig(
@@ -66,6 +66,7 @@ void main() {
         username: 'u',
         password: 'secret',
         syncPath: '/inkpaper/',
+        syncV2Enabled: true,
         autoSync: true,
         autoSyncInterval: 0,
       ),
@@ -77,11 +78,13 @@ void main() {
     expect(raw, isNotNull);
     expect(raw, contains('"autoSync":true'));
     expect(raw, contains('"autoSyncInterval":0'));
+    expect(raw, contains('"syncV2Enabled":true'));
 
     final second = AppProvider();
     await second.loadWebDavConfig();
     expect(second.webDavConfig.autoSync, isTrue);
     expect(second.webDavConfig.autoSyncInterval, 0);
+    expect(second.webDavConfig.syncV2Enabled, isTrue);
     expect(second.webDavConfig.enabled, isFalse);
   });
 
@@ -101,6 +104,7 @@ void main() {
 
     await first.updateWebDavBackupPolicy(
       enabled: true,
+      syncV2Enabled: true,
       backupImages: false,
       backupRecordings: true,
       autoSync: true,
@@ -110,6 +114,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString('webdav_config');
     expect(raw, contains('"enabled":true'));
+    expect(raw, contains('"syncV2Enabled":true'));
     expect(raw, contains('"backupImages":false'));
     expect(raw, contains('"backupRecordings":true'));
     expect(raw, contains('"autoSync":true'));
@@ -120,6 +125,7 @@ void main() {
     final second = AppProvider();
     await second.loadWebDavConfig();
     expect(second.webDavConfig.enabled, isTrue);
+    expect(second.webDavConfig.syncV2Enabled, isTrue);
     expect(second.webDavConfig.backupImages, isFalse);
     expect(second.webDavConfig.backupRecordings, isTrue);
     expect(second.webDavConfig.autoSync, isTrue);

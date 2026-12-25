@@ -293,7 +293,7 @@ class LocalSyncState {
       notes: notes,
       conflicts: (json['conflicts'] as List<dynamic>? ?? const [])
           .whereType<Map<Object?, Object?>>()
-          .map((e) => Map<String, dynamic>.from(e))
+          .map(Map<String, dynamic>.from)
           .toList(),
     );
   }
@@ -463,7 +463,7 @@ class WebDavFolderSyncEngine {
   }
 
   String _defaultDeviceName() {
-    String host = '';
+    var host = '';
     try {
       host = Platform.localHostname;
     } on Object {
@@ -517,7 +517,7 @@ class WebDavFolderSyncEngine {
     }
     final now = _clock();
     final log = _SyncRunLog();
-    var state = await readState();
+    final state = await readState();
     final isFirstSyncForDevice = state.lastSyncAt == null;
 
     final baseDir = config.fullSyncPath.endsWith('/')
@@ -551,8 +551,8 @@ class WebDavFolderSyncEngine {
     }
 
     // 3. 读取远端 manifest.json（首次同步时不存在）。
-    Map<String, RemoteNoteEntry> remoteEntries = <String, RemoteNoteEntry>{};
-    Map<String, dynamic> devices = <String, dynamic>{};
+    var remoteEntries = <String, RemoteNoteEntry>{};
+    var devices = <String, dynamic>{};
     try {
       final raw = await _service.downloadFile('${syncRoot}manifest.json');
       final decoded = jsonDecode(raw);
@@ -680,7 +680,9 @@ class WebDavFolderSyncEngine {
       },
     };
     await _service.uploadFile(
-        '${syncRoot}manifest.json', jsonEncode(manifestJson));
+      '${syncRoot}manifest.json',
+      jsonEncode(manifestJson),
+    );
 
     // 8. 保存本地状态（基线与冲突日志）。
     state.lastSyncAt = now;
@@ -725,8 +727,7 @@ class WebDavFolderSyncEngine {
       await dir.create(recursive: true);
     }
     final json = await _database.exportNotesToJson();
-    final stamp =
-        now.toUtc().toIso8601String().replaceAll(RegExp(r'[:.]'), '-');
+    final stamp = now.toUtc().toIso8601String().replaceAll(RegExp('[:.]'), '-');
     final file = File(p.join(dir.path, 'pre_sync_$stamp.json'));
     await file.writeAsString(json, flush: true);
     return file.path;
@@ -1106,12 +1107,10 @@ class _SyncSession {
       isSynced: true,
       isPinned: record.isPinned,
       visibility: previous?.visibility ?? 'PRIVATE',
-      rowStatus: 'NORMAL',
       resourceList: previous?.resourceList ?? const <Map<String, dynamic>>[],
       relations: previous?.relations ?? const <Map<String, dynamic>>[],
       reminderTime: record.reminderTime,
       lastSyncTime: now,
-      deletedAt: null,
       remoteId: previous?.remoteId,
     );
     if (wasDeletedLocally) {
@@ -1141,7 +1140,7 @@ class _SyncSession {
     conflicts++;
     final noteId = localSnap.note.id;
     String? copyId;
-    String copyError = '';
+    var copyError = '';
     try {
       final fetched = await _fetchAndLocalize(noteId, remote);
       final remoteRecord = fetched.record;
@@ -1157,10 +1156,6 @@ class _SyncSession {
         updatedAt: now,
         tags: Note.extractTagsFromContent(fetched.localizedContent),
         creator: 'local',
-        isSynced: false,
-        isPinned: false,
-        visibility: 'PRIVATE',
-        rowStatus: 'NORMAL',
         reminderTime: remoteRecord.reminderTime,
         lastSyncTime: now,
       );
@@ -1308,7 +1303,7 @@ Future<List<Map<String, dynamic>>> readSyncConflictLog({
     if (decoded is Map && decoded['conflicts'] is List) {
       return (decoded['conflicts'] as List<dynamic>)
           .whereType<Map<Object?, Object?>>()
-          .map((e) => Map<String, dynamic>.from(e))
+          .map(Map<String, dynamic>.from)
           .toList();
     }
   } on Object {

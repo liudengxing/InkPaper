@@ -22,9 +22,9 @@ Future<bool> showFontDownloads(BuildContext context, {FontPack? pack}) async {
 
 class FontDownloadsDialog extends StatefulWidget {
   FontDownloadsDialog({
-    super.key,
     required this.packs,
     required this.source,
+    super.key,
     this.fetchCatalog = _fetchCatalog,
     this.saveSource = _saveFontSource,
     Future<bool> Function(FontPack pack, {FontSource? downloadFrom})? prepare,
@@ -79,7 +79,7 @@ class _FontDownloadsState extends State<FontDownloadsDialog> {
   String? _error;
   bool _savingSource = false;
   late final bool _openedAsSinglePack = widget.packs.length == 1;
-  late List<FontPack> _packs = widget.packs;
+  late final List<FontPack> _packs = widget.packs;
 
   Future<void> _download(FontPack pack) async {
     setState(() {
@@ -96,9 +96,13 @@ class _FontDownloadsState extends State<FontDownloadsDialog> {
         onProgress: (value) {
           if (mounted && _downloading == pack.id) {
             setState(() {
-              if (!value.isFinite) return;
+              if (!value.isFinite) {
+                return;
+              }
               final next = value.clamp(0, 1).toDouble();
-              if (next > progress) progress = next;
+              if (next > progress) {
+                progress = next;
+              }
               _progress = progress;
             });
           }
@@ -126,7 +130,7 @@ class _FontDownloadsState extends State<FontDownloadsDialog> {
           _downloading = null;
         });
       }
-    } catch (_) {
+    } on Object catch (_) {
       if (mounted) {
         setState(() {
           _downloading = null;
@@ -301,12 +305,12 @@ class _FontPackRow extends StatelessWidget {
     required this.ready,
     required this.readyLabel,
     required this.loading,
-    this.progress,
     required this.downloading,
     required this.loadingLabel,
     required this.downloadLabel,
     required this.accent,
     required this.onPressed,
+    this.progress,
   });
 
   final FontPack pack;
@@ -323,7 +327,7 @@ class _FontPackRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final disabled = downloading;
-    final fraction = progress == null ? null : progress!.clamp(0.0, 1.0);
+    final fraction = progress?.clamp(0.0, 1.0);
     final percent = ((fraction ?? 0) * 100).floor();
     return SettingsRow(
       glyph: SettingsGlyph.textSize,

@@ -4,10 +4,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 附件离线缓存的结果。
 class AttachmentLocalizeReport {

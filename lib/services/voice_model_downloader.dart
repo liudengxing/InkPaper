@@ -4,23 +4,235 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:path/path.dart' as p;
 
+/// 安装前对候选目录做可用性验证（加载 + 短样本自检）。
+///
+/// 返回 null = 通过；否则返回失败原因。由调用方注入（通常是
+/// `LocalVoiceInputService().probeModelDirectory`），这样下载器本身不依赖原生引擎。
+typedef VoiceModelCandidateVerifier = Future<String?> Function(
+  VoiceModelDescriptor d,
+  String dirPath,
+);
+
+/// 一次下载任务的句柄：独立令牌 + 进度完成 Future + 取消（主动关闭请求）。
+///
+/// 修复 08：设置页按「模型 ID + 修订」各持有一个任务，取消 A 不会影响 B；
+/// 取消时立即 abort 当前请求/关闭连接，服务端只发响应头也能马上退出。
+class _DownloadCancelled implements Exception {
+  const _DownloadCancelled();
+}
+
+/// 安装结果状态：区分主动取消、校验失败与写盘/发布失败。
+enum VoiceModelInstallStatus {
+  installed,
+  cancelled,
+  validationFailed,
+  installFailed,
+}
+
+/// 一次安装尝试的结构化结果。
+class VoiceModelInstallResult {
+  const VoiceModelInstallResult._(
+    this.status, {
+    this.path,
+    this.message,
+  });
+
+  const VoiceModelInstallResult.installed(String path)
+      : this._(VoiceModelInstallStatus.installed, path: path);
+
+  const VoiceModelInstallResult.cancelled([String? message])
+      : this._(VoiceModelInstallStatus.cancelled, message: message);
+
+  const VoiceModelInstallResult.validationFailed([String? message])
+      : this._(VoiceModelInstallStatus.validationFailed, message: message);
+
+  const VoiceModelInstallResult.installFailed([String? message])
+      : this._(VoiceModelInstallStatus.installFailed, message: message);
+
+  final VoiceModelInstallStatus status;
+  final String? path;
+  final String? message;
+
+  bool get isInstalled =>
+      status == VoiceModelInstallStatus.installed && path != null;
+
+  String? get installedPath => isInstalled ? path : null;
+}
+
+class _ResponseLengthMismatchException implements Exception {
+  _ResponseLengthMismatchException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class VoiceModelDownloadTask {
+  VoiceModelDownloadTask._(this.descriptor)
+      : _cancelled = false,
+        _done = Completer<bool>(),
+        _fakeDone = null,
+        _onCancel = null {
+    _ignoreUnhandledDoneError();
+  }
+
+  /// 测试/自定义下载器用：由调用方提供完成结果与取消回调。
+  @visibleForTesting
+  VoiceModelDownloadTask.fake(
+    this.descriptor, {
+    required Future<bool> done,
+    bool cancelled = false,
+    void Function()? onCancel,
+  })  : _cancelled = cancelled,
+        _done = Completer<bool>(),
+        _fakeDone = done,
+        _onCancel = onCancel {
+    _ignoreUnhandledDoneError();
+  }
+
+  final VoiceModelDescriptor descriptor;
+  final Completer<bool> _done;
+  final Future<bool>? _fakeDone;
+  final void Function()? _onCancel;
+
+  bool _cancelled;
+  HttpClient? _client;
+  HttpClientRequest? _request;
+  HttpClientResponse? _response;
+  final List<void Function()> _cancelListeners = [];
+
+  bool get isCancelled => _cancelled;
+
+  void _addCancelListener(void Function() listener) {
+    if (_cancelled) {
+      listener();
+      return;
+    }
+    _cancelListeners.add(listener);
+  }
+
+  void _removeCancelListener(void Function() listener) {
+    _cancelListeners.remove(listener);
+  }
+
+  /// 下载完成结果（true = 已完整下载且 SHA-256 通过）。
+  Future<bool> get done => _fakeDone ?? _done.future;
+
+  void _ignoreUnhandledDoneError() {
+    // 避免调用方尚未 await done 时错误变成未处理的异步异常；
+    // 真正 await task.done 的调用方仍会收到原始错误。
+    unawaited(
+      _done.future.then<void>(
+        (_) {},
+        onError: (Object _, StackTrace __) {},
+      ),
+    );
+  }
+
+  /// 主动取消：置令牌并立刻关闭进行中的请求/连接。
+  void cancel() {
+    if (_cancelled) {
+      return;
+    }
+    _cancelled = true;
+    final listeners = List<void Function()>.from(_cancelListeners);
+    _cancelListeners.clear();
+    for (final listener in listeners) {
+      try {
+        listener();
+      } on Object catch (_) {}
+    }
+    final onCancel = _onCancel;
+    if (onCancel != null) {
+      try {
+        onCancel();
+      } on Object catch (_) {}
+    }
+    final request = _request;
+    if (request != null) {
+      try {
+        request.abort(StateError('下载已取消'));
+      } on Object catch (_) {}
+    }
+    final response = _response;
+    if (response != null) {
+      try {
+        response.listen(null).cancel();
+      } on Object catch (_) {}
+    }
+    final client = _client;
+    if (client != null) {
+      try {
+        client.close(force: true);
+      } on Object catch (_) {}
+    }
+  }
+
+  void _attachClient(HttpClient client) {
+    _client = client;
+    if (_cancelled) {
+      try {
+        client.close(force: true);
+      } on Object catch (_) {}
+    }
+  }
+
+  void _attachRequest(HttpClientRequest request) {
+    _request = request;
+    if (_cancelled) {
+      try {
+        request.abort(StateError('下载已取消'));
+      } on Object catch (_) {}
+    }
+  }
+
+  void _attachResponse(HttpClientResponse response) {
+    _response = response;
+  }
+
+  void _detach(HttpClient client) {
+    if (identical(_client, client)) {
+      _client = null;
+      _request = null;
+      _response = null;
+    }
+  }
+
+  void _completeValue(bool value) {
+    if (!_done.isCompleted) {
+      _done.complete(value);
+    }
+  }
+
+  void _completeError(Object error, StackTrace stackTrace) {
+    if (!_done.isCompleted) {
+      _done.completeError(error, stackTrace);
+    }
+  }
+}
+
 /// C1 可选语音模型的下载器（《本地语音识别与模型插件方案》3.5 / 4.4）。
 ///
-/// 只做「下载 → 校验 → 安全解包 → 写 manifest 安装」这一条链路：
+/// 只做「下载 → 校验 → 安全解包 → 可用性验证 → 写 manifest 安装」这一条链路：
 /// - 固定 URL（目录里写死的 GitHub Release 资产）、固定字节数与 SHA-256；
-/// - 下载支持 Range 续传（.part 文件 + .part.meta 记录 ETag）；
-/// - 解包只挑白名单里的运行文件，拒绝路径穿越与符号链接；
-/// - 安装成功后才在模型目录里出现 manifest.json（VoiceModelStore 的 isInstalled）。
+/// - 下载支持 Range 续传（.part 文件，按 modelId + revision 隔离）；
+/// - 解包只挑白名单里的运行文件，拒绝路径穿越与符号链接；按模型族核对必需文件；
+/// - 候选目录先验证（可选注入加载/自检验证器）再原子切换发布，旧版本保留到新版本
+///   通过验证之后（修复 06）。
 class VoiceModelDownloader {
   VoiceModelDownloader({
     VoiceModelStore? store,
     Future<Directory> Function()? tempDirectory,
     HttpClient Function()? httpClientFactory,
+    this.candidateVerifier,
+    this.firstByteTimeout = const Duration(seconds: 30),
+    this.idleTimeout = const Duration(seconds: 30),
   })  : _store = store ?? VoiceModelStore(),
         _tempDirectory = tempDirectory,
         _httpClientFactory = httpClientFactory ?? HttpClient.new;
@@ -28,6 +240,63 @@ class VoiceModelDownloader {
   final VoiceModelStore _store;
   final Future<Directory> Function()? _tempDirectory;
   final HttpClient Function() _httpClientFactory;
+
+  /// 当前下载任务句柄：安装阶段据此检查是否已取消（不改变既有公开方法签名）。
+  final Map<String, VoiceModelDownloadTask> _activeTasks = {};
+
+  /// 跨下载器实例共享的活动任务登记：多个设置页各自创建下载器时，
+  /// 旧实例的清理也必须识别同 key 的其他活动任务，避免误删仍在使用的进度。
+  static final Map<String, Set<VoiceModelDownloadTask>> _globalActiveTasks = {};
+
+  static void _registerGlobalTask(
+    String key,
+    VoiceModelDownloadTask task,
+  ) {
+    _globalActiveTasks
+        .putIfAbsent(key, () => <VoiceModelDownloadTask>{})
+        .add(task);
+  }
+
+  static void _unregisterGlobalTask(
+    String key,
+    VoiceModelDownloadTask task,
+  ) {
+    final tasks = _globalActiveTasks[key];
+    if (tasks == null) {
+      return;
+    }
+    tasks.remove(task);
+    if (tasks.isEmpty) {
+      _globalActiveTasks.remove(key);
+    }
+  }
+
+  /// 跨实例按模型目标路径串行化发布/回滚操作，避免两个下载器同时重命名
+  /// 同一个模型目录或互相覆盖 `.old` 备份。
+  static final Map<String, Future<void>> _publishQueues = {};
+
+  static int _stagingCounter = 0;
+  static int _fullTempCounter = 0;
+
+  /// 按模型 key 串行化「取消清理」与新任务启动：旧任务的残片清理尚未结束时，
+  /// 立即重试的新任务会先等清理收尾，避免清理动作误删新任务的进度。
+  final Map<String, Future<void>> _pendingCleanup = {};
+
+  /// [cancelForTask] 正在清理的任务身份（仅在该次串行清理执行期间存在）。
+  final Map<String, VoiceModelDownloadTask> _cancelContext = {};
+
+  /// 基础 [installArchive] 最近一次结构化安装结果（供 UI 区分取消/校验/安装失败，
+  /// 同时兼容只覆写 [installArchive] 的测试假下载器）。
+  final Map<String, VoiceModelInstallResult> _lastInstallResults = {};
+
+  /// 候选目录发布前的加载 + 解码自检；null = 只做结构与摘要校验。
+  final VoiceModelCandidateVerifier? candidateVerifier;
+
+  /// 从发出请求到收到响应头的超时（修复 08）。
+  final Duration firstByteTimeout;
+
+  /// 响应体空闲超时（两段数据之间的最大等待时间，修复 08）。
+  final Duration idleTimeout;
 
   /// 白名单：解包时只留这些运行文件（方案 3.3 必需文件：encoder.int8.onnx、
   /// decoder.onnx、joiner.int8.onnx、tokens.txt，外加 README.md 许可说明）。
@@ -59,10 +328,109 @@ class VoiceModelDownloader {
     return Directory.systemTemp;
   }
 
-  /// 下载中的临时文件：`<tmp>/voice_model_download_<modelId>.part`。
+  /// 按模型目标路径跨实例串行化发布：进入临界区后重新检查取消状态。
+  Future<T> _withPublishLock<T>(
+    String targetPath,
+    Future<T> Function() action,
+  ) {
+    final previous = _publishQueues[targetPath] ?? Future<void>.value();
+    final completer = Completer<T>();
+    late final Future<void> current;
+    Future<void> run() async {
+      try {
+        completer.complete(await action());
+      } on Object catch (e, st) {
+        completer.completeError(e, st);
+      }
+    }
+
+    current =
+        previous.then((_) => run(), onError: (_) => run()).whenComplete(() {
+      if (identical(_publishQueues[targetPath], current)) {
+        _publishQueues.remove(targetPath);
+      }
+    });
+    _publishQueues[targetPath] = current;
+    return completer.future;
+  }
+
+  /// 每次安装独立的未发布目录，避免不同下载器实例互相覆盖/清理。
+  /// 目录名仍以 `.staging` 结尾，扫描与校验逻辑会把它视为未发布内容。
+  Directory _newStagingDirectory(Directory targetDir) {
+    final nonce =
+        '${DateTime.now().microsecondsSinceEpoch}_${++_stagingCounter}';
+    return Directory('${targetDir.path}.$nonce.staging');
+  }
+
+  /// 完整 200 回退写入的独立临时文件；成功接收完整后再替换已有残片。
+  File _newFullTempFile(File part) {
+    final nonce =
+        '${DateTime.now().microsecondsSinceEpoch}_${++_fullTempCounter}';
+    return File('${part.path}.$nonce.full.tmp');
+  }
+
+  /// 用完整下载的临时文件替换残片；替换失败时回滚已有有效残片。
+  Future<void> _replacePartWithTemp(File temp, File part) async {
+    await part.parent.create(recursive: true);
+    File? backup;
+    if (await part.exists()) {
+      final nonce =
+          '${DateTime.now().microsecondsSinceEpoch}_${++_fullTempCounter}';
+      backup = File('${part.path}.$nonce.prev.tmp');
+      await part.rename(backup.path);
+    }
+    try {
+      await temp.rename(part.path);
+    } on Object {
+      if (backup != null && await backup.exists()) {
+        try {
+          if (await part.exists()) {
+            await part.delete();
+          }
+          await backup.rename(part.path);
+        } on Object catch (_) {}
+      }
+      rethrow;
+    }
+    if (backup != null && await backup.exists()) {
+      try {
+        await backup.delete();
+      } on Object catch (_) {}
+    }
+  }
+
+  /// 下载中的临时文件：`<tmp>/voice_model_download_<modelId>_<revision>.part`。
+  ///
+  /// 修复 08：按 ID + 修订隔离，避免同 ID 不同修订的并发下载互相覆盖残片。
   Future<File> _partFile(VoiceModelDescriptor d) async {
     final root = await _tempRoot();
+    return File(
+      p.join(root.path, 'voice_model_${d.modelId}_${d.revision}.part'),
+    );
+  }
+
+  Future<File> _legacyPartFile(VoiceModelDescriptor d) async {
+    final root = await _tempRoot();
     return File(p.join(root.path, 'voice_model_${d.modelId}.part'));
+  }
+
+  /// 取残片文件；旧版本（按 modelId 命名）的残片自动迁移过来保留续传能力。
+  Future<File> _preparePartFile(VoiceModelDescriptor d) async {
+    final part = await _partFile(d);
+    if (!await part.exists()) {
+      final legacy = await _legacyPartFile(d);
+      if (await legacy.exists()) {
+        try {
+          await legacy.rename(part.path);
+        } on Object catch (_) {
+          try {
+            await legacy.copy(part.path);
+            await legacy.delete();
+          } on Object catch (_) {}
+        }
+      }
+    }
+    return part;
   }
 
   /// 下载：带 Range 续传，多源自动回退。
@@ -78,12 +446,166 @@ class VoiceModelDownloader {
     void Function(int received, int total)? onProgress,
     Future<bool> Function()? shouldCancel,
   }) async {
+    final task = VoiceModelDownloadTask._(d);
+    try {
+      final ok = await _runDownload(
+        d,
+        task,
+        onProgress: onProgress,
+        shouldCancel: shouldCancel,
+      );
+      task._completeValue(ok);
+      return ok;
+    } on Object catch (e, st) {
+      task._completeError(e, st);
+      rethrow;
+    }
+  }
+
+  /// 启动一个可独立取消的下载任务（修复 08：设置页按 ID+修订持有）。
+  VoiceModelDownloadTask startDownload(
+    VoiceModelDescriptor d, {
+    void Function(int received, int total)? onProgress,
+  }) {
+    final task = VoiceModelDownloadTask._(d);
+    _activeTasks[d.key] = task;
+    _registerGlobalTask(d.key, task);
+    task._addCancelListener(() => _unregisterGlobalTask(d.key, task));
+    unawaited(() async {
+      try {
+        final ok = await _runDownload(d, task, onProgress: onProgress);
+        if (!ok) {
+          releaseTask(d, task);
+        }
+        task._completeValue(ok);
+      } on Object catch (e, st) {
+        releaseTask(d, task);
+        task._completeError(e, st);
+      }
+    }());
+    return task;
+  }
+
+  /// 下载成功后继续保护残片，直到安装结束或调用方放弃后续步骤。
+  /// 仅撤销当前任务的登记，保留可供下次续传的文件。
+  void releaseTask(VoiceModelDescriptor d, VoiceModelDownloadTask task) {
+    _unregisterGlobalTask(d.key, task);
+    if (identical(_activeTasks[d.key], task)) {
+      _activeTasks.remove(d.key);
+    }
+  }
+
+  Future<bool> _isCancelled(
+    VoiceModelDownloadTask task,
+    Future<bool> Function()? shouldCancel,
+  ) async {
+    if (task.isCancelled) {
+      return true;
+    }
+    if (shouldCancel != null) {
+      try {
+        return await shouldCancel();
+      } on Object {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  Future<bool> _runDownload(
+    VoiceModelDescriptor d,
+    VoiceModelDownloadTask task, {
+    void Function(int received, int total)? onProgress,
+    Future<bool> Function()? shouldCancel,
+  }) async {
     final sources = d.sources.where((s) => s.url.isNotEmpty).toList();
     if (sources.isEmpty) {
       throw StateError('模型 ${d.modelId} 没有可用的下载源');
     }
+    if (await _isCancelled(task, shouldCancel)) {
+      return false;
+    }
+    final pendingCleanup = _pendingCleanup[d.key];
+    if (pendingCleanup != null) {
+      try {
+        await pendingCleanup;
+      } on Object catch (_) {}
+      if (await _isCancelled(task, shouldCancel)) {
+        return false;
+      }
+    }
 
-    final part = await _partFile(d);
+    // 不同页面的下载器也可能写同一文件。下载、续传和取消清理共用路径锁。
+    final path = (await _partFile(d)).absolute.path;
+    return _withDownloadLock(path, task, () async {
+      if (await _isCancelled(task, shouldCancel)) {
+        return false;
+      }
+      return _downloadLocked(d, task, sources, onProgress, shouldCancel);
+    });
+  }
+
+  /// 可取消地等待下载路径锁：任务在排队期间被取消时立即返回 false，
+  /// 队列条目随后检测到取消只做空操作并释放，不阻塞后续任务或永久等待。
+  Future<bool> _withDownloadLock(
+    String path,
+    VoiceModelDownloadTask task,
+    Future<bool> Function() action,
+  ) {
+    if (task.isCancelled) {
+      return Future<bool>.value(false);
+    }
+    final previous = _publishQueues[path] ?? Future<void>.value();
+    final completer = Completer<bool>();
+    late final Future<void> current;
+    late final void Function() onCancelled;
+    onCancelled = () {
+      if (!completer.isCompleted) {
+        completer.complete(false);
+      }
+    };
+    Future<void> run() async {
+      if (task.isCancelled) {
+        if (!completer.isCompleted) {
+          completer.complete(false);
+        }
+        return;
+      }
+      try {
+        final result = await action();
+        if (!completer.isCompleted) {
+          completer.complete(result);
+        }
+      } on Object catch (e, st) {
+        if (!completer.isCompleted) {
+          completer.completeError(e, st);
+        }
+      }
+    }
+
+    task._addCancelListener(onCancelled);
+    current =
+        previous.then((_) => run(), onError: (_) => run()).whenComplete(() {
+      task._removeCancelListener(onCancelled);
+      if (identical(_publishQueues[path], current)) {
+        _publishQueues.remove(path);
+      }
+    });
+    _publishQueues[path] = current;
+    if (task.isCancelled) {
+      onCancelled();
+    }
+    return completer.future;
+  }
+
+  Future<bool> _downloadLocked(
+    VoiceModelDescriptor d,
+    VoiceModelDownloadTask task,
+    List<VoiceModelSource> sources,
+    void Function(int, int)? onProgress,
+    Future<bool> Function()? shouldCancel,
+  ) async {
+    final part = await _preparePartFile(d);
     await part.parent.create(recursive: true);
 
     // 残片比成品还大，肯定坏了：先清掉。
@@ -99,11 +621,15 @@ class VoiceModelDownloader {
 
     Object? lastError;
     for (final source in sources) {
+      if (await _isCancelled(task, shouldCancel)) {
+        return false;
+      }
       try {
         final ok = await _downloadFromSource(
           d,
           source,
           part,
+          task,
           onProgress: onProgress,
           shouldCancel: shouldCancel,
         );
@@ -111,31 +637,48 @@ class VoiceModelDownloader {
           return true;
         }
         // 用户取消：不再换源。
-        if (shouldCancel != null && await shouldCancel()) {
+        if (await _isCancelled(task, shouldCancel)) {
           return false;
         }
-        // 校验失败：删残片，换下一个源。
-        if (await part.exists()) {
-          await part.delete();
-        }
+        // 校验器只删除校验失败的候选文件。下一镜像仍可使用旧前缀。
       } on Object catch (e) {
+        if (await _isCancelled(task, shouldCancel)) {
+          return false;
+        }
         lastError = e;
         debugPrint('模型 ${d.modelId} 从 ${source.id} 下载失败：$e，尝试下一个源');
         // 网络错误：保留残片（支持续传），换下一个源。
       }
     }
 
+    if (await _isCancelled(task, shouldCancel)) {
+      return false;
+    }
     if (lastError != null) {
       throw HttpException('所有下载源均失败：$lastError');
     }
     return false;
   }
 
+  Future<void> _discardResponse(HttpClientResponse response) async {
+    try {
+      final sub = response.listen(null);
+      await sub.cancel();
+    } on Object catch (_) {}
+  }
+
   /// 从单个源下载到 [part]（带 Range 续传）。返回 true = 下满且校验通过。
+  ///
+  /// 修复 09：
+  /// - 续传响应的 Content-Range 起点不匹配时，丢弃该响应并重发不带 Range 的
+  ///   完整请求（最多重试 1 次），不会把局部响应当作完整包写入；
+  /// - 正确 206 保持续传；返回 200 时整包覆盖；
+  /// - 响应总字节超过模型大小时立即中止。
   Future<bool> _downloadFromSource(
     VoiceModelDescriptor d,
     VoiceModelSource source,
-    File part, {
+    File part,
+    VoiceModelDownloadTask task, {
     void Function(int received, int total)? onProgress,
     Future<bool> Function()? shouldCancel,
   }) async {
@@ -148,60 +691,266 @@ class VoiceModelDownloader {
       return _checkSha256(part, d);
     }
 
-    final client = _httpClientFactory();
-    client.connectionTimeout = const Duration(seconds: 20);
-    try {
-      final request = await client.getUrl(Uri.parse(source.url));
-      if (existing > 0) {
-        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
-      }
-      final response = await request.close();
-      if (response.statusCode != HttpStatus.ok &&
-          response.statusCode != HttpStatus.partialContent) {
-        throw HttpException('下载失败：HTTP ${response.statusCode}');
-      }
-      var append = response.statusCode == HttpStatus.partialContent;
-      if (append && existing > 0) {
-        final contentRange = response.headers.value('content-range') ?? '';
-        if (!contentRange.startsWith('bytes $existing-')) {
-          // 源给的范围不对：按整包重新下载。
-          append = false;
-          existing = 0;
-        }
-      } else if (response.statusCode == HttpStatus.ok) {
-        append = false;
-        existing = 0;
-      }
+    final sourcePrefix = existing;
+    var useRange = existing > 0;
+    var allowFullFallback = true;
+    var chunkRequests = 0;
+    const maxChunkRequests = 10000;
 
-      final sink = part.openWrite(
-        mode: append ? FileMode.append : FileMode.write,
-      );
-      var received = existing;
+    while (existing < d.sizeBytes) {
+      if (await _isCancelled(task, shouldCancel)) {
+        return false;
+      }
+      if (++chunkRequests > maxChunkRequests) {
+        throw const HttpException('续传分片请求过多');
+      }
+      final client = _httpClientFactory();
+      client.connectionTimeout = firstByteTimeout;
+      task._attachClient(client);
+      var responseStatus = 0;
+      File? fullTemp;
+      var fullTempPublished = false;
       try {
-        await for (final chunk in response) {
-          sink.add(chunk);
-          received += chunk.length;
-          onProgress?.call(received, d.sizeBytes);
-          if (shouldCancel != null && await shouldCancel()) {
-            await sink.close();
-            return false;
+        final request = await client
+            .getUrl(Uri.parse(source.url))
+            .timeout(firstByteTimeout);
+        task._attachRequest(request);
+        if (useRange) {
+          request.headers.set(HttpHeaders.rangeHeader, 'bytes=$existing-');
+        }
+        final response = await request.close().timeout(firstByteTimeout);
+        task._attachResponse(response);
+        if (await _isCancelled(task, shouldCancel)) {
+          await _discardResponse(response);
+          return false;
+        }
+
+        final status = response.statusCode;
+        responseStatus = status;
+        if (status != HttpStatus.ok && status != HttpStatus.partialContent) {
+          await _discardResponse(response);
+          throw HttpException('下载失败：HTTP $status');
+        }
+
+        var append = false;
+        var writeStart = 0;
+        late final int expectedResponseBytes;
+        if (status == HttpStatus.partialContent) {
+          final contentRange =
+              (response.headers.value('content-range') ?? '').trim();
+          final match =
+              RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$').firstMatch(contentRange);
+          final rangeStart =
+              match == null ? null : int.tryParse(match.group(1)!);
+          final rangeEnd = match == null ? null : int.tryParse(match.group(2)!);
+          final rangeTotal = match == null || match.group(3) == '*'
+              ? null
+              : int.tryParse(match.group(3)!);
+          // 合法的分段 206：起点必须等于当前残片长度，终点允许小于文件末尾
+          // （服务端可把剩余内容拆成多个 206 分片）。
+          final rangeValid = rangeStart != null &&
+              rangeEnd != null &&
+              rangeStart == existing &&
+              rangeEnd >= rangeStart &&
+              rangeEnd < d.sizeBytes &&
+              (rangeTotal == null || rangeTotal == d.sizeBytes);
+          if (!rangeValid) {
+            // 错误/不匹配的续传范围：响应尚未写入任何字节，丢弃它并
+            // 重发不带 Range 的完整请求一次。此时不得提前删除已有有效残片：
+            // 完整请求失败或切换镜像时仍需保留它继续续传。
+            await _discardResponse(response);
+            if (allowFullFallback) {
+              allowFullFallback = false;
+              useRange = false;
+              continue;
+            }
+            throw HttpException('续传范围不匹配：$contentRange');
+          }
+          append = existing > 0;
+          writeStart = existing;
+          // 206 的响应体必须恰好等于 Content-Range 声明的区间长度。
+          expectedResponseBytes = rangeEnd - rangeStart + 1;
+        } else {
+          // 200：整包覆盖。
+          append = false;
+          writeStart = 0;
+          final contentLength = response.contentLength;
+          if (contentLength > d.sizeBytes) {
+            await _discardResponse(response);
+            throw HttpException('响应超出模型大小：$contentLength');
+          }
+          if (contentLength >= 0 && contentLength != d.sizeBytes) {
+            await _discardResponse(response);
+            throw HttpException(
+              '响应长度与模型大小不匹配：$contentLength != ${d.sizeBytes}',
+            );
+          }
+          existing = 0;
+          expectedResponseBytes = d.sizeBytes;
+          // 首次下载直接累积续传前缀。已有进度时先隔离整包，避免覆盖。
+          if (await part.exists() && await part.length() > 0) {
+            fullTemp = _newFullTempFile(part);
           }
         }
-        await sink.flush();
+
+        final target = fullTemp ?? part;
+        final sink = target.openWrite(
+          mode: status == HttpStatus.partialContent
+              ? (append ? FileMode.append : FileMode.write)
+              : FileMode.write,
+        );
+        var received = writeStart;
+        var responseBytes = 0;
+        try {
+          await for (final chunk in response.timeout(idleTimeout)) {
+            if (await _isCancelled(task, shouldCancel)) {
+              return false;
+            }
+            responseBytes += chunk.length;
+            if (responseBytes > expectedResponseBytes) {
+              throw _ResponseLengthMismatchException(
+                '响应体超出声明长度：$responseBytes > $expectedResponseBytes',
+              );
+            }
+            if (writeStart + responseBytes > d.sizeBytes) {
+              throw const HttpException('下载内容超出模型大小');
+            }
+            sink.add(chunk);
+            received = writeStart + responseBytes;
+            onProgress?.call(received, d.sizeBytes);
+          }
+          if (responseBytes != expectedResponseBytes) {
+            throw _ResponseLengthMismatchException(
+              '响应体长度与声明不符：$responseBytes != $expectedResponseBytes',
+            );
+          }
+          if (await _isCancelled(task, shouldCancel)) {
+            return false;
+          }
+          await sink.flush();
+        } finally {
+          await sink.close();
+        }
+        if (await _isCancelled(task, shouldCancel)) {
+          return false;
+        }
+        if (fullTemp != null) {
+          // 完整回退包必须先核对大小，再校验整包 SHA-256，全部通过后才替换
+          // 原有有效残片；任何失败都只清理本次临时文件。
+          if (!await fullTemp.exists() ||
+              await fullTemp.length() != d.sizeBytes ||
+              !await _checkSha256(fullTemp, d) ||
+              await _isCancelled(task, shouldCancel)) {
+            return false;
+          }
+          await _replacePartWithTemp(fullTemp, part);
+          fullTempPublished = true;
+          return true;
+        }
+        existing = writeStart + responseBytes;
+        if (existing > d.sizeBytes) {
+          throw const HttpException('下载内容超出模型大小');
+        }
+        if (existing == d.sizeBytes) {
+          // 只有累计到完整模型大小后才做整包 SHA-256 校验。
+          final resumed = status == HttpStatus.partialContent;
+          final valid = await _checkSha256(
+            part,
+            d,
+            preserveBytes: resumed ? sourcePrefix : 0,
+          );
+          if (!valid && resumed && allowFullFallback) {
+            allowFullFallback = false;
+            existing = sourcePrefix;
+            useRange = false;
+            continue;
+          }
+          return valid;
+        }
+        // 合法的 206 分片但尚未收齐：带上新的 Range 继续请求剩余内容。
+        useRange = true;
+        continue;
+      } on _ResponseLengthMismatchException catch (e) {
+        if (await _isCancelled(task, shouldCancel)) {
+          return false;
+        }
+        if (responseStatus == HttpStatus.partialContent) {
+          await _restorePartPrefix(part, existing);
+        }
+        if (responseStatus == HttpStatus.partialContent && allowFullFallback) {
+          debugPrint('VoiceModelDownloader: 续传响应长度异常，回退完整下载：$e');
+          allowFullFallback = false;
+          useRange = false;
+          continue;
+        }
+        throw HttpException('下载响应长度不匹配：${e.message}');
+      } on Object catch (e) {
+        if (await _isCancelled(task, shouldCancel)) {
+          return false;
+        }
+        // 206 响应体读取途中真实断流（例如带 Content-Length 的 Socket 提前
+        // 关闭）时，响应流可能抛出 HttpException/SocketException，而不会走到
+        // 上面的长度不匹配分支。回滚本次不完整分片，保留此前完整接收的字节。
+        final transportAbort = e is HttpException ||
+            e is SocketException ||
+            e is TimeoutException ||
+            (e is IOException && e is! FileSystemException);
+        if (responseStatus == HttpStatus.partialContent && transportAbort) {
+          await _restorePartPrefix(part, existing);
+        }
+        if (responseStatus == HttpStatus.partialContent &&
+            allowFullFallback &&
+            transportAbort) {
+          debugPrint('VoiceModelDownloader: 续传响应流异常，回退完整下载：$e');
+          allowFullFallback = false;
+          useRange = false;
+          continue;
+        }
+        rethrow;
       } finally {
-        await sink.close();
+        if (fullTemp != null && !fullTempPublished) {
+          try {
+            if (await fullTemp.exists()) {
+              await fullTemp.delete();
+            }
+          } on Object catch (_) {}
+        }
+        task._detach(client);
+        try {
+          client.close(force: true);
+        } on Object catch (_) {}
       }
-      return await _checkSha256(part, d);
+    }
+    return false;
+  }
+
+  Future<void> _restorePartPrefix(File part, int length) async {
+    if (!await part.exists()) {
+      return;
+    }
+    if (length == 0) {
+      await part.delete();
+      return;
+    }
+    if (await part.length() <= length) {
+      return;
+    }
+    final handle = await part.open(mode: FileMode.append);
+    try {
+      await handle.truncate(length);
     } finally {
-      client.close(force: true);
+      await handle.close();
     }
   }
 
-  Future<bool> _checkSha256(File part, VoiceModelDescriptor d) async {
+  Future<bool> _checkSha256(
+    File part,
+    VoiceModelDescriptor d, {
+    int preserveBytes = 0,
+  }) async {
     final digest = await sha256.bind(part.openRead()).first;
     if (digest.toString() != d.sha256.toLowerCase()) {
-      // 校验不过的残片没用了，删掉重下。
-      await part.delete();
+      await _restorePartPrefix(part, preserveBytes);
       return false;
     }
     return true;
@@ -211,47 +960,198 @@ class VoiceModelDownloader {
   ///
   /// 失败返回 null，成功返回 model dir。
   Future<String?> installArchive(VoiceModelDescriptor d) async {
-    final part = await _partFile(d);
-    if (!await part.exists()) {
-      return null;
+    final task = _activeTasks[d.key];
+    final result = await _installArchiveFromPart(d, task: task);
+    _lastInstallResults[d.key] = result;
+    if (task != null) {
+      releaseTask(d, task);
     }
-    final bytes = await part.readAsBytes();
-    return installArchiveBytes(d, bytes);
+    return result.installedPath;
+  }
+
+  /// 安装并返回结构化结果，供 UI 区分主动取消、校验失败与安装失败。
+  ///
+  /// 仍通过虚方法 [installArchive] 执行，兼容只覆写该方法的测试假下载器。
+  Future<VoiceModelInstallResult> installArchiveWithResult(
+    VoiceModelDescriptor d,
+  ) async {
+    final task = _activeTasks[d.key];
+    _lastInstallResults.remove(d.key);
+    if (task?.isCancelled ?? false) {
+      if (task != null) {
+        _unregisterGlobalTask(d.key, task);
+        if (identical(_activeTasks[d.key], task)) {
+          _activeTasks.remove(d.key);
+        }
+      }
+      return const VoiceModelInstallResult.cancelled();
+    }
+    try {
+      final path = await installArchive(d);
+      final recorded = _lastInstallResults.remove(d.key);
+      if (recorded != null) {
+        if (recorded.isInstalled) {
+          return recorded;
+        }
+        // 取消优先级最高：自检失败与用户取消同时发生时不得误报为校验/安装失败。
+        if (task?.isCancelled ?? false) {
+          return const VoiceModelInstallResult.cancelled();
+        }
+        return recorded;
+      }
+      if (task?.isCancelled ?? false) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      if (path != null) {
+        return VoiceModelInstallResult.installed(path);
+      }
+      return const VoiceModelInstallResult.validationFailed();
+    } on Object catch (e) {
+      if (task?.isCancelled ?? false) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      debugPrint('VoiceModelDownloader: 安装过程抛出异常 $e');
+      return VoiceModelInstallResult.installFailed(e.toString());
+    }
+  }
+
+  Future<VoiceModelInstallResult> _installArchiveFromPart(
+    VoiceModelDescriptor d, {
+    VoiceModelDownloadTask? task,
+  }) async {
+    bool cancelled() => task?.isCancelled ?? false;
+    if (cancelled()) {
+      return const VoiceModelInstallResult.cancelled();
+    }
+    try {
+      final part = await _preparePartFile(d);
+      final exists = await part.exists();
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      if (!exists) {
+        return const VoiceModelInstallResult.validationFailed('缺少已下载的模型文件');
+      }
+      if (await part.length() != d.sizeBytes) {
+        return const VoiceModelInstallResult.validationFailed('模型包大小不匹配');
+      }
+      final bytes = await part.readAsBytes();
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      return await _installArchiveBytes(d, bytes, task: task);
+    } on Object catch (e) {
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      debugPrint('VoiceModelDownloader: 读取下载文件失败 $e');
+      return VoiceModelInstallResult.installFailed(e.toString());
+    }
+  }
+
+  Future<VoiceModelInstallResult> importFromFileWithResult(
+    VoiceModelDescriptor d,
+    File file,
+  ) async {
+    try {
+      if (!await file.exists()) {
+        return const VoiceModelInstallResult.validationFailed('导入文件不存在');
+      }
+      if (await file.length() != d.sizeBytes) {
+        return const VoiceModelInstallResult.validationFailed('模型包大小不匹配');
+      }
+      final List<int> bytes;
+      try {
+        bytes = await file.readAsBytes();
+      } on Object catch (e) {
+        debugPrint('VoiceModelDownloader: 读取导入文件失败 $e');
+        return VoiceModelInstallResult.installFailed(e.toString());
+      }
+      return await _installArchiveBytes(d, bytes);
+    } on Object catch (e) {
+      // 文件系统 / 路径解析等异常统一收敛为安装失败结果，绝不向 Flutter 冒泡。
+      debugPrint('VoiceModelDownloader: 本地导入失败 $e');
+      return VoiceModelInstallResult.installFailed(e.toString());
+    }
   }
 
   /// 从用户选中的本地 tar.bz2 文件导入（方案 3.5「本地文件导入」）。
   ///
   /// 和下载后安装走同一条校验/白名单链路。返回 model dir，失败 null。
   Future<String?> importFromFile(VoiceModelDescriptor d, File file) async {
-    if (!await file.exists()) {
-      return null;
-    }
-    final List<int> bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } on Object catch (e) {
-      // 读不出来（被删/无权限/IO 错）：当作导入失败，别抛给上层。
-      debugPrint('VoiceModelDownloader: 读取导入文件失败 $e');
-      return null;
-    }
-    return installArchiveBytes(d, bytes);
+    final result = await importFromFileWithResult(d, file);
+    return result.installedPath;
   }
 
-  /// 解包 + 校验 + 安装（下载与本地导入共用）。
+  /// 模型族必需文件核对（修复 06）。
+  bool _hasRequiredRuntimeFiles(
+    String recognizerFamily,
+    Set<String> names,
+  ) {
+    final lower = names.map((e) => e.toLowerCase()).toSet();
+    if (recognizerFamily == 'sense-voice') {
+      return lower.contains('model.int8.onnx') && lower.contains('tokens.txt');
+    }
+    bool has(String keyword) => lower.any(
+          (n) => n.contains(keyword) && n.endsWith('.onnx'),
+        );
+    return has('encoder') &&
+        has('decoder') &&
+        has('joiner') &&
+        lower.contains('tokens.txt');
+  }
+
+  /// 解包 + 校验 + 可用性验证 + 安装（下载与本地导入共用）。
   Future<String?> installArchiveBytes(
     VoiceModelDescriptor d,
     List<int> bytes,
   ) async {
+    final result = await installArchiveBytesWithResult(d, bytes);
+    return result.installedPath;
+  }
+
+  Future<VoiceModelInstallResult> installArchiveBytesWithResult(
+    VoiceModelDescriptor d,
+    List<int> bytes,
+  ) async {
+    try {
+      return await _installArchiveBytes(d, bytes);
+    } on Object catch (e) {
+      debugPrint('VoiceModelDownloader: 安装模型包异常 $e');
+      return VoiceModelInstallResult.installFailed(e.toString());
+    }
+  }
+
+  Future<VoiceModelInstallResult> _installArchiveBytes(
+    VoiceModelDescriptor d,
+    List<int> bytes, {
+    VoiceModelDownloadTask? task,
+  }) async {
+    bool cancelled() => task?.isCancelled ?? false;
+    if (cancelled()) {
+      return const VoiceModelInstallResult.cancelled();
+    }
+    // 下载/导入的目录段必须安全。
+    if (!isSafeVoicePathSegment(d.modelId) ||
+        !isSafeVoicePathSegment(d.revision)) {
+      debugPrint('VoiceModelDownloader: 非法模型路径段 ${d.modelId}/${d.revision}');
+      return const VoiceModelInstallResult.validationFailed('非法模型路径');
+    }
+    if (bytes.length != d.sizeBytes ||
+        sha256.convert(bytes).toString() != d.sha256.toLowerCase()) {
+      return const VoiceModelInstallResult.validationFailed('模型包大小或摘要不匹配');
+    }
     // tar.bz2 → tar 字节 → tar 条目。
     final Archive archive;
     try {
       final tar = BZip2Decoder().decodeBytes(bytes);
       archive = TarDecoder().decodeBytes(tar);
-    } on Object {
-      return null;
+    } on Object catch (e) {
+      return VoiceModelInstallResult.validationFailed('模型包解压失败：$e');
     }
 
     final picked = <ArchiveFile>[];
+    final pickedNames = <String>{};
     for (final f in archive.files) {
       if (!f.isFile) {
         continue;
@@ -262,26 +1162,51 @@ class VoiceModelDownloader {
       }
       // 路径穿越 / 绝对路径一律拒绝。
       if (f.name.contains('..') || f.name.startsWith('/')) {
-        return null;
+        return const VoiceModelInstallResult.validationFailed('模型包路径非法');
       }
       picked.add(f);
+      pickedNames.add(base);
     }
     if (picked.isEmpty) {
-      return null;
+      return const VoiceModelInstallResult.validationFailed('模型包没有可用文件');
+    }
+    if (!_hasRequiredRuntimeFiles(d.recognizerFamily, pickedNames)) {
+      debugPrint(
+        'VoiceModelDownloader: 模型包缺少 ${d.recognizerFamily} 必需文件：$pickedNames',
+      );
+      return const VoiceModelInstallResult.validationFailed('模型包缺少必需文件');
     }
 
-    final dir = await _store.modelDir(d.modelId, d.revision);
     // 先写到临时目录，全部成功后再搬进模型目录（原子切换）。
-    // 空间不足 / 写入失败时：清掉 staging、保留旧模型不动，返回 null（不抛）。
-    final staging = Directory('${dir.path}.staging');
+    // modelDir 解析、空间不足、写入失败等全部统一收敛：
+    // 清掉 staging、保留旧模型不动，返回失败结果（不抛）。
+    Directory? stagingDir;
     try {
-      if (await staging.exists()) {
-        await staging.delete(recursive: true);
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
       }
+      final dir = await _store.modelDir(d.modelId, d.revision);
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      // 兼容旧版固定 staging 路径被普通文件占住的情况（写盘失败模拟/遗留
+      // 占位文件）：直接按安装失败处理，不触碰用户已有模型。
+      final legacyStagingType =
+          await FileSystemEntity.type('${dir.path}.staging');
+      if (legacyStagingType != FileSystemEntityType.notFound &&
+          legacyStagingType != FileSystemEntityType.directory) {
+        throw FileSystemException('staging 路径被占用', '${dir.path}.staging');
+      }
+      // 每次安装使用独立 staging 目录，避免不同下载器实例互相覆盖或误删。
+      final staging = _newStagingDirectory(dir);
+      stagingDir = staging;
       await staging.create(recursive: true);
 
       final entries = <Map<String, dynamic>>[];
       for (final f in picked) {
+        if (cancelled()) {
+          return const VoiceModelInstallResult.cancelled();
+        }
         final name = p.posix.basename(f.name);
         final content =
             f.content as Uint8List? ?? Uint8List.fromList(f.content);
@@ -293,45 +1218,147 @@ class VoiceModelDownloader {
           'sha256': sha256.convert(content).toString(),
         });
       }
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
 
       // manifest.json 必须最后写（VoiceModelStore.isInstalled 靠它判定）。
       await File(p.join(staging.path, 'manifest.json'))
           .writeAsString(_manifestJson(entries));
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
 
-      // 原子切换：旧目录先改名备份，新目录就位后再删备份。
-      // 这样即使 rename 失败，旧模型仍能回滚，不会两头落空。
+      // 发布前校验 staging 自身摘要。
+      final stagingValid = await _store.verifyDirectory(staging.path);
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      if (!stagingValid) {
+        debugPrint('VoiceModelDownloader: staging 摘要校验失败');
+        return const VoiceModelInstallResult.validationFailed('staging 摘要校验失败');
+      }
+
+      // 发布前做加载 + 解码自检（修复 06）：不通过就不替换旧版本。
+      final verifier = candidateVerifier;
+      if (verifier != null) {
+        String? why;
+        try {
+          why = await verifier(d, staging.path);
+        } on Object catch (e) {
+          why = '候选模型验证异常：$e';
+        }
+        if (cancelled()) {
+          debugPrint('VoiceModelDownloader: 候选验证期间任务已取消');
+          return const VoiceModelInstallResult.cancelled();
+        }
+        if (why != null) {
+          debugPrint('VoiceModelDownloader: 候选模型验证失败：$why');
+          return VoiceModelInstallResult.validationFailed(why);
+        }
+      }
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+
+      // 跨实例按模型目标路径协调发布：先清掉上次崩溃遗留的备份（不触碰当前
+      // 可用目录），再进入同步提交临界区。每个下载器实例各自持有独立
+      // staging，finally 只清理自己的目录。
       final backup = Directory('${dir.path}.old');
-      if (await backup.exists()) {
-        await backup.delete(recursive: true);
-      }
-      final hadOld = await dir.exists();
-      if (hadOld) {
-        await dir.rename(backup.path);
-      }
-      try {
-        await dir.parent.create(recursive: true);
-        await staging.rename(dir.path);
-      } on Object {
-        // 新目录就位失败：把旧模型换回来。
-        if (hadOld && await backup.exists()) {
+      final preCommitResult =
+          await _withPublishLock<VoiceModelInstallResult?>(dir.path, () async {
+        if (cancelled()) {
+          return const VoiceModelInstallResult.cancelled();
+        }
+        await _store.recoverModelDirectory(d.modelId, d.revision);
+        if (await backup.exists()) {
+          await backup.delete(recursive: true);
+        }
+        if (cancelled()) {
+          return const VoiceModelInstallResult.cancelled();
+        }
+
+        // 提交临界区（全部同步文件操作，Dart 单线程事件循环里任务取消无法
+        // 插入其中，避免「检查取消后、替换目录前」的竞态）。
+        // 提交点：staging 成功 rename 为正式目录。
+        // 提交点之前任何失败/取消都回滚旧目录；提交点之后才删除旧备份。
+        var movedOld = false;
+        var published = false;
+        try {
+          dir.parent.createSync(recursive: true);
+          final hadOld = dir.existsSync();
+          if (hadOld) {
+            dir.renameSync(backup.path);
+            movedOld = true;
+          }
+          if (cancelled()) {
+            // 取消仍发生在正式发布前：同步回滚旧目录，旧模型保持可用。
+            if (movedOld && backup.existsSync()) {
+              backup.renameSync(dir.path);
+              movedOld = false;
+            }
+            return const VoiceModelInstallResult.cancelled();
+          }
+          staging.renameSync(dir.path);
+          published = true;
+        } on Object {
+          // 正式发布失败：把旧模型换回来，避免两头落空。
+          if (movedOld && !published && backup.existsSync()) {
+            try {
+              if (dir.existsSync()) {
+                dir.deleteSync(recursive: true);
+              }
+              backup.renameSync(dir.path);
+              movedOld = false;
+            } on Object catch (rollbackError) {
+              debugPrint('VoiceModelDownloader: 回滚旧模型失败 $rollbackError');
+            }
+          }
+          rethrow;
+        }
+
+        // 与同路径发布串行，避免后完成的索引写入覆盖更新的安装描述符。
+        try {
+          await _store.recordInstalled(d);
+        } on Object catch (e) {
+          debugPrint('VoiceModelDownloader: 写安装索引失败（不影响本次安装）$e');
+        }
+        // 已过提交点：新模型已就位。清理旧备份失败不影响安装结果。
+        if (await backup.exists()) {
           try {
-            await backup.rename(dir.path);
-          } on Object catch (_) {}
+            await backup.delete(recursive: true);
+          } on Object catch (e) {
+            debugPrint('VoiceModelDownloader: 清理旧模型备份失败 $e');
+          }
         }
-        rethrow;
+        return null;
+      });
+      if (preCommitResult != null) {
+        return preCommitResult;
       }
-      if (await backup.exists()) {
-        await backup.delete(recursive: true);
+      if (task != null) {
+        _unregisterGlobalTask(d.key, task);
+        if (identical(_activeTasks[d.key], task)) {
+          _activeTasks.remove(d.key);
+        }
       }
-      return dir.path;
+      return VoiceModelInstallResult.installed(dir.path);
     } on Object catch (e) {
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
       debugPrint('VoiceModelDownloader: 安装失败（可能空间不足）$e');
-      try {
-        if (await staging.exists()) {
-          await staging.delete(recursive: true);
-        }
-      } on Object catch (_) {}
-      return null;
+      return VoiceModelInstallResult.installFailed(e.toString());
+    } finally {
+      // 验证失败/异常/取消分支也要清掉 staging，旧模型保持不动。
+      final staging = stagingDir;
+      if (staging != null) {
+        try {
+          if (await staging.exists()) {
+            await staging.delete(recursive: true);
+          }
+        } on Object catch (_) {}
+      }
     }
   }
 
@@ -362,37 +1389,150 @@ class VoiceModelDownloader {
     String? urlOverride,
   }) async {
     final store = vadStore ?? VoiceVadStore();
-    if (await store.isReady()) {
-      return true;
-    }
     final candidates = urlOverride != null ? [urlOverride] : VoiceVadAsset.urls;
     for (final url in candidates) {
       final client = _httpClientFactory();
-      client.connectionTimeout = const Duration(seconds: 20);
+      client.connectionTimeout = firstByteTimeout;
+      final cancelCompleter = Completer<void>();
+      var stopped = false;
+      var watcherStarted = false;
+
+      void stopWatcher() {
+        stopped = true;
+      }
+
+      void startWatcher() {
+        if (shouldCancel == null || watcherStarted) {
+          return;
+        }
+        watcherStarted = true;
+        unawaited(() async {
+          while (!stopped && !cancelCompleter.isCompleted) {
+            var cancelled = false;
+            try {
+              cancelled = await shouldCancel();
+            } on Object {
+              cancelled = false;
+            }
+            if (cancelled) {
+              if (!cancelCompleter.isCompleted) {
+                cancelCompleter.complete();
+              }
+              try {
+                client.close(force: true);
+              } on Object catch (_) {}
+              return;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+        }());
+      }
+
+      Future<T> guard<T>(Future<T> future) {
+        if (shouldCancel == null) {
+          return future;
+        }
+        if (cancelCompleter.isCompleted) {
+          return Future<T>.error(const _DownloadCancelled());
+        }
+        return Future.any<T>([
+          future,
+          cancelCompleter.future
+              .then<T>((_) => throw const _DownloadCancelled()),
+        ]);
+      }
+
+      startWatcher();
       try {
-        final request = await client.getUrl(Uri.parse(url));
-        final response = await request.close();
+        if (await guard(store.isReady())) {
+          return true;
+        }
+        if (cancelCompleter.isCompleted) {
+          return false;
+        }
+        final request = await guard(
+          client.getUrl(Uri.parse(url)).timeout(firstByteTimeout),
+        );
+        final response = await guard(request.close().timeout(firstByteTimeout));
+        if (cancelCompleter.isCompleted) {
+          return false;
+        }
         if (response.statusCode != HttpStatus.ok) {
           continue;
         }
+        if (response.contentLength > VoiceVadAsset.sizeBytes) {
+          continue;
+        }
         final bytes = <int>[];
-        await for (final chunk in response) {
-          bytes.addAll(chunk);
-          onProgress?.call(bytes.length, VoiceVadAsset.sizeBytes);
-          if (shouldCancel != null && await shouldCancel()) {
-            return false;
+        final iterator = StreamIterator<List<int>>(
+          response.timeout(idleTimeout),
+        );
+        var tooLarge = false;
+        try {
+          while (await guard(iterator.moveNext())) {
+            if (cancelCompleter.isCompleted) {
+              return false;
+            }
+            final chunk = iterator.current;
+            if (bytes.length + chunk.length > VoiceVadAsset.sizeBytes) {
+              tooLarge = true;
+              break;
+            }
+            bytes.addAll(chunk);
+            onProgress?.call(bytes.length, VoiceVadAsset.sizeBytes);
+            if (shouldCancel != null && await shouldCancel()) {
+              return false;
+            }
           }
+        } finally {
+          try {
+            await iterator.cancel();
+          } on Object catch (_) {}
+        }
+        if (tooLarge) {
+          continue;
+        }
+        if (cancelCompleter.isCompleted) {
+          return false;
         }
         if (bytes.length != VoiceVadAsset.sizeBytes) {
           continue;
         }
-        if (await store.installBytes(bytes) != null) {
+        if (cancelCompleter.isCompleted) {
+          return false;
+        }
+        Future<bool> installCancelled() async {
+          if (cancelCompleter.isCompleted || stopped) {
+            return true;
+          }
+          if (shouldCancel == null) {
+            return false;
+          }
+          try {
+            return await shouldCancel();
+          } on Object {
+            return true;
+          }
+        }
+
+        final result = store.runtimeType == VoiceVadStore
+            ? await guard(
+                store.installBytesCancellable(bytes, installCancelled),
+              )
+            : await guard(store.installBytes(bytes));
+        if (cancelCompleter.isCompleted || stopped) {
+          return false;
+        }
+        if (result != null) {
           return true;
         }
-      } on Object {
-        // 单个源不可用时自动尝试下一个备用源。
+      } on _DownloadCancelled {
+        return false;
+      } on Object catch (e) {
+        debugPrint('VoiceModelDownloader: 下载 VAD 权重失败（$url）$e');
         continue;
       } finally {
+        stopWatcher();
         client.close(force: true);
       }
     }
@@ -401,14 +1541,119 @@ class VoiceModelDownloader {
 
   /// 清理下载残片（取消下载时调用）。
   Future<void> cancel(VoiceModelDescriptor d) async {
-    final part = await _partFile(d);
-    if (await part.exists()) {
-      await part.delete();
+    final contextTask = _cancelContext[d.key];
+    if (contextTask != null) {
+      // 由 cancelForTask 在串行清理队列中调用：按任务归属判断是否仍是旧任务。
+      await _performCancel(
+        d,
+        isStale: () => _isStaleTask(d, contextTask),
+      );
+      return;
     }
-    final dir = await _store.modelDir(d.modelId, d.revision);
-    final staging = Directory('${dir.path}.staging');
-    if (await staging.exists()) {
-      await staging.delete(recursive: true);
+    await _enqueueCleanup(
+      d.key,
+      () => _performCancel(d, isStale: () => false),
+    );
+  }
+
+  /// 按任务身份清理残片：若同 key 已有新任务启动（用户取消后立即重试），
+  /// 旧任务的清理必须让路，不能删掉新任务的下载进度或安装 staging。
+  /// 清理与同 key 新任务启动按队列串行，避免清理中途开始下载导致文件竞争。
+  ///
+  /// 内部仍调用虚方法 [cancel]，兼容只覆写 [cancel] 的测试假下载器。
+  Future<void> cancelForTask(
+    VoiceModelDescriptor d,
+    VoiceModelDownloadTask task,
+  ) async {
+    if (_isStaleTask(d, task)) {
+      debugPrint('VoiceModelDownloader: 跳过旧任务的残片清理 ${d.key}');
+      return;
+    }
+    await _enqueueCleanup(d.key, () async {
+      if (_isStaleTask(d, task)) {
+        return;
+      }
+      _cancelContext[d.key] = task;
+      try {
+        await cancel(d);
+      } finally {
+        if (identical(_cancelContext[d.key], task)) {
+          _cancelContext.remove(d.key);
+        }
+      }
+    });
+  }
+
+  bool _isStaleTask(VoiceModelDescriptor d, VoiceModelDownloadTask task) {
+    final active = _activeTasks[d.key];
+    if (active != null && !identical(active, task)) {
+      return true;
+    }
+    final globalActive = _globalActiveTasks[d.key];
+    if (globalActive == null) {
+      return false;
+    }
+    return globalActive.any((active) => !identical(active, task));
+  }
+
+  Future<void> _enqueueCleanup(
+    String key,
+    Future<void> Function() action,
+  ) {
+    final previous = _pendingCleanup[key];
+    final completer = Completer<void>();
+    late final Future<void> current;
+    Future<void> run() async {
+      try {
+        await action();
+      } on Object catch (e) {
+        debugPrint('VoiceModelDownloader: 清理下载残片失败 $e');
+      } finally {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+
+    current = (previous ?? Future<void>.value())
+        .then((_) => run(), onError: (_) => run())
+        .whenComplete(() {
+      if (identical(_pendingCleanup[key], current)) {
+        _pendingCleanup.remove(key);
+      }
+    });
+    _pendingCleanup[key] = current;
+    return completer.future;
+  }
+
+  Future<void> _performCancel(
+    VoiceModelDescriptor d, {
+    required bool Function() isStale,
+  }) async {
+    if (isStale()) {
+      return;
+    }
+    try {
+      final part = await _partFile(d);
+      if (isStale()) {
+        return;
+      }
+      await _withPublishLock(part.absolute.path, () async {
+        if (await part.exists() && !isStale()) {
+          await part.delete();
+        }
+        final legacy = await _legacyPartFile(d);
+        if (isStale()) {
+          return;
+        }
+        if (await legacy.exists() && !isStale()) {
+          await legacy.delete();
+        }
+      });
+      // 每个安装任务只清理自己持有的唯一 staging 目录（在安装流程 finally
+      // 内完成）；这里不能再按固定路径删除，否则跨下载器实例会误删新任务。
+    } on Object catch (e) {
+      debugPrint('VoiceModelDownloader: 清理下载残片失败 $e');
     }
   }
 }

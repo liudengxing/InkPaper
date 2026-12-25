@@ -4,11 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/memos_import_source.dart';
 import 'package:inkpaper/models/memos_remote_note.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/memos_read_session.dart';
 import 'package:inkpaper/services/memos_resource_service.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 下载单个附件的回调。
 ///

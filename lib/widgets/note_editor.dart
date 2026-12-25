@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_recording.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
@@ -40,7 +41,6 @@ import 'package:inkpaper/widgets/note_thumbnail.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
 import 'package:path/path.dart' as path;
 import 'package:provider/provider.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 class NoteEditor extends StatefulWidget {
   // 当前编辑的笔记ID，用于建立引用关系

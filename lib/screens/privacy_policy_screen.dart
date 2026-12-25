@@ -263,8 +263,10 @@ class _PrivacyPolicyScreenState extends State<PrivacyPolicyScreen> {
       title: '隐私政策',
       showBack: false,
       actions: [
-        AppBarNavButton.close(context,
-            onPressed: () => closeSettingsDestination(context)),
+        AppBarNavButton.close(
+          context,
+          onPressed: () => closeSettingsDestination(context),
+        ),
       ],
       children: [
         if (_loadFailed)

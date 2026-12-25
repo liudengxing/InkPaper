@@ -52,6 +52,15 @@ class InkPaperCli {
         case 'run':
           await _runApp(args.length > 1 ? args[1] : 'default');
           return 0;
+        case 'release-prepare':
+          await _releasePrepare(args);
+          return 0;
+        case 'release-check':
+          await _releaseCheck(args);
+          return 0;
+        case 'release-publish':
+          await _releasePublish(args);
+          return 0;
         case 'release':
           await _release(args);
           return 0;
@@ -214,12 +223,52 @@ class InkPaperCli {
     stdout.writeln('Store checks passed for $version.');
   }
 
+  Future<void> _releasePrepare(List<String> args) async {
+    final python = await _pythonExecutable();
+    await _run([
+      python,
+      'scripts/release_pipeline.py',
+      'prepare',
+      ...args.sublist(1),
+    ]);
+  }
+
+  Future<void> _releaseCheck(List<String> args) async {
+    final python = await _pythonExecutable();
+    await _run([
+      python,
+      'scripts/release_pipeline.py',
+      'check',
+      ...args.sublist(1),
+    ]);
+  }
+
+  Future<void> _releasePublish(List<String> args) async {
+    final python = await _pythonExecutable();
+    await _run([
+      python,
+      'scripts/release_pipeline.py',
+      'publish',
+      ...args.sublist(1),
+    ]);
+  }
+
   Future<void> _release(List<String> args) async {
-    if (args.length < 2) {
-      throw ToolExit(2, 'Usage: dart tool/inkpaper.dart release v1.1.0');
+    final dryRun = args.contains('--dry-run');
+    final autoYes = args.contains('--yes');
+    final skipChecks = args.contains('--skip-checks');
+    final syncGitee = args.contains('--sync-gitee');
+    final positional =
+        args.sublist(1).where((a) => !a.startsWith('-')).toList();
+    if (positional.isEmpty) {
+      throw ToolExit(
+        2,
+        'Usage: dart tool/inkpaper.dart release v1.1.0 '
+        '[--dry-run] [--yes] [--skip-checks] [--sync-gitee]',
+      );
     }
 
-    final tag = args[1];
+    final tag = positional.first;
     if (!RegExp(r'^v\d+\.\d+\.\d+([+-][0-9A-Za-z.-]+)?$').hasMatch(tag)) {
       throw ToolExit(2, 'Release tag must look like v1.1.0.');
     }
@@ -233,6 +282,15 @@ class InkPaperCli {
       );
     }
 
+    if (!skipChecks) {
+      stdout.writeln('运行发版前置校验：store-check + 双语更新日志校验...');
+      await _storeCheck();
+      final python = await _pythonExecutable();
+      await _run([python, 'scripts/changelog_lint.py', currentVersion]);
+    } else {
+      stdout.writeln('警告：已通过 --skip-checks 跳过 store-check 与更新日志校验。');
+    }
+
     await _run(['git', 'diff', '--quiet']);
     await _run(['git', 'diff', '--cached', '--quiet']);
 
@@ -243,16 +301,43 @@ class InkPaperCli {
       throw ToolExit(2, 'Tag already exists on origin: $tag');
     }
 
+    if (dryRun) {
+      stdout.writeln('\n=== release --dry-run ===');
+      stdout.writeln('将执行：');
+      stdout.writeln('  git tag -a $tag -m "InkPaper $tag"');
+      stdout.writeln('  git push origin $tag');
+      if (syncGitee) {
+        stdout.writeln('  dart tool/inkpaper.dart release-gitee $tag');
+      }
+      stdout.writeln('（dry-run 未创建或推送任何标签）');
+      return;
+    }
+
+    if (!autoYes) {
+      stdout.writeln('\n即将创建并推送正式发版标签：');
+      stdout.writeln('  tag: $tag');
+      stdout.writeln('  version: ${_readVersion()}');
+      stdout.write('确认继续？[y/N]: ');
+      final answer = stdin.readLineSync()?.trim().toLowerCase() ?? '';
+      if (answer != 'y' && answer != 'yes') {
+        throw ToolExit(1, '已取消发布标签推送。');
+      }
+    }
+
     await _run(['git', 'tag', '-a', tag, '-m', 'InkPaper $tag']);
     await _run(['git', 'push', 'origin', tag]);
     stdout.writeln('Release tag pushed: $tag');
 
-    if (!args.contains('--sync-gitee')) {
+    if (!syncGitee) {
       stdout.writeln('GitHub Actions will build and publish the release.');
-      stdout.writeln('补传到 Gitee：dart tool/inkpaper.dart release-gitee $tag');
+      stdout.writeln('补齐渠道（推荐）：dart tool/inkpaper.dart release-publish $tag');
+      stdout.writeln('仅补传到 Gitee：dart tool/inkpaper.dart release-gitee $tag');
       return;
     }
 
+    stdout.writeln(
+      '提示：后续推荐改用 `dart tool/inkpaper.dart release-publish $tag` 直传本地正式包。',
+    );
     stdout.writeln('等 CI 构建完再把安装包补传到 Gitee（约半小时，别关窗口）。');
     await _giteeRelease(tag, wait: true);
   }
@@ -265,6 +350,8 @@ class InkPaperCli {
     String tag, {
     required bool wait,
     int? timeoutSeconds,
+    String? manifestPath,
+    bool dryRun = false,
   }) async {
     final python = await _pythonExecutable();
     final command = <String>[
@@ -272,16 +359,25 @@ class InkPaperCli {
       'scripts/gitee_release.py',
       '--tag',
       tag,
-      '--notes-from-github',
-      '--apk-from-github',
-      '--dist',
-      '.dart_tool/gitee-dist',
     ];
-    if (wait) {
-      command.add('--wait');
-      if (timeoutSeconds != null) {
-        command.addAll(<String>['--wait-timeout', '$timeoutSeconds']);
+    if (manifestPath != null && manifestPath.isNotEmpty) {
+      command.addAll(<String>['--manifest', manifestPath, '--verify-download']);
+    } else {
+      command.addAll(<String>[
+        '--notes-from-github',
+        '--apk-from-github',
+        '--dist',
+        '.dart_tool/gitee-dist',
+      ]);
+      if (wait) {
+        command.add('--wait');
+        if (timeoutSeconds != null) {
+          command.addAll(<String>['--wait-timeout', '$timeoutSeconds']);
+        }
       }
+    }
+    if (dryRun) {
+      command.add('--dry-run');
     }
     await _run(command);
   }
@@ -309,12 +405,18 @@ class InkPaperCli {
 
   Future<void> _releaseGitee(List<String> args) async {
     String? tag;
+    String? manifestPath;
     int? timeoutSeconds;
     var wait = true;
+    var dryRun = false;
     for (var i = 1; i < args.length; i++) {
       final arg = args[i];
       if (arg == '--no-wait') {
         wait = false;
+      } else if (arg == '--dry-run') {
+        dryRun = true;
+      } else if (arg == '--manifest' && i + 1 < args.length) {
+        manifestPath = args[++i];
       } else if (arg == '--timeout' && i + 1 < args.length) {
         timeoutSeconds = int.tryParse(args[++i]);
       } else if (!arg.startsWith('-')) {
@@ -327,7 +429,13 @@ class InkPaperCli {
       throw ToolExit(2, 'Release tag must look like v1.1.0.');
     }
 
-    await _giteeRelease(tag, wait: wait, timeoutSeconds: timeoutSeconds);
+    await _giteeRelease(
+      tag,
+      wait: wait,
+      timeoutSeconds: timeoutSeconds,
+      manifestPath: manifestPath,
+      dryRun: dryRun,
+    );
   }
 
   Future<void> _build(String target) async {
@@ -602,9 +710,17 @@ Commands:
   run [target]                   Run app with shared dart-defines
   clean                          Run flutter clean
   version                        Print pubspec version
-  release vX.Y.Z [--sync-gitee]  Push a release tag for GitHub Actions
-  release-gitee [vX.Y.Z]         Wait for the release APK, then copy it to Gitee
-                                 (--no-wait to skip waiting, --timeout <秒>)
+  release-prepare X.Y.Z [opts]   Bump pubspec & READMEs (--build-number, --date,
+                                 --scaffold, --dry-run)
+  release-check [opts]           Run store-check + verify + changelog lint
+                                 (--with-fonts, --strict-changelog, --dry-run)
+  release vX.Y.Z [opts]          Validate, confirm, and push release tag
+                                 (--dry-run, --yes, --skip-checks, --sync-gitee)
+  release-publish vX.Y.Z [opts]  Publish local clean package to channels with
+                                 state tracking (--manifest, --channels,
+                                 --keep-gitee, --resume, --skip-prune, --dry-run)
+  release-gitee [vX.Y.Z]         Copy APK to Gitee (--manifest <path> for local,
+                                 --no-wait, --timeout <秒>, --dry-run)
 
 Build targets:
   all                            Alias of android-release

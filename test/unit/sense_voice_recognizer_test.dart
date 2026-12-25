@@ -64,6 +64,15 @@ class _FakeDetector implements SpeechSegmentDetector {
   void dispose() {}
 }
 
+class _TrackingDetector extends _FakeDetector {
+  int disposeCalls = 0;
+
+  @override
+  void dispose() {
+    disposeCalls++;
+  }
+}
+
 Float32List _f32(int n, [double v = 0.5]) =>
     Float32List.fromList(List.filled(n, v));
 
@@ -249,6 +258,96 @@ void main() {
 
       engine.dispose();
       expect(decoder.disposed, isTrue);
+    });
+
+    test('修复 10：正常结束/取消/异常都释放会话检测器，free 幂等', () {
+      final decoder = _FakeDecoder('段');
+      final detectors = <_TrackingDetector>[];
+      final engine = SherpaSenseVoiceSpeechEngine(
+        decoder: decoder,
+        detectorFactory: () {
+          final d = _TrackingDetector();
+          detectors.add(d);
+          return d;
+        },
+      );
+      // 正常路径
+      final s1 = engine.beginSession();
+      expect(engine.liveDetectorCount, 1);
+      s1.free();
+      s1.free(); // 幂等
+      expect(detectors[0].disposeCalls, 1);
+      expect(engine.liveDetectorCount, 0);
+
+      // cancel 路径（直接释放）
+      final s2 = engine.beginSession();
+      s2.free();
+      expect(detectors[1].disposeCalls, 1);
+      expect(engine.liveDetectorCount, 0);
+
+      // 引擎带活跃会话销毁：检测器只释放一次
+      final s3 = engine.beginSession();
+      expect(engine.liveDetectorCount, 1);
+      engine.dispose();
+      expect(detectors[2].disposeCalls, 1);
+      s3.free();
+      expect(detectors[2].disposeCalls, 1);
+    });
+
+    test('修复 10：同一引擎连续 30 轮开始/停止/取消，活跃检测器回到基线且不串字', () {
+      final decoder = _FakeDecoder('');
+      final detectors = <_TrackingDetector>[];
+      final engine = SherpaSenseVoiceSpeechEngine(
+        decoder: decoder,
+        detectorFactory: () {
+          final d = _TrackingDetector();
+          detectors.add(d);
+          return d;
+        },
+      );
+      final controller = LocalRecognitionController(engine: engine);
+      final events = <LocalRecognitionEvent>[];
+      final sub = controller.events.listen(events.add);
+
+      for (var i = 0; i < 30; i++) {
+        final marker = '第$i轮';
+        decoder.next = marker;
+        controller.begin('s$i');
+        expect(engine.liveDetectorCount, 1, reason: '第 ${i + 1} 轮应有 1 个活跃检测器');
+        final d = detectors.last;
+        d.push(_f32(8000));
+        controller.feed(Uint8List(64));
+        if (i % 3 == 0) {
+          // 取消轮次：不要求出 final，但必须释放会话，下一轮不能带出旧文字。
+          controller.cancel();
+        } else {
+          controller.end();
+          final lastFinal = events.lastWhere(
+            (e) => e.isFinal && e.sessionId == 's$i',
+            orElse: () => throw StateError('第 ${i + 1} 轮缺少 final'),
+          );
+          expect(lastFinal.text, marker);
+        }
+        expect(
+          engine.liveDetectorCount,
+          0,
+          reason: '第 ${i + 1} 轮结束后活跃检测器必须回到基线 0',
+        );
+        expect(d.disposeCalls, 1, reason: '第 ${i + 1} 轮检测器应恰好释放一次');
+      }
+      expect(detectors.length, 30);
+      expect(detectors.every((d) => d.disposeCalls == 1), isTrue);
+      // 下一轮不会混入上一轮文字：新会话从空文本开始。
+      decoder.next = '新一轮';
+      controller.begin('fresh');
+      detectors.last.push(_f32(8000));
+      controller.feed(Uint8List(64));
+      controller.end();
+      final fresh = events.where((e) => e.sessionId == 'fresh');
+      expect(fresh.isNotEmpty, isTrue);
+      expect(fresh.every((e) => !e.text.contains('第')), isTrue);
+      sub.cancel();
+      controller.dispose();
     });
   });
 

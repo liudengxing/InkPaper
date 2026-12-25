@@ -219,6 +219,81 @@ void main() {
     });
   });
 
+  group('修复 02：录音所有权、串行化与 stop 超时隔离', () {
+    late _DelayedStopRecordPlatform platform;
+
+    setUp(() {
+      platform = _DelayedStopRecordPlatform();
+      RecordPlatform.instance = platform;
+    });
+
+    test('stop 迟到完成：串行队列等它收尾后再开始 B，旧会话 stop/cancel 不误伤 B', () async {
+      final service = RecordingService();
+      final sessionA = await service.start();
+      expect(sessionA, isNotNull);
+      final recorderId = platform.startedRecorders.last;
+      platform.controllers[recorderId]!
+          .add(Uint8List.fromList(List.filled(32, 1)));
+      await Future<void>.delayed(Duration.zero);
+      final gate = Completer<void>();
+      platform.stopGates[recorderId] = gate;
+
+      final stopFutureA = service.stop(sessionId: sessionA!.sessionId);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // A 的平台 stop 挂着；此时请求开始 B，必须排在 A 的 stop 之后。
+      final startFutureB = service.start();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(platform.startedRecorders.length, 1, reason: '旧 stop 未完成前不能启动新会话');
+
+      // 旧 stop 迟到完成。
+      platform.stopGates.remove(recorderId);
+      gate.complete();
+      expect(await stopFutureA, 32); // 之前喂的音频字节数
+
+      final sessionB = await startFutureB.timeout(const Duration(seconds: 1));
+      expect(sessionB, isNotNull);
+      expect(sessionB!.sessionId, isNot(sessionA.sessionId));
+
+      final received = <RecordingChunk>[];
+      final sub = service.chunks.listen(received.add);
+      platform.controllers[recorderId]!
+          .add(Uint8List.fromList(List.filled(32, 7)));
+      await Future<void>.delayed(Duration.zero);
+      expect(received, hasLength(1));
+      expect(received.single.sessionId, sessionB.sessionId);
+
+      // 过期会话 A 的 stop/cancel 没有所有权：no-op 且不影响 B。
+      expect(await service.stop(sessionId: sessionA.sessionId), 0);
+      await service.cancel(sessionId: sessionA.sessionId);
+      expect(service.currentSession?.sessionId, sessionB.sessionId);
+      expect(service.isRecording, isTrue);
+      platform.controllers[recorderId]!
+          .add(Uint8List.fromList(List.filled(32, 8)));
+      await Future<void>.delayed(Duration.zero);
+      expect(received, hasLength(2));
+      expect(received.every((c) => c.sessionId == sessionB.sessionId), isTrue);
+
+      final bytesB = await service.stop(sessionId: sessionB.sessionId);
+      expect(bytesB, 64);
+      expect(service.isRecording, isFalse);
+      await sub.cancel();
+      await service.dispose();
+    });
+
+    test('并发 start 串行执行：同一时刻只建立一个会话', () async {
+      final service = RecordingService();
+      final results = await Future.wait([
+        service.start(),
+        service.start(),
+        service.start(),
+      ]);
+      expect(results.where((s) => s != null), hasLength(1));
+      expect(platform.startedRecorders, hasLength(1));
+      await service.stop();
+      await service.dispose();
+    });
+  });
+
   group('RecordingWriter (PCM16 WAV)', () {
     late Directory dir;
 
@@ -275,4 +350,43 @@ void main() {
       expect(await file.exists(), isFalse);
     });
   });
+}
+
+/// 按 recorderId 隔离的假平台：可分别控制每个原生 recorder 实例的 stop 延迟。
+class _DelayedStopRecordPlatform extends _FakeRecordPlatform {
+  final Map<String, StreamController<Uint8List>> controllers = {};
+  final Set<String> active = {};
+  final Map<String, Completer<void>> stopGates = {};
+  final List<String> startedRecorders = [];
+
+  @override
+  Future<Stream<Uint8List>> startStream(
+    String recorderId,
+    RecordConfig config,
+  ) async {
+    startStreamCalls++;
+    lastConfig = config;
+    active.add(recorderId);
+    startedRecorders.add(recorderId);
+    // ignore: close_sinks
+    final c = StreamController<Uint8List>.broadcast();
+    controllers[recorderId] = c;
+    controller = c;
+    return c.stream;
+  }
+
+  @override
+  Future<String?> stop(String recorderId) async {
+    stopCalls++;
+    final gate = stopGates[recorderId];
+    if (gate != null) {
+      await gate.future;
+    }
+    active.remove(recorderId);
+    return null;
+  }
+
+  @override
+  Future<bool> isRecording(String recorderId) async =>
+      active.contains(recorderId);
 }

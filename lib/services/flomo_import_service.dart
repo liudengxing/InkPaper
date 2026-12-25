@@ -6,12 +6,12 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/flomo_import_models.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/flomo_html_parser.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 解析回调：把 HTML 文本变成 [FlomoParseResult]。
 ///

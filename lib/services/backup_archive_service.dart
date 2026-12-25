@@ -8,13 +8,13 @@ import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
 import 'package:inkpaper/utils/media_paths.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 备份包内部的内容格式。
 ///

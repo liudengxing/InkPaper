@@ -27,15 +27,18 @@ tag 和 Release 本体，安装包一律由发版机器补传。
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 GITEE_API = 'https://gitee.com/api/v5'
 GITHUB_API = 'https://api.github.com'
@@ -257,6 +260,175 @@ def download(url, dest, expected_size=None):
         raise SystemExit('大小不符：期望 %s，实际 %s' % (expected_size, size))
 
 
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def parse_semver_tag(tag):
+    match = re.fullmatch(r'v?(\d+)\.(\d+)\.(\d+)(?:\+(\d+))?', str(tag or '').strip())
+    if not match:
+        return None
+    return tuple(int(part or 0) for part in match.groups())
+
+
+def load_manifest_apk(manifest_path, expected_tag=None):
+    """读取 build_android.py 产出的 manifest.json，定位 clean arm64-v8a APK。"""
+    mp = Path(manifest_path)
+    if not mp.is_file():
+        raise ValueError('manifest 文件不存在：%s' % mp)
+    data = json.loads(mp.read_text(encoding='utf-8'))
+    if data.get('dirty') is not False:
+        raise ValueError('manifest.json 显示 dirty=%s，拒绝发布脏工作区产物' % data.get('dirty'))
+    version = str(data.get('version', '')).strip()
+    if not version:
+        raise ValueError('manifest.json 缺少 version 字段')
+    sem_version = version.split('+', 1)[0]
+    manifest_tag = 'v' + sem_version
+    if expected_tag and expected_tag != manifest_tag:
+        raise ValueError('manifest 版本 %s 与目标 tag %s 不一致' % (manifest_tag, expected_tag))
+
+    apk_entry = None
+    for artifact in data.get('artifacts') or []:
+        name = str(artifact.get('file', ''))
+        abis = list(artifact.get('abis') or [])
+        if name.endswith('.apk') and abis == ['arm64-v8a']:
+            apk_entry = artifact
+            break
+    if apk_entry is None:
+        raise ValueError('manifest.json 中未找到 arm64-v8a APK 产物')
+
+    apk_path = mp.parent / apk_entry['file']
+    if not apk_path.is_file():
+        raise ValueError('本地 APK 不存在：%s' % apk_path)
+    actual_size = apk_path.stat().st_size
+    expected_size = int(apk_entry.get('bytes', -1))
+    if expected_size >= 0 and actual_size != expected_size:
+        raise ValueError('APK 字节数与 manifest 不符：期望 %s，实际 %s' % (expected_size, actual_size))
+    actual_sha = sha256_file(apk_path)
+    expected_sha = str(apk_entry.get('sha256', '')).lower()
+    if expected_sha and actual_sha.lower() != expected_sha:
+        raise ValueError('APK SHA-256 与 manifest 不符：期望 %s，实际 %s' % (expected_sha, actual_sha))
+
+    return {
+        'manifest_path': str(mp),
+        'version': version,
+        'tag': manifest_tag,
+        'release_date': str(data.get('release_date', '')),
+        'revision': str(data.get('revision', '')),
+        'analytics': bool(data.get('analytics', False)),
+        'apk_path': str(apk_path),
+        'upload_name': 'InkPaper-%s-android.apk' % manifest_tag,
+        'bytes': actual_size,
+        'sha256': actual_sha,
+        'abis': list(apk_entry.get('abis') or []),
+    }
+
+
+def verify_anonymous_download(url, expected_bytes, expected_sha256, *, retries=2, timeout=300):
+    """无鉴权 GET 拉取已上传附件，校验字节数与 SHA-256。"""
+    last_error = ''
+    for attempt in range(1, retries + 2):
+        try:
+            status, raw = _request(url, method='GET', headers={}, timeout=timeout)
+            if status != 200:
+                last_error = 'HTTP %s' % status
+            else:
+                actual_bytes = len(raw)
+                actual_sha = hashlib.sha256(raw).hexdigest()
+                bytes_ok = (expected_bytes is None) or (actual_bytes == expected_bytes)
+                sha_ok = (not expected_sha256) or (actual_sha.lower() == expected_sha256.lower())
+                if bytes_ok and sha_ok:
+                    return {
+                        'ok': True,
+                        'url': url,
+                        'attempts': attempt,
+                        'bytes': actual_bytes,
+                        'sha256': actual_sha,
+                    }
+                last_error = '校验不符（bytes=%s/%s, sha256=%s/%s）' % (
+                    actual_bytes, expected_bytes, actual_sha[:12], (expected_sha256 or '')[:12]
+                )
+        except Exception as exc:  # noqa: BLE001
+            last_error = str(exc)
+        if attempt <= retries:
+            time.sleep(2)
+    return {
+        'ok': False,
+        'url': url,
+        'attempts': retries + 1,
+        'error': last_error,
+    }
+
+
+def select_releases_to_prune(releases, keep):
+    """按语义版本降序保留最新 keep 个 Gitee Release，返回待删列表（严格不删 Git tag）。"""
+    if keep < 0:
+        raise ValueError('--prune-keep 不能为负数')
+    scored = []
+    for rel in releases:
+        key = parse_semver_tag(rel.get('tag_name'))
+        if key is None:
+            continue
+        scored.append((key, rel))
+    scored.sort(key=lambda item: item[0], reverse=True)
+    return [rel for _, rel in scored[keep:]]
+
+
+def list_gitee_releases(token, owner, repo, *, per_page=100, max_pages=10):
+    items = []
+    for page in range(1, max_pages + 1):
+        status, data = gitee_api(
+            '/repos/{o}/{r}/releases?page={p}&per_page={n}'.format(
+                o=owner, r=repo, p=page, n=per_page
+            ),
+            token,
+            owner=owner,
+            repo=repo,
+        )
+        if status != 200 or not isinstance(data, list):
+            raise RuntimeError('列出 Gitee Release 失败（HTTP %s）：%s' % (status, str(data)[:300]))
+        items.extend(data)
+        if len(data) < per_page:
+            break
+    return items
+
+
+def prune_gitee_releases(token, owner, repo, keep, *, dry_run=False):
+    """只删除超出保留数量的旧 Gitee Release，绝不删除任何 Git tag。"""
+    releases = list_gitee_releases(token, owner, repo)
+    to_delete = select_releases_to_prune(releases, keep)
+    report = {
+        'keep': keep,
+        'total_releases': len(releases),
+        'dry_run': dry_run,
+        'deleted': [],
+        'planned': [r.get('tag_name') for r in to_delete],
+        'failed': [],
+    }
+    if dry_run or not to_delete:
+        return report
+
+    for rel in to_delete:
+        rel_id = rel.get('id')
+        tag_name = rel.get('tag_name')
+        status, detail = gitee_api(
+            '/repos/{o}/{r}/releases/{rid}'.format(o=owner, r=repo, rid=rel_id),
+            token,
+            method='DELETE',
+            owner=owner,
+            repo=repo,
+        )
+        if status in (200, 204):
+            report['deleted'].append(tag_name)
+        else:
+            report['failed'].append({'tag': tag_name, 'status': status, 'detail': str(detail)[:200]})
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description='向 Gitee 镜像仓补传发布附件')
     parser.add_argument('--tag', required=True, help='如 v1.1.85')
@@ -291,22 +463,75 @@ def main():
     parser.add_argument('--wait-interval', type=int, default=60, help='轮询间隔，秒')
     parser.add_argument('--dist', default='dist', help='本地附件目录')
     parser.add_argument('--assets', nargs='*', default=None, help='指定要上传的文件名')
+    parser.add_argument('--manifest', default='', help='读取 build_android.py 产出的 manifest.json 直传本地 arm64-v8a APK')
+    parser.add_argument('--verify-download', action='store_true', help='上传后匿名下载校验字节数与 SHA-256')
+    parser.add_argument('--verify-retries', type=int, default=2, help='匿名下载校验失败重试次数（默认 2）')
+    parser.add_argument('--verify-out', default='', help='将下载验活与清理结果写入指定 JSON 文件')
+    parser.add_argument('--prune-keep', type=int, default=None, help='保留最新 N 个 Gitee Release（只删 Release，不动 Git tag）')
+    parser.add_argument('--dry-run', action='store_true', help='仅预演计划，不上传或删除任何远端资源')
     args = parser.parse_args()
 
-    token, token_source = resolve_gitee_token(args)
-    if not token:
-        raise SystemExit(
-            '缺少 Gitee 令牌。三种给法任选一种：\n'
-            '  1. 环境变量 GITEE_TOKEN\n'
-            '  2. 写入 .git/gitee_token（不会进版本库）\n'
-            '  3. --token <令牌>'
-        )
+    manifest_info = None
+    if args.manifest:
+        try:
+            manifest_info = load_manifest_apk(args.manifest, expected_tag=args.tag)
+        except ValueError as exc:
+            raise SystemExit('manifest 校验失败：%s' % exc)
+        print('已加载本地正式包：%s (%s, %.1f MB, SHA256 %s)' % (
+            manifest_info['upload_name'],
+            manifest_info['version'],
+            manifest_info['bytes'] / 1024 / 1024,
+            manifest_info['sha256'],
+        ))
+
+    if args.dry_run and not args.token and not os.environ.get('GITEE_TOKEN'):
+        token, token_source = '', 'dry-run'
+    else:
+        token, token_source = resolve_gitee_token(args)
+        if not token and not args.dry_run:
+            raise SystemExit(
+                '缺少 Gitee 令牌。三种给法任选一种：\n'
+                '  1. 环境变量 GITEE_TOKEN\n'
+                '  2. 写入 .git/gitee_token（不会进版本库）\n'
+                '  3. --token <令牌>'
+            )
 
     tag = args.tag
     name = args.name or ('InkPaper ' + tag)
     notes = None
     gh = None
     gh_token = ''
+    result_summary = {
+        'tag': tag,
+        'dry_run': args.dry_run,
+        'manifest': manifest_info,
+        'verify_download': None,
+        'prune': None,
+    }
+
+    if args.dry_run:
+        print('=== gitee_release --dry-run ===')
+        print('目标仓库：%s/%s | tag：%s' % (args.owner, args.repo, tag))
+        if manifest_info:
+            print('将上传：%s <- %s' % (manifest_info['upload_name'], manifest_info['apk_path']))
+        elif args.assets:
+            print('将上传：%s（目录：%s）' % (', '.join(args.assets), args.dist))
+        if args.verify_download:
+            print('上传后将执行匿名下载验活（最多重试 %d 次）' % args.verify_retries)
+        if args.prune_keep is not None:
+            if token:
+                prune_report = prune_gitee_releases(token, args.owner, args.repo, args.prune_keep, dry_run=True)
+                result_summary['prune'] = prune_report
+                print('旧版 Release 清理预演（保留 %d 版，不动 Git tag）：待删 %s' % (
+                    args.prune_keep, prune_report['planned'] or '无'
+                ))
+            else:
+                print('旧版 Release 清理预演（保留 %d 版，不动 Git tag）：无令牌跳过线上查询' % args.prune_keep)
+        if args.verify_out:
+            out_path = Path(args.verify_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(json.dumps(result_summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        return 0
 
     if args.wait or args.notes_from_github or args.apk_from_github:
         gh_token = resolve_github_token(args)
@@ -324,7 +549,12 @@ def main():
         notes = gh.get('body') or ''
         print('  发布说明 %d 字' % len(notes))
 
-    assets = list(args.assets or [])
+    upload_items = []
+    if manifest_info:
+        upload_items.append((manifest_info['upload_name'], manifest_info['apk_path'], manifest_info['bytes'], manifest_info['sha256']))
+    for fn in (args.assets or []):
+        src = os.path.join(args.dist, fn)
+        upload_items.append((fn, src, os.path.getsize(src) if os.path.exists(src) else None, sha256_file(src) if os.path.exists(src) else ''))
     if args.apk_from_github:
         os.makedirs(args.dist, exist_ok=True)
         for asset in gh.get('assets') or []:
@@ -333,10 +563,11 @@ def main():
             url = asset['browser_download_url']
             if args.mirror:
                 url = '%s/%s' % (args.mirror.rstrip('/'), url)
-            download(url, os.path.join(args.dist, asset['name']), asset.get('size'))
-            assets.append(asset['name'])
+            dest = os.path.join(args.dist, asset['name'])
+            download(url, dest, asset.get('size'))
+            upload_items.append((asset['name'], dest, os.path.getsize(dest), sha256_file(dest)))
 
-    if not assets:
+    if not upload_items:
         print('没有指定要上传的附件，只同步 Release 信息')
 
     path = '/repos/{o}/{r}/releases/tags/{t}'.format(o=args.owner, r=args.repo, t=tag)
@@ -385,8 +616,7 @@ def main():
     existing = {a.get('name') for a in (detail.get('assets') or [])} if status == 200 else set()
 
     failed = []
-    for fn in assets:
-        src = os.path.join(args.dist, fn)
+    for fn, src, _, _ in upload_items:
         if not os.path.exists(src):
             print('跳过（文件不存在）%s' % src)
             failed.append(fn)
@@ -411,8 +641,46 @@ def main():
     print('name: %s' % detail.get('name'))
     if detail.get('html_url'):
         print('html: %s' % detail['html_url'])
+    result_summary['html_url'] = detail.get('html_url', '')
+    asset_map = {}
     for asset in detail.get('assets') or []:
-        print('  asset: %s -> %s' % (asset.get('name'), asset.get('browser_download_url')))
+        aname = asset.get('name')
+        aurl = asset.get('browser_download_url')
+        asset_map[aname] = aurl
+        print('  asset: %s -> %s' % (aname, aurl))
+
+    if args.verify_download and upload_items:
+        verify_results = []
+        for fn, _, exp_bytes, exp_sha in upload_items:
+            dl_url = asset_map.get(fn)
+            if not dl_url:
+                verify_results.append({'file': fn, 'ok': False, 'error': 'Release 中未找到附件下载 URL'})
+                failed.append(fn)
+                continue
+            print('匿名下载验活 %s ...' % fn)
+            vr = verify_anonymous_download(dl_url, exp_bytes, exp_sha, retries=args.verify_retries)
+            vr['file'] = fn
+            verify_results.append(vr)
+            if vr['ok']:
+                print('  [OK] bytes=%s sha256=%s (attempts=%d)' % (vr['bytes'], vr['sha256'], vr['attempts']))
+            else:
+                print('  [FAIL] %s（重试 %d 次后失败，请人工复核）' % (vr['error'], vr['attempts']))
+                failed.append(fn)
+        result_summary['verify_download'] = verify_results
+
+    if args.prune_keep is not None:
+        prune_report = prune_gitee_releases(token, args.owner, args.repo, args.prune_keep, dry_run=args.dry_run)
+        result_summary['prune'] = prune_report
+        print('旧版 Release 清理（保留 %d 版，不动 Git tag）：deleted=%s failed=%s' % (
+            args.prune_keep, prune_report['deleted'], prune_report['failed']
+        ))
+        if prune_report['failed']:
+            failed.append('prune')
+
+    if args.verify_out:
+        out_path = Path(args.verify_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(result_summary, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
     return 1 if failed else 0
 

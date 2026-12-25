@@ -40,6 +40,7 @@ class VoiceVadStore {
       : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
+  static int _tempCounter = 0;
 
   /// 共享 VAD 目录：`<support>/voice_models/_shared/`。
   Future<Directory> sharedDir() async {
@@ -80,22 +81,63 @@ class VoiceVadStore {
 
   /// 写入刚下载好的字节（先写 .tmp 再原子换名），校验通过返回路径。
   Future<String?> installBytes(List<int> bytes) async {
+    return installBytesCancellable(bytes, null);
+  }
+
+  /// 可取消安装：写临时文件与切换目标前都检查取消，取消则清理临时文件，
+  /// 返回 null 且不发布（修复 06：安装阶段也能完整取消）。
+  Future<String?> installBytesCancellable(
+    List<int> bytes,
+    Future<bool> Function()? shouldCancel,
+  ) async {
+    Future<bool> cancelled() async {
+      if (shouldCancel == null) {
+        return false;
+      }
+      try {
+        return await shouldCancel();
+      } on Object {
+        return true;
+      }
+    }
+
     if (bytes.length != VoiceVadAsset.sizeBytes) {
       return null;
     }
     if (sha256.convert(bytes).toString() != VoiceVadAsset.sha256Hex) {
       return null;
     }
+    if (await cancelled()) {
+      return null;
+    }
     final dir = await sharedDir();
     await dir.create(recursive: true);
     final target = await file();
-    final tmp = File('${target.path}.tmp');
-    await tmp.writeAsBytes(bytes, flush: true);
-    if (await target.exists()) {
-      await target.delete();
+    final token =
+        '$pid.${DateTime.now().microsecondsSinceEpoch}.${_tempCounter++}';
+    final tmp = File('${target.path}.$token.tmp');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      if (await cancelled()) {
+        return null;
+      }
+      final alreadyReady = await verifyFile(target);
+      if (await cancelled()) {
+        return null;
+      }
+      if (!alreadyReady) {
+        // 不先删除旧文件。检查取消后同步发布，其他任务即使同时完成也只能
+        // 发布相同 SHA 的权重，且各自仅清理自己的临时文件。
+        tmp.renameSync(target.path);
+      }
+      return target.path;
+    } finally {
+      try {
+        if (await tmp.exists()) {
+          await tmp.delete();
+        }
+      } on Object catch (_) {}
     }
-    await tmp.rename(target.path);
-    return target.path;
   }
 
   /// 清理（引用数为 0 时调用）：删共享 VAD 文件。

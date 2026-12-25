@@ -263,8 +263,12 @@ class AnalyticsCoordinator {
   Future<bool> isOptedInForDisplay({
     required ConsentState consent,
   }) async {
-    if (_disposed) return false;
-    if (consent.allowsCollection) return true;
+    if (_disposed) {
+      return false;
+    }
+    if (consent.allowsCollection) {
+      return true;
+    }
     return consent.status == ConsentStatus.declined &&
         consent.welcomeSeen &&
         consent.declinedAt != null;
@@ -505,9 +509,11 @@ class AnalyticsCoordinator {
     _allowed = false;
     _observer.dispose();
     _uploader.cancel();
-    return _serializeConsent(() => _withdrawConsentBody(
-          clearIdentityOnlyIfBuildEnabled: false,
-        ));
+    return _serializeConsent(
+      () => _withdrawConsentBody(
+        clearIdentityOnlyIfBuildEnabled: false,
+      ),
+    );
   }
 
   /// 用户在首次提示里选择「暂不参与」。
@@ -516,9 +522,6 @@ class AnalyticsCoordinator {
   /// 本地数据这一步：首次拒绝时本机通常还没有 `analytics.db`，清理会先看文件在
   /// 不在，不会为了「清空」把这个库打开并建出来。
   Future<bool> declineConsent() => withdrawConsent();
-
-  Future<AnalyticsExitReport> _withdrawConsent() =>
-      _withdrawConsentBody(clearIdentityOnlyIfBuildEnabled: true);
 
   Future<AnalyticsExitReport> _withdrawConsentBody({
     required bool clearIdentityOnlyIfBuildEnabled,
@@ -597,8 +600,10 @@ class AnalyticsCoordinator {
     }
   }
 
-  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(ConsentState target,
-      {bool readIdentity = true}) async {
+  Future<AnalyticsCleanupReport> _cleanupLocalRoundData(
+    ConsentState target, {
+    bool readIdentity = true,
+  }) async {
     final failures = <String>[];
     // 系统 cancel 可能很慢。返回后在跨实例锁内重新验证清理对象。
     await _cancelWorker(failures);

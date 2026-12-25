@@ -35,6 +35,48 @@ abstract class LocalSpeechEngineSession {
   void free();
 }
 
+/// 引擎活跃会话计数：LocalVoiceInputService 轮换旧引擎时据此在最后一个
+/// 使用它的会话结束后及时释放（修复 09），无需改动各引擎实现类型。
+class SpeechEngineSessionTracker {
+  int activeSessions = 0;
+  void Function()? onAllSessionsReleased;
+
+  void sessionStarted() {
+    activeSessions++;
+  }
+
+  void sessionReleased() {
+    if (activeSessions > 0) {
+      activeSessions--;
+    }
+    if (activeSessions == 0) {
+      final cb = onAllSessionsReleased;
+      onAllSessionsReleased = null;
+      if (cb != null) {
+        try {
+          cb();
+        } on Object catch (_) {}
+      }
+    }
+  }
+}
+
+final Expando<SpeechEngineSessionTracker> _speechEngineSessionTrackers =
+    Expando<SpeechEngineSessionTracker>('speechEngineSessionTracker');
+
+SpeechEngineSessionTracker speechEngineSessionTrackerFor(
+  LocalSpeechEngine engine,
+) =>
+    _speechEngineSessionTrackers[engine] ??= SpeechEngineSessionTracker();
+
+void speechEngineSessionStarted(LocalSpeechEngine engine) {
+  speechEngineSessionTrackerFor(engine).sessionStarted();
+}
+
+void speechEngineSessionReleased(LocalSpeechEngine engine) {
+  _speechEngineSessionTrackers[engine]?.sessionReleased();
+}
+
 /// sherpa_onnx 的 [sherpa.OnlineRecognizer] 引擎实现。
 class SherpaOnlineSpeechEngine implements LocalSpeechEngine {
   SherpaOnlineSpeechEngine._(this._recognizer, this._sampleRate);
@@ -234,6 +276,7 @@ class LocalRecognitionController {
 
   final LocalSpeechEngine _engine;
   LocalSpeechEngineSession? _session;
+  bool _sessionTracked = false;
 
   String? _sessionId;
   int _segmentId = 0;
@@ -249,11 +292,39 @@ class LocalRecognitionController {
 
   /// 开始收听指定 sessionId 的音频块（调用方负责订阅并转发）。
   void begin(String sessionId) {
-    _session?.free();
+    _releaseSession();
     _session = _engine.beginSession();
+    _sessionTracked = true;
+    speechEngineSessionStarted(_engine);
     _sessionId = sessionId;
     _segmentId = 0;
     _revision = 0;
+  }
+
+  /// 释放当前识别会话（不产出事件，幂等）。
+  void cancel() {
+    _releaseSession();
+    _sessionId = null;
+    _segmentId = 0;
+    _revision = 0;
+  }
+
+  void _releaseSession() {
+    final s = _session;
+    _session = null;
+    if (s == null) {
+      return;
+    }
+    try {
+      s.free();
+    } on Object catch (e) {
+      debugPrint('LocalRecognitionController: 释放识别会话失败 $e');
+    } finally {
+      if (_sessionTracked) {
+        _sessionTracked = false;
+        speechEngineSessionReleased(_engine);
+      }
+    }
   }
 
   /// 喂一块 PCM16。
@@ -262,36 +333,49 @@ class LocalRecognitionController {
     if (session == null) {
       return;
     }
-    session.acceptPcm16(pcm16);
-    _emitPartial();
+    try {
+      session.acceptPcm16(pcm16);
+      _emitPartial();
 
-    if (session.isEndpoint) {
-      _finalizeSegment();
+      if (session.isEndpoint) {
+        _finalizeSegment();
+      }
+    } on Object {
+      // 推理/事件回调异常：立即释放原生识别流，不能把会话留到下次 begin。
+      _releaseSession();
+      _sessionId = null;
+      rethrow;
     }
   }
 
   /// 停止并收尾：inputFinished → 取最终文字 → 产出 final。
+  ///
+  /// 无论 inputFinished/takeFinal 是否抛异常，都必须在 finally 释放会话
+  /// （修复 10：正常结束路径也不能把原生 VAD 留在引擎里）。
   void end() {
     final session = _session;
     if (session == null) {
       return;
     }
-    session.inputFinished();
-    _emitPartial();
-    final text = session.takeFinalAndReset();
-    if (text.isNotEmpty) {
-      _events.add(
-        LocalRecognitionEvent(
-          sessionId: _sessionId ?? '',
-          segmentId: _segmentId,
-          revision: ++_revision,
-          text: text,
-          isFinal: true,
-        ),
-      );
+    final sessionId = _sessionId ?? '';
+    try {
+      session.inputFinished();
+      _emitPartial();
+      final text = session.takeFinalAndReset();
+      if (text.isNotEmpty) {
+        _events.add(
+          LocalRecognitionEvent(
+            sessionId: sessionId,
+            segmentId: _segmentId,
+            revision: ++_revision,
+            text: text,
+            isFinal: true,
+          ),
+        );
+      }
+    } finally {
+      _releaseSession();
     }
-    session.free();
-    _session = null;
   }
 
   void _emitPartial() {
@@ -333,8 +417,7 @@ class LocalRecognitionController {
 
   /// 释放（不产出事件）。
   Future<void> dispose() async {
-    _session?.free();
-    _session = null;
+    cancel();
     _engine.dispose();
     await _events.close();
   }

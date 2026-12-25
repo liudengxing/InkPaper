@@ -19,6 +19,8 @@ import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/models/widget_stat_note.dart';
+import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/chinese_word_segmenter.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/feed_snapshot_service.dart';
@@ -29,6 +31,7 @@ import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
 import 'package:inkpaper/services/recording_cleanup_service.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
+import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/unified_reference_manager.dart';
 import 'package:inkpaper/services/webdav_folder_sync.dart';
 import 'package:inkpaper/services/webdav_service.dart';
@@ -47,8 +50,6 @@ import 'package:inkpaper/utils/performance_tracker.dart';
 import 'package:inkpaper/utils/revisioned_future_cache.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
-import 'package:inkpaper/platform/app_storage.dart';
-import 'package:inkpaper/platform/platform_capabilities.dart';
 
 const bool _screenshotMode = bool.fromEnvironment('INKPAPER_SCREENSHOT_MODE');
 
@@ -2880,9 +2881,12 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
         _webDavStore.config = storedConfig.copyWith(password: resolvedPassword);
 
-        // 如果启用了 WebDAV，初始化服务
         if (_webDavStore.config.enabled && _webDavStore.config.isValid) {
-          await _initializeWebDavService();
+          if (_webDavStore.config.syncV2Enabled) {
+            _startWebDavAutoBackup();
+          } else {
+            await _initializeWebDavService();
+          }
         }
       }
     } on Object catch (_) {
@@ -2913,7 +2917,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
       // 🔧 改进：保存配置时不立即连接服务器，避免网络问题导致保存失败
       // 只在明确需要时才初始化（如执行备份/恢复操作）
-      if (!skipInitialize) {
+      if (!skipInitialize && !config.syncV2Enabled) {
         // 重新初始化服务（可能抛出网络异常）
         if (config.enabled && config.isValid) {
           await _initializeWebDavService();
@@ -2926,6 +2930,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
             oldConfig.password != config.password ||
             oldConfig.syncPath != config.syncPath ||
             oldConfig.enabled != config.enabled ||
+            oldConfig.syncV2Enabled != config.syncV2Enabled ||
             oldConfig.backupImages != config.backupImages;
 
         if (connectionChanged) {
@@ -2953,6 +2958,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     required bool autoSync,
     required int autoSyncInterval,
     bool? enabled,
+    bool? syncV2Enabled,
     bool? backupImages,
     bool? backupRecordings,
   }) async {
@@ -2963,6 +2969,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
     final updated = _webDavStore.config.copyWith(
       enabled: enabled,
+      syncV2Enabled: syncV2Enabled,
       backupImages: backupImages,
       backupRecordings: backupRecordings,
       autoSync: autoSync,
@@ -3036,31 +3043,58 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _webDavTransferActive = true;
   }
 
-  /// 执行 WebDAV 双向同步（InkPaper Sync Protocol v1，文件级、带冲突保留）。
-  ///
-  /// 与旧的 `syncEngine.sync()`（整包 notes.json 按时间戳覆盖）不同，这里走
-  /// [WebDavFolderSyncEngine]：一条笔记一个文件、manifest 作提交点、删除记墓碑、
-  /// 两边同时修改时本机另存冲突副本。
-  Future<SyncStats?> syncWithWebDav() async {
-    if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
+  /// 执行 WebDAV 双向同步。默认保持 Windows 原有文件级同步
+  /// （[WebDavFolderSyncEngine]），当 `syncV2Enabled == true` 时走 opt-in 的
+  /// [WebDavV2Client]（与 Android 一致）。
+  Future<SyncStats?> syncWithWebDav({
+    WebDavConfig? candidate,
+    Future<bool> Function()? confirmV2Setup,
+  }) async {
+    final config = candidate ?? _webDavStore.config;
+    if (!config.enabled || !config.isValid) {
       return null;
     }
 
     _beginWebDavTransfer();
     try {
-      if (_webDavStore.syncEngine == null || _webDavStore.service == null) {
-        await _initializeWebDavService();
+      if (candidate != null) {
+        await updateWebDavConfig(config, skipInitialize: true);
       }
-      final engine = WebDavFolderSyncEngine(
-        _webDavStore.service!,
-        _databaseService,
-      );
-      final stats = await engine.sync();
+      SyncStats stats;
+      if (config.syncV2Enabled) {
+        final client = WebDavV2Client(_databaseService, config);
+        try {
+          stats = await client.sync();
+        } on WebDavV2SetupRequired {
+          if (confirmV2Setup == null) {
+            rethrow;
+          }
+          if (!await confirmV2Setup() ||
+              !identical(_webDavStore.config, config)) {
+            return null;
+          }
+          stats = await client.sync(allowSetup: true);
+        }
+      } else {
+        if (_webDavStore.syncEngine == null || _webDavStore.service == null) {
+          await _initializeWebDavService();
+        }
+        final engine = WebDavFolderSyncEngine(
+          _webDavStore.service!,
+          _databaseService,
+        );
+        stats = await engine.sync();
+      }
 
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
       // 只刷新已浏览的窗口：整库回填会把分页状态归零，滑到底按第 1 页
       // 重复追加一次。注意 notifyListeners 可能干扰正在创建笔记的流程。
       await refreshLoadedNotesWindow();
+
+      // 单条失败时保留上次完整成功时间，仍将统计交给界面展示。
+      if (stats.errors > 0) {
+        return stats;
+      }
 
       // 更新最后同步时间（跳过初始化，只更新时间戳）
       final updatedConfig = _webDavStore.config.copyWith(

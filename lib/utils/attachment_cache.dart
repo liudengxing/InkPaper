@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:path/path.dart' as p;
-import 'package:inkpaper/platform/app_storage.dart';
 
 /// 笔记附件的本地只读索引。
 ///

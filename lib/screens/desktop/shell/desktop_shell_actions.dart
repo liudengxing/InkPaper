@@ -12,6 +12,7 @@ import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
+import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
@@ -109,6 +110,11 @@ class DesktopShellActions {
         } else {
           SnackBarUtils.showSuccess(context, message.toString());
         }
+      }
+    } on WebDavV2SetupRequired catch (error) {
+      if (context.mounted) {
+        SnackBarUtils.showWarning(context, error.message);
+        onOpenRoute('webdavSettings');
       }
     } on Object catch (error) {
       Log.custom('DesktopShell').warning('WebDAV 同步失败: $error');

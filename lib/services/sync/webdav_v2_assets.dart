@@ -2,10 +2,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/sync/webdav_v2.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 enum WebDavV2AssetFailure { unavailable, unsafeLocalPath, tooLarge }
 
@@ -23,7 +23,7 @@ class WebDavV2Assets {
   WebDavV2Assets(
     this._transport, {
     Future<Directory> Function()? dataDirectory,
-  }) : _dataDirectory = dataDirectory ?? getApplicationDocumentsDirectory;
+  }) : _dataDirectory = dataDirectory ?? getAppDataDirectory;
 
   static const _localScheme = 'file://';
   static const _remoteScheme = 'inkpaper-asset://';

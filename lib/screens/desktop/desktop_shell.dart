@@ -26,6 +26,7 @@ import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/webdav_auto_sync_scheduler.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:provider/provider.dart';
@@ -277,7 +278,14 @@ class _DesktopShellState extends State<DesktopShell>
       }
       final provider = context.read<AppProvider>();
       if (provider.webDavConfig.enabled && provider.webDavConfig.isValid) {
-        await provider.syncWithWebDav();
+        try {
+          await provider.syncWithWebDav();
+        } on WebDavV2SetupRequired catch (error) {
+          // V2 首次手动绑定未完成：静默跳过本轮自动同步（不外抛），
+          // 避免调度器进入指数退避重试循环；待手动绑定后恢复正常自动同步。
+          Log.custom('DesktopShell')
+              .info('V2 未完成首次绑定，跳过本轮自动同步: ${error.message}');
+        }
       }
       if (mounted) {
         await _refreshAuxiliaryCounts();

@@ -652,7 +652,7 @@ void main() {
     expect(idleA.resourceUploaded, 0);
   });
 
-  test('HTTP-04 删除传播：DELETE 活动文件、上传 trash 归档并更新墓碑', () async {
+  test('HTTP-04 删除传播：保留旧正文、上传 trash 归档并更新墓碑', () async {
     useMachine(rootA, dbA);
     await DatabaseService().saveNote(makeNote('note-del', '将被删除的笔记'));
     expect((await runA(1)).errors, 0);
@@ -663,10 +663,13 @@ void main() {
     final delA = await runA(3);
     expect(delA.errors, 0, reason: delA.errorSamples.join('\n'));
     expect(delA.deleted, 1);
-    expect(server.methodCounts.containsKey('DELETE'), isTrue);
+    expect(
+      server.requests,
+      isNot(contains('DELETE /InkPaper/sync/notes/note-del.json')),
+    );
     expect(
       server.files.containsKey('/InkPaper/sync/notes/note-del.json'),
-      isFalse,
+      isTrue,
     );
     expect(
       server.files.containsKey('/InkPaper/sync/trash/note-del.json'),

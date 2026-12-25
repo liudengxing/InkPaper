@@ -50,6 +50,11 @@ class _FakeWebDavService implements WebDavService {
 
   /// 设置后，下一次 uploadFile 会抛异常（模拟网络中断）。
   bool failNextUpload = false;
+  String? delayPut;
+  String? delayedBody;
+
+  void Function(String path)? beforeUpload;
+  Future<void> Function(String path)? beforeDownload;
 
   @override
   WebDavConfig? get config => _config;
@@ -75,6 +80,12 @@ class _FakeWebDavService implements WebDavService {
 
   @override
   Future<void> uploadFile(String remotePath, String content) async {
+    beforeUpload?.call(remotePath);
+    if (delayPut == remotePath) {
+      delayedBody = content;
+      delayPut = null;
+      throw WebDavException('upload', remotePath, 'timeout', statusCode: 504);
+    }
     if (failNextUpload) {
       failNextUpload = false;
       throw WebDavException('upload', remotePath, 'simulated network failure');
@@ -97,9 +108,13 @@ class _FakeWebDavService implements WebDavService {
 
   @override
   Future<String> downloadFile(String remotePath) async {
+    final hook = beforeDownload;
+    if (hook != null) {
+      await hook(remotePath);
+    }
     final bytes = files[remotePath];
     if (bytes == null) {
-      throw WebDavException('download', remotePath, '远程文件不存在');
+      throw WebDavException('download', remotePath, 'missing', statusCode: 404);
     }
     return utf8.decode(bytes);
   }
@@ -108,7 +123,7 @@ class _FakeWebDavService implements WebDavService {
   Future<List<int>> downloadBinaryFile(String remotePath) async {
     final bytes = files[remotePath];
     if (bytes == null) {
-      throw WebDavException('download', remotePath, '远程文件不存在');
+      throw WebDavException('download', remotePath, 'missing', statusCode: 404);
     }
     return List<int>.from(bytes);
   }
@@ -117,7 +132,7 @@ class _FakeWebDavService implements WebDavService {
   Future<void> downloadFileToPath(String remotePath, String localPath) async {
     final bytes = files[remotePath];
     if (bytes == null) {
-      throw WebDavException('download', remotePath, '远程文件不存在');
+      throw WebDavException('download', remotePath, 'missing', statusCode: 404);
     }
     final target = File(localPath);
     await target.parent.create(recursive: true);
@@ -163,7 +178,7 @@ class _FakeWebDavService implements WebDavService {
   }) async {
     final bytes = files[fromPath];
     if (bytes == null) {
-      throw WebDavException('download', fromPath, '远程文件不存在');
+      throw WebDavException('download', fromPath, 'missing', statusCode: 404);
     }
     if (overwrite || !files.containsKey(toPath)) {
       files[toPath] = List<int>.from(bytes);
@@ -201,6 +216,8 @@ void main() {
     username: 'u',
     password: 'p',
   );
+  const manifestPath = '/InkPaper/sync/manifest.json';
+  const notePath = '/InkPaper/sync/notes/note-1.json';
 
   void useMachine(Directory root, Database db) {
     PathProviderPlatform.instance = _FakePathProvider(root.path);
@@ -231,7 +248,7 @@ void main() {
   }
 
   Map<String, dynamic> manifest() => jsonDecode(
-        utf8.decode(dav.files['/InkPaper/sync/manifest.json']!),
+        utf8.decode(dav.files[manifestPath]!),
       ) as Map<String, dynamic>;
 
   Future<Map<String, Note>> activeNotes() async {
@@ -250,6 +267,33 @@ void main() {
         createdAt: DateTime(2026, 12, 20, hour),
         updatedAt: DateTime(2026, 12, 20, hour),
       );
+
+  Future<void> seedSharedNote() async {
+    useMachine(rootA, dbA);
+    await DatabaseService().saveNote(makeNote('note-1', '共同基线'));
+    expect((await runA(1)).uploaded, 1);
+    expect((await runB(2)).downloaded, 1);
+  }
+
+  Future<void> editSharedNote(String content, int hour) async {
+    await DatabaseService().saveNote(
+      Note(
+        id: 'note-1',
+        content: content,
+        createdAt: DateTime(2026, 12, 20, 10),
+        updatedAt: DateTime(2026, 12, 20, hour),
+      ),
+    );
+  }
+
+  Map<String, dynamic> stateFor(Directory root) => jsonDecode(
+        File(p.join(root.path, 'sync_state.json')).readAsStringSync(),
+      ) as Map<String, dynamic>;
+
+  Object? sharedNoteBase(Directory root) =>
+      (stateFor(root)['notes'] as Map)['note-1'];
+
+  Object? sharedNoteEntry() => (manifest()['notes'] as Map)['note-1'];
 
   setUp(() async {
     rootA = Directory.systemTemp.createTempSync('inkpaper_sync_a');
@@ -475,11 +519,8 @@ void main() {
     expect(delA.deleted, 1);
     expect(delA.errors, 0);
 
-    // 远端：活动文件被删除，墓碑落入 manifest，trash 里保留可恢复的归档。
-    expect(
-      dav.files.containsKey('/InkPaper/sync/notes/note-del.json'),
-      isFalse,
-    );
+    // 远端：旧正文暂留，墓碑落入 manifest，trash 里保留可恢复的归档。
+    expect(dav.files.containsKey('/InkPaper/sync/notes/note-del.json'), isTrue);
     expect(dav.files.containsKey('/InkPaper/sync/trash/note-del.json'), isTrue);
     final entry = (manifest()['notes'] as Map)[p.basename('note-del')] as Map;
     expect(entry['deleted'], isTrue);
@@ -688,5 +729,307 @@ void main() {
     expect(downB.downloaded, 1);
     final notesB = await activeNotes();
     expect(notesB['n1']!.content, '第二次修改');
+  });
+
+  for (final failure in <String>['网络异常', '无效 JSON', '无效清单结构', 'HTTP 404']) {
+    test('清单读取遇到 $failure 时停止同步并保留本地基线', () async {
+      await seedSharedNote();
+      useMachine(rootA, dbA);
+      await editSharedNote('待同步的本地修改', 11);
+      switch (failure) {
+        case '网络异常':
+          dav.beforeDownload = (path) async {
+            if (path == manifestPath) {
+              throw WebDavException('download', path, 'simulated timeout');
+            }
+          };
+          break;
+        case '无效 JSON':
+          dav.files[manifestPath] = utf8.encode('{');
+          break;
+        case '无效清单结构':
+          final malformed = manifest();
+          (malformed['notes'] as Map)['note-1'] = 'invalid entry';
+          dav.files[manifestPath] = utf8.encode(jsonEncode(malformed));
+          break;
+        case 'HTTP 404':
+          dav.files.remove(manifestPath);
+          break;
+      }
+
+      final filesBefore = <String, List<int>>{
+        for (final entry in dav.files.entries)
+          entry.key: List<int>.of(entry.value),
+      };
+      final stateBefore = stateFor(rootA);
+      dav.uploads.clear();
+      dav.deletions.clear();
+
+      await expectLater(
+        runA(3),
+        failure == 'HTTP 404' ? throwsStateError : throwsA(isA<Exception>()),
+      );
+
+      expect(dav.uploads, isEmpty);
+      expect(dav.deletions, isEmpty);
+      expect(dav.files, filesBefore);
+      expect(stateFor(rootA), stateBefore);
+      expect((await activeNotes())['note-1']!.content, '待同步的本地修改');
+    });
+  }
+
+  test('首次同步收到含 404 字样的网络错误时也不会创建清单', () async {
+    useMachine(rootA, dbA);
+    await DatabaseService().saveNote(makeNote('note-1', '首次同步的正文'));
+    dav.beforeDownload = (path) async {
+      if (path == manifestPath) {
+        throw WebDavException(
+          'download',
+          path,
+          'proxy connection 404 timed out',
+        );
+      }
+    };
+
+    await expectLater(runA(1), throwsA(isA<Exception>()));
+
+    expect(dav.uploads, isEmpty);
+    expect(dav.deletions, isEmpty);
+    expect(dav.files, isEmpty);
+    expect(File(p.join(rootA.path, 'sync_state.json')).existsSync(), isFalse);
+  });
+
+  for (final failDownload in <bool>[true, false]) {
+    final step = failDownload ? '下载远端正文' : '上传冲突副本';
+    test('冲突时 $step 失败会保留两端原正文和基线', () async {
+      await seedSharedNote();
+      useMachine(rootA, dbA);
+      await editSharedNote('A 的远端版本', 11);
+      expect((await runA(3)).uploaded, 1);
+      useMachine(rootB, dbB);
+      await editSharedNote('B 的本地版本', 12);
+
+      final bodyBefore = List<int>.of(dav.files[notePath]!);
+      final entryBefore = sharedNoteEntry();
+      final baseBefore = sharedNoteBase(rootB);
+      dav.uploads.clear();
+      if (failDownload) {
+        dav.beforeDownload = (path) async {
+          if (path == notePath) {
+            throw WebDavException('download', path, 'simulated timeout');
+          }
+        };
+      } else {
+        dav.beforeUpload = (path) {
+          if (path.startsWith('/InkPaper/sync/notes/') && path != notePath) {
+            throw WebDavException('upload', path, 'simulated timeout');
+          }
+        };
+      }
+
+      final failed = await runB(4);
+      expect(failed.errors, greaterThanOrEqualTo(1));
+      expect(failed.errorSamples.join('\n'), contains('note-1'));
+      expect(dav.uploads, isNot(contains(notePath)));
+      expect(dav.files[notePath], bodyBefore);
+      expect(sharedNoteEntry(), entryBefore);
+      expect(sharedNoteBase(rootB), baseBefore);
+      expect((await activeNotes())['note-1']!.content, 'B 的本地版本');
+    });
+  }
+
+  test('下载远端正文期间的本地新编辑会保留，并在重试时进入冲突处理', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    await editSharedNote('A 的远端修改', 11);
+    expect((await runA(3)).uploaded, 1);
+    final baseBefore = sharedNoteBase(rootB);
+
+    dav.beforeDownload = (path) async {
+      if (path == notePath) {
+        dav.beforeDownload = null;
+        await editSharedNote('B 在下载期间的修改', 12);
+      }
+    };
+
+    final skipped = await runB(4);
+    expect(skipped.errors, greaterThanOrEqualTo(1));
+    expect(skipped.downloaded, 0);
+    expect((await activeNotes())['note-1']!.content, 'B 在下载期间的修改');
+    expect(sharedNoteBase(rootB), baseBefore);
+
+    final retried = await runB(5);
+    expect(retried.errors, 0);
+    expect(retried.conflicts, 1);
+    final notes = await activeNotes();
+    expect(notes['note-1']!.content, 'B 在下载期间的修改');
+    expect(
+      notes.values.map((note) => note.content),
+      anyElement(contains('A 的远端修改')),
+    );
+  });
+
+  test('删除归档失败时保留远端活动正文，重试成功后才传播删除', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    await DatabaseService().softDeleteNote('note-1');
+    const archivePath = '/InkPaper/sync/trash/note-1.json';
+    final bodyBefore = List<int>.of(dav.files[notePath]!);
+    final entryBefore = sharedNoteEntry();
+    final baseBefore = sharedNoteBase(rootA);
+    dav.beforeUpload = (path) {
+      if (path == archivePath) {
+        throw WebDavException('upload', path, 'simulated archive failure');
+      }
+    };
+
+    final failed = await runA(3);
+    expect(failed.errors, greaterThanOrEqualTo(1));
+    expect(failed.deleted, 0);
+    expect(dav.deletions, isNot(contains(notePath)));
+    expect(dav.files[notePath], bodyBefore);
+    expect(sharedNoteEntry(), entryBefore);
+    expect(sharedNoteBase(rootA), baseBefore);
+    expect((await deletedNotes())['note-1']!.content, '共同基线');
+
+    dav.beforeUpload = null;
+    final retried = await runA(4);
+    expect(retried.errors, 0);
+    expect(retried.deleted, 1);
+    expect(dav.files.containsKey(archivePath), isTrue);
+    expect(dav.files[notePath], bodyBefore);
+    expect((sharedNoteEntry() as Map?)!['deleted'], isTrue);
+  });
+
+  test('事务拒绝覆盖下载期间新增的同 ID 笔记和刚修改的置顶状态', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    final incoming = makeNote('note-1', '远端');
+    await db.saveNote(makeNote('note-1', '本机'));
+    await expectLater(
+      db.applyWebDavNoteIfUnchanged(expected: null, incoming: incoming),
+      throwsStateError,
+    );
+    final snapshot = (await db.getNoteById('note-1'))!;
+    await db.saveNote(snapshot.copyWith(isPinned: true));
+    await expectLater(
+      db.applyWebDavNoteIfUnchanged(
+        expected: snapshot,
+        incoming: snapshot,
+        deleteAt: DateTime(2026, 12, 21),
+      ),
+      throwsStateError,
+    );
+    final saved = (await db.getNoteById('note-1'))!;
+    expect(saved.isPinned, isTrue);
+    expect(saved.content, '本机');
+    expect(await db.getPendingDeleteCount(), 0);
+  });
+
+  test('下载期间主动删除不能被旧快照复活，确认恢复后撤销待补交删除', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    await db.saveNote(makeNote('note-1', '原文'));
+    final active = (await db.getNoteById('note-1'))!;
+    final incoming = makeNote('note-1', '远端新版本');
+    await db.softDeleteNote('note-1');
+    await expectLater(
+      db.applyWebDavNoteIfUnchanged(expected: active, incoming: incoming),
+      throwsStateError,
+    );
+    expect(await db.getNoteById('note-1'), isNull);
+    final deleted = (await db.getDeletedNotes()).single;
+    await db.applyWebDavNoteIfUnchanged(expected: deleted, incoming: incoming);
+    expect((await db.getNoteById('note-1'))!.content, '远端新版本');
+    expect(await db.getDeletedNotes(), isEmpty);
+    expect(await db.getPendingDeleteCount(), 0);
+  });
+
+  test('首次上传正文后清单失败，重启仍能重新提交', () async {
+    useMachine(rootA, dbA);
+    await DatabaseService().saveNote(makeNote('note-1', '首条笔记'));
+    dav.beforeUpload = (path) {
+      if (path == manifestPath && dav.files.containsKey(notePath)) {
+        throw WebDavException('upload', path, 'offline');
+      }
+    };
+    await expectLater(runA(1), throwsA(isA<WebDavException>()));
+    expect(manifest()['notes'], isEmpty);
+    dav.beforeUpload = null;
+    expect((await runA(2)).errors, 0);
+    expect((await runB(3)).errors, 0);
+    expect((await activeNotes())['note-1']!.content, '首条笔记');
+  });
+
+  for (final editAgain in [false, true]) {
+    test('活动正文上传后清单中断可恢复，后续编辑=$editAgain', () async {
+      await seedSharedNote();
+      useMachine(rootA, dbA);
+      await editSharedNote('第一版', 11);
+      final before = sharedNoteEntry();
+      dav.beforeUpload = (path) {
+        if (path == manifestPath) {
+          throw WebDavException('upload', path, 'offline');
+        }
+      };
+      await expectLater(runA(3), throwsA(isA<WebDavException>()));
+      expect(sharedNoteEntry(), before);
+      expect(utf8.decode(dav.files[notePath]!), contains('第一版'));
+      dav.beforeUpload = null;
+      if (editAgain) {
+        await editSharedNote('第二版', 12);
+      }
+      expect((await runA(4)).errors, 0);
+      expect((await runA(5)).errors, 0);
+      expect((await runB(6)).errors, 0);
+      final notes = await activeNotes();
+      expect(notes, hasLength(1));
+      expect(notes['note-1']!.content, editAgain ? '第二版' : '第一版');
+    });
+  }
+
+  test('清单提交失败后允许另一台设备先同步其他笔记，再恢复本机意图', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    await editSharedNote('A 的新编辑', 11);
+    dav.beforeUpload = (path) {
+      if (path == manifestPath) {
+        throw WebDavException('upload', path, 'offline');
+      }
+    };
+    await expectLater(runA(3), throwsA(isA<WebDavException>()));
+    dav.beforeUpload = null;
+    useMachine(rootB, dbB);
+    await DatabaseService().saveNote(makeNote('other', '另一条'));
+    expect((await runB(4)).errors, 0);
+    expect((await runA(5)).errors, 0);
+    expect((await runB(6)).errors, 0);
+    final notes = await activeNotes();
+    expect(notes['note-1']!.content, 'A 的新编辑');
+    expect(notes['other']!.content, '另一条');
+  });
+
+  test('正文 PUT 超时但服务端稍后完成，重试可补交清单', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    await editSharedNote('延迟提交', 11);
+    final before = sharedNoteEntry();
+    dav.delayPut = notePath;
+    expect((await runA(3)).errors, greaterThan(0));
+    expect(sharedNoteEntry(), before);
+    dav.files[notePath] = utf8.encode(dav.delayedBody!);
+    expect((await runA(4)).errors, 0);
+    expect((await runB(5)).errors, 0);
+    expect((await activeNotes())['note-1']!.content, '延迟提交');
+  });
+
+  test('首次备份目录不可写时停止，不产生远端变更', () async {
+    useMachine(rootA, dbA);
+    await DatabaseService().saveNote(makeNote('note-1', '未备份的笔记'));
+    await File(p.join(rootA.path, 'sync')).writeAsString('blocked');
+    await expectLater(runA(1), throwsA(isA<FileSystemException>()));
+    expect(dav.files, isEmpty);
+    expect(dav.directories, isEmpty);
+    expect((await activeNotes())['note-1']!.content, '未备份的笔记');
   });
 }

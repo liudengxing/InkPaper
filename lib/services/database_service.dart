@@ -1999,3 +1999,54 @@ class DatabaseService {
     _bumpNotesRevision();
   }
 }
+
+/// 下载期间仍允许编辑。只有本地整行与本轮快照一致时才应用远端决定。
+extension WebDavNoteTransaction on DatabaseService {
+  Future<void> applyWebDavNoteIfUnchanged({
+    required Note? expected,
+    required Note incoming,
+    DateTime? deleteAt,
+  }) async {
+    final id = incoming.id;
+    if ((expected != null && expected.id != id) ||
+        (deleteAt != null && expected == null)) {
+      throw ArgumentError('WebDAV 笔记快照不匹配');
+    }
+    await runNoteWriteTransaction<void>((txn) async {
+      // 查原表，避免把用户刚删除的笔记误认为从未存在。
+      final rows = await txn.query('notes', where: 'id = ?', whereArgs: [id]);
+      final current = rows.isEmpty ? null : Note.fromMap(rows.single);
+      if (!mapEquals(current?.toMap(), expected?.toMap()) ||
+          current?.deletedAt != expected?.deletedAt) {
+        throw StateError('同步期间本地笔记已变化，保留本机修改并等待下次同步');
+      }
+      if (deleteAt != null) {
+        await txn.update(
+          'notes',
+          {
+            'rowStatus': 'DELETED',
+            'deleted_at': deleteAt.toIso8601String(),
+            'is_synced': 0,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (!Note.isLocalId(id)) {
+          await enqueuePendingDelete(id, executor: txn);
+        }
+      } else if (current == null) {
+        await txn.insert('notes', incoming.toMap());
+      } else {
+        await txn.update(
+          'notes',
+          {...incoming.toMap(), 'deleted_at': null},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (current.rowStatus == 'DELETED') {
+          await clearPendingDelete(id, executor: txn);
+        }
+      }
+    });
+  }
+}

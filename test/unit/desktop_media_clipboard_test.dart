@@ -54,33 +54,41 @@ void main() {
   });
 
   group('纯函数：路径规范化与 Markdown', () {
-    test('normalizeFileUri：原生路径补 file://，已是引用则原样返回', () {
+    test('normalizeFileUri：产出标准 RFC 8089 file:/// URI，兼容旧引用', () {
       expect(
         normalizeFileUri(r'C:\Data\images\a.png'),
-        r'file://C:\Data\images\a.png',
+        'file:///C:/Data/images/a.png',
+      );
+      expect(
+        normalizeFileUri(r'file://C:\Data\a.png'),
+        'file:///C:/Data/a.png',
       );
       expect(normalizeFileUri('file:///x/y.png'), 'file:///x/y.png');
       expect(normalizeFileUri(''), '');
     });
 
-    test('localPathFromFileRef：剥离 file:// 与末尾 Markdown 括号', () {
+    test('localPathFromFileRef：兼容新旧 file:// 与末尾 Markdown 括号', () {
       expect(localPathFromFileRef(r'file://C:\Data\a.png'), r'C:\Data\a.png');
       expect(localPathFromFileRef('file:///x/y.png)'), '/x/y.png');
+      expect(
+        localPathFromFileRef('file:///C:/Data/%E5%9B%BE%20a.png'),
+        r'C:\Data\图 a.png',
+      );
       expect(localPathFromFileRef('/raw/path.png'), '/raw/path.png');
     });
 
     test('buildImageMarkdown / buildAttachmentMarkdown 语法', () {
       expect(
         buildImageMarkdown(r'C:\Data\a.png'),
-        r'![图片](file://C:\Data\a.png)',
+        '![图片](file:///C:/Data/a.png)',
       );
       expect(
         buildImageMarkdown(r'C:\Data\a.png', alt: '截图'),
-        r'![截图](file://C:\Data\a.png)',
+        '![截图](file:///C:/Data/a.png)',
       );
       expect(
         buildAttachmentMarkdown('报告.pdf', r'D:\Data\报告.pdf'),
-        r'[📎 报告.pdf](file://D:\Data\报告.pdf)',
+        '[📎 报告.pdf](file:///D:/Data/%E6%8A%A5%E5%91%8A.pdf)',
       );
     });
   });

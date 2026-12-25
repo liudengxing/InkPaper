@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/sync/webdav_v2.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:path/path.dart' as p;
 
 enum WebDavV2AssetFailure { unavailable, unsafeLocalPath, tooLarge }
@@ -25,7 +26,6 @@ class WebDavV2Assets {
     Future<Directory> Function()? dataDirectory,
   }) : _dataDirectory = dataDirectory ?? getAppDataDirectory;
 
-  static const _localScheme = 'file://';
   static const _remoteScheme = 'inkpaper-asset://';
   static const _unavailable = 'inkpaper-asset-unavailable:';
   static const _maxBytes = 64 * 1024 * 1024;
@@ -130,7 +130,7 @@ class WebDavV2Assets {
         await staging.delete(recursive: true);
       }
     }
-    return '$_localScheme${p.join(root.path, 'images', p.basename(local.path))}';
+    return toLocalFileUri(local.path);
   }
 
   static Future<String> _rewrite(
@@ -169,8 +169,8 @@ class WebDavV2Assets {
     final root = await _dataDirectory();
     if (_relativeAttachment.hasMatch(reference)) {
       path = p.join(root.path, reference);
-    } else if (reference.toLowerCase().startsWith(_localScheme)) {
-      path = reference.substring(_localScheme.length);
+    } else if (reference.toLowerCase().startsWith('file:')) {
+      path = localPathFromFileUri(reference);
     }
     if (Platform.isWindows &&
         _windowsDrive.hasMatch(path) &&
@@ -186,9 +186,14 @@ class WebDavV2Assets {
       throw const WebDavV2AssetException(WebDavV2AssetFailure.unsafeLocalPath);
     }
     final normalized = p.normalize(path);
+    // root.path 可能带 8.3 短路径名（如 Z:\BUILD-~1），而解码产出的 file URI
+    // 基于 resolveSymbolicLinks() 后的长路径，预检两者都接受。
+    final resolvedRootPath = await root.resolveSymbolicLinks();
     for (final name in _attachmentFolders) {
-      final localDirectory = p.join(root.path, name);
-      if (!p.isWithin(localDirectory, normalized)) {
+      final localDirectory = p.join(resolvedRootPath, name);
+      final rawLocalDirectory = p.join(root.path, name);
+      if (!p.isWithin(localDirectory, normalized) &&
+          !p.isWithin(rawLocalDirectory, normalized)) {
         continue;
       }
       final directory = await _attachmentDirectory(root, name);

@@ -23,6 +23,7 @@ import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/platform/desktop_clipboard_service.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_media_import.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:path/path.dart' as p;
@@ -110,7 +111,7 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
   @override
   void initState() {
     super.initState();
-    _localPath = localPathFromFileRef(widget.imagePathOrUri);
+    _localPath = localPathFromFileUri(widget.imagePathOrUri);
     unawaited(_load());
     ServicesBinding.instance.keyboard.addHandler(_onKeyEvent);
   }

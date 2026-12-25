@@ -1,3 +1,5 @@
+import 'package:inkpaper/utils/local_file_uri.dart';
+
 /// 分享来源包名 → 来源标签（写进正文的 `#xxx`）。
 ///
 /// 原生侧（`MainActivity.resolveShareSource`）把包名归一成下面这几个 key，
@@ -58,7 +60,7 @@ String? _sharedPayloadToRawContent(Object? payload) {
       if (path == null || path.isEmpty) {
         return null;
       }
-      return '来自分享的图片:\n\n![图片](file://$path)';
+      return '来自分享的图片:\n\n![图片](${toLocalFileUri(path)})';
     case 'images':
       final paths = (payload['paths'] as List?)
               ?.map((path) => path?.toString() ?? '')
@@ -70,8 +72,9 @@ String? _sharedPayloadToRawContent(Object? payload) {
       }
       // 图片之间空一行，末尾不留换行（原来每张图后写两个换行，
       // 正文尾部就会挂着一串空行）
-      final images =
-          paths.map<String>((path) => '![图片](file://$path)').join('\n\n');
+      final images = paths
+          .map<String>((path) => '![图片](${toLocalFileUri(path)})')
+          .join('\n\n');
       return '来自分享的图片 (${paths.length}张):\n\n$images';
     case 'file':
       final path = payload['path']?.toString();

@@ -30,6 +30,7 @@ import 'package:inkpaper/screens/desktop/editor/editor_voice_bar.dart';
 import 'package:inkpaper/screens/desktop/editor/markdown_smart_editing.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
@@ -1262,13 +1263,13 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       await _openLink(trimmed);
       return;
     }
-    final localPath = localPathFromFileRef(trimmed);
+    final localPath = localPathFromFileUri(trimmed);
     if (localPath.isEmpty || !mounted) {
       return;
     }
     await showDesktopImageLightbox(
       context,
-      imagePathOrUri: trimmed.startsWith('file://') ? trimmed : localPath,
+      imagePathOrUri: localPath,
       adapters: LightboxPlatformAdapters(saveAs: _saveLightboxImageAs),
     );
   }
@@ -1418,7 +1419,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         final dest = p.join(imagesDir.path, 'image_${stamp}_${index++}$ext');
         await File(sourcePath).copy(dest);
         unawaited(ThumbCache.instance.ensure(dest));
-        codes.add('![图片](file://$dest)');
+        codes.add('![图片](${toLocalFileUri(dest)})');
       }
       if (codes.isEmpty || !mounted) {
         return;
@@ -1459,7 +1460,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
           'att_${stamp}_${index++}_$safeName',
         );
         await File(sourcePath).copy(dest);
-        codes.add('[📎 ${file.name}](file://$dest)');
+        codes.add('[📎 ${file.name}](${toLocalFileUri(dest)})');
       }
       if (codes.isEmpty || !mounted) {
         return;
@@ -1479,8 +1480,8 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       return;
     }
     try {
-      if (trimmed.startsWith('file://')) {
-        final filePath = Uri.parse(trimmed).toFilePath();
+      if (trimmed.toLowerCase().startsWith('file:')) {
+        final filePath = localPathFromFileUri(trimmed);
         if (!File(filePath).existsSync()) {
           if (mounted) {
             SnackBarUtils.showError(context, '文件不存在：$filePath');

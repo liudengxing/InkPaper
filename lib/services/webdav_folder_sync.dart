@@ -9,6 +9,7 @@ import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart' show SyncStats;
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
@@ -61,16 +62,13 @@ List<String> extractLocalFileRefs(String content) {
   return refs;
 }
 
-/// `file://C:\a\b.png` / `file:///data/...` → 本地文件系统路径。
+/// `file:///C:/a/b.png` / `file://C:\a\b.png` / `file:///data/...` → 本地文件系统路径。
 String localPathFromFileRef(String ref) {
-  var path = ref;
-  if (path.startsWith('file://')) {
-    path = path.substring('file://'.length);
-  }
+  var path = ref.trim();
   if (path.endsWith(')')) {
     path = path.substring(0, path.length - 1);
   }
-  return path;
+  return localPathFromFileUri(path);
 }
 
 /// 远程同步目录下的一条笔记元数据（记录在 manifest.json 中）。
@@ -1076,7 +1074,7 @@ class _SyncSession {
             }
             await localFile.writeAsBytes(bytes, flush: true);
           }
-          content = content.replaceAll(asset.ref, 'file://$localPath');
+          content = content.replaceAll(asset.ref, toLocalFileUri(localPath));
         } on Object catch (error) {
           // 资源下载失败不阻断笔记同步：正文保留原引用，下次有变化时再试。
           log.error('附件下载失败 ${asset.name}：$error');

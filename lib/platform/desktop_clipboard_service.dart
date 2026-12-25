@@ -5,9 +5,8 @@
 // 纯函数（无 IO，可直接单测）：
 // - [stableHashHex]：字节内容的 FNV-1a 32 位稳定摘要（十六进制，8 位）。
 // - [buildImageFileName]：生成 `img_<毫秒时间戳>_<6位hash>.png`。
-// - [normalizeFileUri]：把本地路径转成正文里的 `file://` 引用（保持原生分隔符，
-//   不做 URL 编码，与既有 `desktop_editor_pane.dart` / `webdav_folder_sync.dart`
-//   的路径规则兼容，详见文件末尾「路径规则说明」）。
+// - [normalizeFileUri]：把本地路径转成正文里的标准 `file:///` URI（RFC 8089，
+//   基于 `toLocalFileUri` 百分号编码，详见文件末尾「路径规则说明」）。
 // - [localPathFromFileRef]：把正文里的 `file://...` 引用还原成本地路径。
 // - [buildImageMarkdown]：生成 `![alt](file://...)` 图片语法。
 // - [buildAttachmentMarkdown]：生成 `[📎 文件名](file://...)` 附件语法。
@@ -24,6 +23,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:pasteboard/pasteboard.dart';
 import 'package:path/path.dart' as p;
 
@@ -54,34 +54,23 @@ String buildImageFileName(Uint8List bytes, int timestampMs) {
 
 /// 把本地文件路径规范化为正文引用。
 ///
-/// 规则（与既有代码保持兼容，依据见文件末尾说明）：
-/// * 已经是 `file://` 引用则原样返回；
-/// * 否则前缀 `file://` 后直接拼接本地绝对路径，分隔符保持原生（Windows 为反斜杠），
-///   **不做百分号编码**——既有渲染层用 `File(ref.replaceFirst('file://', ''))`
-///   直接取文件，WebDAV 同步层用子串剥离 `file://` 解析，编码后反而会读不到文件。
+/// 统一走 [toLocalFileUri] 产出 RFC 8089 标准 `file:///` URI（Windows 为
+/// `file:///C:/...`、正斜杠分隔，空格与非 ASCII 字符百分号编码）；若传入旧
+/// `file://C:\...` 引用，也会先还原再规范化。
 String normalizeFileUri(String osPath) {
   if (osPath.isEmpty) {
     return osPath;
   }
-  if (osPath.startsWith('file://')) {
-    return osPath;
-  }
-  return 'file://$osPath';
+  return toLocalFileUri(osPath);
 }
 
-/// 把正文里的 `file://...` 引用还原为本地路径（剥离 `file://` 与末尾 Markdown 括号）。
-///
-/// 与 `webdav_folder_sync.dart` 的 `localPathFromFileRef` 保持同一套子串规则，
-/// 不做 URL 解码，避免把既有路径里的合法字符解坏。
+/// 把正文里的 `file://...` 引用还原为本地路径（兼容旧 `file://C:\...` 与标准 URI）。
 String localPathFromFileRef(String ref) {
   var path = ref.trim();
-  if (path.startsWith('file://')) {
-    path = path.substring('file://'.length);
-  }
   if (path.endsWith(')')) {
     path = path.substring(0, path.length - 1);
   }
-  return path;
+  return localPathFromFileUri(path);
 }
 
 /// 生成 Markdown 图片语法 `![alt](file://...)`。
@@ -186,17 +175,8 @@ class DesktopClipboardService {
       _adapter.writeImageBytes(bytes);
 }
 
-// ── 路径规则说明（与既有代码对齐的依据）──────────────────────────────────────
+// ── 路径规则说明 ─────────────────────────────────────────────────────────────
 //
-// 1. `desktop_editor_pane.dart` 的 `_pickImages` / `_pickAttachments` 现有写法：
-//    `![图片](file://$dest)` / `[📎 ${file.name}](file://$dest)`，其中 `$dest`
-//    是 `p.join` 得到的原生绝对路径（Windows 保留反斜杠），未做 URL 编码。
-// 2. `simple_memo_content.dart` 渲染本地图片时：
-//    `Image.file(File(imagePath.replaceFirst('file://', '')))`，直接拿子串构造
-//    `File`——百分号编码会导致 File 路径读不到文件。
-// 3. `webdav_folder_sync.dart` 的 `extractLocalFileRefs` 用正则
-//    `file://[^\s)]+` 抽取引用，`localPathFromFileRef` 只剥离 `file://` 前缀与
-//    末尾 `)`，不做解码。因此正文引用里不能出现空白字符。
-//
-// 结论：本模块生成的 `file://` 引用保持原生路径、不编码；文件名（落盘侧）由
-// 导入逻辑做非法字符与空白替换，保证引用子串不含空格与 `)`。
+// 统一使用 `local_file_uri.dart`：产出标准 RFC 8089 `file:///` URI（避免 Windows
+// `file://C:\...` 触发 `FormatException: Invalid port`），读取端通过
+// `localPathFromFileUri` 兼容旧格式并做百分号解码；文件名中的空格与 `%` 均可安全往返。

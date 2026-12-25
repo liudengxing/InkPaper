@@ -26,6 +26,7 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/legacy_remote_media.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/media_paths.dart';
 import 'package:inkpaper/utils/note_image_anchor.dart';
 import 'package:inkpaper/utils/note_reference.dart';
@@ -828,13 +829,13 @@ class _NoteEditorState extends State<NoteEditor>
 
     newItems.add(
       _ImageItem(
-        path: 'file://$localPath',
+        path: toLocalFileUri(localPath),
         alt: MediaPaths.videoAlt,
         isVideo: true,
         sizeBytes: size,
       ),
     );
-    newMdCodes.add('![${MediaPaths.videoAlt}](file://$localPath)');
+    newMdCodes.add('![${MediaPaths.videoAlt}](${toLocalFileUri(localPath)})');
   }
 
   static String _formatBytes(int bytes) {
@@ -896,10 +897,10 @@ class _NoteEditorState extends State<NoteEditor>
     }
 
     // 添加到列表
-    final mdCode = '![图片](file://$localImagePath)';
+    final mdCode = '![图片](${toLocalFileUri(localImagePath)})';
     newImages.add(
       _ImageItem(
-        path: 'file://$localImagePath',
+        path: toLocalFileUri(localImagePath),
         alt: AppLocalizationsSimple.of(context)?.image ?? '图片',
       ),
     );

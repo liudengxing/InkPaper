@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:inkpaper/utils/image_decode_width.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/native_thumb_decoder.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -1124,8 +1125,8 @@ class ThumbCache {
     if (path.isEmpty) {
       return null;
     }
-    if (path.startsWith('file://')) {
-      path = path.substring('file://'.length);
+    if (path.toLowerCase().startsWith('file:')) {
+      path = localPathFromFileUri(path);
     }
     if (path.startsWith('http://') || path.startsWith('https://')) {
       return null;

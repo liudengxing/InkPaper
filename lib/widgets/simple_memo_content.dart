@@ -13,6 +13,7 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/image_cache_manager.dart';
 import 'package:inkpaper/utils/image_utils.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/memos_markdown_converter.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
@@ -330,7 +331,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       builder: (context, constraints) {
         // 🎯 大厂标准：如果设置了maxLines，用Container限制高度
         final markdownBody = MarkdownBody(
-          data: convertedContent,
+          data: normalizeMarkdownLocalFileUris(convertedContent),
           selectable: widget.selectable,
           softLineBreak: true, // 单个换行也生效（符合笔记应用习惯）
           extensionSet:
@@ -629,8 +630,10 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: GestureDetector(
           onTap: () => _openImageViewer(context, imagePath),
-          onLongPress: () =>
-              _showImageSaveDialog(context, 'file://${cachedAttachment.path}'),
+          onLongPress: () => _showImageSaveDialog(
+            context,
+            toLocalFileUri(cachedAttachment.path),
+          ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: Image.file(
@@ -753,7 +756,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: Image.file(
-              File(imagePath.replaceFirst('file://', '')),
+              File(localPathFromFileUri(imagePath)),
               fit: BoxFit.contain,
               cacheWidth: decodeWidth,
               errorBuilder: (context, error, stackTrace) {
@@ -815,11 +818,11 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: GestureDetector(
-              onTap: () => _openImageViewer(context, 'file://$fullPath'),
+              onTap: () => _openImageViewer(context, toLocalFileUri(fullPath)),
               onLongPress: () {
                 _showImageSaveDialog(
                   context,
-                  'file://$fullPath',
+                  toLocalFileUri(fullPath),
                 );
               },
               child: ClipRRect(

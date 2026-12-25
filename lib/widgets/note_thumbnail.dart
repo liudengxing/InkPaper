@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 
 /// 卡片、详情和编辑器统一选择本机原图与磁盘缩略图。
@@ -23,9 +24,10 @@ class NoteThumbnail extends StatefulWidget {
   final BoxFit fit;
   final File? cachedThumbnail;
 
-  static File? localSource(String path) => path.startsWith('file://')
-      ? File(path.substring('file://'.length))
-      : AttachmentCache.instance.fileFor(path);
+  static File? localSource(String path) =>
+      path.toLowerCase().startsWith('file:')
+          ? File(localPathFromFileUri(path))
+          : AttachmentCache.instance.fileFor(path);
 
   static File? peek(File? source, int width) => source == null
       ? null

@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/services/sync/webdav_v2.dart';
 import 'package:inkpaper/services/sync/webdav_v2_assets.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:path/path.dart' as p;
 
 class _Transport implements WebDavV2Transport {
@@ -86,7 +87,10 @@ void main() {
     expect(transport.objects, {'assets/$digest': bytes});
     expect(transport.puts, 1);
     final localized = await receiver.decode(canonical);
-    expect(localized, contains('file://${p.join(second.path, 'images')}'));
+    final resolvedImagesDir =
+        await Directory(p.join(second.path, 'images')).resolveSymbolicLinks();
+    final expectedImagesUri = toLocalFileUri(resolvedImagesDir);
+    expect(localized, contains('$expectedImagesUri/'));
     expect(localized, contains('sync_v2_$digest.png'));
     expect(localized, contains('sync_v2_$digest.pdf'));
     expect(localized, endsWith(external));

@@ -10,6 +10,7 @@ import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
@@ -24,14 +25,25 @@ final Uint8List _tinyPng = base64Decode(
 
 String _asFileUri(String path) => 'file://$path';
 
-/// 从正文里取出第一张图/视频的本地路径，去掉 `file://` 前缀。
+/// 从正文里取出第一张图/视频的本地路径，兼容标准与历史 `file://` URI。
 String _localPathFromContent(String content) {
   final match = RegExp(r'!\[[^\]]*\]\(([^)]+)\)').firstMatch(content);
   expect(match, isNotNull, reason: '正文里应当还能找到媒体引用：$content');
-  final value = match!.group(1)!;
-  return value.startsWith('file://')
-      ? value.substring('file://'.length)
-      : value;
+  return localPathFromFileUri(match!.group(1)!);
+}
+
+void _expectStandardFileUri(String uriText, String expectedLocalPath) {
+  expect(
+    uriText.startsWith('file:///'),
+    isTrue,
+    reason: '应输出标准 file:/// URI：$uriText',
+  );
+  expect(
+    RegExp('^file://[a-zA-Z]:').hasMatch(uriText),
+    isFalse,
+    reason: '不得回退到 file://C: 错误形式：$uriText',
+  );
+  expect(uriText, toLocalFileUri(expectedLocalPath));
 }
 
 class _FakePathProvider extends PathProviderPlatform
@@ -409,5 +421,113 @@ void main() {
 
     final restored = await DatabaseService().getNoteById('note-video');
     expect(restored!.content, contains(_asFileUri(videoFile.path)));
+  });
+
+  test('WEBDAV-06 标准 file:/// 引用可被旧引擎识别备份，恢复输出标准 toLocalFileUri', () async {
+    useMachine(rootA, dbA);
+    final imageFile = File(p.join(rootA.path, '标准 路径.png'))
+      ..writeAsBytesSync(_tinyPng);
+    final standardUri = toLocalFileUri(imageFile.path);
+    expect(standardUri.startsWith('file:///'), isTrue);
+
+    await DatabaseService().saveNote(
+      Note(
+        id: 'note-standard-uri',
+        content: '标准 ![图]($standardUri)',
+        resourceList: <Map<String, dynamic>>[
+          <String, dynamic>{'externalLink': standardUri},
+        ],
+        createdAt: DateTime(2026, 1, 7),
+        updatedAt: DateTime(2026, 1, 7),
+      ),
+    );
+
+    final backupStats = await WebDavSyncEngine(dav, DatabaseService()).backup();
+    expect(backupStats.resourceUploaded, 1);
+    expect(backupStats.errors, 0);
+    final digest = sha1.convert(_tinyPng).toString();
+    expect(dav.files['/InkPaper/resources/$digest.png'], _tinyPng);
+
+    useMachine(rootB, dbB);
+    final restoreStats =
+        await WebDavSyncEngine(dav, DatabaseService()).restore();
+    expect(restoreStats.resourceRestored, 1);
+    expect(restoreStats.errors, 0);
+
+    final restored = await DatabaseService().getNoteById('note-standard-uri');
+    expect(restored, isNotNull);
+    final restoredPath = _localPathFromContent(restored!.content);
+    expect(p.isWithin(rootB.path, restoredPath), isTrue);
+    expect(File(restoredPath).readAsBytesSync(), _tinyPng);
+    _expectStandardFileUri(
+      RegExp(r'!\[[^\]]*\]\(([^)]+)\)').firstMatch(restored.content)!.group(1)!,
+      restoredPath,
+    );
+    expect(restored.resourceList, isNotEmpty);
+    _expectStandardFileUri(
+      restored.resourceList.first['externalLink'].toString(),
+      restoredPath,
+    );
+  });
+
+  test(
+      r'WEBDAV-07 历史 file://C:\ 与 file://C:%5C 引用备份识别且不抛 FormatException，恢复为标准 URI',
+      () async {
+    useMachine(rootA, dbA);
+    final dirA = Directory(p.join(rootA.path, '本地 目录'))
+      ..createSync(recursive: true);
+    final fileBackslash = File(p.join(dirA.path, 'legacy back.png'))
+      ..writeAsBytesSync(_tinyPng);
+    final fileEncoded = File(p.join(dirA.path, 'legacy encoded.png'))
+      ..writeAsBytesSync(<int>[..._tinyPng, 0x42]);
+
+    // 形如 file://C:\... 与 file://C:%5CUsers%5C...（文件名里保留一个空格同时覆盖 %20 解码）。
+    final legacyBackslash = 'file://${fileBackslash.path}';
+    final legacyPercentBackslash =
+        'file://${fileEncoded.path.replaceAll(r'\', '%5C').replaceAll(' ', '%20')}';
+
+    await DatabaseService().saveNote(
+      Note(
+        id: 'note-legacy-1',
+        content: '![a]($legacyBackslash)',
+        createdAt: DateTime(2026, 1, 8),
+        updatedAt: DateTime(2026, 1, 8),
+      ),
+    );
+    await DatabaseService().saveNote(
+      Note(
+        id: 'note-legacy-2',
+        content: '![b]($legacyPercentBackslash)',
+        createdAt: DateTime(2026, 1, 8),
+        updatedAt: DateTime(2026, 1, 8),
+      ),
+    );
+
+    final backupStats = await WebDavSyncEngine(dav, DatabaseService()).backup();
+    expect(backupStats.resourceUploaded, 2);
+    expect(backupStats.errors, 0);
+
+    useMachine(rootB, dbB);
+    final restoreStats =
+        await WebDavSyncEngine(dav, DatabaseService()).restore();
+    expect(restoreStats.resourceRestored, 2);
+    expect(restoreStats.errors, 0);
+
+    for (final entry in <String, List<int>>{
+      'note-legacy-1': _tinyPng,
+      'note-legacy-2': <int>[..._tinyPng, 0x42],
+    }.entries) {
+      final restored = await DatabaseService().getNoteById(entry.key);
+      expect(restored, isNotNull);
+      final restoredPath = _localPathFromContent(restored!.content);
+      expect(p.isWithin(rootB.path, restoredPath), isTrue);
+      expect(File(restoredPath).readAsBytesSync(), entry.value);
+      _expectStandardFileUri(
+        RegExp(r'!\[[^\]]*\]\(([^)]+)\)')
+            .firstMatch(restored.content)!
+            .group(1)!,
+        restoredPath,
+      );
+    }
   });
 }

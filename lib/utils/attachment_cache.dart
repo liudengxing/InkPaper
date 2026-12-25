@@ -1,9 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 /// 笔记附件的本地只读索引。
 ///
@@ -49,7 +49,7 @@ class AttachmentCache {
 
   Future<void> _loadImagesDir() async {
     try {
-      final appDir = await getApplicationDocumentsDirectory();
+      final appDir = await getAppDataDirectory();
       _imagesDirPath = '${appDir.path}/images';
     } on Object catch (e) {
       debugPrint('附件缓存目录不可用: $e');

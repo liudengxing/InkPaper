@@ -19,6 +19,8 @@ import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/models/widget_stat_note.dart';
+import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/chinese_word_segmenter.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/feed_snapshot_service.dart';
@@ -31,6 +33,7 @@ import 'package:inkpaper/services/recording_cleanup_service.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
 import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/unified_reference_manager.dart';
+import 'package:inkpaper/services/webdav_folder_sync.dart';
 import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart';
 import 'package:inkpaper/services/widget_snapshot_service.dart';
@@ -45,7 +48,6 @@ import 'package:inkpaper/utils/note_tags_helper.dart' as note_tags;
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/performance_tracker.dart';
 import 'package:inkpaper/utils/revisioned_future_cache.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -998,9 +1000,18 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     try {
       // 🔥 修复：完整加载所有笔记（用于刷新场景，如导入后）
       // 这是刷新操作，需要显示最新的完整数据
-      _setPagingState(paging.initialNotesPaginationState());
       _notesStore.notes =
           _excludePendingDeletedNotes(await _databaseService.getNotes());
+      // 整库已经全部读进 `notes`，分页就此收尾：如果仍按初始值留下
+      // `hasMoreData=true`，桌面端列表底部会一直挂着「加载更多」转圈，
+      // 手机端下一次滚动也会从 OFFSET 50 再续一页重复数据。
+      _setPagingState(
+        paging.applyInitialPageResult(
+          state: paging.initialNotesPaginationState(),
+          loadedCount: _notesStore.notes.length,
+          totalCount: _notesStore.notes.length,
+        ),
+      );
 
       // 更新总数统计
       _setTotalNotesCount(_notesStore.notes.length);
@@ -1478,7 +1489,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     var hasUpdates = false;
 
     try {
-      final appDir = await getApplicationDocumentsDirectory();
+      final appDir = await getAppDataDirectory();
       final imagesDir = Directory('${appDir.path}/images');
 
       if (!await imagesDir.exists()) {
@@ -2208,6 +2219,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<void> _afterDeleteMaintenance(String id) async {
     try {
       _setTotalNotesCount(await _databaseService.getNotesCount());
+      // 总数是在乐观删除通知之后才查出来的，这里再通知一次，「全部笔记 N
+      // 篇」和侧栏计数才会跟着减，不会停在删除前的值。
+      notifyListeners();
     } on Object catch (e) {
       debugPrint('AppProvider: 删除后更新总数失败: $e');
     }
@@ -2358,6 +2372,121 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     } on Object catch (e) {
       debugPrint('AppProvider: 清空最近删除失败: $e');
       return 0;
+    }
+  }
+
+  // ── Wave 3 桌面装配：同步冲突 / 远端回收站 ─────────────────────────────
+
+  /// 确保 WebDAV 服务已初始化，供桌面同步冲突 / 远端回收站视图复用。
+  Future<WebDavService?> ensureDesktopWebDavService() async {
+    if (!_webDavStore.config.enabled || !_webDavStore.config.isValid) {
+      return null;
+    }
+    try {
+      if (_webDavStore.service == null) {
+        await _initializeWebDavService();
+      }
+      return _webDavStore.service;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 初始化桌面 WebDAV 服务失败: $e');
+      return null;
+    }
+  }
+
+  /// 读取本地同步状态文件里的冲突日志。
+  Future<List<Map<String, dynamic>>> readDesktopSyncConflictLog() =>
+      readSyncConflictLog();
+
+  /// 将一条冲突记录从 `sync/state.json` 的 conflicts 列表中移除（标记已解决）。
+  Future<bool> markDesktopSyncConflictResolved(
+    Map<String, dynamic> record,
+  ) async {
+    try {
+      final appData = await getAppDataDirectory();
+      final file = File(
+        '${appData.path}${Platform.pathSeparator}sync'
+        '${Platform.pathSeparator}state.json',
+      );
+      if (!await file.exists()) {
+        return true;
+      }
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map<String, dynamic>) {
+        return false;
+      }
+      final rawConflicts = decoded['conflicts'];
+      if (rawConflicts is! List) {
+        return true;
+      }
+      final targetNoteId = record['noteId']?.toString();
+      final targetAt = record['at']?.toString();
+      final targetCopyId = record['conflictCopyId']?.toString();
+      var removed = false;
+      final remaining = <dynamic>[];
+      for (final raw in rawConflicts) {
+        if (!removed && raw is Map) {
+          final entry = Map<String, dynamic>.from(raw);
+          final sameNote = entry['noteId']?.toString() == targetNoteId;
+          final sameCopy = (entry['conflictCopyId']?.toString() ?? '') ==
+              (targetCopyId ?? '');
+          final sameAt =
+              targetAt == null || entry['at']?.toString() == targetAt;
+          if (sameNote && sameCopy && sameAt) {
+            removed = true;
+            continue;
+          }
+        }
+        remaining.add(raw);
+      }
+      if (!removed) {
+        return true;
+      }
+      decoded['conflicts'] = remaining;
+      await file.writeAsString(jsonEncode(decoded), flush: true);
+      return true;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 标记同步冲突已解决失败: $e');
+      return false;
+    }
+  }
+
+  /// 彻底移除冲突副本笔记（软删后立即清理，不留回收站）。
+  Future<bool> discardSyncConflictCopy(String copyId) async {
+    if (copyId.isEmpty) {
+      return true;
+    }
+    try {
+      final exists =
+          getNoteById(copyId) ?? await _databaseService.getNoteById(copyId);
+      if (exists == null) {
+        return true;
+      }
+      await deleteNote(copyId);
+      await purgeRecentlyDeletedNote(copyId);
+      notifyListeners();
+      return true;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 清理冲突副本失败: $e');
+      return false;
+    }
+  }
+
+  /// 把远端回收站归档恢复为本地正常笔记（同 ID 存在则覆盖，软删行先复活）。
+  Future<bool> restoreRemoteArchiveNote(Note note) async {
+    try {
+      await _databaseService.restoreDeletedNote(note.id);
+      final existing = await _databaseService.getNoteById(note.id);
+      if (existing != null) {
+        await _databaseService.updateNote(note);
+      } else {
+        await _databaseService.saveNote(note);
+      }
+      await loadNotesFromLocal(reset: true);
+      notifyListeners();
+      return true;
+    } on Object catch (e) {
+      debugPrint('AppProvider: 恢复远端归档笔记失败: $e');
+      return false;
     }
   }
 
@@ -2914,9 +3043,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _webDavTransferActive = true;
   }
 
-  /// 执行 WebDAV 同步
-  /// 执行 WebDAV 同步。默认走 V1（[WebDavSyncEngine]），仅当 `syncV2Enabled == true`
-  /// 时走 opt-in 的 [WebDavV2Client]。
+  /// 执行 WebDAV 双向同步。默认保持 Windows 原有文件级同步
+  /// （[WebDavFolderSyncEngine]），当 `syncV2Enabled == true` 时走 opt-in 的
+  /// [WebDavV2Client]（与 Android 一致）。
   Future<SyncStats?> syncWithWebDav({
     WebDavConfig? candidate,
     Future<bool> Function()? confirmV2Setup,
@@ -2947,10 +3076,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           stats = await client.sync(allowSetup: true);
         }
       } else {
-        if (_webDavStore.syncEngine == null) {
+        if (_webDavStore.syncEngine == null || _webDavStore.service == null) {
           await _initializeWebDavService();
         }
-        stats = await _webDavStore.syncEngine!.sync();
+        final engine = WebDavFolderSyncEngine(
+          _webDavStore.service!,
+          _databaseService,
+        );
+        stats = await engine.sync();
       }
 
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
@@ -3154,6 +3287,12 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     // 这样在配置修改、热重载等场景下不会重复触发"启动备份"
     _stopWebDavAutoBackup();
 
+    // 桌面端由 DesktopShell 的 WebDavAutoSyncScheduler 接管自动同步：
+    // 本地改动 6s 防抖 + 前台 2 分钟宽限 + 手动/退避统一调度，避免双定时器。
+    if (PlatformCapabilities.isDesktop) {
+      return;
+    }
+
     if (!_webDavStore.config.autoSync || !_webDavStore.config.enabled) {
       return;
     }
@@ -3245,7 +3384,20 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       }
 
       if (kDebugMode) {
-        debugPrint('AppProvider: 开始执行 WebDAV 自动备份');
+        debugPrint('AppProvider: 开始执行 WebDAV 自动同步');
+      }
+
+      // 桌面端：自动任务跑文件级双向同步（启动时检查 + 定时）；移动端保持
+      // 原有自动备份行为不受影响。
+      if (PlatformCapabilities.isDesktop) {
+        final stats = await syncWithWebDav();
+        if (kDebugMode) {
+          debugPrint(
+            'AppProvider: WebDAV 自动同步完成 - 上传 ${stats?.uploaded} 下载 ${stats?.downloaded} '
+            '冲突 ${stats?.conflicts} 错误 ${stats?.errors}',
+          );
+        }
+        return;
       }
 
       final stats = await backupWithWebDav();

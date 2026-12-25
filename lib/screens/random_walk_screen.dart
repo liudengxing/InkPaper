@@ -4,16 +4,22 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
 import 'package:inkpaper/widgets/random_walk_canvas.dart';
 import 'package:inkpaper/widgets/random_walk_recap.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
 
 typedef _WalkStep = ({Note note, WalkConnection? via});
 
 class RandomWalkScreen extends StatefulWidget {
-  const RandomWalkScreen({super.key});
+  const RandomWalkScreen({super.key, this.embedded = false});
+
+  /// 桌面内嵌工作区模式：不渲染移动端 AppBar，仅在内容顶部保留轻量工具行。
+  final bool embedded;
 
   @override
   State<RandomWalkScreen> createState() => _RandomWalkScreenState();
@@ -254,75 +260,119 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
         false;
     final focus = _path.lastOrNull?.note;
     final paper = RandomWalkCanvas.paperColor(theme);
+    final walkBody = SafeArea(
+      child: switch ((focus, _loading, _failed)) {
+        (_, true, _) => const Center(child: CircularProgressIndicator()),
+        (_, _, true) => Center(
+            child: TextButton.icon(
+              onPressed: _start,
+              icon: const Icon(Icons.refresh),
+              label: Text(l10n.randomWalkError),
+            ),
+          ),
+        (final note?, _, _) => RandomWalkCanvas(
+            notes: [
+              for (final step in _path) _index!.note(step.note.id)!,
+              for (final choice in _choices) _index!.note(choice.$2)!,
+            ],
+            edges: [
+              for (final step in _path)
+                if (step.via case final edge?) edge,
+              ..._choices,
+            ],
+            path: pathIds.toList(),
+            current: note,
+            onSelect: _select,
+            action: TextButton.icon(
+              onPressed: _busy ? null : _showRecap,
+              icon: const Icon(Icons.summarize_outlined, size: 19),
+              label: Text(l10n.randomWalkRecap),
+            ),
+            status: _busy
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : _choices.isEmpty
+                    ? Text(l10n.randomWalkEnd)
+                    : null,
+          ),
+        _ => Center(child: Text(l10n.randomWalkEmpty)),
+      },
+    );
     return Scaffold(
       backgroundColor: paper,
-      appBar: AppBar(
-        backgroundColor: paper,
-        scrolledUnderElevation: 0,
-        centerTitle: true,
-        title: Text(
-          l10n.randomWalk,
-          style: theme.textTheme.titleMedium
-              ?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        leading: AppBarNavButton.close(
-          context,
-          tooltip: l10n.close,
-          onPressed: () => _showRecap(closing: true),
-        ),
-        actions: [
-          IconButton(
-            tooltip: l10n.randomWalkBack,
-            onPressed: _busy || _path.length < 2 ? null : _back,
-            icon: const Icon(Icons.undo_rounded),
-          ),
-          IconButton(
-            tooltip: l10n.randomWalkJump,
-            onPressed: _busy || _loading || _failed || !canJump ? null : _jump,
-            icon: const Icon(Icons.shuffle_rounded),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: switch ((focus, _loading, _failed)) {
-          (_, true, _) => const Center(child: CircularProgressIndicator()),
-          (_, _, true) => Center(
-              child: TextButton.icon(
-                onPressed: _start,
-                icon: const Icon(Icons.refresh),
-                label: Text(l10n.randomWalkError),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              backgroundColor: paper,
+              scrolledUnderElevation: 0,
+              centerTitle: true,
+              title: Text(
+                l10n.randomWalk,
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
-            ),
-          (final note?, _, _) => RandomWalkCanvas(
-              notes: [
-                for (final step in _path) _index!.note(step.note.id)!,
-                for (final choice in _choices) _index!.note(choice.$2)!,
-              ],
-              edges: [
-                for (final step in _path)
-                  if (step.via case final edge?) edge,
-                ..._choices,
-              ],
-              path: pathIds.toList(),
-              current: note,
-              onSelect: _select,
-              action: TextButton.icon(
-                onPressed: _busy ? null : _showRecap,
-                icon: const Icon(Icons.summarize_outlined, size: 19),
-                label: Text(l10n.randomWalkRecap),
+              leading: AppBarNavButton.close(
+                context,
+                tooltip: l10n.close,
+                onPressed: () => _showRecap(closing: true),
               ),
-              status: _busy
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : _choices.isEmpty
-                      ? Text(l10n.randomWalkEnd)
-                      : null,
+              actions: [
+                IconButton(
+                  tooltip: l10n.randomWalkBack,
+                  onPressed: _busy || _path.length < 2 ? null : _back,
+                  icon: const Icon(Icons.undo_rounded),
+                ),
+                IconButton(
+                  tooltip: l10n.randomWalkJump,
+                  onPressed:
+                      _busy || _loading || _failed || !canJump ? null : _jump,
+                  icon: const Icon(Icons.shuffle_rounded),
+                ),
+              ],
             ),
-          _ => Center(child: Text(l10n.randomWalkEmpty)),
-        },
-      ),
+      body: widget.embedded
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  height: 40,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      bottom: BorderSide(
+                        color: DesktopTokens.hairline(context),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      DesktopPaperIconButton(
+                        tooltip: l10n.randomWalkBack,
+                        glyph: SettingsGlyph.chevronLeft,
+                        size: 30,
+                        iconSize: 16,
+                        onTap: _busy || _path.length < 2 ? null : _back,
+                      ),
+                      const SizedBox(width: 6),
+                      DesktopPaperIconButton(
+                        tooltip: l10n.randomWalkJump,
+                        glyph: SettingsGlyph.shuffle,
+                        size: 30,
+                        iconSize: 16,
+                        onTap: _busy || _loading || _failed || !canJump
+                            ? null
+                            : _jump,
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(child: walkBody),
+              ],
+            )
+          : walkBody,
     );
   }
 }

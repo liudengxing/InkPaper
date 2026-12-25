@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
 import 'package:inkpaper/utils/media_paths.dart';
@@ -264,7 +265,7 @@ class BackupArchiveService {
   final Future<Directory> Function() _tempDirectoryProvider;
 
   static Future<Directory> _defaultImagesDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory('${docs.path}/images');
   }
 

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/note_recording.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/webdav_service.dart';
@@ -995,7 +996,7 @@ class WebDavSyncEngine {
     if (serverUrl != null) {
       // 服务端附件：直接落到附件缓存（`images/memos_*`），一次下载同时完成
       // 「备份源」和「离线副本」两件事，之后离线看图不必再跑一趟服务器。
-      final appDir = await getApplicationDocumentsDirectory();
+      final appDir = await getAppDataDirectory();
       final imagesDir = Directory('${appDir.path}/images');
       if (!await imagesDir.exists()) {
         await imagesDir.create(recursive: true);
@@ -1042,7 +1043,7 @@ class WebDavSyncEngine {
     }
 
     if (_isAppRelativeImagePath(path)) {
-      final appDir = await getApplicationDocumentsDirectory();
+      final appDir = await getAppDataDirectory();
       final file = File('${appDir.path}/$path');
       return await file.exists() ? file : null;
     }
@@ -1238,7 +1239,7 @@ class WebDavSyncEngine {
     if (index == null) {
       index = <String, String>{};
       try {
-        final appDir = await getApplicationDocumentsDirectory();
+        final appDir = await getAppDataDirectory();
         final dir = Directory('${appDir.path}/images');
         if (await dir.exists()) {
           await for (final entity in dir.list()) {
@@ -1418,7 +1419,7 @@ class WebDavSyncEngine {
     List<_WebDavResourceRecord> manifest, {
     void Function(double progress, String message)? onProgress,
   }) async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     final imagesDir = Directory('${appDir.path}/images');
     if (!await imagesDir.exists()) {
       await imagesDir.create(recursive: true);

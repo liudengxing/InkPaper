@@ -10,6 +10,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/note_recording.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/attachment_maintenance_service.dart';
 import 'package:inkpaper/services/backup_archive_service.dart';
@@ -1005,7 +1006,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
           : null;
 
       try {
-        final docs = await getApplicationDocumentsDirectory();
+        final docs = await getAppDataDirectory();
         // 录音一律走 note_recordings 关联表读；已删除的录音不在表里，天然不进包
         final recordings = _includeRecordings
             ? await NoteRecordingRepository().listAll()
@@ -1170,6 +1171,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
   void _showImportOptions() {
     showModalBottomSheet(
       context: context,
+      useRootNavigator: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
@@ -1534,7 +1536,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
         l10n?.saveToAppDirectoryFailed ?? '保存到应用目录失败';
     try {
       // 获取应用文档目录
-      final directory = await getApplicationDocumentsDirectory();
+      final directory = await getAppDataDirectory();
       final filePath = '${directory.path}/$fileName';
       final file = File(filePath);
 

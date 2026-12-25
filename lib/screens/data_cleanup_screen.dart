@@ -1,11 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/recently_deleted_screen.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/utils/attachment_maintenance.dart';
@@ -73,7 +74,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
 
       // 获取图片数量与占用（原图目录 + 缩略图目录）
       final imagesCount = await _getImagesCount();
-      final appDocDir = await getApplicationDocumentsDirectory();
+      final appDocDir = await getAppDataDirectory();
       final imagesSize = await _directorySizeMb(
         Directory('${appDocDir.path}/images'),
       );
@@ -201,7 +202,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
   // 获取图片数量
   Future<int> _getImagesCount() async {
     try {
-      final appDocDir = await getApplicationDocumentsDirectory();
+      final appDocDir = await getAppDataDirectory();
       final imagesDir = Directory('${appDocDir.path}/images');
 
       if (!await imagesDir.exists()) {
@@ -357,7 +358,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
     });
 
     try {
-      final appDocDir = await getApplicationDocumentsDirectory();
+      final appDocDir = await getAppDataDirectory();
       if (!mounted) {
         return;
       }
@@ -404,7 +405,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
   }
 
   Future<Set<String>> _collectReferencedImagePaths() async {
-    final appDocDir = await getApplicationDocumentsDirectory();
+    final appDocDir = await getAppDataDirectory();
     final appDocPath = appDocDir.path;
     final notes = await _databaseService.getNotes();
     final referencedPaths = <String>{};
@@ -621,7 +622,7 @@ class _DataCleanupScreenState extends State<DataCleanupScreen> {
 
   /// 打开「最近删除」，返回后刷新计数
   Future<void> _openRecentlyDeleted() async {
-    await context.push('/recently-deleted');
+    await pushSettingsDestination(context, '/recently-deleted');
     await _loadDataInfo();
   }
 

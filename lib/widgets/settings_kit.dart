@@ -24,6 +24,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/widgets/settings_desktop_scope.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
 /// 排版常量。页面里不要再硬编码这些数字。
@@ -552,6 +553,9 @@ class SettingsScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (SettingsDesktopScope.maybeOf(context) != null) {
+      return _buildDesktopEmbedded(context);
+    }
     final theme = Theme.of(context);
     final surface = theme.colorScheme.surface;
     final canPop = Navigator.of(context).canPop();
@@ -608,6 +612,115 @@ class SettingsScaffold extends StatelessWidget {
       ),
       bottomNavigationBar:
           bottomBar == null ? null : _SettingsBottomBar(child: bottomBar!),
+    );
+  }
+
+  /// 桌面设置工作区（左目录 + 右内容）里的嵌入版骨架：
+  /// 不生成 Scaffold / AppBar；标题左对齐成桌面页头，返回箭头只在右侧内容栈
+  /// 能返回时出现；内容区左对齐、最大 920，保留原 [padding]/[scrollable]
+  /// 语义与 bottomBar（底部操作右对齐）。
+  Widget _buildDesktopEmbedded(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final surface = colors.surface;
+    final canPop = Navigator.of(context).canPop();
+    final wantsBack = showBack ?? canPop;
+    final bodyPadding = EdgeInsets.fromLTRB(
+      padding.left + 12,
+      padding.top,
+      padding.right + 12,
+      padding.bottom,
+    );
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+
+    return ColoredBox(
+      color: surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 20, 20, 8),
+            child: Row(
+              children: [
+                if (wantsBack)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: IconButton(
+                      key: const ValueKey('desktop-settings-back'),
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).backButtonTooltip,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 36,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      icon: SettingsIcon(
+                        SettingsGlyph.chevronLeft,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                  ),
+                if (leading != null) leading!,
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                        letterSpacing: 0.2,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+                ...?actions,
+              ],
+            ),
+          ),
+          Expanded(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 920),
+                child: SizedBox.expand(
+                  child: scrollable
+                      ? ListView(padding: bodyPadding, children: children)
+                      : Padding(padding: bodyPadding, child: content),
+                ),
+              ),
+            ),
+          ),
+          if (bottomBar != null)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: surface,
+                border: Border(
+                  top: BorderSide(color: SettingsPalette.divider(context)),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(28, 10, 28, 12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    SizedBox(width: 240, child: bottomBar),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1329,6 +1442,7 @@ class SettingsField extends StatelessWidget {
     this.validator,
     this.suffix,
     this.prefixGlyph,
+    this.autofocus = false,
     this.enabled = true,
     this.textInputAction,
     this.onChanged,
@@ -1340,6 +1454,7 @@ class SettingsField extends StatelessWidget {
   final String? hint;
   final String? helper;
   final bool obscure;
+  final bool autofocus;
   final TextInputType? keyboardType;
   final String? Function(String?)? validator;
   final Widget? suffix;
@@ -1386,6 +1501,7 @@ class SettingsField extends StatelessWidget {
             child: TextFormField(
               controller: controller,
               obscureText: obscure,
+              autofocus: autofocus,
               keyboardType: keyboardType,
               validator: validator,
               enabled: enabled,

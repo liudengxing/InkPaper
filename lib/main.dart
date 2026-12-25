@@ -11,8 +11,16 @@ import 'package:inkpaper/config/app_config.dart' as Config;
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/database_platform.dart';
+import 'package:inkpaper/platform/desktop_autostart_service.dart';
+import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_notification_service.dart';
+import 'package:inkpaper/platform/desktop_tray_service.dart';
+import 'package:inkpaper/platform/desktop_window_service.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
+import 'package:inkpaper/screens/desktop/desktop_typography.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/analytics/analytics_worker_entry.dart';
 import 'package:inkpaper/services/app_info_service.dart';
@@ -114,9 +122,44 @@ Future<void> _resolveImageOnce(ImageProvider provider) {
   return completer.future;
 }
 
-void main() async {
+void main(List<String> args) async {
   // 需要在任何平台通道调用前初始化（package_info_plus 等）
   WidgetsFlutterBinding.ensureInitialized();
+  final startMinimized = args.contains('--minimized');
+  // 桌面端把 SQLite 切到 FFI 实现；Android/iOS 保持原生 sqflite 插件，空操作。
+  await initializePlatformDatabase();
+  // WP-03：桌面窗口服务初始化（读取关闭偏好、注册关闭拦截、开启防丢稿拦截）。
+  // 非 Windows 环境自动短路；任何异常都不阻塞启动。
+  try {
+    await DesktopWindowService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopWindow').warning('窗口服务初始化失败: $error');
+  }
+  // Wave 2：系统托盘与全局速记热键（非 Windows 自动短路）。菜单动作 / 热键
+  // 回调由 DesktopShell 挂载时注入；这里先让托盘图标与热键在后端就绪，任何
+  // 异常只记日志，不阻塞启动。
+  try {
+    await DesktopTrayService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopTray').warning('托盘服务初始化失败: $error');
+  }
+  try {
+    await DesktopHotkeyService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopHotkey').warning('热键服务初始化失败: $error');
+  }
+  // WP-12：Windows 系统通知（local_notifier）与开机自启（launch_at_startup）。
+  // 非 Windows 自动短路；任何异常只记日志，不阻塞启动。
+  try {
+    await DesktopNotificationService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopNotification').warning('系统通知初始化失败: $error');
+  }
+  try {
+    await DesktopAutostartService.instance.ensureInitialized();
+  } on Object catch (error) {
+    Log.custom('DesktopAutostart').warning('开机自启初始化失败: $error');
+  }
   LicenseRegistry.addLicense(() async* {
     const bodyFontLicenses = {
       'Source Han Serif': 'SourceHanSerif-OFL.txt',
@@ -142,14 +185,19 @@ void main() async {
 
   // 2026-12 起不再初始化 Sentry：正式包从来没注入过 SENTRY_DSN，等于一直是关的；
   // 错误走 GlobalErrorCatcher → ErrorHandler 的本地日志。
-  await _runApp();
+  await _runApp(startMinimized: startMinimized);
 }
 
 // 提取应用初始化逻辑到独立函数
-Future<void> _runApp() async {
+Future<void> _runApp({bool startMinimized = false}) async {
   // 🚀 初始化 Flutter 绑定并保留原生启动页
   final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
-  FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+  // flutter_native_splash 只有移动端有原生实现，桌面端直接跳过。
+  final isDesktopHost =
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  if (!isDesktopHost) {
+    FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+  }
 
   // 🚀 大厂标准：初始化日志系统
   Log.database.info('App starting...');
@@ -189,7 +237,7 @@ Future<void> _runApp() async {
   if (Platform.isAndroid) {
     runApp(const _StartupCover());
   }
-  await _initializeApp();
+  await _initializeApp(startMinimized: startMinimized);
 }
 
 class _StartupCover extends StatelessWidget {
@@ -223,7 +271,7 @@ class _StartupCover extends StatelessWidget {
 }
 
 /// 初始化应用
-Future<void> _initializeApp() async {
+Future<void> _initializeApp({bool startMinimized = false}) async {
   // 🚀 大厂标准：记录应用启动开始
   PerformanceMonitorService().trackAppLaunch('init_start');
 
@@ -299,15 +347,17 @@ Future<void> _initializeApp() async {
   // ❌ 不在启动时请求任何权限！
 
   // 设置全局的页面转换配置，使所有动画更平滑
-  // 🔥 提前设置状态栏样式，避免启动时闪烁
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.dark, // 默认深色图标（浅色背景）
-      systemNavigationBarColor: Colors.white,
-      systemNavigationBarIconBrightness: Brightness.dark,
-    ),
-  );
+  // 🔥 提前设置状态栏样式，避免启动时闪烁（仅移动端有状态栏）
+  if (PlatformCapabilities.isMobile) {
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark, // 默认深色图标（浅色背景）
+        systemNavigationBarColor: Colors.white,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+    );
+  }
 
   // 首屏缩略图提前起解码（不 await）：卡片要到自己 build 时才发起请求，而
   // 「runApp → 首帧」之间这几百毫秒布局时间是白流的。提前 resolve 一次，
@@ -496,6 +546,17 @@ Future<void> _initializeApp() async {
       appLockController: appLockController,
     ),
   );
+
+  // WP-03：首帧拉起后恢复上次窗口几何（越界自动居中 1360×860）并显示窗口。
+  // 关闭防丢回调由 DesktopShell 挂载时注入；这里失败只记日志，不影响使用。
+  unawaited(() async {
+    try {
+      await DesktopWindowService.instance
+          .applyRestoredGeometry(showOnReady: !startMinimized);
+    } on Object catch (error) {
+      Log.custom('DesktopWindow').warning('恢复窗口几何失败: $error');
+    }
+  }());
 
   // 🚀 大厂标准：记录应用运行
   PerformanceMonitorService().trackAppLaunch('app_running');
@@ -735,22 +796,39 @@ class _ThemeCache {
   static final Map<String, ThemeData> _cache = {};
 
   static ThemeData getTheme(String mode, bool isDark, String fontFamily) {
-    final key = '${mode}_${isDark}_$fontFamily';
+    final desktop = PlatformCapabilities.isWindows;
+    final key = '${mode}_${isDark}_${fontFamily}_desktop_$desktop';
     if (!_cache.containsKey(key)) {
-      _cache[key] = AppTheme.getTheme(mode, isDark, fontFamily: fontFamily);
+      final base = AppTheme.getTheme(mode, isDark, fontFamily: fontFamily);
+      // WP-14：Windows 桌面端应用 ClearType 中英混排回退栈 + 6px 细纸本滚动条；
+      // 移动端 / 默认测试平台保持原主题零回归。
+      _cache[key] =
+          desktop ? applyDesktopTypography(base, fontFamily: fontFamily) : base;
     }
     return _cache[key]!;
   }
 }
 
 class _MyAppState extends State<MyApp> {
+  /// WP-14：桌面端右下角纸本 Toast 控制器（仅 Windows 挂载）。
+  final DesktopToastController _desktopToastController =
+      DesktopToastController();
+
   @override
   void initState() {
     super.initState();
     // 首屏渲染完成后立即移除启动页，减少用户感知启动时间
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      FlutterNativeSplash.remove();
+      if (PlatformCapabilities.isMobile) {
+        FlutterNativeSplash.remove();
+      }
     });
+  }
+
+  @override
+  void dispose() {
+    _desktopToastController.dispose();
+    super.dispose();
   }
 
   @override
@@ -783,16 +861,18 @@ class _MyAppState extends State<MyApp> {
             final statusBarColor =
                 isDarkMode ? AppTheme.darkSurfaceColor : Colors.white;
 
-            SystemChrome.setSystemUIOverlayStyle(
-              SystemUiOverlayStyle(
-                statusBarColor: Colors.transparent,
-                statusBarIconBrightness:
-                    isDarkMode ? Brightness.light : Brightness.dark,
-                systemNavigationBarColor: statusBarColor,
-                systemNavigationBarIconBrightness:
-                    isDarkMode ? Brightness.light : Brightness.dark,
-              ),
-            );
+            if (PlatformCapabilities.isMobile) {
+              SystemChrome.setSystemUIOverlayStyle(
+                SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness:
+                      isDarkMode ? Brightness.light : Brightness.dark,
+                  systemNavigationBarColor: statusBarColor,
+                  systemNavigationBarIconBrightness:
+                      isDarkMode ? Brightness.light : Brightness.dark,
+                ),
+              );
+            }
 
             // 🚀 使用缓存主题，避免重复创建（大厂优化）
             final theme =
@@ -896,15 +976,28 @@ class _MyAppState extends State<MyApp> {
                   child: child ?? const SizedBox.shrink(),
                 );
 
-                return MediaQuery(
+                final lockGate = AppLockGate(
+                  controller: widget.appLockController,
+                  child: routeChild,
+                );
+                final content = MediaQuery(
                   data: MediaQuery.of(context).copyWith(
                     textScaler: TextScaler.linear(clampedFontScale),
                   ),
                   // 门禁放在 Navigator 之上：冷启动、深链、热启动回到前台都
                   // 先看到锁屏，下层路由的状态原样保留。
-                  child: AppLockGate(
-                    controller: widget.appLockController,
-                    child: routeChild,
+                  child: lockGate,
+                );
+                if (!PlatformCapabilities.isWindows) {
+                  return content;
+                }
+                // WP-14：桌面端在根层挂载纸本 Toast 宿主，高频操作反馈由
+                // SnackBarUtils 自动路由到右下角悬浮卡片。
+                return DesktopToastScope(
+                  controller: _desktopToastController,
+                  child: DesktopToastOverlay(
+                    controller: _desktopToastController,
+                    child: content,
                   ),
                 );
               },

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/native_thumb_decoder.dart';
@@ -307,7 +308,7 @@ class ThumbCache {
       // 不碰 path_provider。
       var imagesDirPath = overrideImagesDir;
       if (imagesDirPath == null) {
-        final docs = await getApplicationDocumentsDirectory();
+        final docs = await getAppDataDirectory();
         imagesDirPath = '${docs.path}/images';
       }
       _imagesDirPath = imagesDirPath;

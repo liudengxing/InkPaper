@@ -6,6 +6,7 @@ import 'package:inkpaper/models/note_media_filter.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/widget_stat_note.dart';
+import 'package:inkpaper/platform/database_platform.dart';
 import 'package:inkpaper/utils/note_sorting_helper.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
@@ -84,7 +85,7 @@ class DatabaseService {
 
   // 初始化数据库
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
+    final dbPath = await resolvePlatformDatabaseDirectory();
     final path = join(dbPath, AppConfig.databaseName);
 
     return openDatabase(
@@ -909,6 +910,18 @@ class DatabaseService {
         await db.query(viewActiveNotes, orderBy: 'createdAt DESC');
 
     return List.generate(maps.length, (i) => Note.fromMap(maps[i]));
+  }
+
+  /// 桌面提醒轮询专用窄查询：只查未删除且 `reminder_time` 非空的笔记，
+  /// 避免每 30 秒把整张笔记表扫进内存再过滤提醒字段。
+  Future<List<Note>> getNotesWithReminders() async {
+    final db = await database;
+    final List<Map<String, dynamic>> maps = await db.query(
+      viewActiveNotes,
+      where: 'reminder_time IS NOT NULL',
+      orderBy: 'reminder_time ASC',
+    );
+    return maps.map(Note.fromMap).toList();
   }
 
   /// 桌面小组件统计用的窄列读取（整库）。
@@ -1984,5 +1997,56 @@ class DatabaseService {
   /// 要么在逐行写入的路径里自己判断命中行数。事务回滚时不该走到这里。
   void bumpNotesRevisionOnce() {
     _bumpNotesRevision();
+  }
+}
+
+/// 下载期间仍允许编辑。只有本地整行与本轮快照一致时才应用远端决定。
+extension WebDavNoteTransaction on DatabaseService {
+  Future<void> applyWebDavNoteIfUnchanged({
+    required Note? expected,
+    required Note incoming,
+    DateTime? deleteAt,
+  }) async {
+    final id = incoming.id;
+    if ((expected != null && expected.id != id) ||
+        (deleteAt != null && expected == null)) {
+      throw ArgumentError('WebDAV 笔记快照不匹配');
+    }
+    await runNoteWriteTransaction<void>((txn) async {
+      // 查原表，避免把用户刚删除的笔记误认为从未存在。
+      final rows = await txn.query('notes', where: 'id = ?', whereArgs: [id]);
+      final current = rows.isEmpty ? null : Note.fromMap(rows.single);
+      if (!mapEquals(current?.toMap(), expected?.toMap()) ||
+          current?.deletedAt != expected?.deletedAt) {
+        throw StateError('同步期间本地笔记已变化，保留本机修改并等待下次同步');
+      }
+      if (deleteAt != null) {
+        await txn.update(
+          'notes',
+          {
+            'rowStatus': 'DELETED',
+            'deleted_at': deleteAt.toIso8601String(),
+            'is_synced': 0,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (!Note.isLocalId(id)) {
+          await enqueuePendingDelete(id, executor: txn);
+        }
+      } else if (current == null) {
+        await txn.insert('notes', incoming.toMap());
+      } else {
+        await txn.update(
+          'notes',
+          {...incoming.toMap(), 'deleted_at': null},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (current.rowStatus == 'DELETED') {
+          await clearPendingDelete(id, executor: txn);
+        }
+      }
+    });
   }
 }

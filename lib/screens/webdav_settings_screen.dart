@@ -6,6 +6,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_remote_trash_section.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -39,6 +40,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   bool _isTesting = false;
   bool _isBackingUp = false;
   bool _isRestoring = false;
+  bool _isSyncing = false;
 
   @override
   void initState() {
@@ -306,6 +308,35 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
               title: '操作',
               children: [
                 SettingsRow(
+                  glyph: SettingsGlyph.refresh,
+                  title: '双向同步',
+                  subtitle: '与其它设备（Android / Windows）交换新增、修改与删除；两边同时修改会保留两个版本',
+                  onTap:
+                      (_isSyncing || _isBackingUp || _isRestoring || !_enabled)
+                          ? null
+                          : _syncNow,
+                  enabled: _enabled,
+                  trailing: _isSyncing
+                      ? const SettingsRowSpinner()
+                      : SettingsIcon(
+                          SettingsGlyph.chevronRight,
+                          size: 16,
+                          color: SettingsPalette.chevron(context),
+                        ),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.trash,
+                  title: '远端归档回收站',
+                  subtitle: '查看删除传播到远端时归档的笔记，并恢复到本机',
+                  onTap: _enabled ? _openRemoteTrash : null,
+                  enabled: _enabled,
+                  trailing: SettingsIcon(
+                    SettingsGlyph.chevronRight,
+                    size: 16,
+                    color: SettingsPalette.chevron(context),
+                  ),
+                ),
+                SettingsRow(
                   glyph: SettingsGlyph.link,
                   title: l10n?.testNow ?? '测试连接',
                   subtitle: '验证地址、账号与路径是否可用',
@@ -322,9 +353,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                   glyph: SettingsGlyph.arrowUp,
                   title: l10n?.backupNow ?? '立即备份',
                   subtitle: '单向上传，不删除云端已有文件',
-                  onTap: (_isBackingUp || _isRestoring || !_enabled)
-                      ? null
-                      : _backupNow,
+                  onTap:
+                      (_isSyncing || _isBackingUp || _isRestoring || !_enabled)
+                          ? null
+                          : _backupNow,
                   enabled: _enabled,
                   trailing: _isBackingUp
                       ? const SettingsRowSpinner()
@@ -338,9 +370,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                   glyph: SettingsGlyph.arrowDown,
                   title: l10n?.restoreFromWebdav ?? '从 WebDAV 恢复',
                   subtitle: '下载云端备份并与本地合并，本地独有的笔记保留',
-                  onTap: (_isBackingUp || _isRestoring || !_enabled)
-                      ? null
-                      : _restoreNow,
+                  onTap:
+                      (_isSyncing || _isBackingUp || _isRestoring || !_enabled)
+                          ? null
+                          : _restoreNow,
                   enabled: _enabled,
                   trailing: _isRestoring
                       ? const SettingsRowSpinner()
@@ -462,6 +495,52 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  void _openRemoteTrash() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        return Dialog(
+          backgroundColor: theme.colorScheme.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.14),
+            ),
+          ),
+          child: SizedBox(
+            width: 820,
+            height: 580,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: IconButton(
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    icon: SettingsIcon(
+                      SettingsGlyph.close,
+                      size: 18,
+                      color: SettingsPalette.icon(dialogContext),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: DesktopRemoteTrashSection(
+                    onChanged: () {
+                      unawaited(_appProvider.loadNotesFromLocal(reset: true));
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -903,6 +982,71 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     } finally {
       if (mounted) {
         setState(() => _isBackingUp = false);
+      }
+    }
+  }
+
+  /// 文件级双向同步：复用当前表单里的配置，走 WebDavFolderSyncEngine。
+  Future<void> _syncNow() async {
+    if (!_enabled) {
+      SnackBarUtils.showWarning(context, '请先启用 WebDAV 同步');
+      return;
+    }
+    final appProvider = Provider.of<AppProvider>(context, listen: false);
+    final config = appProvider.webDavConfig.copyWith(
+      serverUrl: _serverUrlController.text.trim(),
+      username: _usernameController.text.trim(),
+      password: _passwordController.text,
+      syncPath: _syncPathController.text.trim(),
+      enabled: _enabled,
+      autoSync: _autoBackup,
+      backupImages: _backupImages,
+      autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
+    );
+    if (!config.isValid) {
+      SnackBarUtils.showWarning(context, '请先填写完整的 WebDAV 地址、账号和密码');
+      return;
+    }
+
+    setState(() => _isSyncing = true);
+    try {
+      await appProvider.updateWebDavConfig(config, skipInitialize: true);
+      final stats = await appProvider.syncWithWebDav();
+      if (!mounted) {
+        return;
+      }
+      if (stats == null) {
+        SnackBarUtils.showWarning(context, 'WebDAV 同步未启用或配置不完整');
+        return;
+      }
+      final summary = '双向同步完成：上传 ${stats.uploaded}，下载 ${stats.downloaded}，'
+          '删除 ${stats.deleted}，冲突 ${stats.conflicts}'
+          '${stats.errors > 0 ? '，错误 ${stats.errors}' : ''}';
+      if (stats.errors > 0) {
+        SnackBarUtils.showWarning(
+          context,
+          summary,
+          duration: const Duration(seconds: 8),
+        );
+      } else {
+        SnackBarUtils.showSuccess(
+          context,
+          summary,
+          duration: const Duration(seconds: 5),
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        SnackBarUtils.showError(
+          context,
+          '同步失败: $e',
+          duration: const Duration(seconds: 8),
+          maxLines: 6,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncing = false);
       }
     }
   }

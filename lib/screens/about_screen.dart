@@ -1,16 +1,23 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/platform/desktop_diagnostics_service.dart';
+import 'package:inkpaper/platform/desktop_update_service.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/services/update_check_diagnostics.dart';
 import 'package:inkpaper/services/update_check_service.dart';
+import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/utils/support_email.dart';
+import 'package:inkpaper/widgets/desktop_update_dialog.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/update_dialog.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -162,13 +169,14 @@ class AboutScreen extends StatelessWidget {
                   glyph: SettingsGlyph.editNote,
                   title: l10n?.feedback ?? '意见反馈',
                   subtitle: '问题和建议直达',
-                  onTap: () => context.push('/feedback'),
+                  onTap: () => pushSettingsDestination(context, '/feedback'),
                 ),
                 SettingsRow(
                   glyph: SettingsGlyph.heart,
                   title: '赞助捐赠',
                   subtitle: '支持 InkPaper 持续开发',
-                  onTap: () => context.push('/settings/donate'),
+                  onTap: () =>
+                      pushSettingsDestination(context, '/settings/donate'),
                 ),
                 // 隐私政策入口（V1.1 新增）：用户体验改善计划的告知页会链接到
                 // 这里。放在「关于」里而不是新建页面，是为了不改变现有导航结构。
@@ -176,7 +184,8 @@ class AboutScreen extends StatelessWidget {
                   glyph: SettingsGlyph.shield,
                   title: '隐私政策',
                   subtitle: '了解我们收集什么、如何使用',
-                  onTap: () => context.push('/settings/privacy'),
+                  onTap: () =>
+                      pushSettingsDestination(context, '/settings/privacy'),
                 ),
               ],
             ),
@@ -219,8 +228,11 @@ class _UpdateCheckFooter extends StatefulWidget {
 class _UpdateCheckFooterState extends State<_UpdateCheckFooter> {
   final UpdateCheckService _service = UpdateCheckService();
   bool _checking = false;
+  bool _exportingDiagnostics = false;
   int _versionTaps = 0;
   UpdateCheckDiagnostics _diagnostics = const UpdateCheckDiagnostics();
+
+  bool get _isWindowsDesktop => PlatformCapabilities.isWindows;
 
   @override
   void initState() {
@@ -271,6 +283,10 @@ class _UpdateCheckFooterState extends State<_UpdateCheckFooter> {
     }
     setState(() => _checking = true);
     try {
+      if (_isWindowsDesktop) {
+        await _checkDesktopUpdate();
+        return;
+      }
       final result = await _service.check();
       // 手动点的这一轮也要留痕，否则诊断里会一直显示上一条旧结论。
       await UpdateCheckDiagnostics.recordSuccess(result, auto: false);
@@ -309,6 +325,92 @@ class _UpdateCheckFooterState extends State<_UpdateCheckFooter> {
     } finally {
       if (mounted) {
         setState(() => _checking = false);
+      }
+    }
+  }
+
+  Future<void> _checkDesktopUpdate() async {
+    final result = await DesktopUpdateService.instance.checkForUpdate();
+    if (!mounted) {
+      return;
+    }
+    if (result.ok && result.info != null) {
+      final info = result.info!;
+      await UpdateCheckDiagnostics.recordSuccess(
+        desktopUpdateInfoToCheckResult(info),
+        auto: false,
+      );
+      await _refreshDiagnostics();
+      if (!mounted) {
+        return;
+      }
+      if (info.hasUpdate) {
+        Future<void>? postpone;
+        await showDesktopUpdateDialog(
+          context,
+          info,
+          onPostpone: () {
+            postpone = UpdateCheckDiagnostics.recordSkipped(info.latestVersion);
+          },
+        );
+        if (postpone != null) {
+          await postpone;
+          await _refreshDiagnostics();
+        }
+      } else {
+        _showMessage('已是最新版本 v${info.currentVersion}');
+      }
+      return;
+    }
+    if (result.cancelled) {
+      _showMessage('已取消检查更新');
+      return;
+    }
+    final message = result.error ?? '检查更新失败';
+    await UpdateCheckDiagnostics.recordFailure(
+      message,
+      auto: false,
+      currentVersion: AppInfoService.version,
+    );
+    await _refreshDiagnostics();
+    if (!mounted) {
+      return;
+    }
+    _showMessage('检查更新失败：$message');
+  }
+
+  Future<void> _exportDiagnostics() async {
+    if (_exportingDiagnostics) {
+      return;
+    }
+    setState(() => _exportingDiagnostics = true);
+    try {
+      final appData = await getAppDataDirectory();
+      final result = await DesktopDiagnosticsService.instance.exportDiagnostics(
+        outputDirectory: p.join(appData.path, 'diagnostics'),
+      );
+      if (!mounted) {
+        return;
+      }
+      if (result.success && result.outputPath != null) {
+        SnackBarUtils.showSuccess(
+          context,
+          '诊断日志已导出：${result.outputPath}',
+          duration: const Duration(milliseconds: 4200),
+        );
+      } else {
+        SnackBarUtils.showError(
+          context,
+          '导出诊断日志失败：${result.error ?? '未知错误'}',
+        );
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        SnackBarUtils.showError(context, '导出诊断日志失败：$e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _exportingDiagnostics = false);
       }
     }
   }
@@ -356,6 +458,20 @@ class _UpdateCheckFooterState extends State<_UpdateCheckFooter> {
                 title: '恢复提醒',
                 subtitle: skippedHint,
                 onTap: _clearSkipped,
+              ),
+            ],
+          ),
+        if (_isWindowsDesktop)
+          SettingsSection(
+            title: '帮助与诊断',
+            children: [
+              SettingsRow(
+                glyph: SettingsGlyph.draft,
+                title: _exportingDiagnostics ? '正在打包诊断日志…' : '导出诊断日志',
+                subtitle: '打包脱敏环境信息、错误日志与同步冲突日志',
+                onTap: _exportingDiagnostics ? null : _exportDiagnostics,
+                trailing:
+                    _exportingDiagnostics ? const SettingsRowSpinner() : null,
               ),
             ],
           ),

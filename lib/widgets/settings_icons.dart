@@ -94,6 +94,29 @@ enum SettingsGlyph {
   serverPreferences,
   menu,
   search,
+
+  // 桌面端（Windows 三栏壳与编辑工具栏）
+  more,
+  chat,
+  checklist,
+  quote,
+  list,
+  codeBlock,
+  rule,
+  attachment,
+  sort,
+  openExternal,
+
+  // Wave 4 收官：窗口标题栏 / 编辑工具栏 / 灯箱 / 提示反馈补齐
+  captionMinimize,
+  captionMaximize,
+  captionRestore,
+  zen,
+  zoomIn,
+  zoomOut,
+  rotateCw,
+  fitWindow,
+  error,
 }
 
 /// 24 × 24 网格上的路径数据。全部按「一笔画完」的方式拼接，`Path.parse` 直接吃。
@@ -364,6 +387,72 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
 
   // 放大镜：搜索。镜框圆由 _glyphCircles 提供，只留斜柄。
   SettingsGlyph.search: 'M15.4 15.4L20.2 20.2',
+
+  // 三个圆点：更多操作。圆由 _glyphCircles 提供。
+  SettingsGlyph.more: '',
+
+  // 气泡 + 两行字：问笔记 / 对话。
+  SettingsGlyph.chat:
+      'M4.8 5.4h14.4v9.6H11.2L7 18.6V15H4.8zM8.2 9h7.6M8.2 11.8h4.8',
+
+  // 两行勾选：待办事项。
+  SettingsGlyph.checklist:
+      'M4.6 8.4l1.8 1.8 3.4-3.8M11.4 8.4h8.2M4.6 15.4l1.8 1.8 3.4-3.8M11.4 15.4h8.2',
+
+  // 一对引号：引用块。
+  SettingsGlyph.quote:
+      'M6.4 16.4c2.2-.4 3.8-2 4.2-4.4H6.6V7.4h4.4v4.4c0 3.4-1.8 5.4-4.6 6.4'
+          'M14 16.4c2.2-.4 3.8-2 4.2-4.4h-4V7.4h4.4v4.4c0 3.4-1.8 5.4-4.6 6.4',
+
+  // 无序列表：三条横线，圆点由 _glyphCircles 提供。
+  SettingsGlyph.list: 'M9.4 7h10.4M9.4 12h10.4M9.4 17h10.4',
+
+  // 代码块：方框 + 尖括号。
+  SettingsGlyph.codeBlock:
+      'M4.2 5.6h15.6v12.8H4.2zM9.2 10.2L7.2 12l2 1.8M14.8 10.2l2 1.8-2 1.8',
+
+  // 分割线：一条横线。
+  SettingsGlyph.rule: 'M4 12h16',
+
+  // 回形针：附件。
+  SettingsGlyph.attachment:
+      'M16.4 8.4l-7 7a2.1 2.1 0 002.97 2.97l7.2-7.2a4 4 0 00-5.66-5.66'
+          'l-7.8 7.8a5.7 5.7 0 007.2 7.2l5.2-5.2',
+
+  // 上下箭头：排序。
+  SettingsGlyph.sort: 'M8 5.2v13.6M5 8.2l3-3 3 3M16 18.8V5.2M13 15.8l3 3 3-3',
+
+  // 方框 + 右上箭头：在独立页面打开。
+  SettingsGlyph.openExternal:
+      'M13.6 4.8h5.6v5.6M19.2 4.8L11 13M9.4 6.8H5.4v11.8h11.8v-4',
+
+  // 窗口最小化：一条短横线。
+  SettingsGlyph.captionMinimize: 'M5.6 12h12.8',
+
+  // 窗口最大化：细线方框。
+  SettingsGlyph.captionMaximize: 'M5.4 5.4h13.2v13.2H5.4z',
+
+  // 窗口还原：两个错位叠放的方框。
+  SettingsGlyph.captionRestore: 'M8.4 8.4h10.4v10.4H8.4zM5.2 15.4V5.2h10.2',
+
+  // 禅模式：四角取景框 + 三行渐短正文线。
+  SettingsGlyph.zen: 'M4.4 8V4.4H8M16 4.4h3.6V8M19.6 16v3.6H16M8 19.6H4.4V16'
+      'M9 9.6h6M9 12.6h6M9 15.6h3.6',
+
+  // 放大 / 缩小：镜柄与加减号，镜框圆走 _glyphCircles。
+  SettingsGlyph.zoomIn: 'M15.4 15.4L20.2 20.2M10.8 8.2v5.2M8.2 10.8h5.2',
+  SettingsGlyph.zoomOut: 'M15.4 15.4L20.2 20.2M8.2 10.8h5.2',
+
+  // 顺时针旋转：环形箭头。
+  SettingsGlyph.rotateCw: 'M19.3 12a7.3 7.3 0 11-2.4-5.4M19.3 4.7v4.6h-4.6',
+
+  // 适应窗口：四角取景框 + 中心小方框。
+  SettingsGlyph.fitWindow:
+      'M4.4 9V4.4H9M15 4.4h4.6V9M19.6 15v4.6H15M9 19.6H4.4V15'
+          'M9 9h6v6H9z',
+
+  // 圆圈感叹号：错误反馈。圆由 _glyphCircles 提供。
+  SettingsGlyph.error: 'M12 7.6v5M12 16.2h.01',
 };
 
 /// 圆形 / 圆点单独用 [Path.addOval] 画。
@@ -442,6 +531,29 @@ const Map<SettingsGlyph, List<List<double>>> _glyphCircles =
   ],
   SettingsGlyph.search: <List<double>>[
     <double>[10.8, 10.8, 6.3],
+  ],
+  // 更多操作的三个圆点
+  SettingsGlyph.more: <List<double>>[
+    <double>[5, 12, 1.4],
+    <double>[12, 12, 1.4],
+    <double>[19, 12, 1.4],
+  ],
+  // 无序列表的圆点
+  SettingsGlyph.list: <List<double>>[
+    <double>[5.2, 7, 1.2],
+    <double>[5.2, 12, 1.2],
+    <double>[5.2, 17, 1.2],
+  ],
+  // 放大镜镜框
+  SettingsGlyph.zoomIn: <List<double>>[
+    <double>[10.8, 10.8, 6.3],
+  ],
+  SettingsGlyph.zoomOut: <List<double>>[
+    <double>[10.8, 10.8, 6.3],
+  ],
+  // 错误提示圆圈
+  SettingsGlyph.error: <List<double>>[
+    <double>[12, 12, 8.4],
   ],
 };
 

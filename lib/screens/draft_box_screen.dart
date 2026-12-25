@@ -55,6 +55,7 @@ class _DraftBoxScreenState extends State<DraftBoxScreen> {
 
     await showModalBottomSheet<void>(
       context: context,
+      useRootNavigator: true,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => NoteEditor(

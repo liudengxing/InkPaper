@@ -3,13 +3,13 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:inkpaper/models/webdav_config.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/sync/webdav_v2.dart';
 import 'package:inkpaper/services/sync/webdav_v2_http.dart';
 import 'package:inkpaper/services/sync/webdav_v2_notes.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart' show SyncStats;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 class WebDavV2SetupRequired implements Exception {
@@ -82,7 +82,7 @@ class WebDavV2Client {
       }
       final device = binding?['device'] as String? ?? const Uuid().v4();
       if (setup) {
-        final root = backupRoot ?? await getApplicationDocumentsDirectory();
+        final root = backupRoot ?? await getAppDataDirectory();
         final folder = await Directory(p.join(root.path, 'sync', 'backups'))
             .create(recursive: true);
         await File(p.join(folder.path, 'pre_v2_${const Uuid().v4()}.json'))

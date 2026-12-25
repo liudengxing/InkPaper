@@ -31,6 +31,24 @@ class _PillProvider extends AppProvider {
         );
 
   int refreshCalls = 0;
+  NoteMediaFilter _localMediaFilter = NoteMediaFilter.all;
+
+  @override
+  NoteMediaFilter get mediaFilter => _localMediaFilter;
+
+  @override
+  bool get isMediaFilterActive => _localMediaFilter != NoteMediaFilter.all;
+
+  /// 测试不接 sqflite 平台通道：媒体筛选只更新本地状态，不触发真实查库，
+  /// 否则 `getNotesByMedia` 会一直等待平台响应导致整个测试文件挂起。
+  @override
+  Future<void> setMediaFilter(NoteMediaFilter filter) async {
+    if (_localMediaFilter == filter) {
+      return;
+    }
+    _localMediaFilter = filter;
+    notifyListeners();
+  }
 
   @override
   bool get isInitialized => true;

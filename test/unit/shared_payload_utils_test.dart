@@ -41,7 +41,10 @@ void main() {
       });
 
       expect(content, contains('file:///tmp/a.jpg'));
-      expect(content, contains('file://42'));
+      // 非字符串路径经 toLocalFileUri 规范化后不会再拼出 `file://42`（会把 42
+      // 误当主机名的非法 URI）；相对占位串 `42` 原样作为无 authority 的链接保留。
+      expect(content, contains('![图片](42)'));
+      expect(content, isNot(contains('file://42')));
     });
 
     test('turns shared file into readable file placeholder', () {

@@ -19,13 +19,13 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/obsidian_import_models.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/obsidian_attachment_persister.dart';
 import 'package:inkpaper/services/obsidian_import_contract.dart';
 import 'package:inkpaper/services/obsidian_local_id.dart';
 import 'package:inkpaper/utils/note_reference.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseExecutor;
 
 /// prepare 扫描到的 Markdown 条数超过上限。
@@ -80,7 +80,7 @@ class LocalObsidianImportService implements ObsidianImportService {
       ObsidianLocalIdScheme.resolve(identity);
 
   static Future<Directory> _defaultImagesDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory(p.join(docs.path, 'images'));
   }
 

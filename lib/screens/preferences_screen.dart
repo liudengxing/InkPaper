@@ -3,13 +3,16 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/imported_interface_font.dart';
+import 'package:inkpaper/platform/desktop_autostart_service.dart';
+import 'package:inkpaper/platform/desktop_hotkey_service.dart';
+import 'package:inkpaper/platform/desktop_window_service.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/font_download_screen.dart';
-import 'package:inkpaper/screens/sidebar_customization_screen.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/font_pack_service.dart';
 import 'package:inkpaper/services/interface_font_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -205,10 +208,9 @@ class PreferencesScreen extends StatelessWidget {
               glyph: SettingsGlyph.sidebar,
               title: l10n?.sidebarCustomization ?? '侧边栏',
               subtitle: l10n?.adjustMenuDisplay ?? '调整菜单显示与排序',
-              onTap: () => Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(
-                  builder: (_) => const SidebarCustomizationScreen(),
-                ),
+              onTap: () => pushSettingsDestination(
+                context,
+                '/preferences/sidebar-customization',
               ),
             ),
           ],
@@ -225,7 +227,10 @@ class PreferencesScreen extends StatelessWidget {
               value: isEnglish
                   ? (hiddenCount == 0 ? 'None' : '$hiddenCount')
                   : (hiddenCount == 0 ? '未设置' : '$hiddenCount 个'),
-              onTap: () => context.push('/preferences/home-tag-filter'),
+              onTap: () => pushSettingsDestination(
+                context,
+                '/preferences/home-tag-filter',
+              ),
             ),
           ],
         ),
@@ -276,6 +281,8 @@ class PreferencesScreen extends StatelessWidget {
             ),
           ],
         ),
+        // Wave 2：Windows 桌面端专属配置（关闭行为 / 全局速记热键）。
+        if (PlatformCapabilities.isDesktop) const _DesktopPreferencesSection(),
         SettingsSection(
           title: l10n?.other ?? '其他',
           children: [
@@ -722,5 +729,199 @@ class PreferencesScreen extends StatelessWidget {
       default:
         return l10n?.languageSystem ?? '跟随系统';
     }
+  }
+}
+
+/// Wave 2：Windows 桌面端专属配置区块。
+///
+/// 仅桌面宿主渲染（`PlatformCapabilities.isDesktop`）：
+/// - 关闭行为：最小化到托盘 / 退出（`DesktopWindowService.setCloseAction`）；
+/// - 全局速记热键 `Ctrl+Shift+N` 开关（`DesktopHotkeyService.setEnabled`），
+///   注册失败（被其他应用占用等）时在该行副标题给出降级原因。
+class _DesktopPreferencesSection extends StatefulWidget {
+  const _DesktopPreferencesSection();
+
+  @override
+  State<_DesktopPreferencesSection> createState() =>
+      _DesktopPreferencesSectionState();
+}
+
+class _DesktopPreferencesSectionState
+    extends State<_DesktopPreferencesSection> {
+  bool _minimizeToTray = false;
+  bool _hotkeyEnabled = true;
+  bool _hotkeyBusy = false;
+  DesktopHotkeyStatus _hotkeyStatus = DesktopHotkeyStatus.idle;
+  String? _hotkeyError;
+  bool _autostartEnabled = false;
+  bool _silentStartEnabled = false;
+  bool _autostartBusy = false;
+  DesktopAutostartStatus _autostartStatus = DesktopAutostartStatus.idle;
+  String? _autostartError;
+
+  @override
+  void initState() {
+    super.initState();
+    final window = DesktopWindowService.instance;
+    _minimizeToTray = window.closeAction == DesktopCloseAction.minimizeToTray;
+    final hotkey = DesktopHotkeyService.instance;
+    _hotkeyEnabled = hotkey.isEnabled;
+    _hotkeyStatus = hotkey.status;
+    _hotkeyError = hotkey.lastError;
+    final autostart = DesktopAutostartService.instance;
+    _syncAutostartState(autostart);
+    if (autostart.status == DesktopAutostartStatus.idle) {
+      unawaited(
+        autostart.ensureInitialized().then((_) {
+          if (!mounted) {
+            return;
+          }
+          setState(() => _syncAutostartState(autostart));
+        }),
+      );
+    }
+  }
+
+  void _syncAutostartState(DesktopAutostartService service) {
+    _autostartEnabled = service.isEnabled;
+    _silentStartEnabled = service.isSilentStart;
+    _autostartStatus = service.status;
+    _autostartError = service.lastError;
+  }
+
+  Future<void> _setAutostart(bool value) async {
+    if (_autostartBusy) {
+      return;
+    }
+    setState(() => _autostartBusy = true);
+    final service = DesktopAutostartService.instance;
+    try {
+      await service.setEnabled(value);
+    } on Object catch (error) {
+      _autostartError = error.toString();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _autostartBusy = false;
+      _syncAutostartState(service);
+    });
+  }
+
+  Future<void> _setSilentStart(bool value) async {
+    if (_autostartBusy) {
+      return;
+    }
+    setState(() => _autostartBusy = true);
+    final service = DesktopAutostartService.instance;
+    try {
+      await service.setSilentStart(value);
+    } on Object catch (error) {
+      _autostartError = error.toString();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _autostartBusy = false;
+      _syncAutostartState(service);
+    });
+  }
+
+  String get _autostartSubtitle {
+    switch (_autostartStatus) {
+      case DesktopAutostartStatus.active:
+        return '已开启：登录 Windows 后自动启动 InkPaper';
+      case DesktopAutostartStatus.failed:
+        return '注册失败${_autostartError == null ? '' : '：$_autostartError'}';
+      case DesktopAutostartStatus.idle:
+      case DesktopAutostartStatus.disabled:
+        return _autostartEnabled
+            ? '登录 Windows 后自动启动 InkPaper'
+            : '已关闭：登录 Windows 后不自动启动';
+    }
+  }
+
+  Future<void> _setMinimizeToTray(bool value) async {
+    setState(() => _minimizeToTray = value);
+    await DesktopWindowService.instance.setCloseAction(
+      value ? DesktopCloseAction.minimizeToTray : DesktopCloseAction.exit,
+    );
+  }
+
+  Future<void> _setHotkeyEnabled(bool value) async {
+    setState(() => _hotkeyBusy = true);
+    final service = DesktopHotkeyService.instance;
+    try {
+      await service.setEnabled(value);
+    } on Object catch (error) {
+      _hotkeyError = error.toString();
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _hotkeyBusy = false;
+      _hotkeyEnabled = service.isEnabled;
+      _hotkeyStatus = service.status;
+      _hotkeyError = service.lastError;
+    });
+  }
+
+  String get _hotkeySubtitle {
+    if (!_hotkeyEnabled) {
+      return '已关闭：不会在后台注册 Ctrl+Shift+N 全局速记热键';
+    }
+    switch (_hotkeyStatus) {
+      case DesktopHotkeyStatus.active:
+        return '已生效：任意应用中按 Ctrl+Shift+N 唤起窗口并新建速记';
+      case DesktopHotkeyStatus.failed:
+        return '注册失败（可能被其他应用占用）${_hotkeyError == null ? '' : '：$_hotkeyError'}';
+      case DesktopHotkeyStatus.idle:
+      case DesktopHotkeyStatus.disabled:
+        return '任意应用中按 Ctrl+Shift+N 唤起窗口并新建速记';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SettingsSection(
+      title: '桌面端',
+      children: [
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.devices,
+          title: '关闭窗口时最小化到托盘',
+          subtitle: _minimizeToTray
+              ? '已开启：点击关闭仅隐藏窗口并驻留系统托盘，可从托盘菜单退出'
+              : '已关闭：点击关闭直接退出应用',
+          value: _minimizeToTray,
+          onChanged: _setMinimizeToTray,
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.key,
+          title: '全局速记热键 (Ctrl+Shift+N)',
+          subtitle: _hotkeySubtitle,
+          value: _hotkeyEnabled,
+          onChanged: _hotkeyBusy ? null : _setHotkeyEnabled,
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.bolt,
+          title: '开机自动启动',
+          subtitle: _autostartSubtitle,
+          value: _autostartEnabled,
+          onChanged: _autostartBusy ? null : _setAutostart,
+        ),
+        SettingsSwitchRow(
+          glyph: SettingsGlyph.eyeOff,
+          title: '静默启动到托盘',
+          subtitle: _silentStartEnabled
+              ? '已开启：开机自启时带 --minimized 启动，只驻留托盘不弹窗'
+              : '已关闭：开机自启时正常显示主窗口',
+          value: _silentStartEnabled,
+          onChanged: _autostartBusy ? null : _setSilentStart,
+        ),
+      ],
+    );
   }
 }

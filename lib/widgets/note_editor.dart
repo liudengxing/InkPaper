@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_recording.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
@@ -25,6 +26,7 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/legacy_remote_media.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/media_paths.dart';
 import 'package:inkpaper/utils/note_image_anchor.dart';
 import 'package:inkpaper/utils/note_reference.dart';
@@ -39,7 +41,6 @@ import 'package:inkpaper/widgets/note_reference_dialog.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
 import 'package:inkpaper/widgets/note_video_card.dart';
 import 'package:path/path.dart' as path;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 class NoteEditor extends StatefulWidget {
@@ -804,7 +805,7 @@ class _NoteEditorState extends State<NoteEditor>
     List<_ImageItem> newItems,
     List<String> newMdCodes,
   ) async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     final imagesDir = Directory('${appDir.path}/images');
     if (!await imagesDir.exists()) {
       await imagesDir.create(recursive: true);
@@ -828,13 +829,13 @@ class _NoteEditorState extends State<NoteEditor>
 
     newItems.add(
       _ImageItem(
-        path: 'file://$localPath',
+        path: toLocalFileUri(localPath),
         alt: MediaPaths.videoAlt,
         isVideo: true,
         sizeBytes: size,
       ),
     );
-    newMdCodes.add('![${MediaPaths.videoAlt}](file://$localPath)');
+    newMdCodes.add('![${MediaPaths.videoAlt}](${toLocalFileUri(localPath)})');
   }
 
   static String _formatBytes(int bytes) {
@@ -854,7 +855,7 @@ class _NoteEditorState extends State<NoteEditor>
     List<String> newMdCodes,
   ) async {
     // 获取应用文档目录
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     final imagesDir = Directory('${appDir.path}/images');
 
     // 确保图片目录存在
@@ -896,10 +897,10 @@ class _NoteEditorState extends State<NoteEditor>
     }
 
     // 添加到列表
-    final mdCode = '![图片](file://$localImagePath)';
+    final mdCode = '![图片](${toLocalFileUri(localImagePath)})';
     newImages.add(
       _ImageItem(
-        path: 'file://$localImagePath',
+        path: toLocalFileUri(localImagePath),
         alt: AppLocalizationsSimple.of(context)?.image ?? '图片',
       ),
     );

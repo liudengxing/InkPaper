@@ -1,0 +1,1821 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:inkpaper/config/app_config.dart';
+import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/app_storage.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
+import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/webdav_service.dart';
+import 'package:inkpaper/services/webdav_sync_engine.dart' show SyncStats;
+import 'package:inkpaper/utils/local_file_uri.dart';
+import 'package:inkpaper/utils/logger.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+import 'package:webdav_client/webdav_client.dart' as webdav;
+
+/// 远端同步协议版本高于当前应用时抛出（不可静默降级，避免写坏远端数据）。
+class WebDavSyncProtocolException implements Exception {
+  const WebDavSyncProtocolException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// 笔记内容指纹：只包含「内容 + 置顶 + 标签 + 提醒」，不含时间戳。
+///
+/// 两台设备只要内容语义一致就得到同一个指纹，用来做三方合并的「基线」对比。
+String syncNoteHash({
+  required String content,
+  required bool isPinned,
+  required List<String> tags,
+  DateTime? reminderTime,
+}) {
+  final sortedTags = [...tags]..sort();
+  final payload = jsonEncode(<String, Object?>{
+    'c': content,
+    'p': isPinned,
+    't': sortedTags,
+    'r': reminderTime?.toUtc().toIso8601String(),
+  });
+  return sha1.convert(utf8.encode(payload)).toString();
+}
+
+/// 软删笔记（墓碑）的指纹：只与 id 有关，保证各设备对同一条删除得到相同 hash。
+String deletedNoteHash(String noteId) =>
+    sha1.convert(utf8.encode('DELETED|$noteId')).toString();
+
+final RegExp _localFileRefPattern = RegExp(
+  r'''\]\([ \t]*(?:<(file://[^>\r\n]+)>|(file://[^)\r\n]+?))'''
+  r'''(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?[ \t]*\)|(file://[^\s)]+)''',
+);
+final RegExp _noteHashPattern = RegExp(r'^[a-f0-9]{40}$');
+final RegExp _syncFileDigestPattern = RegExp(r'^[a-f0-9]{64}$');
+
+bool _isPathSegment(String value) =>
+    value.isNotEmpty &&
+    value != '.' &&
+    value != '..' &&
+    !RegExp(r'[/\\%?#\x00-\x20]').hasMatch(value);
+
+DateTime? _parseDate(Object? value) =>
+    value is String ? DateTime.tryParse(value) : null;
+
+String _syncFileDigest(String value) =>
+    sha256.convert(utf8.encode(value)).toString();
+
+bool _isFileDigest(Object? value) =>
+    value is String && _syncFileDigestPattern.hasMatch(value);
+
+Object? _orderedJson(Object? value) => switch (value) {
+      final Map<String, dynamic> fields => <String, dynamic>{
+          for (final key in fields.keys.toList()..sort())
+            key: _orderedJson(fields[key]),
+        },
+      final List<dynamic> elements => elements.map(_orderedJson).toList(),
+      _ => value,
+    };
+
+Future<String?> _downloadIfPresent(WebDavService service, String path) async {
+  try {
+    return await service.downloadFile(path);
+  } on WebDavException catch (error) {
+    if (error.statusCode != HttpStatus.notFound) {
+      rethrow;
+    }
+    return null;
+  }
+}
+
+/// 从正文中提取所有本地 `file://` 引用（图片、附件），保持出现顺序并去重。
+List<String> extractLocalFileRefs(String content) {
+  final seen = <String>{};
+  final refs = <String>[];
+  for (final match in _localFileRefPattern.allMatches(content)) {
+    final ref = match.group(1) ?? match.group(2) ?? match.group(3)!;
+    if (seen.add(ref)) {
+      refs.add(ref);
+    }
+  }
+  return refs;
+}
+
+/// `file:///C:/a/b.png` / `file://C:\a\b.png` / `file:///data/...` → 本地文件系统路径。
+String localPathFromFileRef(String ref) {
+  var path = ref.trim();
+  if (path.endsWith(')')) {
+    path = path.substring(0, path.length - 1);
+  }
+  return localPathFromFileUri(path);
+}
+
+/// 远程同步目录下的一条笔记元数据（记录在 manifest.json 中）。
+class RemoteNoteEntry {
+  const RemoteNoteEntry({
+    required this.hash,
+    required this.updatedAt,
+    required this.deleted,
+    required this.deviceId,
+    required this.rev,
+    this.deletedAt,
+  });
+
+  factory RemoteNoteEntry.fromJson(Map<String, dynamic> json) {
+    final hash = json['hash'];
+    final updatedAt = _parseDate(json['updatedAt']);
+    final deleted = json['deleted'];
+    final deletedAt = _parseDate(json['deletedAt']);
+    final deviceId = json['deviceId'];
+    final rev = json['rev'];
+    if (hash is! String ||
+        !_noteHashPattern.hasMatch(hash) ||
+        updatedAt == null ||
+        deleted is! bool ||
+        (json['deletedAt'] != null && deletedAt == null) ||
+        (!deleted && deletedAt != null) ||
+        deviceId is! String ||
+        deviceId.isEmpty ||
+        rev is! int ||
+        rev < 1) {
+      throw const FormatException('无效的远端清单笔记条目');
+    }
+    return RemoteNoteEntry(
+      hash: hash,
+      updatedAt: updatedAt,
+      deleted: deleted,
+      deletedAt: deletedAt,
+      deviceId: deviceId,
+      rev: rev,
+    );
+  }
+
+  final String hash;
+  final DateTime updatedAt;
+  final bool deleted;
+  final DateTime? deletedAt;
+  final String deviceId;
+  final int rev;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'hash': hash,
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+        'deleted': deleted,
+        if (deletedAt != null)
+          'deletedAt': deletedAt!.toUtc().toIso8601String(),
+        'deviceId': deviceId,
+        'rev': rev,
+      };
+}
+
+/// 一条笔记在 WebDAV 上的完整文件（`sync/notes/<id>.json`）。
+class SyncNoteFile {
+  const SyncNoteFile({
+    required this.id,
+    required this.content,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.tags,
+    required this.isPinned,
+    required this.reminderTime,
+    required this.deleted,
+    required this.deletedAt,
+    required this.hash,
+    required this.deviceId,
+    required this.rev,
+    required this.assets,
+  });
+
+  factory SyncNoteFile.fromJson(Map<String, dynamic> json) {
+    return SyncNoteFile(
+      id: json['id']?.toString() ?? '',
+      content: json['content']?.toString() ?? '',
+      createdAt: DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      updatedAt: DateTime.tryParse(json['updatedAt']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      tags: (json['tags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      isPinned: json['isPinned'] == true,
+      reminderTime: DateTime.tryParse(json['reminderTime']?.toString() ?? ''),
+      deleted: json['deleted'] == true,
+      deletedAt: DateTime.tryParse(json['deletedAt']?.toString() ?? ''),
+      hash: json['hash']?.toString() ?? '',
+      deviceId: json['deviceId']?.toString() ?? '',
+      rev: (json['rev'] as num?)?.toInt() ?? 0,
+      assets: (json['assets'] as List<dynamic>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(
+            (e) => SyncAssetRef(
+              ref: e['ref']?.toString() ?? '',
+              name: e['name']?.toString() ?? '',
+              size: (e['size'] as num?)?.toInt() ?? 0,
+            ),
+          )
+          .where((a) => a.ref.isNotEmpty && a.name.isNotEmpty)
+          .toList(),
+    );
+  }
+
+  final String id;
+  final String content;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  final List<String> tags;
+  final bool isPinned;
+  final DateTime? reminderTime;
+  final bool deleted;
+  final DateTime? deletedAt;
+  final String hash;
+  final String deviceId;
+  final int rev;
+  final List<SyncAssetRef> assets;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'protocol': WebDavFolderSyncEngine.protocolVersion,
+        'id': id,
+        'content': content,
+        'createdAt': createdAt.toUtc().toIso8601String(),
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+        'tags': tags,
+        'isPinned': isPinned,
+        if (reminderTime != null)
+          'reminderTime': reminderTime!.toUtc().toIso8601String(),
+        'deleted': deleted,
+        if (deletedAt != null)
+          'deletedAt': deletedAt!.toUtc().toIso8601String(),
+        'hash': hash,
+        'deviceId': deviceId,
+        'rev': rev,
+        'assets': assets.map((a) => a.toJson()).toList(),
+      };
+}
+
+/// 笔记正文里一个本地文件引用在远端 `sync/assets/` 下的副本。
+class SyncAssetRef {
+  const SyncAssetRef({
+    required this.ref,
+    required this.name,
+    required this.size,
+  });
+
+  /// 上传设备正文里出现的原始引用（`file://...`）。
+  final String ref;
+
+  /// 内容寻址文件名：`<sha1 前 24 位><扩展名>`。
+  final String name;
+  final int size;
+
+  Map<String, dynamic> toJson() =>
+      <String, dynamic>{'ref': ref, 'name': name, 'size': size};
+}
+
+/// 本设备对某条笔记的同步基线。
+class SyncBase {
+  const SyncBase({
+    required this.baseHash,
+    required this.remoteHash,
+    required this.syncedAt,
+  });
+
+  factory SyncBase.fromJson(Map<String, dynamic> json) => SyncBase(
+        baseHash: json['baseHash']?.toString() ?? '',
+        remoteHash: json['remoteHash']?.toString() ?? '',
+        syncedAt: DateTime.tryParse(json['syncedAt']?.toString() ?? ''),
+      );
+
+  /// 上次同步时双方一致的内容指纹。
+  final String baseHash;
+
+  /// 上次同步时远端清单里的指纹（用于跳过未变化的远端文件下载）。
+  final String remoteHash;
+  final DateTime? syncedAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'baseHash': baseHash,
+        'remoteHash': remoteHash,
+        'syncedAt': syncedAt?.toUtc().toIso8601String(),
+      };
+}
+
+/// 同步状态（设备 ID、基线与冲突日志），存放在本地应用数据目录。
+class LocalSyncState {
+  LocalSyncState({
+    required this.deviceId,
+    required this.deviceName,
+    required this.platform,
+    required this.appVersion,
+    required this.lastSyncAt,
+    required this.notes,
+    required this.conflicts,
+  });
+
+  factory LocalSyncState.blank({
+    required String deviceId,
+    required String deviceName,
+    required String platform,
+    required String appVersion,
+  }) =>
+      LocalSyncState(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        platform: platform,
+        appVersion: appVersion,
+        lastSyncAt: null,
+        notes: <String, SyncBase>{},
+        conflicts: <Map<String, dynamic>>[],
+      );
+
+  factory LocalSyncState.fromJson(Map<String, dynamic> json) {
+    final notes = <String, SyncBase>{};
+    final rawNotes = json['notes'];
+    if (rawNotes is Map) {
+      rawNotes.forEach((key, value) {
+        if (key != null && value is Map) {
+          notes[key.toString()] =
+              SyncBase.fromJson(Map<String, dynamic>.from(value));
+        }
+      });
+    }
+    return LocalSyncState(
+      deviceId: json['deviceId']?.toString() ?? '',
+      deviceName: json['deviceName']?.toString() ?? '',
+      platform: json['platform']?.toString() ?? '',
+      appVersion: json['appVersion']?.toString() ?? '',
+      lastSyncAt: DateTime.tryParse(json['lastSyncAt']?.toString() ?? ''),
+      notes: notes,
+      conflicts: (json['conflicts'] as List<dynamic>? ?? const [])
+          .whereType<Map<Object?, Object?>>()
+          .map(Map<String, dynamic>.from)
+          .toList(),
+    );
+  }
+
+  String deviceId;
+  String deviceName;
+  String platform;
+  String appVersion;
+  DateTime? lastSyncAt;
+  final Map<String, SyncBase> notes;
+  final List<Map<String, dynamic>> conflicts;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'protocol': WebDavFolderSyncEngine.protocolVersion,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+        'platform': platform,
+        'appVersion': appVersion,
+        'lastSyncAt': lastSyncAt?.toUtc().toIso8601String(),
+        'notes': notes.map((key, value) => MapEntry(key, value.toJson())),
+        'conflicts': conflicts,
+      };
+}
+
+class _LocalSnapshot {
+  _LocalSnapshot({
+    required this.note,
+    required this.deleted,
+    required this.hash,
+  });
+
+  factory _LocalSnapshot.fromNote(Note note) {
+    final deleted = note.rowStatus == 'DELETED' || note.isDeleted;
+    return _LocalSnapshot(
+      note: note,
+      deleted: deleted,
+      hash: deleted
+          ? deletedNoteHash(note.id)
+          : syncNoteHash(
+              content: note.content,
+              isPinned: note.isPinned,
+              // 标签一律从正文重新提取：历史数据里 note.tags 可能没回填，直接
+              // 用存储值会让同一篇笔记在两台设备上算出不同指纹。
+              tags: Note.extractTagsFromContent(note.content),
+              reminderTime: note.reminderTime,
+            ),
+    );
+  }
+
+  final Note note;
+  final bool deleted;
+  final String hash;
+}
+
+class _SyncRunLog {
+  int errors = 0;
+  final List<String> errorSamples = <String>[];
+
+  void error(String message) {
+    errors++;
+    Log.custom('WebDavSync').warning(message);
+    if (errorSamples.length < 20) {
+      errorSamples.add(message);
+    }
+  }
+}
+
+typedef _RemoteManifest = ({
+  String? raw,
+  Map<String, dynamic> payload,
+  Map<String, dynamic> rawNotes,
+  Map<String, RemoteNoteEntry> notes,
+  Map<String, dynamic> devices,
+});
+
+class _PendingNoteWrites {
+  _PendingNoteWrites(this.directory, _RemoteManifest manifest)
+      : manifestDigest = _syncFileDigest(manifest.raw!),
+        previousNotes = manifest.rawNotes;
+
+  final Directory directory;
+  final String manifestDigest;
+  final Map<String, dynamic> previousNotes;
+  final _completed = <String, ({File file, String bodyDigest})>{};
+  bool writeInFlight = false;
+
+  Future<void> upload(
+    WebDavService service,
+    String notesDirectory,
+    String id,
+    String body,
+    RemoteNoteEntry entry, {
+    required String? previousBody,
+  }) async {
+    final path = '$notesDirectory$id.json';
+    if (await _downloadIfPresent(service, path) != previousBody) {
+      throw StateError('远端正文已变化，请重试：$id');
+    }
+    await directory.create(recursive: true);
+    final file = File(p.join(directory.path, '${_syncFileDigest(id)}.json'));
+    if (await file.exists()) {
+      throw StateError('本地 WebDAV 写入意图尚未完成：$id');
+    }
+    final bodyDigest = _syncFileDigest(body);
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(
+      jsonEncode(<String, dynamic>{
+        'id': id,
+        'manifest': manifestDigest,
+        'previousEntry': previousNotes[id],
+        'previousBody':
+            previousBody == null ? null : _syncFileDigest(previousBody),
+        'body': bodyDigest,
+        'entry': entry.toJson(),
+      }),
+      flush: true,
+    );
+    await temporary.rename(file.path);
+    writeInFlight = true;
+    try {
+      await service.uploadFile(path, body);
+    } on WebDavException catch (error) {
+      final status = error.statusCode;
+      if (status != null &&
+          status >= 400 &&
+          status < 500 &&
+          status != HttpStatus.requestTimeout &&
+          status != 499) {
+        try {
+          if (await _downloadIfPresent(service, path) == previousBody) {
+            await file.delete();
+            writeInFlight = false;
+          }
+        } on Object {
+          // 无法确认或清理时，保留意图并停止本轮提交。
+        }
+      }
+      // 超时、连接异常和服务端错误可能发生在远端实际落盘之后。
+      rethrow;
+    }
+    _completed[id] = (file: file, bodyDigest: bodyDigest);
+    writeInFlight = false;
+  }
+
+  Future<void> verifyBodies(WebDavService service, String syncRoot) async {
+    for (final MapEntry(key: id, value: intent) in _completed.entries) {
+      final raw =
+          await _downloadIfPresent(service, '${syncRoot}notes/$id.json');
+      if (raw == null || _syncFileDigest(raw) != intent.bodyDigest) {
+        throw StateError('远端正文已变化，清单未提交：$id');
+      }
+    }
+  }
+
+  Future<void> clearCompleted() async {
+    for (final intent in _completed.values) {
+      await intent.file.delete();
+    }
+  }
+}
+
+/// WebDAV 文件级双向同步引擎（InkPaper Sync Protocol v1）。
+///
+/// 与旧的 `notes.json` 整包备份/恢复完全独立：数据放在
+/// `<fullSyncPath>sync/` 下，一条笔记一个 JSON 文件，manifest.json 是提交点。
+/// 复用现有 [WebDavService] 做全部网络通信，不引入新的服务端组件。
+///
+/// 合并规则（三方对比：本地指纹 / 远端指纹 / 本地基线指纹）：
+/// - 只有一边变化：上传或下载那一边。
+/// - 两边都改：保留本地版本为原笔记，另建一条「冲突副本」保存对方版本，两边都不丢。
+/// - 一边删除、另一边没改：传播删除（远端记录墓碑并归档到 trash/，本端进最近删除）。
+/// - 一边删除、另一边有修改：保留修改版本并记录冲突。
+class WebDavFolderSyncEngine {
+  WebDavFolderSyncEngine(
+    this._service,
+    this._database, {
+    String? stateFilePath,
+    String? deviceName,
+    DateTime Function()? clock,
+  })  : _stateFilePathOverride = stateFilePath,
+        _deviceNameOverride = deviceName,
+        _clock = clock ?? DateTime.now;
+
+  static const int protocolVersion = 1;
+  static const int _maxConflictLog = 30;
+  static const Duration _tombstoneRetention = Duration(days: 180);
+
+  /// 单个附件参与同步的体积上限（超过的大视频跳过并计入 unavailable）。
+  static const int maxAssetBytes = 64 * 1024 * 1024;
+
+  final WebDavService _service;
+  final DatabaseService _database;
+  final String? _stateFilePathOverride;
+  final String? _deviceNameOverride;
+  final DateTime Function() _clock;
+  bool _running = false;
+
+  Future<SyncStats> sync() async {
+    if (_running) {
+      throw StateError('WebDAV 同步正在进行中，请稍后再试');
+    }
+    _running = true;
+    try {
+      return await _run();
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<String> _stateFilePath() async {
+    final override = _stateFilePathOverride;
+    if (override != null && override.isNotEmpty) {
+      return override;
+    }
+    final appData = await getAppDataDirectory();
+    final dir = Directory(p.join(appData.path, 'sync'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return p.join(dir.path, 'state.json');
+  }
+
+  Future<LocalSyncState> readState() async {
+    final path = await _stateFilePath();
+    final file = File(path);
+    if (!await file.exists()) {
+      return _createState();
+    }
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) {
+        return _createState();
+      }
+      final state = LocalSyncState.fromJson(
+        Map<String, dynamic>.from(decoded),
+      );
+      if (state.deviceId.isEmpty) {
+        // 状态文件损坏/不完整：保留冲突日志，重新签发设备 ID。
+        final fresh = _createState();
+        fresh.conflicts.addAll(state.conflicts);
+        return fresh;
+      }
+      state.deviceName = _deviceNameOverride ??
+          (state.deviceName.isEmpty ? _defaultDeviceName() : state.deviceName);
+      state.platform = _platformLabel();
+      state.appVersion = AppConfig.appVersion;
+      return state;
+    } on Object catch (error) {
+      Log.custom('WebDavSync').warning('读取同步状态失败，将重新初始化: $error');
+      return _createState();
+    }
+  }
+
+  LocalSyncState _createState() {
+    return LocalSyncState.blank(
+      deviceId: const Uuid().v4(),
+      deviceName: _deviceNameOverride ?? _defaultDeviceName(),
+      platform: _platformLabel(),
+      appVersion: AppConfig.appVersion,
+    );
+  }
+
+  String _defaultDeviceName() {
+    var host = '';
+    try {
+      host = Platform.localHostname;
+    } on Object {
+      host = '';
+    }
+    if (host.trim().isEmpty) {
+      host = '${_platformLabel()} 设备';
+    }
+    return host.trim();
+  }
+
+  String _platformLabel() {
+    if (PlatformCapabilities.isWindows) {
+      return 'windows';
+    }
+    if (PlatformCapabilities.isAndroid) {
+      return 'android';
+    }
+    if (PlatformCapabilities.isMacOS) {
+      return 'macos';
+    }
+    if (PlatformCapabilities.isIOS) {
+      return 'ios';
+    }
+    if (PlatformCapabilities.isLinux) {
+      return 'linux';
+    }
+    return 'unknown';
+  }
+
+  Future<void> _saveState(LocalSyncState state) async {
+    final path = await _stateFilePath();
+    final tmp = File('$path.tmp');
+    await tmp.writeAsString(jsonEncode(state.toJson()), flush: true);
+    try {
+      await tmp.rename(path);
+    } on FileSystemException {
+      // 某些平台不允许 rename 覆盖已存在文件：先删再改名。
+      final target = File(path);
+      if (await target.exists()) {
+        await target.delete();
+      }
+      await tmp.rename(path);
+    }
+  }
+
+  Future<SyncStats> _run() async {
+    final config = _service.config;
+    if (config == null || !config.isValid) {
+      throw Exception('WebDAV 配置未设置');
+    }
+    final now = _clock();
+    final log = _SyncRunLog();
+    final statePath = await _stateFilePath();
+    final hadStateFile = await File(statePath).exists();
+    final state = await readState();
+    final isFirstSyncForDevice = state.lastSyncAt == null;
+
+    final baseDir = config.fullSyncPath.endsWith('/')
+        ? config.fullSyncPath
+        : '${config.fullSyncPath}/';
+    final syncRoot = '${baseDir}sync/';
+    var manifest = await _readManifest(
+      syncRoot,
+      allowInitialize:
+          !hadStateFile && state.lastSyncAt == null && state.notes.isEmpty,
+    );
+    final pendingDirectory = Directory(
+      p.join(
+        '$statePath.pending',
+        _syncFileDigest(
+          jsonEncode([config.serverUrl, config.username, syncRoot]),
+        ),
+      ),
+    );
+
+    // 备份失败时中止，避免在无法恢复本地数据的情况下开始首次同步。
+    if (isFirstSyncForDevice) {
+      await _backupLocalBeforeFirstSync(now);
+    }
+
+    // 清单通过校验后才允许创建远端目录。
+    await _service.createFolder(syncRoot);
+    if (manifest.raw == null) {
+      final emptyManifest = _encodeManifest(
+        manifest.notes,
+        manifest.devices,
+        state.deviceId,
+        now,
+      );
+      await _writeManifest(syncRoot, emptyManifest, previous: null);
+      manifest = _decodeManifest(emptyManifest);
+    }
+    final recovered = await _recoverPendingWrites(
+      pendingDirectory,
+      syncRoot,
+      manifest,
+      state,
+      now,
+    );
+    if (recovered != null) {
+      manifest = _decodeManifest(recovered);
+    }
+    // 正文意图绑定到设备 ID，首次同步也要在写正文之前保存该 ID。
+    if (!hadStateFile || state.lastSyncAt == null) {
+      await _saveState(state);
+    }
+    final remoteEntries = manifest.notes;
+    final devices = manifest.devices;
+    for (final dir in _syncSubdirectories) {
+      await _service.createFolder('$syncRoot$dir/');
+    }
+
+    // 4. 本地快照（含软删行，用来传播删除）。
+    final local = <String, _LocalSnapshot>{};
+    for (final note in await _database.getNotes()) {
+      local[note.id] = _LocalSnapshot.fromNote(note);
+    }
+    for (final note in await _database.getDeletedNotes()) {
+      local[note.id] = _LocalSnapshot.fromNote(note);
+    }
+
+    // 5. 远端资源文件列表（内容寻址，存在即同内容）。
+    var remoteAssets = <String>{};
+    try {
+      final files = await _service.listFiles('${syncRoot}assets/');
+      remoteAssets = files.map((f) => f.name).whereType<String>().toSet();
+    } on Object catch (error) {
+      Log.custom('WebDavSync').warning('列出远端资源失败: $error');
+    }
+
+    final session = _SyncSession(
+      service: _service,
+      database: _database,
+      state: state,
+      now: now,
+      log: log,
+      syncRoot: syncRoot,
+      remoteEntries: Map<String, RemoteNoteEntry>.from(remoteEntries),
+      manifestNotes: Map<String, RemoteNoteEntry>.from(remoteEntries),
+      devices: devices,
+      local: local,
+      remoteAssets: remoteAssets,
+      pendingWrites: _PendingNoteWrites(pendingDirectory, manifest),
+    );
+
+    final ids = <String>{
+      ...local.keys,
+      ...remoteEntries.keys,
+      ...state.notes.keys,
+    }.toList()
+      ..sort();
+
+    for (final id in ids) {
+      try {
+        await session.processNote(id);
+      } on Object catch (error) {
+        log.error('笔记 $id 同步失败：$error');
+        if (session.pendingWrites.writeInFlight) {
+          // PUT 报错时远端可能已经落盘，保留原清单供下次核验。
+          return session.stats(committed: false);
+        }
+      }
+    }
+
+    // 6. 清理超过保留期的墓碑（仅清理既不在本地也不在本轮改动中的）。
+    final pruned = session.manifestNotes;
+    final expiredIds = <String>[];
+    pruned.forEach((id, entry) {
+      if (!entry.deleted || session.touchedIds.contains(id)) {
+        return;
+      }
+      final deletedAt = entry.deletedAt ?? entry.updatedAt;
+      if (now.difference(deletedAt) > _tombstoneRetention &&
+          !local.containsKey(id)) {
+        expiredIds.add(id);
+      }
+    });
+    for (final id in expiredIds) {
+      pruned.remove(id);
+    }
+
+    // 7. 写设备信息 + manifest（提交点：所有笔记文件先落盘，manifest 最后写）。
+    final nowIso = now.toUtc().toIso8601String();
+    devices[state.deviceId] = <String, dynamic>{
+      'name': state.deviceName,
+      'platform': state.platform,
+      'lastSyncAt': nowIso,
+      'appVersion': state.appVersion,
+    };
+    await _service.uploadFile(
+      '${syncRoot}devices/${state.deviceId}.json',
+      jsonEncode(<String, dynamic>{
+        'protocol': protocolVersion,
+        'deviceId': state.deviceId,
+        'name': state.deviceName,
+        'platform': state.platform,
+        'appVersion': state.appVersion,
+        'lastSyncAt': nowIso,
+      }),
+    );
+    await session.pendingWrites.verifyBodies(_service, syncRoot);
+    final manifestJson = _encodeManifest(
+      pruned,
+      devices,
+      state.deviceId,
+      now,
+      previous: manifest,
+    );
+    await _writeManifest(syncRoot, manifestJson, previous: manifest.raw);
+
+    // 8. 保存本地状态（基线与冲突日志）。
+    state.lastSyncAt = now;
+    state.conflicts.addAll(session.newConflicts);
+    if (state.conflicts.length > _maxConflictLog) {
+      state.conflicts.removeRange(
+        0,
+        state.conflicts.length - _maxConflictLog,
+      );
+    }
+    await _saveState(state);
+    await session.pendingWrites.clearCompleted();
+
+    // 9. 一致性检查：本轮涉及的笔记，本地指纹必须与写入 manifest 的指纹一致。
+    final mismatches = await session.verifyConsistency(pruned);
+    for (final message in mismatches) {
+      log.error(message);
+    }
+
+    Log.custom('WebDavSync').info(
+      '同步完成：上传 ${session.uploaded}，下载 ${session.downloaded}，'
+      '删除 ${session.deleted}，冲突 ${session.conflicts}，错误 ${log.errors}',
+    );
+
+    return session.stats(committed: true);
+  }
+
+  static const _syncSubdirectories = {'notes', 'devices', 'trash', 'assets'};
+
+  Future<_RemoteManifest> _readManifest(
+    String syncRoot, {
+    required bool allowInitialize,
+  }) async {
+    final raw = await _downloadIfPresent(_service, '${syncRoot}manifest.json');
+    if (raw == null) {
+      if (!allowInitialize) {
+        throw StateError('远端同步清单缺失，请恢复清单后重试');
+      }
+      await _verifyEmptySyncDirectory(syncRoot);
+      return (
+        raw: null,
+        payload: <String, dynamic>{},
+        rawNotes: <String, dynamic>{},
+        notes: <String, RemoteNoteEntry>{},
+        devices: <String, dynamic>{},
+      );
+    }
+    return _decodeManifest(raw);
+  }
+
+  _RemoteManifest _decodeManifest(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('无效的远端同步清单');
+    }
+    final protocol = decoded['protocol'];
+    if (protocol is int && protocol > protocolVersion) {
+      throw WebDavSyncProtocolException(
+        '远端同步协议版本 $protocol 高于当前应用支持的 $protocolVersion，请先升级应用',
+      );
+    }
+    if (protocol is! int || protocol != protocolVersion) {
+      throw WebDavSyncProtocolException('无效的远端同步协议版本：$protocol');
+    }
+
+    final notes = decoded['notes'];
+    final devices = decoded['devices'];
+    if (notes is! Map<String, dynamic> || devices is! Map<String, dynamic>) {
+      throw const FormatException('远端同步清单缺少有效的笔记或设备映射');
+    }
+    final entries = <String, RemoteNoteEntry>{};
+    for (final MapEntry(key: id, value: value) in notes.entries) {
+      if (!_isPathSegment(id) || value is! Map<String, dynamic>) {
+        throw FormatException('无效的远端清单笔记条目：$id');
+      }
+      final entry = RemoteNoteEntry.fromJson(value);
+      if (entry.deleted && entry.hash != deletedNoteHash(id)) {
+        throw FormatException('远端清单墓碑指纹不匹配：$id');
+      }
+      entries[id] = entry;
+    }
+    for (final MapEntry(key: id, value: value) in devices.entries) {
+      if (!_isPathSegment(id) || value is! Map<String, dynamic>) {
+        throw FormatException('无效的远端清单设备条目：$id');
+      }
+    }
+    return (
+      raw: raw,
+      payload: decoded,
+      rawNotes: notes,
+      notes: entries,
+      devices: Map<String, dynamic>.of(devices),
+    );
+  }
+
+  String _encodeManifest(
+    Map<String, RemoteNoteEntry> notes,
+    Map<String, dynamic> devices,
+    String deviceId,
+    DateTime now, {
+    _RemoteManifest? previous,
+  }) {
+    final ids = notes.keys.toList()..sort();
+    return jsonEncode(<String, dynamic>{
+      ...?previous?.payload,
+      'protocol': protocolVersion,
+      'updatedAt': now.toUtc().toIso8601String(),
+      'updatedBy': deviceId,
+      'devices': devices,
+      'notes': <String, dynamic>{
+        for (final id in ids)
+          id: identical(notes[id], previous?.notes[id])
+              ? previous!.rawNotes[id]
+              : notes[id]!.toJson(),
+      },
+    });
+  }
+
+  Future<void> _writeManifest(
+    String syncRoot,
+    String raw, {
+    required String? previous,
+  }) async {
+    final path = '${syncRoot}manifest.json';
+    if (await _downloadIfPresent(_service, path) != previous) {
+      throw StateError('远端同步清单已变化，请重试');
+    }
+    await _service.uploadFile(path, raw);
+  }
+
+  Future<String?> _recoverPendingWrites(
+    Directory directory,
+    String syncRoot,
+    _RemoteManifest manifest,
+    LocalSyncState state,
+    DateTime now,
+  ) async {
+    if (!await directory.exists()) {
+      return null;
+    }
+    final manifestDigest = _syncFileDigest(manifest.raw!);
+    final recovered = Map<String, RemoteNoteEntry>.of(manifest.notes);
+    final synced = <String, RemoteNoteEntry>{};
+    final completed = <File>[];
+    var needsCommit = false;
+    await for (final file in directory.list(followLinks: false)) {
+      if (file is! File || !file.path.endsWith('.json')) {
+        continue;
+      }
+      final intent = jsonDecode(await file.readAsString());
+      if (intent is! Map<String, dynamic> ||
+          intent['id'] is! String ||
+          !_isPathSegment(intent['id'] as String) ||
+          p.basename(file.path) !=
+              '${_syncFileDigest(intent['id'] as String)}.json' ||
+          !_isFileDigest(intent['manifest']) ||
+          !_isFileDigest(intent['body']) ||
+          (intent['previousEntry'] != null &&
+              intent['previousEntry'] is! Map<String, dynamic>) ||
+          (intent['previousBody'] != null &&
+              !_isFileDigest(intent['previousBody'])) ||
+          intent['entry'] is! Map<String, dynamic>) {
+        throw const FormatException('本地 WebDAV 写入意图无效');
+      }
+      final id = intent['id'] as String;
+      final entry = RemoteNoteEntry.fromJson(
+        intent['entry'] as Map<String, dynamic>,
+      );
+      if (entry.deviceId != state.deviceId || entry.deleted) {
+        throw StateError('本地 WebDAV 写入意图设备不匹配：$id');
+      }
+      final raw =
+          await _downloadIfPresent(_service, '${syncRoot}notes/$id.json');
+      final digest = raw == null ? null : _syncFileDigest(raw);
+      final alreadyCommitted = jsonEncode(manifest.notes[id]?.toJson()) ==
+          jsonEncode(entry.toJson());
+      if (raw != null && digest == intent['body']) {
+        _SyncSession._decodeRecord(id, raw, expected: entry);
+        if (!alreadyCommitted) {
+          final targetUnchanged = intent.containsKey('previousEntry') &&
+              jsonEncode(_orderedJson(intent['previousEntry'])) ==
+                  jsonEncode(_orderedJson(manifest.rawNotes[id]));
+          if (manifestDigest != intent['manifest'] && !targetUnchanged) {
+            throw StateError('远端清单的笔记条目已变化，无法恢复写入：$id');
+          }
+          recovered[id] = entry;
+          needsCommit = true;
+        }
+        synced[id] = entry;
+      } else if (alreadyCommitted || digest != intent['previousBody']) {
+        throw StateError('远端正文已变化，无法恢复笔记写入：$id');
+      }
+      completed.add(file);
+    }
+    final String? committed;
+    if (needsCommit) {
+      committed = _encodeManifest(
+        recovered,
+        manifest.devices,
+        state.deviceId,
+        now,
+        previous: manifest,
+      );
+      await _writeManifest(syncRoot, committed, previous: manifest.raw);
+    } else {
+      committed = null;
+    }
+    if (synced.isNotEmpty) {
+      for (final MapEntry(key: id, value: entry) in synced.entries) {
+        state.notes[id] = SyncBase(
+          baseHash: entry.hash,
+          remoteHash: entry.hash,
+          syncedAt: now,
+        );
+      }
+      await _saveState(state);
+    }
+    for (final file in completed) {
+      await file.delete();
+    }
+    return committed;
+  }
+
+  Future<void> _verifyEmptySyncDirectory(String syncRoot) async {
+    final List<webdav.File> children;
+    try {
+      children = await _service.listFiles(syncRoot);
+    } on WebDavException catch (error) {
+      if (error.statusCode != HttpStatus.notFound) {
+        rethrow;
+      }
+      return;
+    }
+    for (final child in children) {
+      if (child.isDir != true || !_syncSubdirectories.contains(child.name)) {
+        throw StateError('远端同步目录已有数据，请恢复清单后重试');
+      }
+      try {
+        final files = await _service.listFiles('$syncRoot${child.name}/');
+        if (files.isNotEmpty) {
+          throw StateError('远端同步目录已有数据，请恢复清单后重试');
+        }
+      } on WebDavException catch (error) {
+        if (error.statusCode != HttpStatus.notFound) {
+          rethrow;
+        }
+      }
+    }
+  }
+
+  /// 首次同步前把全部本地笔记导出为 JSON 文件存到 `<appData>/sync/backups/`。
+  Future<String> _backupLocalBeforeFirstSync(DateTime now) async {
+    final appData = await getAppDataDirectory();
+    final dir = Directory(p.join(appData.path, 'sync', 'backups'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    final json = await _database.exportNotesToJson();
+    final stamp = now.toUtc().toIso8601String().replaceAll(RegExp('[:.]'), '-');
+    final file = File(p.join(dir.path, 'pre_sync_$stamp.json'));
+    await file.writeAsString(json, flush: true);
+    return file.path;
+  }
+}
+
+class _SyncSession {
+  _SyncSession({
+    required this.service,
+    required this.database,
+    required this.state,
+    required this.now,
+    required this.log,
+    required this.syncRoot,
+    required this.remoteEntries,
+    required this.manifestNotes,
+    required this.devices,
+    required this.local,
+    required this.remoteAssets,
+    required this.pendingWrites,
+  });
+
+  final WebDavService service;
+  final DatabaseService database;
+  final LocalSyncState state;
+  final DateTime now;
+  final _SyncRunLog log;
+  final String syncRoot;
+  final Map<String, RemoteNoteEntry> remoteEntries;
+  final Map<String, RemoteNoteEntry> manifestNotes;
+  final Map<String, dynamic> devices;
+  final Map<String, _LocalSnapshot> local;
+  final Set<String> remoteAssets;
+  final _PendingNoteWrites pendingWrites;
+  final Set<String> touchedIds = <String>{};
+  final List<Map<String, dynamic>> newConflicts = <Map<String, dynamic>>[];
+
+  int uploaded = 0;
+  int downloaded = 0;
+  int deleted = 0;
+  int conflicts = 0;
+  int assetsUploaded = 0;
+  int assetsSkipped = 0;
+  int assetsUnavailable = 0;
+
+  SyncStats stats({required bool committed}) => SyncStats(
+        uploaded: committed ? uploaded : 0,
+        downloaded: downloaded,
+        deleted: committed ? deleted : 0,
+        conflicts: committed ? conflicts : 0,
+        errors: log.errors,
+        errorSamples: List<String>.unmodifiable(log.errorSamples),
+        resourceUploaded: assetsUploaded,
+        resourceSkipped: assetsSkipped,
+        resourcesUnavailable: assetsUnavailable,
+      );
+
+  String get _notesDir => '${syncRoot}notes/';
+  String get _trashDir => '${syncRoot}trash/';
+  String get _assetsDir => '${syncRoot}assets/';
+
+  Future<void> processNote(String id) async {
+    if (touchedIds.contains(id)) {
+      return;
+    }
+    final localSnap = local[id];
+    final remote = remoteEntries[id];
+    final base = state.notes[id]?.baseHash;
+
+    // ── 本地没有这条笔记 ──────────────────────────────────────────────────
+    if (localSnap == null) {
+      if (remote == null) {
+        state.notes.remove(id);
+        return;
+      }
+      if (remote.deleted) {
+        state.notes[id] = SyncBase(
+          baseHash: remote.hash,
+          remoteHash: remote.hash,
+          syncedAt: now,
+        );
+        return;
+      }
+      await _applyRemoteNote(id, remote, expected: null);
+      return;
+    }
+
+    // ── 远端没有这条笔记 ──────────────────────────────────────────────────
+    if (remote == null) {
+      if (localSnap.deleted) {
+        if (base != null) {
+          // 远端曾经有、现在 manifest 里没了：补写墓碑，避免对端复活。
+          await _propagateTombstone(localSnap);
+        } else {
+          state.notes.remove(id);
+        }
+        return;
+      }
+      await _uploadLocalNote(localSnap);
+      return;
+    }
+
+    // ── 两边都有 ──────────────────────────────────────────────────────────
+    final localHash = localSnap.hash;
+    final changedLocal = localHash != base;
+    final changedRemote = remote.hash != state.notes[id]?.remoteHash;
+
+    if (localHash == remote.hash) {
+      state.notes[id] = SyncBase(
+        baseHash: localHash,
+        remoteHash: remote.hash,
+        syncedAt: now,
+      );
+      return;
+    }
+
+    // 两边都没动过（例如下载时把图片引用改写成了本机路径，本地指纹天然与
+    // 远端不同，但基线记录的正是改写后的本地指纹）：不需要任何操作。
+    if (!changedLocal && !changedRemote) {
+      return;
+    }
+
+    if (!localSnap.deleted && !remote.deleted) {
+      if (changedLocal && !changedRemote) {
+        await _uploadLocalNote(localSnap);
+        return;
+      }
+      if (!changedLocal && changedRemote) {
+        await _applyRemoteNote(id, remote, expected: localSnap.note);
+        return;
+      }
+      // 两边都改过（或从未建立基线）：冲突，两个版本都保留。
+      await _resolveKeepBothConflict(localSnap, remote);
+      return;
+    }
+
+    if (localSnap.deleted && !remote.deleted) {
+      if (base != null && !changedRemote) {
+        await _propagateTombstone(localSnap, remote: remote);
+        return;
+      }
+      // 删除 vs 修改：保留修改版本（远端内容恢复到本地）。
+      await _applyRemoteNote(id, remote, expected: localSnap.note);
+      conflicts++;
+      _recordConflict(
+        noteId: id,
+        kind: 'delete_vs_edit',
+        deviceId: remote.deviceId,
+        message: '一台设备删除了笔记，另一台设备有修改：已保留修改版本',
+      );
+      return;
+    }
+
+    if (!localSnap.deleted && remote.deleted) {
+      if (changedLocal || base == null) {
+        // 本地有改动、远端已删除：保留本地修改并重新上传（覆盖墓碑）。
+        await _uploadLocalNote(localSnap);
+        conflicts++;
+        _recordConflict(
+          noteId: id,
+          kind: 'edit_vs_delete',
+          deviceId: remote.deviceId,
+          message: '另一台设备删除了笔记，但本机有修改：已保留本机版本',
+        );
+        return;
+      }
+      final deletedAt = remote.deletedAt ?? now;
+      await database.applyWebDavNoteIfUnchanged(
+        expected: localSnap.note,
+        incoming: localSnap.note,
+        deleteAt: deletedAt,
+      );
+      deleted++;
+      touchedIds.add(id);
+      state.notes[id] = SyncBase(
+        baseHash: remote.hash,
+        remoteHash: remote.hash,
+        syncedAt: now,
+      );
+      return;
+    }
+
+    // 两边都已删除：对齐墓碑即可。
+    state.notes[id] = SyncBase(
+      baseHash: remote.hash,
+      remoteHash: remote.hash,
+      syncedAt: now,
+    );
+  }
+
+  void _recordConflict({
+    required String noteId,
+    required String kind,
+    required String deviceId,
+    required String message,
+    String? conflictCopyId,
+  }) {
+    newConflicts.add(<String, dynamic>{
+      'noteId': noteId,
+      if (conflictCopyId != null) 'conflictCopyId': conflictCopyId,
+      'kind': kind,
+      'deviceId': deviceId,
+      'at': now.toUtc().toIso8601String(),
+      'message': message,
+    });
+  }
+
+  String _deviceLabel(String deviceId) {
+    if (deviceId == state.deviceId) {
+      return state.deviceName;
+    }
+    final info = devices[deviceId];
+    if (info is Map) {
+      final name = info['name']?.toString();
+      if (name != null && name.isNotEmpty) {
+        return name;
+      }
+    }
+    if (deviceId.isEmpty) {
+      return '另一台设备';
+    }
+    return '设备 ${deviceId.length > 8 ? deviceId.substring(0, 8) : deviceId}';
+  }
+
+  // ── 上传 ────────────────────────────────────────────────────────────────
+
+  Future<void> _uploadLocalNote(
+    _LocalSnapshot snap, {
+    bool requireAssets = false,
+  }) async {
+    final note = snap.note;
+    final id = note.id;
+    if (id.isEmpty) {
+      return;
+    }
+    if (!_isPathSegment(id)) {
+      throw FormatException('本地笔记 ID 无效：$id');
+    }
+    final remote = remoteEntries[id] ?? manifestNotes[id];
+    final previous = remote == null
+        ? null
+        : await _archiveActiveVersion(
+            id,
+            expected: remote.deleted ? null : remote,
+          );
+    final assets = await _collectUploadAssets(
+      note.content,
+      requireAssets: requireAssets,
+    );
+    var lastRev = remote?.rev ?? 0;
+    if (previous != null && previous.record.rev > lastRev) {
+      lastRev = previous.record.rev;
+    }
+    final rev = lastRev + 1;
+    final record = SyncNoteFile(
+      id: id,
+      content: note.content,
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      tags: note.tags,
+      isPinned: note.isPinned,
+      reminderTime: note.reminderTime,
+      deleted: false,
+      deletedAt: null,
+      hash: snap.hash,
+      deviceId: state.deviceId,
+      rev: rev,
+      assets: assets,
+    );
+    final entry = RemoteNoteEntry(
+      hash: snap.hash,
+      updatedAt: note.updatedAt,
+      deleted: false,
+      deviceId: state.deviceId,
+      rev: rev,
+    );
+    await pendingWrites.upload(
+      service,
+      _notesDir,
+      id,
+      jsonEncode(record.toJson()),
+      entry,
+      previousBody: previous?.raw,
+    );
+    manifestNotes[id] = entry;
+    state.notes[id] = SyncBase(
+      baseHash: snap.hash,
+      remoteHash: snap.hash,
+      syncedAt: now,
+    );
+    touchedIds.add(id);
+    uploaded++;
+  }
+
+  Future<List<SyncAssetRef>> _collectUploadAssets(
+    String content, {
+    required bool requireAssets,
+  }) async {
+    final refs = extractLocalFileRefs(content);
+    if (refs.isEmpty) {
+      return const <SyncAssetRef>[];
+    }
+    final result = <SyncAssetRef>[];
+    for (final ref in refs) {
+      final path = localPathFromFileRef(ref);
+      if (path.startsWith('http://') || path.startsWith('https://')) {
+        continue;
+      }
+      try {
+        final file = File(path);
+        if (!await file.exists()) {
+          if (requireAssets) {
+            throw StateError('冲突版本附件不存在：$ref');
+          }
+          assetsUnavailable++;
+          continue;
+        }
+        final size = await file.length();
+        if (size <= 0 || size > WebDavFolderSyncEngine.maxAssetBytes) {
+          if (requireAssets) {
+            throw StateError('冲突版本附件大小无效：$ref');
+          }
+          assetsUnavailable++;
+          continue;
+        }
+        final bytes = await file.readAsBytes();
+        final digest = sha1.convert(bytes).toString();
+        final name = '${digest.substring(0, 24)}${_assetExtension(path)}';
+        if (!remoteAssets.contains(name)) {
+          await service.uploadFileFromPath('$_assetsDir$name', path);
+          remoteAssets.add(name);
+          assetsUploaded++;
+        } else {
+          assetsSkipped++;
+        }
+        result.add(SyncAssetRef(ref: ref, name: name, size: size));
+      } on Object catch (error) {
+        assetsUnavailable++;
+        if (requireAssets) {
+          rethrow;
+        }
+        log.error('附件上传失败 $ref：$error');
+      }
+    }
+    return result;
+  }
+
+  String _assetExtension(String path) {
+    var ext = p.extension(path).toLowerCase();
+    if (ext.isEmpty ||
+        ext.length > 9 ||
+        !RegExp(r'^\.[a-z0-9]+$').hasMatch(ext)) {
+      ext = '.bin';
+    }
+    return ext;
+  }
+
+  // ── 下载 ────────────────────────────────────────────────────────────────
+
+  Future<({String raw, SyncNoteFile record})> _downloadRecord(
+    String id, {
+    RemoteNoteEntry? expected,
+  }) async {
+    final raw = await service.downloadFile('$_notesDir$id.json');
+    return (raw: raw, record: _decodeRecord(id, raw, expected: expected));
+  }
+
+  static SyncNoteFile _decodeRecord(
+    String id,
+    String raw, {
+    RemoteNoteEntry? expected,
+  }) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic> ||
+        decoded['protocol'] != WebDavFolderSyncEngine.protocolVersion ||
+        decoded['id'] != id ||
+        decoded['content'] is! String ||
+        _parseDate(decoded['createdAt']) == null ||
+        _parseDate(decoded['updatedAt']) == null ||
+        (decoded['reminderTime'] != null &&
+            _parseDate(decoded['reminderTime']) == null) ||
+        decoded['isPinned'] is! bool ||
+        decoded['deleted'] != false ||
+        decoded['deletedAt'] != null ||
+        decoded['rev'] is! int ||
+        (decoded['rev'] as int) < 1 ||
+        decoded['deviceId'] is! String ||
+        (decoded['deviceId'] as String).isEmpty) {
+      throw FormatException('远端笔记文件格式错误：$id');
+    }
+    final rawAssets = decoded['assets'];
+    if (rawAssets is! List ||
+        rawAssets.any(
+          (asset) =>
+              asset is! Map<String, dynamic> ||
+              asset['ref'] is! String ||
+              !(asset['ref'] as String).startsWith('file://') ||
+              asset['name'] is! String ||
+              !_assetNamePattern.hasMatch(asset['name'] as String) ||
+              asset['size'] is! int ||
+              (asset['size'] as int) <= 0 ||
+              (asset['size'] as int) > WebDavFolderSyncEngine.maxAssetBytes,
+        )) {
+      throw FormatException('远端笔记附件索引格式错误：$id');
+    }
+    final record = SyncNoteFile.fromJson(decoded);
+    final computed = syncNoteHash(
+      content: record.content,
+      isPinned: record.isPinned,
+      tags: Note.extractTagsFromContent(record.content),
+      reminderTime: record.reminderTime,
+    );
+    if (computed != record.hash ||
+        (expected != null &&
+            (record.hash != expected.hash ||
+                record.rev != expected.rev ||
+                record.deviceId != expected.deviceId ||
+                !record.updatedAt.isAtSameMomentAs(expected.updatedAt)))) {
+      throw StateError('远端笔记校验失败（指纹不一致）：$id');
+    }
+    return record;
+  }
+
+  Future<({String raw, SyncNoteFile record})?> _archiveActiveVersion(
+    String id, {
+    RemoteNoteEntry? expected,
+  }) async {
+    final ({String raw, SyncNoteFile record}) previous;
+    try {
+      previous = await _downloadRecord(id, expected: expected);
+    } on WebDavException catch (error) {
+      if (expected == null && error.statusCode == HttpStatus.notFound) {
+        return null;
+      }
+      rethrow;
+    }
+    final record = previous.record;
+    await service.uploadFile(
+      '${_trashDir}versions/$id/${record.rev}-${record.hash}.json',
+      previous.raw,
+    );
+    return previous;
+  }
+
+  static final _assetNamePattern = RegExp(r'^[a-f0-9]{24}\.[a-z0-9]{1,8}$');
+
+  /// 下载笔记并校验指纹，然后把正文里的资源引用本地化。
+  Future<({SyncNoteFile record, String localizedContent})> _fetchAndLocalize(
+    String id,
+    RemoteNoteEntry remote, {
+    bool requireAssets = false,
+  }) async {
+    final record = (await _downloadRecord(id, expected: remote)).record;
+    var content = record.content;
+    if (record.assets.isNotEmpty) {
+      final imagesDir = await getAppImagesDirectory();
+      for (final asset in record.assets) {
+        if (!content.contains(asset.ref)) {
+          continue;
+        }
+        final localPath = p.join(imagesDir.path, 'sync_${asset.name}');
+        final localFile = File(localPath);
+        try {
+          final alreadyLocal = await localFile.exists();
+          if (!alreadyLocal || requireAssets) {
+            final bytes = await service.downloadBinaryFile(
+              '$_assetsDir${asset.name}',
+            );
+            if (bytes.length != asset.size ||
+                !asset.name.startsWith(
+                  sha1.convert(bytes).toString().substring(0, 24),
+                )) {
+              throw StateError('远端附件校验失败：${asset.name}');
+            }
+            await localFile.writeAsBytes(bytes, flush: true);
+          }
+          content = content.replaceAll(asset.ref, toLocalFileUri(localPath));
+        } on Object catch (error) {
+          if (requireAssets) {
+            rethrow;
+          }
+          // 资源下载失败不阻断笔记同步：正文保留原引用，下次有变化时再试。
+          log.error('附件下载失败 ${asset.name}：$error');
+        }
+      }
+    }
+    return (record: record, localizedContent: content);
+  }
+
+  Future<void> _applyRemoteNote(
+    String id,
+    RemoteNoteEntry remote, {
+    required Note? expected,
+  }) async {
+    final fetched = await _fetchAndLocalize(id, remote);
+    final record = fetched.record;
+    final content = fetched.localizedContent;
+
+    final note = Note(
+      id: id,
+      content: content,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+      tags: Note.extractTagsFromContent(content),
+      creator: expected?.creator ?? 'local',
+      isSynced: true,
+      isPinned: record.isPinned,
+      visibility: expected?.visibility ?? 'PRIVATE',
+      resourceList: expected?.resourceList ?? const <Map<String, dynamic>>[],
+      relations: expected?.relations ?? const <Map<String, dynamic>>[],
+      reminderTime: record.reminderTime,
+      lastSyncTime: now,
+      remoteId: expected?.remoteId,
+    );
+    await database.applyWebDavNoteIfUnchanged(
+      expected: expected,
+      incoming: note,
+    );
+    final savedSnap = _LocalSnapshot.fromNote(note);
+    local[id] = savedSnap;
+    state.notes[id] = SyncBase(
+      // 基线记「本机落地后的指纹」：带图片的笔记下载后正文里的资源引用被改写为
+      // 本机路径，本地指纹不再等于远端指纹，但基线对齐后不会被误判为本地修改。
+      baseHash: savedSnap.hash,
+      remoteHash: remote.hash,
+      syncedAt: now,
+    );
+    touchedIds.add(id);
+    downloaded++;
+  }
+
+  /// 两边都修改：本地版本继续作为原笔记（上传），远端版本在本机另存为冲突副本。
+  Future<void> _resolveKeepBothConflict(
+    _LocalSnapshot localSnap,
+    RemoteNoteEntry remote,
+  ) async {
+    final noteId = localSnap.note.id;
+    final fetched =
+        await _fetchAndLocalize(noteId, remote, requireAssets: true);
+    final deviceLabel = _deviceLabel(remote.deviceId);
+    final stamp = _formatTime(remote.updatedAt);
+    final banner = '> ⚠️ 同步冲突副本：本机与「$deviceLabel」的修改发生冲突，'
+        '这里保留的是对方的版本（$stamp）。\n\n';
+    final copyTemplate = Note(
+      id: '',
+      content: banner + fetched.localizedContent,
+      createdAt: now,
+      updatedAt: now,
+      tags: Note.extractTagsFromContent(fetched.localizedContent),
+      creator: 'local',
+      reminderTime: fetched.record.reminderTime,
+      lastSyncTime: now,
+    );
+    final copyHash = _LocalSnapshot.fromNote(copyTemplate).hash;
+    var attempt = 0;
+    late _LocalSnapshot copySnap;
+    while (true) {
+      final copyId = const Uuid().v5(
+        Namespace.url.value,
+        jsonEncode([state.deviceId, noteId, remote.rev, remote.hash, attempt]),
+      );
+      final existing = local[copyId];
+      final remoteCopy = manifestNotes[copyId];
+      if (remoteCopy != null) {
+        if (existing != null &&
+            !existing.deleted &&
+            existing.hash == copyHash &&
+            !remoteCopy.deleted &&
+            remoteCopy.hash == copyHash) {
+          await _downloadRecord(copyId, expected: remoteCopy);
+          copySnap = existing;
+          break;
+        }
+        attempt++;
+        continue;
+      }
+      if (await _downloadIfPresent(service, '$_notesDir$copyId.json') != null) {
+        // 有正文但未列入清单，无法判断是哪台设备写入的。
+        attempt++;
+        continue;
+      }
+      if (existing != null && !existing.deleted && existing.hash == copyHash) {
+        copySnap = existing;
+        break;
+      }
+      if (existing == null) {
+        final copyNote = copyTemplate.copyWith(id: copyId);
+        await database.applyWebDavNoteIfUnchanged(
+          expected: null,
+          incoming: copyNote,
+        );
+        copySnap = _LocalSnapshot.fromNote(copyNote);
+        local[copyId] = copySnap;
+        break;
+      }
+      attempt++;
+    }
+    if (!manifestNotes.containsKey(copySnap.note.id)) {
+      await _uploadLocalNote(copySnap, requireAssets: true);
+    }
+    await _uploadLocalNote(localSnap, requireAssets: true);
+    conflicts++;
+    _recordConflict(
+      noteId: noteId,
+      conflictCopyId: copySnap.note.id,
+      kind: 'both_edited',
+      deviceId: remote.deviceId,
+      message: '两台设备同时修改了这篇笔记：本机版本保留原笔记，对方版本已另存为冲突副本',
+    );
+  }
+
+  Future<void> _propagateTombstone(
+    _LocalSnapshot localSnap, {
+    RemoteNoteEntry? remote,
+  }) async {
+    final note = localSnap.note;
+    final id = note.id;
+    final deletedAt = note.deletedAt ?? now;
+    final rev = (remote?.rev ?? 0) + 1;
+    final active = remote == null
+        ? null
+        : (await _archiveActiveVersion(id, expected: remote))?.record;
+    final archive = SyncNoteFile(
+      id: id,
+      content: active?.content ?? note.content,
+      createdAt: active?.createdAt ?? note.createdAt,
+      updatedAt: active?.updatedAt ?? note.updatedAt,
+      tags: active?.tags ?? note.tags,
+      isPinned: active?.isPinned ?? note.isPinned,
+      reminderTime: active == null ? note.reminderTime : active.reminderTime,
+      deleted: true,
+      deletedAt: deletedAt,
+      hash: localSnap.hash,
+      deviceId: state.deviceId,
+      rev: rev,
+      assets: active?.assets ?? const <SyncAssetRef>[],
+    );
+    // 先归档到 trash/。墓碑随清单发布，保留活动文件供旧清单读取。
+    await service.uploadFile(
+      '$_trashDir$id.json',
+      jsonEncode(archive.toJson()),
+    );
+    manifestNotes[id] = RemoteNoteEntry(
+      hash: localSnap.hash,
+      updatedAt: deletedAt,
+      deleted: true,
+      deletedAt: deletedAt,
+      deviceId: state.deviceId,
+      rev: rev,
+    );
+    state.notes[id] = SyncBase(
+      baseHash: localSnap.hash,
+      remoteHash: localSnap.hash,
+      syncedAt: now,
+    );
+    touchedIds.add(id);
+    deleted++;
+  }
+
+  // ── 一致性检查 ────────────────────────────────────────────────────────────
+
+  Future<List<String>> verifyConsistency(
+    Map<String, RemoteNoteEntry> finalManifestNotes,
+  ) async {
+    if (touchedIds.isEmpty) {
+      return const <String>[];
+    }
+    final fresh = <String, _LocalSnapshot>{};
+    for (final note in await database.getNotes()) {
+      final id = note.id;
+      if (touchedIds.contains(id)) {
+        fresh[id] = _LocalSnapshot.fromNote(note);
+      }
+    }
+    for (final note in await database.getDeletedNotes()) {
+      final id = note.id;
+      if (touchedIds.contains(id)) {
+        fresh[id] = _LocalSnapshot.fromNote(note);
+      }
+    }
+    final problems = <String>[];
+    for (final id in touchedIds) {
+      final entry = finalManifestNotes[id];
+      final localSnap = fresh[id];
+      if (entry == null) {
+        problems.add('一致性检查：笔记 $id 写入清单后又在本地消失');
+        continue;
+      }
+      if (localSnap == null) {
+        problems.add('一致性检查：笔记 $id 在清单中存在但本地找不到');
+        continue;
+      }
+      final expectedBase = state.notes[id]?.baseHash;
+      if (localSnap.hash != entry.hash && localSnap.hash != expectedBase) {
+        final n = localSnap.note;
+        problems.add(
+          '一致性检查：笔记 $id 本地指纹与远端清单不一致'
+          '（local=${localSnap.hash} manifest=${entry.hash} base=$expectedBase '
+          'pinned=${n.isPinned} tags=${n.tags} content=${jsonEncode(n.content)}）',
+        );
+      }
+    }
+    return problems;
+  }
+
+  String _formatTime(DateTime time) {
+    final local = time.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
+  }
+}
+
+/// 调试用：读取本地同步状态里的冲突日志（已按时间顺序保存最近 30 条）。
+Future<List<Map<String, dynamic>>> readSyncConflictLog({
+  String? stateFilePath,
+}) async {
+  final path = stateFilePath ??
+      p.join((await getAppDataDirectory()).path, 'sync', 'state.json');
+  final file = File(path);
+  if (!await file.exists()) {
+    return const <Map<String, dynamic>>[];
+  }
+  try {
+    final decoded = jsonDecode(await file.readAsString());
+    if (decoded is Map && decoded['conflicts'] is List) {
+      return (decoded['conflicts'] as List<dynamic>)
+          .whereType<Map<Object?, Object?>>()
+          .map(Map<String, dynamic>.from)
+          .toList();
+    }
+  } on Object {
+    // 状态文件损坏时直接当作没有冲突记录。
+  }
+  return const <Map<String, dynamic>>[];
+}

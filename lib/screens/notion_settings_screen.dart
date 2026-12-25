@@ -422,9 +422,9 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
           );
       }
 
-      // 关闭进度对话框
+      // 关闭进度对话框（对话框挂在根导航上，桌面嵌入时不能用内层 Navigator）
       if (mounted) {
-        Navigator.of(context).pop();
+        Navigator.of(context, rootNavigator: true).pop();
       }
 
       if (mounted) {
@@ -449,9 +449,9 @@ class _NotionSettingsScreenState extends State<NotionSettingsScreen> {
         await _loadSettings();
       }
     } on Object catch (e) {
-      // 关闭进度对话框
+      // 关闭进度对话框（对话框挂在根导航上，桌面嵌入时不能用内层 Navigator）
       if (mounted) {
-        Navigator.of(context).pop();
+        Navigator.of(context, rootNavigator: true).pop();
       }
       if (mounted) {
         SnackBarUtils.showError(

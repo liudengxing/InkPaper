@@ -1,0 +1,334 @@
+// ============================================================================
+// WP-10 · 桌面编辑区多标签页
+//
+// 数据模型可注入：[DesktopEditorTab] 由主控装配；激活态由 [activeId] 控制。
+// 交互：点击切换、关闭按钮关闭、鼠标中键关闭、右键 / 更多菜单「关闭其他 /
+// 关闭全部」。脏标记（未保存）用小圆点提示；标签过多时横向滚动，窄宽不溢出。
+//
+// 组件只回调，不做脏标关闭确认：dirty 标签是否需要二次确认由主控处理。
+// 纯逻辑（关闭其他 / 关闭全部）拆为同文件导出的纯函数，配独立单元测试。
+// ============================================================================
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+
+/// 编辑区标签页数据模型。
+class DesktopEditorTab {
+  const DesktopEditorTab({
+    required this.id,
+    required this.title,
+    this.isDirty = false,
+    this.subtitle,
+  });
+
+  /// 标签唯一标识（通常是笔记 id）。
+  final String id;
+
+  /// 标签标题（笔记标题）。
+  final String title;
+
+  /// 是否有未保存改动（脏标记）。
+  final bool isDirty;
+
+  /// 可选副标题（次要墨色，置于标题旁）。
+  final String? subtitle;
+
+  /// 关闭其他：返回除 [keepId] 外需要关闭的标签 id（保留原顺序）。
+  ///
+  /// [keepId] 不在列表中时返回空（状态过期时不误关全部）。
+  static List<String> closeOthers(
+    List<DesktopEditorTab> tabs,
+    String keepId,
+  ) {
+    if (!tabs.any((tab) => tab.id == keepId)) {
+      return const <String>[];
+    }
+    return tabs.where((tab) => tab.id != keepId).map((tab) => tab.id).toList();
+  }
+
+  /// 关闭全部：返回需要关闭的全部标签 id（保留原顺序）。
+  static List<String> closeAll(List<DesktopEditorTab> tabs) =>
+      tabs.map((tab) => tab.id).toList();
+}
+
+/// 标签页操作菜单（内部使用，枚举值不外泄）。
+enum _EditorTabMenuAction { closeOthers, closeAll }
+
+/// 编辑区多标签栏。
+class DesktopEditorTabs extends StatelessWidget {
+  const DesktopEditorTabs({
+    required this.tabs,
+    required this.activeId,
+    required this.onSelect,
+    required this.onClose,
+    super.key,
+    this.onCloseOthers,
+    this.onCloseAll,
+  });
+
+  /// 当前打开的标签（顺序即展示顺序）。
+  final List<DesktopEditorTab> tabs;
+
+  /// 激活标签 id；为 null 时没有激活项。
+  final String? activeId;
+
+  /// 点击切换标签回调。
+  final ValueChanged<String> onSelect;
+
+  /// 关闭单个标签回调（dirty 确认由主控处理）。
+  final ValueChanged<String> onClose;
+
+  /// 「关闭其他」回调，参数为需要保留的标签 id（通常即 [activeId]）。
+  final ValueChanged<String>? onCloseOthers;
+
+  /// 「关闭全部」回调。
+  final VoidCallback? onCloseAll;
+
+  bool get _hasOverflowMenu => onCloseOthers != null || onCloseAll != null;
+
+  static const List<DesktopPaperMenuEntry<_EditorTabMenuAction>> _menuEntries =
+      <DesktopPaperMenuEntry<_EditorTabMenuAction>>[
+    DesktopPaperMenuItem<_EditorTabMenuAction>(
+      value: _EditorTabMenuAction.closeOthers,
+      label: '关闭其他',
+      glyph: SettingsGlyph.split,
+    ),
+    DesktopPaperMenuItem<_EditorTabMenuAction>(
+      value: _EditorTabMenuAction.closeAll,
+      label: '关闭全部',
+      glyph: SettingsGlyph.close,
+      destructive: true,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    if (tabs.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return SizedBox(
+      height: 36,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(color: DesktopTokens.hairline(context)),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: <Widget>[
+                    for (final tab in tabs)
+                      _EditorTabTile(
+                        tab: tab,
+                        active: tab.id == activeId,
+                        onSelect: () => onSelect(tab.id),
+                        onClose: () => onClose(tab.id),
+                        onOpenMenu: _openOverflowMenu,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            if (_hasOverflowMenu)
+              DesktopPaperMenuButton<_EditorTabMenuAction>(
+                tooltip: '标签页操作',
+                glyph: SettingsGlyph.more,
+                entries: _menuEntries,
+                onSelected: _handleMenuAction,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _handleMenuAction(_EditorTabMenuAction action) {
+    switch (action) {
+      case _EditorTabMenuAction.closeOthers:
+        if (activeId != null) {
+          onCloseOthers?.call(activeId!);
+        }
+      case _EditorTabMenuAction.closeAll:
+        onCloseAll?.call();
+    }
+  }
+
+  void _openOverflowMenu(
+    BuildContext anchorContext,
+    Offset globalPosition,
+  ) {
+    final position = desktopMenuPositionAt(anchorContext, globalPosition);
+    showDesktopPaperMenu<_EditorTabMenuAction>(
+      context: anchorContext,
+      position: position,
+      entries: _menuEntries,
+    ).then((selected) {
+      if (selected != null) {
+        _handleMenuAction(selected);
+      }
+    });
+  }
+}
+
+// ── 单个标签 ─────────────────────────────────────────────────────────────────
+
+class _EditorTabTile extends StatelessWidget {
+  const _EditorTabTile({
+    required this.tab,
+    required this.active,
+    required this.onSelect,
+    required this.onClose,
+    required this.onOpenMenu,
+  });
+
+  final DesktopEditorTab tab;
+  final bool active;
+  final VoidCallback onSelect;
+  final VoidCallback onClose;
+  final void Function(BuildContext context, Offset position) onOpenMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = DesktopTokens.accent(context);
+    final borderSide = BorderSide(color: DesktopTokens.hairline(context));
+    final textColor = active
+        ? accent
+        : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
+
+    return Listener(
+      onPointerDown: (event) {
+        if (event.kind != PointerDeviceKind.mouse) {
+          return;
+        }
+        if (event.buttons & kMiddleMouseButton != 0) {
+          onClose();
+        } else if (event.buttons & kSecondaryButton != 0) {
+          onOpenMenu(context, event.position);
+        }
+      },
+      child: InkWell(
+        onTap: onSelect,
+        hoverColor: DesktopTokens.hover(context),
+        child: Container(
+          constraints: const BoxConstraints(
+            minWidth: 96,
+            maxWidth: 180,
+            minHeight: 36,
+            maxHeight: 36,
+          ),
+          decoration: BoxDecoration(
+            color: active
+                ? DesktopTokens.selectedWash(context)
+                : Colors.transparent,
+            border: Border(
+              right: borderSide,
+              bottom: BorderSide(
+                color: active ? Colors.transparent : borderSide.color,
+                width: active ? 2 : 1,
+              ),
+              left: active
+                  ? const BorderSide(width: 2, color: Colors.transparent)
+                  : BorderSide.none,
+            ),
+          ),
+          padding: const EdgeInsets.only(left: 10, right: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (tab.isDirty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _DirtyDot(active: active),
+                ),
+              Flexible(
+                child: Text(
+                  tab.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DesktopText.navItem(context, selected: active)
+                      .copyWith(fontSize: 13, color: textColor),
+                ),
+              ),
+              const SizedBox(width: 2),
+              _TabCloseButton(onClose: onClose),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 未保存脏标记小圆点：激活态用强调色，未激活用警示色。
+class _DirtyDot extends StatelessWidget {
+  const _DirtyDot({required this.active});
+
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        active ? DesktopTokens.accent(context) : DesktopTokens.warning(context);
+    return Semantics(
+      label: '有未保存改动',
+      child: Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(3.5),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabCloseButton extends StatelessWidget {
+  const _TabCloseButton({required this.onClose});
+
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '关闭标签',
+      waitDuration: const Duration(milliseconds: 450),
+      child: Semantics(
+        button: true,
+        label: '关闭标签',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onClose,
+              hoverColor: DesktopTokens.hover(context),
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 26,
+                height: 26,
+                child: Center(
+                  child: SettingsIcon(
+                    SettingsGlyph.close,
+                    size: 13,
+                    color: DesktopTokens.icon(context),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

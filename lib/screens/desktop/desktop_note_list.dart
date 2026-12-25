@@ -1,0 +1,668 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/sort_order.dart';
+import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/list/desktop_batch_action_bar.dart';
+import 'package:inkpaper/screens/desktop/list/desktop_filter_bar.dart';
+import 'package:inkpaper/utils/todo_parser.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
+
+/// 中间列：搜索框 + 笔记列表。
+///
+/// 视觉遵循纸本目录规范：纯色纸面、发丝线分隔、线框图标；列表项之间用一条
+/// 缩进发丝线分开，选中项只亮行首 2px 主色竖线并把标题换成强调色，不铺圆角
+/// 底色卡片。
+class DesktopNoteList extends StatefulWidget {
+  const DesktopNoteList({
+    required this.title,
+    required this.notes,
+    required this.selectedNoteId,
+    required this.searchController,
+    required this.searchFocusNode,
+    required this.onSearchChanged,
+    required this.onClearSearch,
+    required this.onSelect,
+    required this.onContextMenu,
+    required this.onNewNote,
+    required this.onLoadMore,
+    required this.onRefresh,
+    required this.sortOrder,
+    required this.onSortChanged,
+    super.key,
+    this.totalCount,
+    this.loading = false,
+    this.hasMore = false,
+    this.searching = false,
+    this.isSearchMode = false,
+    this.emptyTitle = '还没有笔记',
+    this.emptyHint = '点击「新建笔记」或按 Ctrl+N 开始记录',
+    this.searchQuery = '',
+    this.multiSelectIds = const <String>{},
+    this.filter = const DesktopNoteFilter(),
+    this.onFilterChanged,
+    this.onCtrlSelect,
+    this.onShiftSelect,
+    this.onBatchAddTags,
+    this.onBatchPin,
+    this.onBatchExportMarkdown,
+    this.onBatchDelete,
+    this.onClearMultiSelect,
+    this.onOpenInNewTab,
+    this.statusMessage,
+  });
+
+  final String title;
+  final int? totalCount;
+  final List<Note> notes;
+  final String? selectedNoteId;
+  final TextEditingController searchController;
+  final FocusNode searchFocusNode;
+  final ValueChanged<String> onSearchChanged;
+  final VoidCallback onClearSearch;
+  final ValueChanged<Note> onSelect;
+  final void Function(Note note, Offset globalPosition) onContextMenu;
+  final VoidCallback onNewNote;
+  final VoidCallback onLoadMore;
+  final VoidCallback onRefresh;
+  final SortOrder sortOrder;
+  final ValueChanged<SortOrder> onSortChanged;
+  final bool loading;
+  final bool hasMore;
+  final bool searching;
+  final bool isSearchMode;
+  final String emptyTitle;
+  final String emptyHint;
+
+  /// 当前搜索关键词（用于列表标题 / 摘要的命中高亮）。
+  final String searchQuery;
+
+  /// 多选集合（`DesktopWorkspaceController.multiSelectIds`）。
+  final Set<String> multiSelectIds;
+
+  /// 当前高级筛选条件；[onFilterChanged] 为空时不显示筛选条（独立使用场景）。
+  final DesktopNoteFilter filter;
+  final ValueChanged<DesktopNoteFilter>? onFilterChanged;
+
+  /// `Ctrl+Click` / `Shift+Click` 多选回调；为空时退化为普通单击。
+  final ValueChanged<Note>? onCtrlSelect;
+  final ValueChanged<Note>? onShiftSelect;
+
+  /// 批量操作回调（底部批量操作条）。
+  final ValueChanged<Set<String>>? onBatchAddTags;
+  final ValueChanged<Set<String>>? onBatchPin;
+  final ValueChanged<Set<String>>? onBatchExportMarkdown;
+  final ValueChanged<Set<String>>? onBatchDelete;
+  final VoidCallback? onClearMultiSelect;
+
+  /// 中键点击笔记项：在新标签页打开。
+  final ValueChanged<Note>? onOpenInNewTab;
+
+  /// 一次性内联状态提示（批量操作结果等），为空不显示。
+  final String? statusMessage;
+
+  @override
+  State<DesktopNoteList> createState() => _DesktopNoteListState();
+}
+
+class _DesktopNoteListState extends State<DesktopNoteList> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    final position = _scrollController.position;
+    if (position.extentAfter < 360 && !widget.loading && widget.hasMore) {
+      widget.onLoadMore();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasBatch = widget.multiSelectIds.isNotEmpty &&
+        widget.onBatchDelete != null &&
+        widget.onClearMultiSelect != null;
+    return ColoredBox(
+      color: scheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildHeader(context),
+          _buildSearchField(context),
+          if (widget.onFilterChanged != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: DesktopFilterBar(
+                filter: widget.filter,
+                onChanged: widget.onFilterChanged!,
+              ),
+            ),
+          DesktopTokens.hairlineDivider(context),
+          if (widget.statusMessage != null) _buildStatusRow(context),
+          Expanded(child: _buildList(context)),
+          if (hasBatch)
+            DesktopBatchActionBar(
+              selectedIds: widget.multiSelectIds,
+              totalCount: widget.totalCount,
+              onAddTags: widget.onBatchAddTags ?? (_) {},
+              onPin: widget.onBatchPin ?? (_) {},
+              onExportMarkdown: widget.onBatchExportMarkdown ?? (_) {},
+              onDelete: widget.onBatchDelete!,
+              onClearSelection: widget.onClearMultiSelect!,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStatusRow(BuildContext context) {
+    final muted = DesktopTokens.muted(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Text(
+        widget.statusMessage!,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: DesktopText.meta(context).copyWith(color: muted),
+      ),
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
+    final accent = DesktopTokens.accent(context);
+    final count = widget.totalCount;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 6, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DesktopText.title(context),
+                  ),
+                ),
+                if (count != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    '$count 篇',
+                    style: DesktopText.meta(context).copyWith(fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (!widget.isSearchMode)
+            DesktopPaperMenuButton<SortOrder>(
+              tooltip: '排序方式',
+              glyph: SettingsGlyph.sort,
+              size: 30,
+              iconSize: 17,
+              entries: [
+                const DesktopPaperMenuHeader<SortOrder>('排序方式'),
+                const DesktopPaperMenuDivider<SortOrder>(),
+                DesktopPaperMenuItem(
+                  value: SortOrder.updated,
+                  label: '最近编辑',
+                  glyph: SettingsGlyph.editNote,
+                  selected: widget.sortOrder == SortOrder.updated,
+                ),
+                DesktopPaperMenuItem(
+                  value: SortOrder.newest,
+                  label: '最新创建',
+                  glyph: SettingsGlyph.draft,
+                  selected: widget.sortOrder == SortOrder.newest,
+                ),
+                DesktopPaperMenuItem(
+                  value: SortOrder.oldest,
+                  label: '最早创建',
+                  glyph: SettingsGlyph.clock,
+                  selected: widget.sortOrder == SortOrder.oldest,
+                ),
+                DesktopPaperMenuItem(
+                  value: SortOrder.updatedOldest,
+                  label: '最久未编辑',
+                  glyph: SettingsGlyph.history,
+                  selected: widget.sortOrder == SortOrder.updatedOldest,
+                ),
+              ],
+              onSelected: widget.onSortChanged,
+            ),
+          DesktopPaperIconButton(
+            tooltip: '刷新列表 (F5)',
+            glyph: SettingsGlyph.refresh,
+            size: 30,
+            iconSize: 17,
+            onTap: widget.loading ? null : widget.onRefresh,
+          ),
+          DesktopPaperIconButton(
+            tooltip: '新建笔记 (Ctrl+N)',
+            glyph: SettingsGlyph.plus,
+            size: 30,
+            color: accent,
+            onTap: widget.onNewNote,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchField(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final accent = DesktopTokens.accent(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+      child: SizedBox(
+        height: 36,
+        child: TextField(
+          controller: widget.searchController,
+          focusNode: widget.searchFocusNode,
+          textInputAction: TextInputAction.search,
+          onChanged: widget.onSearchChanged,
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.3,
+            color: colors.onSurface,
+          ),
+          cursorColor: accent,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '搜索笔记（Ctrl+F）',
+            hintStyle: DesktopText.meta(context).copyWith(fontSize: 13),
+            prefixIcon: Padding(
+              padding: const EdgeInsets.only(left: 2, right: 8),
+              child: SettingsIcon(
+                SettingsGlyph.search,
+                size: 16,
+                color: DesktopTokens.icon(context),
+              ),
+            ),
+            prefixIconConstraints: const BoxConstraints(
+              minWidth: 26,
+              minHeight: 20,
+            ),
+            suffixIcon: widget.searchController.text.isEmpty
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: DesktopPaperIconButton(
+                      tooltip: '清除搜索 (Esc)',
+                      glyph: SettingsGlyph.close,
+                      size: 26,
+                      iconSize: 13,
+                      onTap: widget.onClearSearch,
+                    ),
+                  ),
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 28,
+              minHeight: 26,
+            ),
+            contentPadding: const EdgeInsets.symmetric(vertical: 9),
+            border: const UnderlineInputBorder(
+              borderSide: BorderSide.none,
+            ),
+            enabledBorder: UnderlineInputBorder(
+              borderRadius: BorderRadius.zero,
+              borderSide: BorderSide(color: DesktopTokens.hairline(context)),
+            ),
+            focusedBorder: UnderlineInputBorder(
+              borderRadius: BorderRadius.zero,
+              borderSide: BorderSide(color: accent, width: 1.2),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildList(BuildContext context) {
+    if (widget.notes.isEmpty) {
+      if (widget.loading || widget.searching) {
+        return Center(
+          child: SizedBox(
+            width: 20,
+            height: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 1.8,
+              color: DesktopTokens.accent(context),
+            ),
+          ),
+        );
+      }
+      return _EmptyList(title: widget.emptyTitle, hint: widget.emptyHint);
+    }
+
+    final items = widget.notes;
+    final showFooter = widget.hasMore || widget.loading || widget.searching;
+    return ListView.builder(
+      controller: _scrollController,
+      padding: EdgeInsets.zero,
+      itemCount: items.length + (showFooter ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index >= items.length) {
+          return const Padding(
+            padding: EdgeInsets.symmetric(vertical: 14),
+            child: Center(
+              child: SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 1.6),
+              ),
+            ),
+          );
+        }
+        final note = items[index];
+        return _NoteListTile(
+          key: ValueKey('desktop-note-tile-${note.id}'),
+          note: note,
+          selected: note.id == widget.selectedNoteId,
+          multiSelected: widget.multiSelectIds.contains(note.id),
+          searchQuery: widget.searchQuery,
+          onTap: () => widget.onSelect(note),
+          onCtrlTap: widget.onCtrlSelect == null
+              ? null
+              : () => widget.onCtrlSelect!(note),
+          onShiftTap: widget.onShiftSelect == null
+              ? null
+              : () => widget.onShiftSelect!(note),
+          onSecondaryTap: (position) => widget.onContextMenu(note, position),
+          onMiddleClick: widget.onOpenInNewTab == null
+              ? null
+              : () => widget.onOpenInNewTab!(note),
+        );
+      },
+    );
+  }
+}
+
+class _EmptyList extends StatelessWidget {
+  const _EmptyList({required this.title, required this.hint});
+
+  final String title;
+  final String hint;
+
+  @override
+  Widget build(BuildContext context) {
+    return DesktopEmptyState(
+      glyph: SettingsGlyph.draft,
+      title: title,
+      hint: hint,
+    );
+  }
+}
+
+class _NoteListTile extends StatefulWidget {
+  const _NoteListTile({
+    required this.note,
+    required this.selected,
+    required this.onTap,
+    required this.onSecondaryTap,
+    super.key,
+    this.multiSelected = false,
+    this.searchQuery = '',
+    this.onCtrlTap,
+    this.onShiftTap,
+    this.onMiddleClick,
+  });
+
+  final Note note;
+  final bool selected;
+
+  /// 是否位于批量多选集合中（与当前编辑焦点 [selected] 区分）。
+  final bool multiSelected;
+
+  /// 搜索关键词：非空时标题与摘要命中片段高亮。
+  final String searchQuery;
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onSecondaryTap;
+  final VoidCallback? onCtrlTap;
+  final VoidCallback? onShiftTap;
+  final VoidCallback? onMiddleClick;
+
+  @override
+  State<_NoteListTile> createState() => _NoteListTileState();
+}
+
+class _NoteListTileState extends State<_NoteListTile> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = DesktopTokens.accent(context);
+    final note = widget.note;
+    final selected = widget.selected;
+    final multiSelected = widget.multiSelected;
+    final highlighted = selected || multiSelected;
+    final query = widget.searchQuery.trim();
+    final title = DesktopNoteText.titleOf(note.content);
+    final snippet = DesktopNoteText.snippetOf(note.content);
+    final titleStyle = DesktopText.rowTitle(context, selected: selected);
+    final snippetStyle = DesktopText.rowSnippet(context);
+    final todos = TodoParser.countTodos(note.content);
+    final hasTodo = (todos['total'] ?? 0) > 0;
+    final pending = todos['pending'] ?? 0;
+    final completed = todos['completed'] ?? 0;
+    final tags = note.tags;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          final keyboard = HardwareKeyboard.instance;
+          if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+            final ctrl = widget.onCtrlTap;
+            if (ctrl != null) {
+              ctrl();
+              return;
+            }
+          }
+          if (keyboard.isShiftPressed) {
+            final shift = widget.onShiftTap;
+            if (shift != null) {
+              shift();
+              return;
+            }
+          }
+          widget.onTap();
+        },
+        onSecondaryTapDown: (details) =>
+            widget.onSecondaryTap(details.globalPosition),
+        onTertiaryTapDown: widget.onMiddleClick == null
+            ? null
+            : (_) => widget.onMiddleClick!(),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 90),
+          decoration: BoxDecoration(
+            color: highlighted
+                ? DesktopTokens.selectedWash(context)
+                : _hovered
+                    ? DesktopTokens.hover(context)
+                    : Colors.transparent,
+            border: Border(
+              bottom: BorderSide(
+                color: DesktopTokens.hairline(context),
+              ),
+            ),
+          ),
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 2,
+                  color: highlighted ? accent : Colors.transparent,
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            if (note.isPinned)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 5),
+                                child: SettingsIcon(
+                                  SettingsGlyph.pin,
+                                  size: 13,
+                                  color: accent,
+                                ),
+                              ),
+                            Expanded(
+                              child: Text.rich(
+                                TextSpan(
+                                  children: highlightSearchTerms(
+                                    title,
+                                    query,
+                                    baseStyle: titleStyle,
+                                    highlightStyle: titleStyle.copyWith(
+                                      color: accent,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              DesktopNoteText.formatTime(note.updatedAt),
+                              style: DesktopText.rowMeta(context),
+                            ),
+                          ],
+                        ),
+                        if (snippet.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text.rich(
+                              TextSpan(
+                                children: highlightSearchTerms(
+                                  snippet,
+                                  query,
+                                  baseStyle: snippetStyle,
+                                  highlightStyle: snippetStyle.copyWith(
+                                    color: accent,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        if (tags.isNotEmpty || hasTodo)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Row(
+                              children: [
+                                if (hasTodo)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: _MiniBadge(
+                                      glyph: pending == 0
+                                          ? SettingsGlyph.checkCircle
+                                          : SettingsGlyph.checklist,
+                                      text: pending == 0
+                                          ? '待办完成 $completed/$completed'
+                                          : '$pending 项待办',
+                                      color: pending == 0
+                                          ? SettingsPalette.subtitle(context)
+                                          : accent,
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 2,
+                                    children: [
+                                      for (final tag in tags.take(3))
+                                        Text(
+                                          '#$tag',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: DesktopText.rowMeta(context)
+                                              .copyWith(
+                                            color: accent.withValues(
+                                              alpha: 0.9,
+                                            ),
+                                          ),
+                                        ),
+                                      if (tags.length > 3)
+                                        Text(
+                                          '+${tags.length - 3}',
+                                          style: DesktopText.rowMeta(context),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniBadge extends StatelessWidget {
+  const _MiniBadge({
+    required this.glyph,
+    required this.text,
+    required this.color,
+  });
+
+  final SettingsGlyph glyph;
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SettingsIcon(glyph, size: 12, color: color),
+        const SizedBox(width: 3),
+        Text(
+          text,
+          style: DesktopText.rowMeta(context).copyWith(color: color),
+        ),
+      ],
+    );
+  }
+}

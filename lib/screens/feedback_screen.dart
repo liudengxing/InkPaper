@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
+import 'package:inkpaper/screens/settings_navigation.dart';
 import 'package:inkpaper/services/feedback/feedback_api_client.dart';
 import 'package:inkpaper/services/feedback/feedback_config.dart';
 import 'package:inkpaper/services/feedback/feedback_identity.dart';
@@ -315,10 +315,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
                 if (!mounted) {
                   return;
                 }
-                final router = GoRouter.maybeOf(context);
-                if (router != null && router.canPop()) {
-                  context.pop();
-                }
+                closeSettingsDestination(context);
               },
             ),
           ],
@@ -332,13 +329,7 @@ class _FeedbackScreenState extends State<FeedbackScreen> {
   // ---------------------------------------------------------------------------
 
   void _close() {
-    // 与成功弹窗同理：没有可返回的栈时用 Navigator 兜底。
-    final router = GoRouter.maybeOf(context);
-    if (router != null && router.canPop()) {
-      context.pop();
-    } else {
-      Navigator.of(context).maybePop();
-    }
+    closeSettingsDestination(context);
   }
 
   @override

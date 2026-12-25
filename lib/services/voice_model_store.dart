@@ -770,19 +770,36 @@ class VoiceModelStore {
     try {
       final payload = jsonEncode({'version': 1, 'models': entries});
       await tmp.writeAsString(payload, flush: true);
-      final hadOld = await f.exists();
-      if (hadOld) {
-        await f.rename(backup.path);
-      }
-      try {
-        await tmp.rename(f.path);
-      } on Object {
-        if (hadOld && await backup.exists()) {
+      // Windows 下杀毒实时扫描或搜索索引器可能短暂持有刚生成的 json/tmp 句柄，
+      // 导致 rename 报 ERROR_ACCESS_DENIED(5) / ERROR_SHARING_VIOLATION(32)。
+      // 对这类瞬态 FileSystemException 做有界退避重试；若 tmp 提交失败则把 backup
+      // 还原回正式索引，避免正式索引缺失后下一个写者基于空索引覆盖丢条目。
+      const maxCommitAttempts = 8;
+      for (var attempt = 1;; attempt++) {
+        final hadOld = await f.exists();
+        try {
+          if (hadOld) {
+            await f.rename(backup.path);
+          }
           try {
-            await backup.rename(f.path);
-          } on Object catch (_) {}
+            await tmp.rename(f.path);
+            break;
+          } on FileSystemException {
+            if (hadOld && await backup.exists() && !await f.exists()) {
+              try {
+                await backup.rename(f.path);
+              } on FileSystemException {
+                // 回滚同样遇到瞬态锁时，交由外层下一轮或 finally 保留 backup 兜底。
+              }
+            }
+            rethrow;
+          }
+        } on FileSystemException {
+          if (attempt >= maxCommitAttempts) {
+            rethrow;
+          }
+          await Future<void>.delayed(Duration(milliseconds: 20 * attempt));
         }
-        rethrow;
       }
     } finally {
       try {

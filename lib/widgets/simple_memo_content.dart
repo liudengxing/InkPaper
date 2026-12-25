@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 import 'package:inkpaper/screens/note_detail_screen.dart';
@@ -22,7 +23,6 @@ import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/widgets/animated_checkbox.dart';
 import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:markdown/markdown.dart' as md;
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 class SimpleMemoContent extends StatefulWidget {
@@ -42,6 +42,7 @@ class SimpleMemoContent extends StatefulWidget {
     this.compactHeadings = false,
     this.gridImages = false,
     this.imagePaths,
+    this.onImageTap,
   });
   final String content;
   final Function(String)? onTagTap;
@@ -59,6 +60,9 @@ class SimpleMemoContent extends StatefulWidget {
 
   /// 九宫格要展示的图片；为空时自动从 [note] 资源或 [content] 里提取。
   final List<String>? imagePaths;
+
+  /// 正文图片点击回调（桌面端挂载纸本灯箱）；为空时沿用内置图片查看器。
+  final void Function(String imagePath)? onImageTap;
 
   @override
   State<SimpleMemoContent> createState() => _SimpleMemoContentState();
@@ -629,7 +633,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: GestureDetector(
-          onTap: () => _openImageViewer(context, imagePath),
+          onTap: () => _handleImageTap(context, imagePath),
           onLongPress: () => _showImageSaveDialog(
             context,
             toLocalFileUri(cachedAttachment.path),
@@ -671,7 +675,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: GestureDetector(
-          onTap: () => _openImageViewer(context, imagePath),
+          onTap: () => _handleImageTap(context, imagePath),
           onLongPress: () {
             // 长按保存图片
             _showImageSaveDialog(context, imagePath);
@@ -748,7 +752,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: GestureDetector(
-          onTap: () => _openImageViewer(context, imagePath),
+          onTap: () => _handleImageTap(context, imagePath),
           onLongPress: () {
             // 长按保存图片（本地文件）
             _showImageSaveDialog(context, imagePath);
@@ -818,7 +822,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
           return Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: GestureDetector(
-              onTap: () => _openImageViewer(context, toLocalFileUri(fullPath)),
+              onTap: () => _handleImageTap(context, toLocalFileUri(fullPath)),
               onLongPress: () {
                 _showImageSaveDialog(
                   context,
@@ -872,6 +876,17 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
     return const SizedBox();
   }
 
+  /// 正文图片点击入口：宿主注入了 [SimpleMemoContent.onImageTap] 时交给宿主
+  /// （桌面端纸本灯箱），否则沿用内置图片查看器。
+  void _handleImageTap(BuildContext context, String imagePath) {
+    final callback = widget.onImageTap;
+    if (callback != null) {
+      callback(imagePath);
+      return;
+    }
+    _openImageViewer(context, imagePath);
+  }
+
   void _openImageViewer(BuildContext context, String imagePath) {
     final imagePaths = MemosContentHelper.extractMarkdownImagePaths(
       widget.content,
@@ -895,7 +910,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
 
   // 🎯 将相对路径转换为绝对路径
   Future<String> _resolveLocalImagePath(String relativePath) async {
-    final appDir = await getApplicationDocumentsDirectory();
+    final appDir = await getAppDataDirectory();
     return '${appDir.path}/$relativePath';
   }
 

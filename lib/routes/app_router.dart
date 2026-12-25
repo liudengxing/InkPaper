@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/about_screen.dart';
 import 'package:inkpaper/screens/ai_insight_screen.dart';
@@ -10,6 +11,8 @@ import 'package:inkpaper/screens/ai_settings_screen.dart';
 import 'package:inkpaper/screens/analytics_consent_screen.dart';
 import 'package:inkpaper/screens/cognitive_map_view.dart';
 import 'package:inkpaper/screens/data_cleanup_screen.dart';
+import 'package:inkpaper/screens/desktop/desktop_shell.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_pushed_route_frame.dart';
 import 'package:inkpaper/screens/donation_screen.dart';
 import 'package:inkpaper/screens/draft_box_screen.dart';
 import 'package:inkpaper/screens/feedback_screen.dart';
@@ -251,6 +254,11 @@ class AppRouter {
     if (_screenshotMode || _resolvedInitialLocation() != '/') {
       return AppRouter(provider);
     }
+    // 桌面端直接进入三栏桌面壳：欢迎/统计授权页属于移动端的统计体验计划，
+    // 桌面版不弹出该流程，也不改写用户的授权状态。
+    if (PlatformCapabilities.isDesktop) {
+      return AppRouter(provider);
+    }
     try {
       final gate = coordinator ?? AnalyticsCoordinator.instance;
       // 无论新老用户、也无论是否开放统计，每个人都只在该版本第一次启动时看一次欢迎页。
@@ -333,6 +341,20 @@ class AppRouter {
           // 桌面组件「快速记录 · 语音」：进编辑态后直接开始录音
           final quickNoteVoice =
               state.uri.queryParameters['quickNoteVoice'] == '1';
+
+          // 桌面平台（Windows / macOS / Linux）使用三栏桌面壳，移动端保持原首页。
+          if (PlatformCapabilities.isDesktop) {
+            return NoTransitionPage<void>(
+              key: state.pageKey,
+              child: DesktopShell(
+                sharedContent: sharedContent,
+                openQuickNote: shouldOpenQuickNote,
+                quickNoteTag: quickNoteTag,
+                quickNoteActionToken: quickNoteActionToken,
+                quickNoteVoice: quickNoteVoice,
+              ),
+            );
+          }
 
           // 桌面端使用NoTransitionPage，移动端使用动画
           return buildSlideTransition(
@@ -461,7 +483,12 @@ class AppRouter {
               return buildSlideTransition(
                 context: context,
                 state: state,
-                child: NoteDetailScreen(noteId: noteId),
+                child: PlatformCapabilities.isDesktop
+                    ? DesktopPushedRouteFrame(
+                        title: '笔记详情',
+                        child: NoteDetailScreen(noteId: noteId),
+                      )
+                    : NoteDetailScreen(noteId: noteId),
               );
             },
             routes: [
@@ -474,7 +501,12 @@ class AppRouter {
                   return buildSlideTransition(
                     context: context,
                     state: state,
-                    child: NoteDetailScreen(noteId: noteId),
+                    child: PlatformCapabilities.isDesktop
+                        ? DesktopPushedRouteFrame(
+                            title: '笔记详情',
+                            child: NoteDetailScreen(noteId: noteId),
+                          )
+                        : NoteDetailScreen(noteId: noteId),
                   );
                 },
               ),
@@ -563,7 +595,12 @@ class AppRouter {
             context: context,
             state: state,
             begin: const Offset(0, 0.06),
-            child: NoteEditHistoryScreen(noteId: noteId),
+            child: PlatformCapabilities.isDesktop
+                ? DesktopPushedRouteFrame(
+                    title: '历史版本',
+                    child: NoteEditHistoryScreen(noteId: noteId),
+                  )
+                : NoteEditHistoryScreen(noteId: noteId),
           );
         },
       ),

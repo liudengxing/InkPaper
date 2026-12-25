@@ -258,7 +258,14 @@ class _EditorSplitViewState extends State<EditorSplitView> {
       decoration: InputDecoration(
         filled: false,
         hoverColor: Colors.transparent,
+        // 仅设 border 不足以覆盖主题里的 focusedBorder（全局主题为聚焦态配置了
+        // 1.5px 圆角描边），聚焦后会多出描边框而光标紧贴左上角外突，这里全部置空。
         border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
         hintText: widget.hintText ?? '开始记录…',
         hintStyle: TextStyle(
           fontSize: 15 * widget.zoom,

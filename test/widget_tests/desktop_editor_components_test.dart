@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_find_replace_bar.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_status_bar.dart';
+import 'package:inkpaper/themes/app_theme.dart';
 
 Widget _wrap(Widget child) => MaterialApp(
       home: Scaffold(body: child),
@@ -228,6 +230,67 @@ void main() {
       );
       expect(find.byType(TextField), findsNothing);
       expect(find.text('预览:阅读正文'), findsOneWidget);
+    });
+
+    testWidgets('全局 InputDecorationTheme 有描边时聚焦也不画框、光标不外突', (tester) async {
+      final controller = TextEditingController();
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme(),
+          home: Scaffold(
+            body: EditorSplitView(
+              controller: controller,
+              focusNode: focusNode,
+              mode: EditorViewMode.edit,
+            ),
+          ),
+        ),
+      );
+      focusNode.requestFocus();
+      await tester.pump();
+
+      final textField = tester.widget<TextField>(find.byType(TextField));
+      final context = tester.element(find.byType(TextField));
+      final effective = textField.decoration!.applyDefaults(
+        Theme.of(context).inputDecorationTheme,
+      );
+      expect(effective.border, InputBorder.none);
+      expect(effective.enabledBorder, InputBorder.none);
+      expect(effective.focusedBorder, InputBorder.none);
+      expect(effective.disabledBorder, InputBorder.none);
+      expect(effective.errorBorder, InputBorder.none);
+      expect(effective.focusedErrorBorder, InputBorder.none);
+
+      final editableElement = tester.element(
+        find.descendant(
+          of: find.byType(TextField),
+          matching: find.byType(EditableText),
+        ),
+      );
+      RenderEditable? foundEditable;
+      void visitRenderObject(Element element) {
+        if (foundEditable != null) {
+          return;
+        }
+        final renderObject = element.renderObject;
+        if (renderObject is RenderEditable) {
+          foundEditable = renderObject;
+          return;
+        }
+        element.visitChildElements(visitRenderObject);
+      }
+
+      visitRenderObject(editableElement);
+      final renderEditable = foundEditable!;
+      expect(renderEditable, isNotNull);
+      final caret = renderEditable.getLocalRectForCaret(
+        const TextPosition(offset: 0),
+      );
+      expect(caret.left, greaterThanOrEqualTo(0));
+      expect(caret.top, greaterThanOrEqualTo(0));
+      expect(caret.bottom, lessThanOrEqualTo(renderEditable.size.height));
     });
   });
 }

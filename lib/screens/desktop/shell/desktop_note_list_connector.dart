@@ -15,8 +15,10 @@ import 'package:inkpaper/screens/desktop/list/desktop_filter_bar.dart';
 import 'package:inkpaper/screens/desktop/list/desktop_list_keyboard.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_note_visibility.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
+import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
+import 'package:inkpaper/utils/note_sorting_helper.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
@@ -65,6 +67,7 @@ class DesktopNoteListConnector extends StatefulWidget {
     required this.onLoadMore,
     required this.onRefresh,
     this.onOpenInNewTab,
+    this.flushEditor,
     super.key,
   });
 
@@ -78,6 +81,9 @@ class DesktopNoteListConnector extends StatefulWidget {
 
   /// 中键点击 / 右键「在新标签页打开」。
   final ValueChanged<Note>? onOpenInNewTab;
+
+  /// 批量写库操作前刷新编辑器未保存正文。
+  final Future<void> Function()? flushEditor;
 
   @override
   State<DesktopNoteListConnector> createState() =>
@@ -259,6 +265,14 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
 
   // ── 批量操作 ─────────────────────────────────────────────────────────────
 
+  Future<void> _flushEditorBeforeMutation() async {
+    if (widget.flushEditor != null) {
+      await widget.flushEditor!();
+      return;
+    }
+    await context.read<DesktopWorkspaceController>().flushEditor();
+  }
+
   /// 批量加标签：弹窗输入标签名后，把 `#标签` 追加到每条笔记末尾并落库。
   Future<void> _batchAddTags(Set<String> ids) async {
     final provider = context.read<AppProvider>();
@@ -326,6 +340,10 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
     if (normalized.isEmpty || !mounted) {
       return;
     }
+    await _flushEditorBeforeMutation();
+    if (!mounted) {
+      return;
+    }
     final workspace = context.read<DesktopWorkspaceController>();
     var updated = 0;
     for (final id in ids) {
@@ -363,6 +381,10 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
 
   /// 批量置顶：把所选笔记全部置顶（跳过已置顶的）。
   Future<void> _batchPin(Set<String> ids) async {
+    await _flushEditorBeforeMutation();
+    if (!mounted) {
+      return;
+    }
     final provider = context.read<AppProvider>();
     final workspace = context.read<DesktopWorkspaceController>();
     var updated = 0;
@@ -424,18 +446,25 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
     }
     final provider = context.read<AppProvider>();
     final workspace = context.read<DesktopWorkspaceController>();
-    var deleted = 0;
+    final deletedIds = <String>{};
     for (final id in ids) {
       final ok = await provider.deleteNote(id);
       if (ok) {
-        deleted++;
+        deletedIds.add(id);
       }
     }
     if (!mounted) {
       return;
     }
+    if (deletedIds.isNotEmpty) {
+      workspace.removeDeletedTabs(deletedIds);
+    }
     workspace.clearMultiSelect();
-    _showStatus(deleted == 0 ? '删除失败，请重试' : '已删除 $deleted 篇笔记，可在「最近删除」恢复');
+    _showStatus(
+      deletedIds.isEmpty
+          ? '删除失败，请重试'
+          : '已删除 ${deletedIds.length} 篇笔记，可在「最近删除」恢复',
+    );
   }
 
   /// 批量导出 Markdown：按当前顺序拼成一份 `.md`，走系统保存对话框落盘。
@@ -474,11 +503,9 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
       if (savedPath == null || savedPath.isEmpty || !mounted) {
         return;
       }
-      // 部分平台 saveFile 只返回路径不代写内容：文件不存在时补写一次。
+      // 部分平台 saveFile 只返回路径不代写内容：直接覆盖写入最新字节。
       final file = File(savedPath);
-      if (!await file.exists()) {
-        await file.writeAsBytes(bytes, flush: true);
-      }
+      await file.writeAsBytes(bytes, flush: true);
       if (!mounted) {
         return;
       }
@@ -495,6 +522,7 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
 
   @override
   Widget build(BuildContext context) {
+    final tagIndex = Provider.of<DesktopTagIndexController?>(context);
     return Consumer2<DesktopWorkspaceController, DesktopSearchController>(
       builder: (context, workspace, search, _) {
         return Selector<AppProvider, _ListSlice>(
@@ -506,8 +534,16 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
             hasMore: provider.hasMoreData,
           ),
           builder: (context, slice, _) {
+            final useAllVisible = workspace.section == DesktopSection.tag ||
+                workspace.section == DesktopSection.pinned ||
+                workspace.section == DesktopSection.todo ||
+                workspace.section == DesktopSection.recent;
+            final allVisible = tagIndex?.allVisibleNotes ?? const <Note>[];
+            final sourceNotes = useAllVisible && allVisible.isNotEmpty
+                ? sortedNotesCopy(allVisible, slice.sortOrder)
+                : slice.notes;
             final visible = desktopVisibleNotes(
-              notes: slice.notes,
+              notes: sourceNotes,
               section: workspace.section,
               activeTag: workspace.activeTag,
               trimmedQuery: search.trimmedQuery,

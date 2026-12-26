@@ -26,6 +26,9 @@ Future<_Rec> _pump(
   DesktopTitleSyncState state = DesktopTitleSyncState.idle,
   bool isMaximized = false,
   bool navCollapsed = false,
+  bool zenMode = false,
+  DesktopAppearance appearance = DesktopAppearance.cleanWhite,
+  ValueChanged<DesktopAppearance>? onSelectAppearance,
 }) async {
   final rec = _Rec();
   await tester.pumpWidget(
@@ -37,6 +40,9 @@ Future<_Rec> _pump(
       home: Scaffold(
         body: DesktopTitleBar(
           navCollapsed: navCollapsed,
+          zenMode: zenMode,
+          appearance: appearance,
+          onSelectAppearance: onSelectAppearance,
           syncState: state,
           isMaximized: isMaximized,
           onToggleNav: () => rec.toggleNav++,
@@ -187,10 +193,24 @@ void main() {
   });
 
   group('同步状态', () {
-    testWidgets('三种状态均渲染 Tooltip 与 Semantics 标签', (tester) async {
+    testWidgets('idle 完全隐藏状态点，syncing / error 渲染 Tooltip 与 Semantics',
+        (tester) async {
       await _pump(tester);
-      expect(_tooltip('已同步'), findsOneWidget);
-      expect(_semantics('已同步'), findsOneWidget);
+      expect(_tooltip('已同步'), findsNothing);
+      expect(_semantics('已同步'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(DesktopTitleBar),
+          matching: find.byWidgetPredicate((widget) {
+            if (widget is! Container) {
+              return false;
+            }
+            final decoration = widget.decoration as BoxDecoration?;
+            return decoration?.shape == BoxShape.circle;
+          }),
+        ),
+        findsNothing,
+      );
 
       await _pump(tester, state: DesktopTitleSyncState.syncing);
       expect(_tooltip('正在同步…'), findsOneWidget);
@@ -223,6 +243,37 @@ void main() {
           tester.element(find.byType(DesktopTitleBar)),
         ),
       );
+    });
+  });
+
+  group('三态外观切换', () {
+    testWidgets('点击按钮打开 素白 / 暖纸 / 墨夜 菜单并回调，禅模式隐藏', (tester) async {
+      final selected = <DesktopAppearance>[];
+      await _pump(
+        tester,
+        onSelectAppearance: selected.add,
+      );
+
+      final button = _tooltip('切换外观（当前：素白）');
+      expect(button, findsOneWidget);
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('素白'), findsOneWidget);
+      expect(find.text('暖纸'), findsOneWidget);
+      expect(find.text('墨夜'), findsOneWidget);
+
+      await tester.tap(find.text('暖纸'));
+      await tester.pumpAndSettle();
+      expect(selected, <DesktopAppearance>[DesktopAppearance.warmPaper]);
+
+      await _pump(
+        tester,
+        zenMode: true,
+        appearance: DesktopAppearance.warmPaper,
+        onSelectAppearance: selected.add,
+      );
+      expect(_tooltip('切换外观（当前：暖纸）'), findsNothing);
     });
   });
 

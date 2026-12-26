@@ -22,6 +22,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show kPrimaryButton, PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
@@ -50,6 +51,22 @@ enum DesktopTitleSyncState {
   error,
 }
 
+/// 顶栏三态外观快捷切换项。
+enum DesktopAppearance {
+  /// 素白（浅色冷中性）。
+  cleanWhite('素白'),
+
+  /// 暖纸（浅色微暖纸面）。
+  warmPaper('暖纸'),
+
+  /// 墨夜（深色模式）。
+  dark('墨夜');
+
+  const DesktopAppearance(this.label);
+
+  final String label;
+}
+
 /// 自定义纸本标题栏：左侧折叠按钮 + 品牌标识，中央命令面板触发框，
 /// 右侧同步状态点 + 最小化 / 最大化还原 / 关闭按钮。
 ///
@@ -59,6 +76,8 @@ class DesktopTitleBar extends StatelessWidget {
     this.navCollapsed = false,
     this.syncState = DesktopTitleSyncState.idle,
     this.isMaximized = false,
+    this.appearance = DesktopAppearance.cleanWhite,
+    this.onSelectAppearance,
     this.brandLabel = 'InkPaper',
     this.commandHint = '搜索或输入命令…',
     this.zenMode = false,
@@ -82,6 +101,12 @@ class DesktopTitleBar extends StatelessWidget {
 
   /// 窗口当前是否处于最大化态（最大化按钮图标随之切换为还原）。
   final bool isMaximized;
+
+  /// 当前外观（素白 / 暖纸 / 墨夜）。
+  final DesktopAppearance appearance;
+
+  /// 外观切换回调；非空且非禅模式时在窗口按钮左侧渲染快捷菜单按钮。
+  final ValueChanged<DesktopAppearance>? onSelectAppearance;
 
   /// 品牌标识文案。
   final String brandLabel;
@@ -131,7 +156,8 @@ class DesktopTitleBar extends StatelessWidget {
                 ? constraints.maxWidth
                 : MediaQuery.sizeOf(context).width;
             const leftReserved = 180.0;
-            final rightReserved = zenMode ? 132.0 : 170.0;
+            final rightReserved =
+                zenMode ? 132.0 : (onSelectAppearance != null ? 176.0 : 132.0);
             final commandWidth =
                 (maxWidth - leftReserved - rightReserved).clamp(
               kDesktopCommandBoxMinWidth,
@@ -238,8 +264,10 @@ class DesktopTitleBar extends StatelessWidget {
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
-              const SizedBox(width: 4),
-              _SyncDot(state: syncState),
+              if (syncState != DesktopTitleSyncState.idle) ...<Widget>[
+                const SizedBox(width: 4),
+                _SyncDot(state: syncState),
+              ],
             ],
           ),
         ),
@@ -316,12 +344,17 @@ class DesktopTitleBar extends StatelessWidget {
     );
   }
 
-  // ── 右侧：同步状态点 + 窗口按钮 ─────────────────────────────────────────
+  // ── 右侧：外观快捷切换 + 窗口按钮 ──────────────────────────────────────
 
   Widget _buildRight(BuildContext context) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        if (!zenMode && onSelectAppearance != null)
+          _AppearanceMenuButton(
+            appearance: appearance,
+            onSelected: onSelectAppearance!,
+          ),
         _CaptionButton(
           tooltip: '最小化',
           semantics: '最小化窗口',
@@ -493,6 +526,101 @@ class _SyncDot extends StatelessWidget {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: _color(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶栏三态外观快捷切换按钮（素白 / 暖纸 / 墨夜）。
+class _AppearanceMenuButton extends StatefulWidget {
+  const _AppearanceMenuButton({
+    required this.appearance,
+    required this.onSelected,
+  });
+
+  final DesktopAppearance appearance;
+  final ValueChanged<DesktopAppearance> onSelected;
+
+  @override
+  State<_AppearanceMenuButton> createState() => _AppearanceMenuButtonState();
+}
+
+class _AppearanceMenuButtonState extends State<_AppearanceMenuButton> {
+  final GlobalKey _anchorKey = GlobalKey();
+  bool _hovered = false;
+
+  Future<void> _open() async {
+    final anchorContext = _anchorKey.currentContext;
+    if (anchorContext == null) {
+      return;
+    }
+    final anchorBox = anchorContext.findRenderObject();
+    if (anchorBox is! RenderBox) {
+      return;
+    }
+    final overlay = Overlay.of(context);
+    final overlayBox = overlay.context.findRenderObject();
+    if (overlayBox is! RenderBox) {
+      return;
+    }
+    final topLeft = anchorBox.localToGlobal(Offset.zero, ancestor: overlayBox);
+    final bottomRight = anchorBox.localToGlobal(
+      anchorBox.size.bottomRight(Offset.zero),
+      ancestor: overlayBox,
+    );
+    final rect = Rect.fromPoints(topLeft, bottomRight);
+    final position = RelativeRect.fromRect(
+      rect.translate(0, rect.height + 6),
+      Offset.zero & overlayBox.size,
+    );
+    final selected = await showDesktopPaperMenu<DesktopAppearance>(
+      context: context,
+      position: position,
+      entries: <DesktopPaperMenuEntry<DesktopAppearance>>[
+        for (final item in DesktopAppearance.values)
+          DesktopPaperMenuItem<DesktopAppearance>(
+            value: item,
+            label: item.label,
+            selected: item == widget.appearance,
+          ),
+      ],
+    );
+    if (selected != null && mounted) {
+      widget.onSelected(selected);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tooltip = '切换外观（当前：${widget.appearance.label}）';
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        label: tooltip,
+        button: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            key: _anchorKey,
+            behavior: HitTestBehavior.opaque,
+            onTap: _open,
+            child: Container(
+              width: 38,
+              height: kDesktopTitleBarHeight,
+              color:
+                  _hovered ? DesktopTokens.hover(context) : Colors.transparent,
+              child: Center(
+                child: SettingsIcon(
+                  SettingsGlyph.theme,
+                  size: 16,
+                  color: DesktopTokens.icon(context),
+                ),
+              ),
             ),
           ),
         ),

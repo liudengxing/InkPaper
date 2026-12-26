@@ -126,5 +126,59 @@ void main() {
           parseLiveMarkdownBlocks(sole).whereType<LiveImageBlock>().single;
       expect(removeLiveImageFromMarkdown(sole, soleImg), '');
     });
+
+    test(
+        'groupLiveMarkdownBlocks merges 2/3/4/5 consecutive images and keeps single standalone',
+        () {
+      for (final count in <int>[2, 3, 4, 5]) {
+        final md = List<String>.generate(
+          count,
+          (i) => '![i$i](file:///C:/$i.png)',
+        ).join('\n');
+        final blocks = parseLiveMarkdownBlocks(md);
+        final items = groupLiveMarkdownBlocks(blocks);
+        expect(items.length, 2, reason: 'grid + trailing synthetic text');
+        expect(items.first, isA<LiveRenderImageGridItem>());
+        expect(
+          (items.first as LiveRenderImageGridItem).images.length,
+          count,
+        );
+        expect(items.last, isA<LiveRenderTextItem>());
+      }
+
+      const single = '前文\n![only](file:///C:/only.png)\n后文';
+      final singleItems =
+          groupLiveMarkdownBlocks(parseLiveMarkdownBlocks(single));
+      expect(singleItems.length, 3);
+      expect(singleItems[1], isA<LiveRenderSingleImageItem>());
+    });
+
+    test(
+        'groupLiveMarkdownBlocks merges across whitespace-only separator but splits on text',
+        () {
+      const mergedMd = '![a](file:///C:/a.png)\n\n   \n![b](file:///C:/b.png)';
+      final mergedItems =
+          groupLiveMarkdownBlocks(parseLiveMarkdownBlocks(mergedMd));
+      expect(mergedItems.first, isA<LiveRenderImageGridItem>());
+      expect((mergedItems.first as LiveRenderImageGridItem).images.length, 2);
+
+      const splitMd = '![a](file:///C:/a.png)\n中间文字\n![b](file:///C:/b.png)';
+      final splitItems =
+          groupLiveMarkdownBlocks(parseLiveMarkdownBlocks(splitMd));
+      expect(splitItems.whereType<LiveRenderImageGridItem>(), isEmpty);
+      expect(splitItems.whereType<LiveRenderSingleImageItem>().length, 2);
+    });
+
+    test('deleting one image from a multi-image group leaves siblings intact',
+        () {
+      const source =
+          '![a](file:///C:/a.png)\n![b](file:///C:/b.png)\n![c](file:///C:/c.png)';
+      final blocks = parseLiveMarkdownBlocks(source);
+      final target = blocks[1] as LiveImageBlock;
+      expect(
+        removeLiveImageFromMarkdown(source, target),
+        '![a](file:///C:/a.png)\n![c](file:///C:/c.png)',
+      );
+    });
   });
 }

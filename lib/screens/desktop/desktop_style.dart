@@ -1,6 +1,47 @@
 import 'package:flutter/material.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
+/// 桌面端浅色纸面皮肤（深色模式独立由主题 Brightness 控制）。
+enum DesktopPaperSkin {
+  /// 素白：冷中性极简纸面（默认）。
+  cleanWhite,
+
+  /// 暖纸：柔和微暖阅读纸面。
+  warmPaper;
+
+  String get persistenceName => name;
+
+  static DesktopPaperSkin fromPersistenceName(String? value) {
+    for (final skin in DesktopPaperSkin.values) {
+      if (skin.name == value) {
+        return skin;
+      }
+    }
+    return DesktopPaperSkin.cleanWhite;
+  }
+}
+
+/// 在桌面壳子树内注入当前浅色纸面皮肤；未挂载时默认回退为 [DesktopPaperSkin.cleanWhite]。
+class DesktopPaperSkinScope extends InheritedWidget {
+  const DesktopPaperSkinScope({
+    required this.skin,
+    required super.child,
+    super.key,
+  });
+
+  final DesktopPaperSkin skin;
+
+  static DesktopPaperSkin of(BuildContext context) {
+    final scope =
+        context.dependOnInheritedWidgetOfExactType<DesktopPaperSkinScope>();
+    return scope?.skin ?? DesktopPaperSkin.cleanWhite;
+  }
+
+  @override
+  bool updateShouldNotify(covariant DesktopPaperSkinScope oldWidget) =>
+      skin != oldWidget.skin;
+}
+
 /// 桌面三栏壳的版式与配色，对齐「素白工作台 · Clean Paper Desk」规范 v2.0
 /// （`docs/windows/WINDOWS_UI_AESTHETIC_SPEC.md`）：纯白书写面、中性浅灰分层、
 /// 轻圆角卡片、发丝线、线框图标，强调色只给选中的导航项、选中卡片、主操作、
@@ -9,6 +50,10 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 /// 页面里不要再写魔法数字或硬编码颜色；缺什么先加到这里或 `desktop_paper.dart`。
 class DesktopTokens {
   const DesktopTokens._();
+
+  static bool _isWarmPaper(BuildContext context) =>
+      Theme.of(context).brightness != Brightness.dark &&
+      DesktopPaperSkinScope.of(context) == DesktopPaperSkin.warmPaper;
 
   // ── 几何 ───────────────────────────────────────────────────────────────
   static const double navExpandedWidth = 224;
@@ -29,11 +74,14 @@ class DesktopTokens {
   /// 通用圆角半径（4px 网格收敛：6/8/10/12）。
   static const double tileRadius = 8;
 
-  // ── 颜色（v2.0 素白默认 / 墨夜深色） ────────────────────────────────────
+  // ── 颜色（v2.0 素白默认 / 暖纸可选 / 墨夜深色） ─────────────────────────
   static Color hairline(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark
-        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09)
+    if (dark) {
+      return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.hairline
         : const Color(0xFFE5E7EB);
   }
 
@@ -68,36 +116,59 @@ class DesktopTokens {
     return dark ? const Color(0xFFE0B05C) : const Color(0xFFB87D28);
   }
 
-  /// 导航栏与标题栏底面：浅色 #F6F7F8，深色 #18181A。
+  /// 导航栏与标题栏底面：素白 #F6F7F8，暖纸 #F7F6F3，深色 #18181A。
   static Color navSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF18181A) : const Color(0xFFF6F7F8);
+    if (dark) {
+      return const Color(0xFF18181A);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.navSurface
+        : const Color(0xFFF6F7F8);
   }
 
-  /// 中栏笔记列表容器底面：浅色 #FAFAFA，深色 #1C1C1F。
+  /// 中栏笔记列表容器底面：素白 #FAFAFA，暖纸 #FBFBF9，深色 #1C1C1F。
   static Color listSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF1C1C1F) : const Color(0xFFFAFAFA);
+    if (dark) {
+      return const Color(0xFF1C1C1F);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.listSurface
+        : const Color(0xFFFAFAFA);
   }
 
   /// 中栏未选中笔记卡片底面：浅色 #FFFFFF，深色 #232326。
   static Color noteCardSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF232326) : const Color(0xFFFFFFFF);
+    if (dark) {
+      return const Color(0xFF232326);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.noteCardSurface
+        : const Color(0xFFFFFFFF);
   }
 
-  /// 中栏卡片 / 轻量输入框 / 浮层 1px 细描边：浅色 #E5E7EB，深色 onSurface 9%。
+  /// 中栏卡片 / 轻量输入框 / 浮层 1px 细描边：素白 #E5E7EB，暖纸 #E8E6DF，深色 onSurface 9%。
   static Color noteCardBorder(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark
-        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09)
+    if (dark) {
+      return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.noteCardBorder
         : const Color(0xFFE5E7EB);
   }
 
   /// 右栏纯净书写纸面：浅色 #FFFFFF，深色 #1E1E21。
   static Color paperSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF1E1E21) : const Color(0xFFFFFFFF);
+    if (dark) {
+      return const Color(0xFF1E1E21);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.paperSurface
+        : const Color(0xFFFFFFFF);
   }
 
   /// 浮层纸卡底色（悬浮格式条 / 右键菜单 / 命令面板 / 补全浮层 / 弹窗）：
@@ -135,27 +206,36 @@ class DesktopTokens {
     return accent(context).withValues(alpha: dark ? 0.14 : 0.08);
   }
 
-  /// 主墨色（正文 / 标题）：浅色 #1F2328，深色 onSurface 92%。
+  /// 主墨色（正文 / 标题）：素白 #1F2328，暖纸 #24221F，深色 onSurface 92%。
   static Color inkPrimary(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark
-        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.92)
+    if (dark) {
+      return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.92);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.inkPrimary
         : const Color(0xFF1F2328);
   }
 
-  /// 次墨色（摘要 / 辅助描述）：浅色 #57606A，深色 onSurface 60%。
+  /// 次墨色（摘要 / 辅助描述）：素白 #57606A，暖纸 #63605A，深色 onSurface 60%。
   static Color inkSecondary(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark
-        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.60)
+    if (dark) {
+      return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.60);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.inkSecondary
         : const Color(0xFF57606A);
   }
 
-  /// 弱墨色（时间戳 / 占位 / 元信息）：浅色 #8C959F，深色 onSurface 42%。
+  /// 弱墨色（时间戳 / 占位 / 元信息）：素白 #8C959F，暖纸 #8F8B82，深色 onSurface 42%。
   static Color inkTertiary(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark
-        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.42)
+    if (dark) {
+      return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.42);
+    }
+    return _isWarmPaper(context)
+        ? DesktopWarmPaperTokens.inkTertiary
         : const Color(0xFF8C959F);
   }
 

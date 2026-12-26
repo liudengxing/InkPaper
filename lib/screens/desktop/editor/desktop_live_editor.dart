@@ -22,6 +22,7 @@ import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/markdown_fence.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
+import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
 /// 从 Markdown 正文中解析出的图片引用（跳过围栏代码块）。
@@ -874,6 +875,100 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
     );
   }
 
+  Widget _buildImageGrid(BuildContext context, List<LiveIndexedImage> images) {
+    final columns = NoteImageGrid.columnsForCount(images.length);
+    final maxGridWidth =
+        images.length == 4 ? 440.0 : DesktopLiveEditor._maxContentWidth;
+    const spacing = 8.0;
+
+    final rows = <List<LiveIndexedImage>>[];
+    for (var i = 0; i < images.length; i += columns) {
+      final end = (i + columns).clamp(0, images.length);
+      rows.add(images.sublist(i, end));
+    }
+
+    LiveIndexedImage? editingImage;
+    for (final item in images) {
+      if (_editingImageBlockIndex == item.blockIndex) {
+        editingImage = item;
+        break;
+      }
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxGridWidth),
+          child: Column(
+            key: ValueKey<String>(
+              'desktop-live-image-grid-${images.first.blockIndex}-${images.length}',
+            ),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (var r = 0; r < rows.length; r++) ...<Widget>[
+                if (r > 0) const SizedBox(height: spacing),
+                Row(
+                  children: <Widget>[
+                    for (var c = 0; c < columns; c++) ...<Widget>[
+                      if (c > 0) const SizedBox(width: spacing),
+                      Expanded(
+                        child: c < rows[r].length
+                            ? _LiveImageGridTile(
+                                key: ValueKey<String>(
+                                  'desktop-live-image-${rows[r][c].blockIndex}-${rows[r][c].block.uri}',
+                                ),
+                                image: rows[r][c].block,
+                                selected: _selectedImageBlockIndex ==
+                                    rows[r][c].blockIndex,
+                                onTap: widget.onImageTap == null
+                                    ? null
+                                    : () => widget
+                                        .onImageTap!(rows[r][c].block.uri),
+                                onEnterEditSource: () => setState(() {
+                                  _editingImageBlockIndex =
+                                      rows[r][c].blockIndex;
+                                  _selectedImageBlockIndex = null;
+                                }),
+                                onDelete: () =>
+                                    _removeImageAtBlock(rows[r][c].blockIndex),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+              if (editingImage != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: _LiveImageBlockCard(
+                    key: ValueKey<String>(
+                      'desktop-live-image-source-inline-${editingImage.blockIndex}',
+                    ),
+                    image: editingImage.block,
+                    selected: false,
+                    editingSource: true,
+                    zoom: widget.zoom,
+                    onTap: null,
+                    onEnterEditSource: () {},
+                    onCommitEditSource: (newRaw) => _commitImageSourceEdit(
+                      editingImage!.blockIndex,
+                      newRaw,
+                    ),
+                    onDelete: () =>
+                        _removeImageAtBlock(editingImage!.blockIndex),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _focusTrailingSegment() {
     if (_segments.isEmpty) {
       return;
@@ -890,17 +985,24 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
       children.add(widget.headerWidget!);
     }
 
-    var segIdx = 0;
-    for (var i = 0; i < _blocks.length; i++) {
-      final block = _blocks[i];
-      switch (block) {
-        case LiveTextBlock():
-          if (segIdx < _segments.length) {
-            children.add(_buildTextSegment(context, i, segIdx, block));
+    final renderItems = groupLiveMarkdownBlocks(_blocks);
+    for (final item in renderItems) {
+      switch (item) {
+        case LiveRenderTextItem():
+          if (item.segmentIndex < _segments.length) {
+            children.add(
+              _buildTextSegment(
+                context,
+                item.blockIndex,
+                item.segmentIndex,
+                item.block,
+              ),
+            );
           }
-          segIdx++;
-        case LiveImageBlock():
-          children.add(_buildImageSegment(i, block));
+        case LiveRenderSingleImageItem():
+          children.add(_buildImageSegment(item.blockIndex, item.block));
+        case LiveRenderImageGridItem():
+          children.add(_buildImageGrid(context, item.images));
       }
     }
 
@@ -1223,11 +1325,11 @@ class _LiveImageBlockCardState extends State<_LiveImageBlockCard> {
     final borderWidth = widget.selected ? 1.5 : 1.0;
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Align(
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 420),
+          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 380),
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
             onEnter: (_) => setState(() => _hovered = true),
@@ -1298,6 +1400,166 @@ class _LiveImageBlockCardState extends State<_LiveImageBlockCard> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveImageGridTile extends StatefulWidget {
+  const _LiveImageGridTile({
+    required this.image,
+    required this.selected,
+    required this.onTap,
+    required this.onEnterEditSource,
+    required this.onDelete,
+    super.key,
+  });
+
+  final LiveImageBlock image;
+  final bool selected;
+  final VoidCallback? onTap;
+  final VoidCallback onEnterEditSource;
+  final VoidCallback onDelete;
+
+  @override
+  State<_LiveImageGridTile> createState() => _LiveImageGridTileState();
+}
+
+class _LiveImageGridTileState extends State<_LiveImageGridTile> {
+  bool _hovered = false;
+
+  Widget _buildImageContent(BuildContext context) {
+    final uri = widget.image.uri.trim();
+    final isNetwork = uri.startsWith('http://') || uri.startsWith('https://');
+    if (isNetwork) {
+      return Image.network(
+        uri,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, __) => _buildFallback(context),
+      );
+    }
+    final localPath = localPathFromFileUri(uri);
+    final file = File(localPath);
+    if (localPath.isEmpty || !file.existsSync()) {
+      return _buildFallback(context);
+    }
+    return Image.file(
+      file,
+      fit: BoxFit.cover,
+      errorBuilder: (context, _, __) => _buildFallback(context),
+    );
+  }
+
+  Widget _buildFallback(BuildContext context) {
+    return ColoredBox(
+      color: DesktopTokens.listSurface(context),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              SettingsIcon(
+                SettingsGlyph.image,
+                color: DesktopTokens.inkTertiary(context),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                widget.image.alt.isNotEmpty
+                    ? widget.image.alt
+                    : widget.image.uri,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DesktopText.rowMeta(context).copyWith(
+                  color: DesktopTokens.inkSecondary(context),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final borderColor = widget.selected
+        ? DesktopTokens.accent(context)
+        : DesktopTokens.noteCardBorder(context);
+    final borderWidth = widget.selected ? 1.5 : 1.0;
+
+    return AspectRatio(
+      aspectRatio: 1,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            GestureDetector(
+              onTap: widget.onTap,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Colors.transparent,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: borderColor,
+                    width: borderWidth,
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: _buildImageContent(context),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 6,
+              right: 6,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 120),
+                opacity: _hovered ? 1.0 : 0.0,
+                child: IgnorePointer(
+                  ignoring: !_hovered,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: DesktopTokens.elevatedSurface(context)
+                          .withValues(alpha: 0.92),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: DesktopTokens.noteCardBorder(context),
+                      ),
+                      boxShadow: DesktopTokens.elevatedShadow(context),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _OverlayActionButton(
+                          tooltip: '编辑源码',
+                          glyph: SettingsGlyph.code,
+                          color: DesktopTokens.inkSecondary(context),
+                          onTap: widget.onEnterEditSource,
+                        ),
+                        const SizedBox(width: 4),
+                        _OverlayActionButton(
+                          tooltip: '删除',
+                          glyph: SettingsGlyph.trash,
+                          color: DesktopTokens.danger(context),
+                          onTap: widget.onDelete,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

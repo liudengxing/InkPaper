@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/desktop_autostart_service.dart';
 import 'package:inkpaper/platform/desktop_hotkey_service.dart';
 import 'package:inkpaper/platform/desktop_notification_service.dart';
+import 'package:inkpaper/platform/desktop_speech_service.dart';
 import 'package:inkpaper/platform/desktop_tray_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/providers/app_provider.dart';
@@ -13,6 +15,7 @@ import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_settings_page.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_command_palette.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_actions.dart';
@@ -28,7 +31,9 @@ import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/webdav_auto_sync_scheduler.dart';
+import 'package:inkpaper/state/app_lock_controller.dart';
 import 'package:inkpaper/utils/logger.dart';
+import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:provider/provider.dart';
 
 /// 桌面端主壳：组装三栏布局、全局快捷键与生命周期；状态落在 `state/` 下
@@ -105,20 +110,22 @@ class _DesktopShellState extends State<DesktopShell>
 
   AppProvider? _provider;
   bool _syncing = false;
-  bool _inScheduledSync = false;
+  bool _schedulerError = false;
   bool _lastZenMode = false;
   bool _paletteOpen = false;
   String? _handledActionToken;
   int _trashCount = 0;
   int _conflictCount = 0;
   int _lastNotesRevision = DatabaseService.notesRevision;
+  int _lastLocalMutationRevision = 0;
   Timer? _reminderTimer;
   final Set<String> _triggeredReminders = <String>{};
 
   @override
   void initState() {
     super.initState();
-    _workspace = DesktopWorkspaceController();
+    _workspace = DesktopWorkspaceController()
+      ..setFlushEditorCallback(_flushEditor);
     _layout = DesktopLayoutController();
     _search = DesktopSearchController();
     _tagIndex =
@@ -170,6 +177,7 @@ class _DesktopShellState extends State<DesktopShell>
     if (_provider != provider) {
       _provider?.removeListener(_onProviderChanged);
       _provider = provider;
+      _lastLocalMutationRevision = provider.localMutationRevision;
       provider.addListener(_onProviderChanged);
       _tagIndex.refreshIfRevisionChanged(
         DatabaseService.notesRevision,
@@ -197,6 +205,12 @@ class _DesktopShellState extends State<DesktopShell>
     _reminderTimer?.cancel();
     _reminderTimer = null;
     DesktopNotificationService.instance.configureCallbacks();
+    DesktopTrayService.instance.configureCallbacks();
+    DesktopHotkeyService.instance.configureCallbacks();
+    DesktopWindowService.instance.configureCloseHandlers(
+      flushSave: () async {},
+    );
+    _workspace.setFlushEditorCallback(null);
     _provider?.removeListener(_onProviderChanged);
     _layout.removeListener(_onLayoutChanged);
     _autoSyncScheduler.removeListener(_onSchedulerChanged);
@@ -265,13 +279,17 @@ class _DesktopShellState extends State<DesktopShell>
     final status = _autoSyncScheduler.status;
     final active =
         status == SchedulerStatus.syncing || status == SchedulerStatus.pending;
-    if (active != _syncing) {
-      setState(() => _syncing = active);
+    final hasError =
+        status == SchedulerStatus.error || _autoSyncScheduler.lastError != null;
+    if (active != _syncing || hasError != _schedulerError) {
+      setState(() {
+        _syncing = active;
+        _schedulerError = hasError;
+      });
     }
   }
 
   Future<void> _handleAutoSync(SyncTrigger trigger) async {
-    _inScheduledSync = true;
     try {
       if (!mounted) {
         return;
@@ -279,8 +297,16 @@ class _DesktopShellState extends State<DesktopShell>
       final provider = context.read<AppProvider>();
       if (provider.webDavConfig.enabled && provider.webDavConfig.isValid) {
         try {
-          await provider.syncWithWebDav();
+          final stats = await provider.syncWithWebDav();
+          if (stats != null && stats.errors > 0) {
+            throw StateError('WebDAV 同步完成但包含 ${stats.errors} 个错误');
+          }
         } on WebDavV2SetupRequired catch (error) {
+          if (trigger == SyncTrigger.manual && mounted) {
+            SnackBarUtils.showWarning(context, error.message);
+            _openSettings('/webdav-settings');
+            return;
+          }
           // V2 首次手动绑定未完成：静默跳过本轮自动同步（不外抛），
           // 避免调度器进入指数退避重试循环；待手动绑定后恢复正常自动同步。
           Log.custom('DesktopShell')
@@ -291,7 +317,6 @@ class _DesktopShellState extends State<DesktopShell>
         await _refreshAuxiliaryCounts();
       }
     } finally {
-      _inScheduledSync = false;
       final waiters = List<Completer<void>>.from(_manualSyncWaiters);
       _manualSyncWaiters.clear();
       for (final waiter in waiters) {
@@ -299,6 +324,17 @@ class _DesktopShellState extends State<DesktopShell>
           waiter.complete();
         }
       }
+    }
+  }
+
+  AppLockController? _readAppLock() {
+    if (!mounted) {
+      return null;
+    }
+    try {
+      return Provider.of<AppLockController>(context, listen: false);
+    } on ProviderNotFoundException {
+      return null;
     }
   }
 
@@ -341,11 +377,14 @@ class _DesktopShellState extends State<DesktopShell>
         _triggeredReminders.add(key);
         continue;
       }
-      final title = DesktopNoteText.titleOf(note.content).trim();
-      final snippet = DesktopNoteText.snippetOf(note.content).trim();
+      final isLocked = _readAppLock()?.locked ?? false;
+      final title =
+          isLocked ? '笔记提醒' : DesktopNoteText.titleOf(note.content).trim();
+      final snippet =
+          isLocked ? '有一条笔记提醒' : DesktopNoteText.snippetOf(note.content).trim();
       final identifier = await DesktopNotificationService.instance.show(
         title: title.isEmpty ? '笔记提醒' : title,
-        body: snippet.isEmpty ? '提醒时间到了' : snippet,
+        body: isLocked ? '有一条笔记提醒' : (snippet.isEmpty ? '提醒时间到了' : snippet),
         noteId: note.id,
         reminderId: reminderTime.toIso8601String(),
       );
@@ -357,7 +396,7 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
-  /// 点击提醒 Toast：唤起主窗口并选中对应笔记。
+  /// 点击提醒 Toast：唤起主窗口、取消提醒并选中对应笔记。
   Future<void> _onDesktopNotificationTap(String? noteId) async {
     try {
       await DesktopWindowService.instance.showAndFocus();
@@ -365,6 +404,11 @@ class _DesktopShellState extends State<DesktopShell>
       Log.custom('DesktopNotification').warning('唤起窗口失败: $error');
     }
     if (!mounted || noteId == null || noteId.isEmpty) {
+      return;
+    }
+    final appProvider = _provider ?? context.read<AppProvider>();
+    await appProvider.cancelNoteReminder(noteId);
+    if (!mounted) {
       return;
     }
     await _openNoteFromWorkspace(noteId);
@@ -433,24 +477,29 @@ class _DesktopShellState extends State<DesktopShell>
       return;
     }
     _updateAutoSyncEnabled(provider);
+    final localMutRev = provider.localMutationRevision;
+    if (localMutRev != _lastLocalMutationRevision) {
+      _lastLocalMutationRevision = localMutRev;
+      _autoSyncScheduler.markLocalChange();
+    }
     final revision = DatabaseService.notesRevision;
     if (revision != _lastNotesRevision) {
       _lastNotesRevision = revision;
-      if (!_inScheduledSync) {
-        _autoSyncScheduler.markLocalChange();
-      }
       unawaited(_refreshAuxiliaryCounts());
     }
     _tagIndex.refreshIfRevisionChanged(
       revision,
       isInitialized: provider.isInitialized,
     );
-    final selectedId = _workspace.selectedNoteId;
-    if (selectedId != null &&
-        provider.pendingDeletedNoteIds.contains(selectedId)) {
-      _workspace.clearSelection();
-      // 删除是乐观更新：revision 还没 bump，主动排一次标签重建。
-      unawaited(_tagIndex.onOptimisticDelete());
+    final pendingDeleted = provider.pendingDeletedNoteIds;
+    if (pendingDeleted.isNotEmpty) {
+      final hadSelected = _workspace.selectedNoteId != null &&
+          pendingDeleted.contains(_workspace.selectedNoteId);
+      _workspace.removeDeletedTabs(pendingDeleted);
+      if (hadSelected) {
+        // 删除是乐观更新：revision 还没 bump，主动排一次标签重建。
+        unawaited(_tagIndex.onOptimisticDelete());
+      }
     }
   }
 
@@ -497,9 +546,13 @@ class _DesktopShellState extends State<DesktopShell>
     unawaited(DesktopWindowService.instance.refreshMaximized());
   }
 
-  /// 关闭到托盘：保留进程与界面状态，仅隐藏窗口（托盘驻留）。
+  /// 关闭到托盘：保留进程与界面状态，仅隐藏窗口（托盘驻留）；
+  /// 编辑器落盘已由 `DesktopWindowService` 带超时执行。
   Future<void> _minimizeToTray() async {
-    await _flushEditor();
+    final appLock = _readAppLock();
+    if (appLock != null && appLock.enabled) {
+      unawaited(appLock.lock());
+    }
     await DesktopWindowService.instance.hideWindow();
     try {
       await DesktopTrayService.instance.show();
@@ -508,9 +561,10 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
-  /// 退出收尾：落盘编辑器并注销托盘图标 / 全局热键。
+  /// 退出收尾：释放托盘图标 / 全局热键 / 语音 / 通知等资源
+  /// （编辑器落盘已由 `DesktopWindowService` 带超时执行）。
   Future<void> _exitApplication() async {
-    await _flushEditor();
+    unawaited(DesktopSpeechService.instance.dispose());
     try {
       await DesktopTrayService.instance.dispose();
     } on Object catch (error) {
@@ -536,8 +590,13 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
-  /// 托盘菜单「退出」：收尾后真正销毁窗口（不经过原生关闭信号）。
+  /// 托盘菜单「退出」：不经过原生关闭信号，先带超时落盘编辑器，再收尾销毁窗口。
   Future<void> _exitFromTray() async {
+    try {
+      await _flushEditor().timeout(const Duration(seconds: 2));
+    } on Object catch (error) {
+      Log.custom('DesktopShell').warning('托盘退出落盘超时或失败: $error');
+    }
     await _exitApplication();
     await DesktopWindowService.instance.destroyWindow();
   }
@@ -550,10 +609,10 @@ class _DesktopShellState extends State<DesktopShell>
     });
   }
 
-  /// 托盘「新建速记」：唤起主窗口（退出设置页）并新建草稿。
+  /// 托盘「新建速记」：唤起主窗口（退出设置页）并新建草稿；锁定态仅唤起窗口。
   Future<void> _trayNewNote() async {
     await _showMainWindow();
-    if (!mounted) {
+    if (!mounted || (_readAppLock()?.locked ?? false)) {
       return;
     }
     if (_workspace.settingsOpen) {
@@ -563,10 +622,10 @@ class _DesktopShellState extends State<DesktopShell>
     _focusEditorSoon();
   }
 
-  /// 全局热键 `Ctrl+Shift+N` / 托盘「快速速记」：唤起窗口并新建速记。
+  /// 全局热键 `Ctrl+Shift+N` / 托盘「快速速记」：唤起窗口并新建速记；锁定态仅唤起窗口。
   Future<void> _quickCapture() async {
     await _showMainWindow();
-    if (!mounted) {
+    if (!mounted || (_readAppLock()?.locked ?? false)) {
       return;
     }
     if (_workspace.settingsOpen) {
@@ -579,6 +638,7 @@ class _DesktopShellState extends State<DesktopShell>
   Future<void> _selectNote(Note note) async {
     if (_workspace.selectedNoteId == note.id &&
         !_workspace.creatingDraft &&
+        !_workspace.settingsOpen &&
         _workspace.view == DesktopWorkspaceView.notes) {
       return;
     }
@@ -586,6 +646,7 @@ class _DesktopShellState extends State<DesktopShell>
     if (!mounted) {
       return;
     }
+    _workspace.closeSettings();
     _editorDirtyNotifier.value = false;
     _workspace.selectNote(note);
   }
@@ -595,6 +656,7 @@ class _DesktopShellState extends State<DesktopShell>
     if (!mounted) {
       return;
     }
+    _workspace.closeSettings();
     _editorDirtyNotifier.value = false;
     _workspace.startNewNote(seed: seed);
   }
@@ -663,6 +725,7 @@ class _DesktopShellState extends State<DesktopShell>
     if (!mounted || note == null) {
       return;
     }
+    _workspace.closeSettings();
     _editorDirtyNotifier.value = false;
     _workspace.selectNote(note);
   }
@@ -707,6 +770,7 @@ class _DesktopShellState extends State<DesktopShell>
     }
     if (_workspace.section == section &&
         _workspace.activeTag == null &&
+        !_workspace.settingsOpen &&
         _workspace.view == DesktopWorkspaceView.notes &&
         !_search.isSearching) {
       return;
@@ -715,13 +779,16 @@ class _DesktopShellState extends State<DesktopShell>
     if (!mounted) {
       return;
     }
+    _workspace.closeSettings();
     _search.clear();
+    _searchController.clear();
     _workspace.selectSection(section);
   }
 
   Future<void> _selectTag(String tag) async {
     if (_workspace.section == DesktopSection.tag &&
         _workspace.activeTag == tag &&
+        !_workspace.settingsOpen &&
         _workspace.view == DesktopWorkspaceView.notes &&
         !_search.isSearching) {
       return;
@@ -730,7 +797,9 @@ class _DesktopShellState extends State<DesktopShell>
     if (!mounted) {
       return;
     }
+    _workspace.closeSettings();
     _search.clear();
+    _searchController.clear();
     final parents = <String>[];
     var parent = DesktopTagActions.parentTagPath(tag);
     while (parent != null) {
@@ -749,11 +818,11 @@ class _DesktopShellState extends State<DesktopShell>
     if (_syncing) {
       return;
     }
+    await _flushEditor();
+    if (!mounted) {
+      return;
+    }
     if (_autoSyncScheduler.isEnabled) {
-      await _flushEditor();
-      if (!mounted) {
-        return;
-      }
       final waiter = Completer<void>();
       _manualSyncWaiters.add(waiter);
       _autoSyncScheduler.manualSync();
@@ -871,6 +940,20 @@ class _DesktopShellState extends State<DesktopShell>
     unawaited(provider.toggleDarkMode());
   }
 
+  void _selectAppearance(DesktopAppearance appearance) {
+    final provider = _provider ?? context.read<AppProvider>();
+    switch (appearance) {
+      case DesktopAppearance.cleanWhite:
+        _layout.setPaperSkin(DesktopPaperSkin.cleanWhite);
+        unawaited(provider.setThemeSelection(AppConfig.THEME_LIGHT));
+      case DesktopAppearance.warmPaper:
+        _layout.setPaperSkin(DesktopPaperSkin.warmPaper);
+        unawaited(provider.setThemeSelection(AppConfig.THEME_LIGHT));
+      case DesktopAppearance.dark:
+        unawaited(provider.setThemeSelection(AppConfig.THEME_DARK));
+    }
+  }
+
   /// Ctrl+/：打开纸本快捷键速查表。
   Future<void> _showShortcutsDialog() async {
     if (!mounted) {
@@ -916,6 +999,8 @@ class _DesktopShellState extends State<DesktopShell>
           onAskNote: () =>
               unawaited(_selectView(DesktopWorkspaceView.noteChat)),
           onOpenTrash: () => unawaited(_selectView(DesktopWorkspaceView.trash)),
+          onOpenTodoCenter: () =>
+              unawaited(_selectView(DesktopWorkspaceView.todo)),
         ),
       );
       final result = await showDesktopCommandPalette(
@@ -954,6 +1039,7 @@ class _DesktopShellState extends State<DesktopShell>
         onSelectNote: _selectNote,
         onNoteDeleted: _onNoteDeleted,
         onOpenRoute: _openRoute,
+        onOpenWebDavSettings: () => _openSettings('/webdav-settings'),
         onOpenInNewTab: _openInNewTab,
       );
 
@@ -994,112 +1080,142 @@ class _DesktopShellState extends State<DesktopShell>
                 child: Focus(
                   focusNode: _shellFocusNode,
                   autofocus: true,
-                  child: Scaffold(
-                    backgroundColor: Theme.of(context).colorScheme.surface,
-                    body: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
-                        // 中隐藏）；禅模式下保留极简顶栏以承载拖动与窗口按钮。
-                        ListenableBuilder(
-                          listenable: Listenable.merge(<Listenable>[
-                            _layout,
-                            DesktopWindowService.instance.isMaximizedNotifier,
-                          ]),
-                          builder: (context, _) {
-                            final window = DesktopWindowService.instance;
-                            return Selector<AppProvider, bool>(
-                              selector: (_, p) =>
-                                  p.lastWebDavResult?.success == false,
-                              builder: (context, lastSyncFailed, _) =>
-                                  DesktopTitleBar(
-                                navCollapsed: _layout.navCollapsed,
-                                zenMode: _layout.zenMode,
-                                syncState: _syncing
-                                    ? DesktopTitleSyncState.syncing
-                                    : (lastSyncFailed || _conflictCount > 0
-                                        ? DesktopTitleSyncState.error
-                                        : DesktopTitleSyncState.idle),
-                                isMaximized: window.isMaximized,
-                                onToggleNav: _toggleNavFromTitleBar,
-                                onExitZenMode: _toggleZenMode,
-                                onOpenCommandPalette: () =>
-                                    unawaited(_openCommandPalette()),
-                                onMinimize: () =>
-                                    unawaited(window.minimizeWindow()),
-                                onMaximizeToggle: () =>
-                                    unawaited(window.toggleMaximizeWindow()),
-                                onClose: () => unawaited(window.requestClose()),
-                                onBeginDrag: () =>
-                                    unawaited(window.startDraggingWindow()),
-                                onDoubleTapTitle: () =>
-                                    unawaited(window.toggleMaximizeWindow()),
-                              ),
-                            );
-                          },
+                  child: Selector<DesktopLayoutController, DesktopPaperSkin>(
+                    selector: (_, layout) => layout.paperSkin,
+                    builder: (context, paperSkin, _) => DesktopPaperSkinScope(
+                      skin: paperSkin,
+                      child: Scaffold(
+                        backgroundColor: Theme.of(context).colorScheme.surface,
+                        body: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
+                            // 中隐藏）；禅模式下保留极简顶栏以承载拖动与窗口按钮。
+                            ListenableBuilder(
+                              listenable: Listenable.merge(<Listenable>[
+                                _layout,
+                                DesktopWindowService
+                                    .instance.isMaximizedNotifier,
+                              ]),
+                              builder: (context, _) {
+                                final window = DesktopWindowService.instance;
+                                final schedulerError = _schedulerError;
+                                final appearance = Theme.of(context)
+                                            .brightness ==
+                                        Brightness.dark
+                                    ? DesktopAppearance.dark
+                                    : (paperSkin == DesktopPaperSkin.warmPaper
+                                        ? DesktopAppearance.warmPaper
+                                        : DesktopAppearance.cleanWhite);
+                                return Selector<AppProvider, bool>(
+                                  selector: (_, p) =>
+                                      p.lastWebDavResult?.success == false,
+                                  builder: (context, lastSyncFailed, _) =>
+                                      DesktopTitleBar(
+                                    navCollapsed: _layout.navCollapsed,
+                                    zenMode: _layout.zenMode,
+                                    appearance: appearance,
+                                    onSelectAppearance: _selectAppearance,
+                                    syncState: _syncing
+                                        ? DesktopTitleSyncState.syncing
+                                        : (lastSyncFailed ||
+                                                schedulerError ||
+                                                _conflictCount > 0
+                                            ? DesktopTitleSyncState.error
+                                            : DesktopTitleSyncState.idle),
+                                    isMaximized: window.isMaximized,
+                                    onToggleNav: _toggleNavFromTitleBar,
+                                    onExitZenMode: _toggleZenMode,
+                                    onOpenCommandPalette: () =>
+                                        unawaited(_openCommandPalette()),
+                                    onMinimize: () =>
+                                        unawaited(window.minimizeWindow()),
+                                    onMaximizeToggle: () => unawaited(
+                                      window.toggleMaximizeWindow(),
+                                    ),
+                                    onClose: () =>
+                                        unawaited(window.requestClose()),
+                                    onBeginDrag: () =>
+                                        unawaited(window.startDraggingWindow()),
+                                    onDoubleTapTitle: () => unawaited(
+                                      window.toggleMaximizeWindow(),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            Expanded(
+                              child: settingsOpen
+                                  ? DesktopSettingsPage(
+                                      initialLocation: settingsLocation,
+                                      onExit: _closeSettings,
+                                    )
+                                  : DesktopShellBody(
+                                      searchController: _searchController,
+                                      searchFocusNode: _searchFocusNode,
+                                      editorKey: _editorKey,
+                                      syncing: _syncing,
+                                      onNewNote: () =>
+                                          unawaited(_startNewNote()),
+                                      onSelectSection: (section) =>
+                                          unawaited(_selectSection(section)),
+                                      onSelectTag: (tag) =>
+                                          unawaited(_selectTag(tag)),
+                                      onSelectNote: (note) =>
+                                          unawaited(_selectNote(note)),
+                                      onNoteContextMenu: (note, position) =>
+                                          unawaited(
+                                        _actions()
+                                            .noteContextMenu(note, position),
+                                      ),
+                                      onTagContextMenu: (tag, position) =>
+                                          unawaited(
+                                        _actions()
+                                            .tagContextMenu(tag, position),
+                                      ),
+                                      onLoadMore: _loadMore,
+                                      onRefresh: () => unawaited(_refresh()),
+                                      onSyncNow: () => unawaited(_syncNow()),
+                                      onOpenRoute: _openRoute,
+                                      onOpenSettings: () =>
+                                          _openSettings('/preferences'),
+                                      onOpenWebDav: () =>
+                                          _openSettings('/webdav-settings'),
+                                      onSelectView: (view) =>
+                                          unawaited(_selectView(view)),
+                                      workspacePanel: DesktopWorkspacePanel(
+                                        onOpenNote: _openNoteFromWorkspace,
+                                        onLocalMutation: _onLocalMutation,
+                                      ),
+                                      trashCount: _trashCount,
+                                      conflictCount: _conflictCount,
+                                      onOpenInNewTab: (note) =>
+                                          unawaited(_openInNewTab(note)),
+                                      editorDirtyNotifier: _editorDirtyNotifier,
+                                      onSelectTab: (id) =>
+                                          unawaited(_selectTab(id)),
+                                      onCloseTab: (id) =>
+                                          unawaited(_closeTab(id)),
+                                      onCloseOthers: (id) =>
+                                          unawaited(_closeOtherTabs(id)),
+                                      onCloseAll: () =>
+                                          unawaited(_closeAllTabs()),
+                                      onEditorCreated: _onDraftCreated,
+                                      onEditorDeleted: (note) =>
+                                          unawaited(_onNoteDeleted(note)),
+                                      onCancelDraft: _cancelDraft,
+                                      onTagTap: (tag) =>
+                                          unawaited(_selectTag(tag)),
+                                      onToggleZenMode: _toggleZenMode,
+                                      onOpenVoiceModelSettings: () =>
+                                          _openSettings(
+                                        '/voice-model-settings',
+                                      ),
+                                    ),
+                            ),
+                          ],
                         ),
-                        Expanded(
-                          child: settingsOpen
-                              ? DesktopSettingsPage(
-                                  initialLocation: settingsLocation,
-                                  onExit: _closeSettings,
-                                )
-                              : DesktopShellBody(
-                                  searchController: _searchController,
-                                  searchFocusNode: _searchFocusNode,
-                                  editorKey: _editorKey,
-                                  syncing: _syncing,
-                                  onNewNote: () => unawaited(_startNewNote()),
-                                  onSelectSection: (section) =>
-                                      unawaited(_selectSection(section)),
-                                  onSelectTag: (tag) =>
-                                      unawaited(_selectTag(tag)),
-                                  onSelectNote: (note) =>
-                                      unawaited(_selectNote(note)),
-                                  onNoteContextMenu: (note, position) =>
-                                      unawaited(
-                                    _actions().noteContextMenu(note, position),
-                                  ),
-                                  onTagContextMenu: (tag, position) =>
-                                      unawaited(
-                                    _actions().tagContextMenu(tag, position),
-                                  ),
-                                  onLoadMore: _loadMore,
-                                  onRefresh: () => unawaited(_refresh()),
-                                  onSyncNow: () => unawaited(_syncNow()),
-                                  onOpenRoute: _openRoute,
-                                  onOpenSettings: () =>
-                                      _openSettings('/preferences'),
-                                  onOpenWebDav: () =>
-                                      _openSettings('/webdav-settings'),
-                                  onSelectView: (view) =>
-                                      unawaited(_selectView(view)),
-                                  workspacePanel: DesktopWorkspacePanel(
-                                    onOpenNote: _openNoteFromWorkspace,
-                                    onLocalMutation: _onLocalMutation,
-                                  ),
-                                  trashCount: _trashCount,
-                                  conflictCount: _conflictCount,
-                                  onOpenInNewTab: (note) =>
-                                      unawaited(_openInNewTab(note)),
-                                  editorDirtyNotifier: _editorDirtyNotifier,
-                                  onSelectTab: (id) =>
-                                      unawaited(_selectTab(id)),
-                                  onCloseTab: (id) => unawaited(_closeTab(id)),
-                                  onCloseOthers: (id) =>
-                                      unawaited(_closeOtherTabs(id)),
-                                  onCloseAll: () => unawaited(_closeAllTabs()),
-                                  onEditorCreated: _onDraftCreated,
-                                  onEditorDeleted: (note) =>
-                                      unawaited(_onNoteDeleted(note)),
-                                  onCancelDraft: _cancelDraft,
-                                  onTagTap: (tag) => unawaited(_selectTag(tag)),
-                                  onToggleZenMode: _toggleZenMode,
-                                  onOpenVoiceModelSettings: () =>
-                                      _openSettings('/voice-model-settings'),
-                                ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),

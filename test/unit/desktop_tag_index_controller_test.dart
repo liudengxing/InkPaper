@@ -32,6 +32,7 @@ void main() {
       expect(controller.tagCounts['工作'], 2);
       expect(controller.tagCounts['生活'], 2);
       expect(controller.tagTree.length, 2);
+      expect(controller.allVisibleNotes.length, 3);
     });
 
     test('删除笔记乐观更新后主动重建，计数刷新到最新值', () async {

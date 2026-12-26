@@ -399,5 +399,117 @@ void main() {
 
       expect(find.byType(DesktopLiveEditor), findsOneWidget);
     });
+
+    testWidgets('单张图片保持 vertical: 12 留白与 maxHeight: 380', (tester) async {
+      const uri = 'file:///C:/tmp/nonexistent_single.png';
+      final controller = LiveMarkdownEditingController(text: '![单图]($uri)');
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DesktopLiveEditor(
+              controller: controller,
+              scrollController: scrollController,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final constrainedFinder = find.ancestor(
+        of: find.text('单图'),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is ConstrainedBox &&
+              w.constraints.maxWidth == 560 &&
+              w.constraints.maxHeight == 380,
+        ),
+      );
+      expect(constrainedFinder, findsOneWidget);
+      final constrained = tester.widget<ConstrainedBox>(constrainedFinder);
+      expect(constrained.constraints.maxHeight, 380);
+      expect(constrained.constraints.maxWidth, 560);
+
+      final padding = tester.widget<Padding>(
+        find
+            .ancestor(
+              of: constrainedFinder,
+              matching: find.byType(Padding),
+            )
+            .first,
+      );
+      expect(padding.padding, const EdgeInsets.symmetric(vertical: 12));
+    });
+
+    testWidgets('4 张连续图片聚合为 2×2 网格，点击打开灯箱，删除 1 张保留其余 3 张', (tester) async {
+      const md = '前文\n'
+          '![图1](file:///C:/tmp/1.png)\n'
+          '![图2](file:///C:/tmp/2.png)\n'
+          '![图3](file:///C:/tmp/3.png)\n'
+          '![图4](file:///C:/tmp/4.png)\n'
+          '后文';
+      final controller = LiveMarkdownEditingController(text: md);
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+
+      String? tapped;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DesktopLiveEditor(
+              controller: controller,
+              scrollController: scrollController,
+              onImageTap: (uri) => tapped = uri,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final grid =
+          find.byKey(const ValueKey<String>('desktop-live-image-grid-1-4'));
+      expect(grid, findsOneWidget);
+
+      // 2×2 排布：图1 与图2 同行，图3 与图4 同行且在下方。
+      final p1 = tester.getTopLeft(find.text('图1'));
+      final p2 = tester.getTopLeft(find.text('图2'));
+      final p3 = tester.getTopLeft(find.text('图3'));
+      final p4 = tester.getTopLeft(find.text('图4'));
+      expect(p1.dy, moreOrLessEquals(p2.dy, epsilon: 1.0));
+      expect(p3.dy, moreOrLessEquals(p4.dy, epsilon: 1.0));
+      expect(p1.dx, lessThan(p2.dx));
+      expect(p3.dy, greaterThan(p1.dy));
+
+      await tester.tap(find.text('图2'));
+      await tester.pump();
+      expect(tapped, 'file:///C:/tmp/2.png');
+
+      // 悬停图2 并删除：仅移除图2，其余 3 张完整保留。
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(gesture.removePointer);
+      await gesture.addPointer(location: tester.getCenter(find.text('图2')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(
+            const ValueKey<String>(
+              'desktop-live-image-2-file:///C:/tmp/2.png',
+            ),
+          ),
+          matching: find.byTooltip('删除'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.text.contains('![图1]'), isTrue);
+      expect(controller.text.contains('![图2]'), isFalse);
+      expect(controller.text.contains('![图3]'), isTrue);
+      expect(controller.text.contains('![图4]'), isTrue);
+    });
   });
 }

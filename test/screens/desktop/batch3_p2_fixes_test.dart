@@ -183,8 +183,8 @@ void main() {
     });
   });
 
-  group('P2-2 顶部标题实时同步与标签行精简', () {
-    testWidgets('输入文字后不等待防抖保存顶部首行标题立即刷新，标签行不含字数', (tester) async {
+  group('P2-2 顶部面包屑去重与标签行精简', () {
+    testWidgets('非草稿顶栏仅显示全部笔记（不重复正文首行标题），字数统计实时刷新且标签行不含字数', (tester) async {
       final provider = _P2FakeProvider([_note('n1', 'abc')]);
       addTearDown(provider.dispose);
 
@@ -204,9 +204,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('全部笔记'), findsOneWidget);
       expect(
         find.byWidgetPredicate((w) => w is Text && w.data == 'abc'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.textContaining('字 · 创建'), findsNothing);
       expect(find.textContaining('创建 '), findsOneWidget);
@@ -214,9 +215,10 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '实时首行标题\n正文内容');
       await tester.pump(); // 仅一帧，不推进防抖落盘
 
+      expect(find.text('全部笔记'), findsOneWidget);
       expect(
         find.byWidgetPredicate((w) => w is Text && w.data == '实时首行标题'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(find.textContaining('字 · 创建'), findsNothing);
 

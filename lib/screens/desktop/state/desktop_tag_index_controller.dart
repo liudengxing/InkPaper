@@ -22,13 +22,24 @@ class DesktopTagIndexController extends ChangeNotifier {
   final DesktopVisibleNotesFetcher fetchVisibleNotes;
 
   Map<String, int> _tagCounts = const {};
+  List<Note> _allVisibleNotes = const <Note>[];
   int _revision = -1;
   bool _loading = false;
   bool _reloadPending = false;
+  bool _disposed = false;
   final Set<String> _expandedTags = {};
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   /// 标签 → 笔记数 计数表（不可变视图）。
   Map<String, int> get tagCounts => Map<String, int>.unmodifiable(_tagCounts);
+
+  /// 最近一次加载的全量可见笔记（不可变视图，供标签视图突破分页窗口过滤）。
+  List<Note> get allVisibleNotes => _allVisibleNotes;
 
   /// 当前展开的标签路径集合（不可变视图）。
   Set<String> get expandedTags => Set<String>.unmodifiable(_expandedTags);
@@ -44,10 +55,17 @@ class DesktopTagIndexController extends ChangeNotifier {
     int currentRevision, {
     required bool isInitialized,
   }) {
-    if (_loading || currentRevision == _revision || !isInitialized) {
+    if (_disposed ||
+        _loading ||
+        currentRevision == _revision ||
+        !isInitialized) {
       return;
     }
-    scheduleMicrotask(() => unawaited(reload()));
+    scheduleMicrotask(() {
+      if (!_disposed) {
+        unawaited(reload());
+      }
+    });
   }
 
   /// 乐观删除后主动重建（revision 还没 bump 的窗口内用）。
@@ -55,15 +73,22 @@ class DesktopTagIndexController extends ChangeNotifier {
 
   /// 重建标签计数；上一轮仍在等数据库时记下待办，收尾后用最新数据再跑一次。
   Future<void> reload() async {
+    if (_disposed) {
+      return;
+    }
     if (_loading) {
       _reloadPending = true;
       return;
     }
     _loading = true;
     final revision = DatabaseService.notesRevision;
-    notifyListeners();
+    _safeNotify();
     try {
       final all = await fetchVisibleNotes();
+      if (_disposed) {
+        return;
+      }
+      _allVisibleNotes = List<Note>.unmodifiable(all);
       _tagCounts = countNoteTags(all);
       _revision = revision;
       // 首次加载默认展开顶层标签，便于看到多级结构。
@@ -79,12 +104,12 @@ class DesktopTagIndexController extends ChangeNotifier {
       // 重建失败：保留旧计数，不清空界面。
     } finally {
       _loading = false;
-      if (_reloadPending) {
+      if (!_disposed && _reloadPending) {
         _reloadPending = false;
         unawaited(reload());
       }
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 展开 / 收起某个标签路径。
@@ -92,13 +117,13 @@ class DesktopTagIndexController extends ChangeNotifier {
     if (!_expandedTags.remove(path)) {
       _expandedTags.add(path);
     }
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 展开某个标签的全部上级路径（选中子标签时调用）。
   void expandParents(List<String> parentPaths) {
     _expandedTags.addAll(parentPaths);
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 标签被重命名 / 删除后：退役旧路径及其子路径的展开态。
@@ -106,7 +131,14 @@ class DesktopTagIndexController extends ChangeNotifier {
     _expandedTags.removeWhere(
       (tag) => tag == path || tag.startsWith('$path/'),
     );
-    notifyListeners();
+    _safeNotify();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _reloadPending = false;
+    super.dispose();
   }
 
   /// 某标签路径是否还存在于当前计数表（按层级前缀匹配）。

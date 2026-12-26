@@ -293,3 +293,123 @@ String removeLiveImageFromMarkdown(String text, LiveImageBlock image) {
   }
   return text.replaceRange(start, end, '');
 }
+
+/// 绑定原始块索引的图片条目，供多图网格精确删除 / 编辑源码。
+class LiveIndexedImage {
+  const LiveIndexedImage({
+    required this.blockIndex,
+    required this.block,
+  });
+
+  final int blockIndex;
+  final LiveImageBlock block;
+}
+
+/// 文档流渲染项：把连续多图（中间仅隔空行或纯空白文本块）聚合为自适应网格。
+sealed class LiveRenderItem {
+  const LiveRenderItem();
+}
+
+final class LiveRenderTextItem extends LiveRenderItem {
+  const LiveRenderTextItem({
+    required this.blockIndex,
+    required this.block,
+    required this.segmentIndex,
+  });
+
+  final int blockIndex;
+  final LiveTextBlock block;
+  final int segmentIndex;
+}
+
+final class LiveRenderSingleImageItem extends LiveRenderItem {
+  const LiveRenderSingleImageItem({
+    required this.blockIndex,
+    required this.block,
+  });
+
+  final int blockIndex;
+  final LiveImageBlock block;
+}
+
+final class LiveRenderImageGridItem extends LiveRenderItem {
+  const LiveRenderImageGridItem({required this.images});
+
+  final List<LiveIndexedImage> images;
+}
+
+/// 将 [parseLiveMarkdownBlocks] 的块序列分组为渲染项。
+///
+/// 规则：
+/// - 2 张及以上连续的 [LiveImageBlock]（彼此之间仅隔空或纯空白的 [LiveTextBlock]）
+///   合并为单个 [LiveRenderImageGridItem]；
+/// - 若两张图片之间包含非空白正文，不合并；
+/// - 孤立单张图片保持为 [LiveRenderSingleImageItem]；
+/// - 末尾合成 / 空白可编辑 [LiveTextBlock] 始终保留为 [LiveRenderTextItem]。
+List<LiveRenderItem> groupLiveMarkdownBlocks(List<LiveMarkdownBlock> blocks) {
+  final textSegmentByBlock = <int, int>{};
+  var segIdx = 0;
+  for (var i = 0; i < blocks.length; i++) {
+    if (blocks[i] is LiveTextBlock) {
+      textSegmentByBlock[i] = segIdx++;
+    }
+  }
+
+  final items = <LiveRenderItem>[];
+  var i = 0;
+  while (i < blocks.length) {
+    final block = blocks[i];
+    if (block is LiveTextBlock) {
+      items.add(
+        LiveRenderTextItem(
+          blockIndex: i,
+          block: block,
+          segmentIndex: textSegmentByBlock[i]!,
+        ),
+      );
+      i++;
+      continue;
+    }
+
+    // 收集从当前图片开始的连续图片组（允许中间隔着纯空白文本块）。
+    final images = <LiveIndexedImage>[
+      LiveIndexedImage(blockIndex: i, block: block as LiveImageBlock),
+    ];
+    var cursor = i + 1;
+    while (cursor < blocks.length) {
+      final next = blocks[cursor];
+      if (next is LiveImageBlock) {
+        images.add(LiveIndexedImage(blockIndex: cursor, block: next));
+        cursor++;
+        continue;
+      }
+      if (next is LiveTextBlock &&
+          next.text.trim().isEmpty &&
+          cursor + 1 < blocks.length &&
+          blocks[cursor + 1] is LiveImageBlock) {
+        // 中间仅纯空白，且后面紧跟另一张图片：并入当前网格。
+        cursor++;
+        continue;
+      }
+      break;
+    }
+
+    if (images.length == 1) {
+      items.add(
+        LiveRenderSingleImageItem(
+          blockIndex: images.first.blockIndex,
+          block: images.first.block,
+        ),
+      );
+    } else {
+      items.add(
+        LiveRenderImageGridItem(
+          images: List<LiveIndexedImage>.unmodifiable(images),
+        ),
+      );
+    }
+    i = cursor;
+  }
+
+  return items;
+}

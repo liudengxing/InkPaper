@@ -2092,9 +2092,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                 valueListenable: _controller,
                 builder: (context, value, _) {
                   final title = value.text.trim().isEmpty
-                      ? (isDraft
-                          ? '新建笔记'
-                          : DesktopNoteText.titleOf(note!.content))
+                      ? '新建笔记'
                       : DesktopNoteText.titleOf(value.text);
                   if (isDraft) {
                     return Text(
@@ -2104,31 +2102,14 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                       style: DesktopText.title(context).copyWith(fontSize: 15),
                     );
                   }
-                  return Row(
-                    children: [
-                      Text(
-                        '全部笔记 / ',
-                        style: DesktopText.meta(context).copyWith(
-                          fontSize: 12.5,
-                          color: DesktopTokens.faint(context),
-                        ),
-                      ),
-                      Flexible(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesktopText.meta(context).copyWith(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.86),
-                          ),
-                        ),
-                      ),
-                    ],
+                  return Text(
+                    '全部笔记',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: DesktopText.meta(context).copyWith(
+                      fontSize: 12.5,
+                      color: DesktopTokens.faint(context),
+                    ),
                   );
                 },
               ),

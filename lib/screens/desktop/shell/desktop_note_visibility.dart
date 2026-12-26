@@ -34,9 +34,12 @@ List<Note> desktopVisibleNotes({
       if (tag == null) {
         return notes;
       }
-      return notes
-          .where((note) => note.tags.any((t) => tagPathMatches(t, tag)))
-          .toList(growable: false);
+      return notes.where((note) {
+        final tags = note.tags.isNotEmpty
+            ? note.tags
+            : Note.extractTagsFromContent(note.content);
+        return tags.any((t) => tagPathMatches(t, tag));
+      }).toList(growable: false);
   }
 }
 

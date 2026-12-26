@@ -90,6 +90,9 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 编辑器三态视图持久化键（`edit` / `split` / `preview`）。
   static const String keyEditorViewMode = 'desktop.layout.editorView';
 
+  /// 浅色纸面皮肤持久化键（`cleanWhite` / `warmPaper`）。
+  static const String keyPaperSkin = 'desktop.layout.paperSkin';
+
   // ── 安全默认值与可拖范围（对齐纸本审美规范 4.1） ──────────────────────────
   static const double defaultNavWidth = DesktopTokens.navExpandedWidth;
   static const double defaultListWidth = DesktopTokens.listWidth;
@@ -103,7 +106,15 @@ class DesktopLayoutController extends ChangeNotifier {
   bool _navCollapsed = false;
   bool _zenMode = false;
   EditorViewMode _viewMode = EditorViewMode.edit;
+  DesktopPaperSkin _paperSkin = DesktopPaperSkin.cleanWhite;
   bool _loaded = false;
+  bool _disposed = false;
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   /// 左栏宽度（px）。
   double get navWidth => _navWidth;
@@ -120,6 +131,9 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 编辑器三态视图：纯编辑 / 左右分栏 / 纯阅读预览。
   EditorViewMode get viewMode => _viewMode;
 
+  /// 当前浅色纸面皮肤（素白 / 暖纸）。
+  DesktopPaperSkin get paperSkin => _paperSkin;
+
   /// 兼容旧接口：当前是否处于纯阅读预览（等价于 `viewMode == preview`）。
   bool get previewMode => _viewMode == EditorViewMode.preview;
 
@@ -135,6 +149,7 @@ class DesktopLayoutController extends ChangeNotifier {
       final zen = await _store.readBool(keyZenMode);
       final storedViewName = await _store.readString(keyEditorViewMode);
       final legacyPreview = await _store.readBool(keyPreviewMode);
+      final storedSkinName = await _store.readString(keyPaperSkin);
       if (nav != null) {
         _navWidth = _clamp(nav, minNavWidth, maxNavWidth);
       }
@@ -155,35 +170,41 @@ class DesktopLayoutController extends ChangeNotifier {
         _viewMode =
             legacyPreview ? EditorViewMode.preview : EditorViewMode.edit;
       }
+      if (storedSkinName != null) {
+        _paperSkin = DesktopPaperSkin.fromPersistenceName(storedSkinName);
+      }
     } on Object {
       // 存储不可用 / 缺字段：保留字段默认值，不阻塞界面。
     }
+    if (_disposed) {
+      return;
+    }
     _loaded = true;
-    notifyListeners();
+    _safeNotify();
   }
 
   void setNavWidth(double value) {
     _navWidth = _clamp(value, minNavWidth, maxNavWidth);
     unawaited(_persistDouble(keyNavWidth, _navWidth));
-    notifyListeners();
+    _safeNotify();
   }
 
   void setListWidth(double value) {
     _listWidth = _clamp(value, minListWidth, maxListWidth);
     unawaited(_persistDouble(keyListWidth, _listWidth));
-    notifyListeners();
+    _safeNotify();
   }
 
   void setNavCollapsed(bool value) {
     _navCollapsed = value;
     unawaited(_persistBool(keyNavCollapsed, value));
-    notifyListeners();
+    _safeNotify();
   }
 
   void setZenMode(bool value) {
     _zenMode = value;
     unawaited(_persistBool(keyZenMode, value));
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 切换编辑器三态视图（纯编辑 / 分栏 / 纯阅读）。
@@ -192,7 +213,17 @@ class DesktopLayoutController extends ChangeNotifier {
     unawaited(_persistString(keyEditorViewMode, mode.persistenceName));
     // 同步旧布尔键：降级回旧版本时仍能识别「是否在预览」。
     unawaited(_persistBool(keyPreviewMode, mode == EditorViewMode.preview));
-    notifyListeners();
+    _safeNotify();
+  }
+
+  /// 切换浅色纸面皮肤（素白 / 暖纸）。
+  void setPaperSkin(DesktopPaperSkin skin) {
+    if (_paperSkin == skin) {
+      return;
+    }
+    _paperSkin = skin;
+    unawaited(_persistString(keyPaperSkin, skin.persistenceName));
+    _safeNotify();
   }
 
   /// 兼容旧接口：布尔预览模式（true → preview，false → edit）。
@@ -226,4 +257,10 @@ class DesktopLayoutController extends ChangeNotifier {
 
   double _clamp(double value, double min, double max) =>
       value.isNaN ? min : value.clamp(min, max);
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
 }

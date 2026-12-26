@@ -7,7 +7,9 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
 
 class _Recorder {
   final List<String> selected = <String>[];
@@ -131,6 +133,17 @@ void main() {
     expect(recorder.closedOthers, <String>['b']);
   });
 
+  testWidgets('右键非激活标签并选择关闭其他，保留被点击的标签', (tester) async {
+    final recorder = await _pump(tester);
+
+    await _dispatchMouse(tester, '笔记 A', kSecondaryButton);
+    expect(find.text('关闭其他'), findsOneWidget);
+
+    await tester.tap(find.text('关闭其他'));
+    await tester.pumpAndSettle();
+    expect(recorder.closedOthers, <String>['a']);
+  });
+
   testWidgets('更多菜单：关闭其他 / 关闭全部', (tester) async {
     final recorder = await _pump(tester);
 
@@ -148,6 +161,37 @@ void main() {
     await tester.tap(find.text('关闭全部'));
     await tester.pumpAndSettle();
     expect(recorder.closeAllCalls, 1);
+  });
+
+  testWidgets('标签栏高 34px，激活态为 paperSurface + 2px accent 底线，更多按钮用 chevronDown',
+      (tester) async {
+    await _pump(tester);
+
+    expect(tester.getSize(find.byType(DesktopEditorTabs)).height, 34);
+    final activeTile = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('笔记 B'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    final context = tester.element(find.byType(DesktopEditorTabs));
+    final deco = activeTile.decoration! as BoxDecoration;
+    expect(deco.color, DesktopTokens.paperSurface(context));
+    expect(
+      (deco.border! as Border).bottom.color,
+      DesktopTokens.accent(context),
+    );
+    expect((deco.border! as Border).bottom.width, 2);
+
+    final overflowIcon = tester.widget<SettingsIcon>(
+      find.descendant(
+        of: find.byTooltip('标签页操作'),
+        matching: find.byType(SettingsIcon),
+      ),
+    );
+    expect(overflowIcon.glyph, SettingsGlyph.chevronDown);
   });
 
   testWidgets('空标签列表收缩为不占位', (tester) async {

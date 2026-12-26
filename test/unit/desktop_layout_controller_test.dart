@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
 
@@ -176,6 +177,28 @@ void main() {
       addTearDown(controller2.dispose);
       await controller2.load();
       expect(controller2.viewMode, EditorViewMode.preview);
+    });
+  });
+
+  group('DesktopLayoutController 纸面皮肤', () {
+    test('默认 cleanWhite，写入 warmPaper 后可被新实例恢复', () async {
+      final store = _FakeStore();
+      final controller = DesktopLayoutController(store: store);
+      addTearDown(controller.dispose);
+      await controller.load();
+      expect(controller.paperSkin, DesktopPaperSkin.cleanWhite);
+
+      controller.setPaperSkin(DesktopPaperSkin.warmPaper);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        store.strings[DesktopLayoutController.keyPaperSkin],
+        DesktopPaperSkin.warmPaper.persistenceName,
+      );
+
+      final restored = DesktopLayoutController(store: store);
+      addTearDown(restored.dispose);
+      await restored.load();
+      expect(restored.paperSkin, DesktopPaperSkin.warmPaper);
     });
   });
 }

@@ -146,6 +146,58 @@ void main() {
       expect(DesktopWarmPaperTokens.inkSecondary, const Color(0xFF63605A));
       expect(DesktopWarmPaperTokens.inkTertiary, const Color(0xFF8F8B82));
     });
+
+    testWidgets('DesktopPaperSkinScope 仅影响浅色模式，深色模式保持不变', (tester) async {
+      late Color warmNav;
+      late Color warmHairline;
+      late Color darkWarmNav;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: Brightness.light,
+            colorScheme:
+                ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          ),
+          home: DesktopPaperSkinScope(
+            skin: DesktopPaperSkin.warmPaper,
+            child: Builder(
+              builder: (context) {
+                warmNav = DesktopTokens.navSurface(context);
+                warmHairline = DesktopTokens.hairline(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(warmNav, const Color(0xFFF7F6F3));
+      expect(warmHairline, const Color(0xFFE8E6DF));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: Brightness.dark,
+            colorScheme: ColorScheme.fromSeed(
+              brightness: Brightness.dark,
+              seedColor: const Color(0xFF47B995),
+            ),
+          ),
+          home: DesktopPaperSkinScope(
+            skin: DesktopPaperSkin.warmPaper,
+            child: Builder(
+              key: const ValueKey('dark-warm-probe'),
+              builder: (context) {
+                darkWarmNav = DesktopTokens.navSurface(context);
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(darkWarmNav, const Color(0xFF18181A));
+    });
   });
 
   group('EditorFloatingToolbar 悬浮格式条', () {
@@ -314,7 +366,8 @@ void main() {
       expect(currentMode(), EditorViewMode.edit);
       expect(currentSplitView().livePreviewEnabled, isTrue);
       expect(find.byType(EditorFloatingToolbar), findsOneWidget);
-      expect(find.text('全部笔记 / '), findsOneWidget);
+      expect(find.text('全部笔记'), findsOneWidget);
+      expect(find.text('全部笔记 / '), findsNothing);
 
       // Ctrl+/ 在实时渲染与纯源码模式之间切换
       await tester.tap(find.byKey(const Key('desktop-editor-field')));

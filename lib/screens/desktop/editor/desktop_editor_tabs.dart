@@ -110,9 +110,10 @@ class DesktopEditorTabs extends StatelessWidget {
       return const SizedBox.shrink();
     }
     return SizedBox(
-      height: 36,
+      height: 34,
       child: DecoratedBox(
         decoration: BoxDecoration(
+          color: DesktopTokens.listSurface(context),
           border: Border(
             bottom: BorderSide(color: DesktopTokens.hairline(context)),
           ),
@@ -142,13 +143,18 @@ class DesktopEditorTabs extends StatelessWidget {
                 ),
               ),
             ),
-            if (_hasOverflowMenu)
+            if (_hasOverflowMenu) ...<Widget>[
+              Container(
+                width: 1,
+                color: DesktopTokens.hairline(context),
+              ),
               DesktopPaperMenuButton<_EditorTabMenuAction>(
                 tooltip: '标签页操作',
-                glyph: SettingsGlyph.more,
+                glyph: SettingsGlyph.chevronDown,
                 entries: _menuEntries,
                 onSelected: _handleMenuAction,
               ),
+            ],
           ],
         ),
       ),
@@ -207,8 +213,8 @@ class _EditorTabTile extends StatelessWidget {
     final accent = DesktopTokens.accent(context);
     final borderSide = BorderSide(color: DesktopTokens.hairline(context));
     final textColor = active
-        ? accent
-        : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
+        ? DesktopTokens.inkPrimary(context)
+        : DesktopTokens.inkSecondary(context);
 
     return Listener(
       onPointerDown: (event) {
@@ -228,21 +234,17 @@ class _EditorTabTile extends StatelessWidget {
           constraints: const BoxConstraints(
             minWidth: 96,
             maxWidth: 180,
-            minHeight: 36,
-            maxHeight: 36,
+            minHeight: 34,
+            maxHeight: 34,
           ),
           decoration: BoxDecoration(
             color: active
-                ? DesktopTokens.selectedWash(context)
-                : Colors.transparent,
+                ? DesktopTokens.paperSurface(context)
+                : DesktopTokens.listSurface(context),
             border: Border(
               right: borderSide,
-              bottom: BorderSide(
-                color: active ? Colors.transparent : borderSide.color,
-                width: active ? 2 : 1,
-              ),
-              left: active
-                  ? const BorderSide(width: 2, color: Colors.transparent)
+              bottom: active
+                  ? BorderSide(color: accent, width: 2)
                   : BorderSide.none,
             ),
           ),
@@ -260,8 +262,12 @@ class _EditorTabTile extends StatelessWidget {
                   tab.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: DesktopText.navItem(context, selected: active)
-                      .copyWith(fontSize: 13, color: textColor),
+                  style:
+                      DesktopText.navItem(context, selected: active).copyWith(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: textColor,
+                  ),
                 ),
               ),
               const SizedBox(width: 2),

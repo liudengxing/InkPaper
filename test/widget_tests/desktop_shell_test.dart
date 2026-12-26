@@ -35,9 +35,12 @@ Note _note(String id, String content, {bool pinned = false}) {
 
 /// 只实现桌面壳真正用到的成员：数据在内存里，不回库，不碰平台通道。
 class _DesktopProvider extends AppProvider {
-  _DesktopProvider(List<Note> notes) : _items = [...notes];
+  _DesktopProvider(List<Note> notes, {List<Note>? extraVisibleNotes})
+      : _items = [...notes],
+        _extraVisibleNotes = extraVisibleNotes ?? const <Note>[];
 
   final List<Note> _items;
+  final List<Note> _extraVisibleNotes;
   SortOrder _sortOrder = SortOrder.newest;
   int _created = 0;
   final List<String> savedContents = <String>[];
@@ -114,7 +117,8 @@ class _DesktopProvider extends AppProvider {
 
   @override
   Future<List<Note>> getAllVisibleNotes() async => List<Note>.of(
-        _items.where((n) => !_pendingDeleted.contains(n.id)),
+        [..._items, ..._extraVisibleNotes]
+            .where((n) => !_pendingDeleted.contains(n.id)),
       );
 
   @override
@@ -416,6 +420,29 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey('desktop-note-tile-note-2')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('DESK-04b 标签筛选：可找到超出分页窗口的全量可见笔记', (tester) async {
+    final provider = _DesktopProvider(
+      [_note('note-page-1', '第一页笔记 #日常')],
+      extraVisibleNotes: [
+        _note('note-far', '远端归档笔记 #远方'),
+      ],
+    );
+    addTearDown(provider.dispose);
+    await _pumpShell(tester, provider, width: 1280, height: 720);
+
+    expect(find.text('远方'), findsOneWidget);
+    await tester.tap(find.text('远方'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('desktop-note-tile-note-far')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('desktop-note-tile-note-page-1')),
       findsNothing,
     );
   });

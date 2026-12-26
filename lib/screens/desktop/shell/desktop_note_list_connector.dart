@@ -523,6 +523,9 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
   @override
   Widget build(BuildContext context) {
     final tagIndex = Provider.of<DesktopTagIndexController?>(context);
+    final hiddenTags = context.select<AppProvider, Set<String>>(
+      (provider) => provider.hiddenHomeTags,
+    );
     return Consumer2<DesktopWorkspaceController, DesktopSearchController>(
       builder: (context, workspace, search, _) {
         return Selector<AppProvider, _ListSlice>(
@@ -548,6 +551,7 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
               activeTag: workspace.activeTag,
               trimmedQuery: search.trimmedQuery,
               searchResults: search.results,
+              hiddenTags: hiddenTags,
             );
             final filtered = _filter.isEmpty
                 ? visible

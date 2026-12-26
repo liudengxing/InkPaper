@@ -1,5 +1,6 @@
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
+import 'package:inkpaper/utils/home_tag_filter.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
 
@@ -10,17 +11,20 @@ List<Note> desktopVisibleNotes({
   required String trimmedQuery,
   required List<Note> searchResults,
   String? activeTag,
+  Set<String> hiddenTags = const <String>{},
 }) {
   if (trimmedQuery.isNotEmpty) {
     return searchResults;
   }
   switch (section) {
     case DesktopSection.all:
-      return notes;
+      return filterNotesByHiddenTags(notes, hiddenTags);
     case DesktopSection.recent:
       final sorted = [...notes]
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      return sorted.take(60).toList(growable: false);
+      return filterNotesByHiddenTags(sorted, hiddenTags)
+          .take(60)
+          .toList(growable: false);
     case DesktopSection.pinned:
       return notes.where((note) => note.isPinned).toList(growable: false);
     case DesktopSection.todo:

@@ -204,15 +204,16 @@ class PreferencesScreen extends StatelessWidget {
               currentLabel: _getLanguageName(config.locale, l10n),
               onSelected: provider.setLocale,
             ),
-            SettingsRow(
-              glyph: SettingsGlyph.sidebar,
-              title: l10n?.sidebarCustomization ?? '侧边栏',
-              subtitle: l10n?.adjustMenuDisplay ?? '调整菜单显示与排序',
-              onTap: () => pushSettingsDestination(
-                context,
-                '/preferences/sidebar-customization',
+            if (!PlatformCapabilities.isDesktop)
+              SettingsRow(
+                glyph: SettingsGlyph.sidebar,
+                title: l10n?.sidebarCustomization ?? '侧边栏',
+                subtitle: l10n?.adjustMenuDisplay ?? '调整菜单显示与排序',
+                onTap: () => pushSettingsDestination(
+                  context,
+                  '/preferences/sidebar-customization',
+                ),
               ),
-            ),
           ],
         ),
         SettingsSection(
@@ -234,53 +235,54 @@ class PreferencesScreen extends StatelessWidget {
             ),
           ],
         ),
-        SettingsSection(
-          title: isEnglish ? 'Home screen widget' : '桌面小组件',
-          children: [
-            _choice(
-              context,
-              glyph: SettingsGlyph.clock,
-              title: l10n?.reviewWidgetRefreshTitle ?? '随机回顾刷新',
-              description:
-                  l10n?.reviewWidgetRefreshSubtitle ?? '控制随机回顾小组件多久换一条内容',
-              options: {
-                for (final minutes in [15, 30, 60, 180, 360, 720])
-                  minutes: refreshLabel(minutes),
-              },
-              selected: config.widgetReviewRefreshIntervalMinutes,
-              currentLabel: refreshLabel(
-                config.widgetReviewRefreshIntervalMinutes,
+        if (!PlatformCapabilities.isDesktop)
+          SettingsSection(
+            title: isEnglish ? 'Home screen widget' : '桌面小组件',
+            children: [
+              _choice(
+                context,
+                glyph: SettingsGlyph.clock,
+                title: l10n?.reviewWidgetRefreshTitle ?? '随机回顾刷新',
+                description:
+                    l10n?.reviewWidgetRefreshSubtitle ?? '控制随机回顾小组件多久换一条内容',
+                options: {
+                  for (final minutes in [15, 30, 60, 180, 360, 720])
+                    minutes: refreshLabel(minutes),
+                },
+                selected: config.widgetReviewRefreshIntervalMinutes,
+                currentLabel: refreshLabel(
+                  config.widgetReviewRefreshIntervalMinutes,
+                ),
+                onSelected: (minutes) async {
+                  await provider.updateConfig(
+                    provider.appConfig.copyWith(
+                      widgetReviewRefreshIntervalMinutes: minutes,
+                    ),
+                  );
+                  provider.refreshWidgetSnapshotNow();
+                },
               ),
-              onSelected: (minutes) async {
-                await provider.updateConfig(
-                  provider.appConfig.copyWith(
-                    widgetReviewRefreshIntervalMinutes: minutes,
-                  ),
-                );
-                provider.refreshWidgetSnapshotNow();
-              },
-            ),
-            _choice(
-              context,
-              glyph: SettingsGlyph.history,
-              title: l10n?.reviewWidgetRangeTitle ?? '随机回顾范围',
-              description:
-                  l10n?.reviewWidgetRangeSubtitle ?? '控制小组件优先从多久以前的笔记里抽取',
-              options: ranges,
-              selected: config.widgetReviewRangeDays,
-              currentLabel: ranges[config.widgetReviewRangeDays] ??
-                  (isEnglish
-                      ? '${config.widgetReviewRangeDays} days'
-                      : '${config.widgetReviewRangeDays} 天'),
-              onSelected: (days) async {
-                await provider.updateConfig(
-                  provider.appConfig.copyWith(widgetReviewRangeDays: days),
-                );
-                provider.refreshWidgetSnapshotNow();
-              },
-            ),
-          ],
-        ),
+              _choice(
+                context,
+                glyph: SettingsGlyph.history,
+                title: l10n?.reviewWidgetRangeTitle ?? '随机回顾范围',
+                description:
+                    l10n?.reviewWidgetRangeSubtitle ?? '控制小组件优先从多久以前的笔记里抽取',
+                options: ranges,
+                selected: config.widgetReviewRangeDays,
+                currentLabel: ranges[config.widgetReviewRangeDays] ??
+                    (isEnglish
+                        ? '${config.widgetReviewRangeDays} days'
+                        : '${config.widgetReviewRangeDays} 天'),
+                onSelected: (days) async {
+                  await provider.updateConfig(
+                    provider.appConfig.copyWith(widgetReviewRangeDays: days),
+                  );
+                  provider.refreshWidgetSnapshotNow();
+                },
+              ),
+            ],
+          ),
         // Wave 2：Windows 桌面端专属配置（关闭行为 / 全局速记热键）。
         if (PlatformCapabilities.isDesktop) const _DesktopPreferencesSection(),
         SettingsSection(

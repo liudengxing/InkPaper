@@ -265,6 +265,20 @@ class _DesktopShellState extends State<DesktopShell>
       return;
     }
     await _handleIncomingPayload();
+    if (!mounted) {
+      return;
+    }
+    final hasIncomingPayload =
+        (widget.sharedContent?.trim().isNotEmpty ?? false) ||
+            widget.openQuickNote ||
+            widget.quickNoteVoice;
+    if (!hasIncomingPayload &&
+        !(_readAppLock()?.locked ?? false) &&
+        provider.appConfig.autoShowEditorOnLaunch &&
+        !_workspace.creatingDraft) {
+      await _startNewNote();
+      _focusEditorSoon();
+    }
   }
 
   // ── Wave 3 装配：WebDAV 自动同步调度器 / 冲突与回收站计数 ────────────────

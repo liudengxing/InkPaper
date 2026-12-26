@@ -48,6 +48,7 @@ class FakeWindowAdapter implements DesktopWindowAdapter {
 
   final List<String> calls = [];
   final List<DesktopWindowListener> listeners = [];
+  Error? setBoundsError;
 
   @override
   Future<void> ensureInitialized() async {
@@ -64,6 +65,10 @@ class FakeWindowAdapter implements DesktopWindowAdapter {
 
   @override
   Future<void> setBounds(Rect newBounds) async {
+    final error = setBoundsError;
+    if (error != null) {
+      throw error;
+    }
     bounds = newBounds;
   }
 
@@ -228,6 +233,18 @@ void main() {
       expect(adapter.bounds, const Rect.fromLTWH(200, 120, 960, 600));
     });
 
+    test(
+        'applyRestoredGeometry(showOnReady: true) 在 setBounds 抛错时仍 show + focus',
+        () async {
+      final adapter = FakeWindowAdapter()..setBoundsError = StateError('boom');
+      final service = _buildService(adapter: adapter);
+
+      await service.applyRestoredGeometry();
+
+      expect(adapter.calls, contains('show'));
+      expect(adapter.calls, contains('focus'));
+    });
+
     test('当前几何与最大化状态持久化后可被新实例 round-trip 恢复', () async {
       final store = FakeWindowStore();
       final firstAdapter = FakeWindowAdapter()
@@ -247,6 +264,32 @@ void main() {
   });
 
   group('关闭拦截', () {
+    test('关闭流程在 flushSave 完成前先调用 hide()', () async {
+      final adapter = FakeWindowAdapter();
+      final flushGate = Completer<void>();
+      var flushCompleted = false;
+      final service = _buildService(
+        adapter: adapter,
+        flushTimeout: const Duration(seconds: 5),
+        flushSave: () async {
+          await flushGate.future;
+          flushCompleted = true;
+        },
+      );
+      await service.ensureInitialized();
+
+      adapter.listeners.single.onWindowClose();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(adapter.calls, contains('hide'));
+      expect(flushCompleted, isFalse);
+
+      flushGate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(flushCompleted, isTrue);
+      expect(adapter.destroyed, isTrue);
+    });
+
     test('flushSave 正常完成后执行默认退出流程', () async {
       final adapter = FakeWindowAdapter();
       var flushed = false;
@@ -267,6 +310,7 @@ void main() {
 
       expect(flushed, isTrue);
       expect(exited, isTrue);
+      expect(adapter.preventedClose, isFalse);
       expect(adapter.destroyed, isTrue);
     });
 
@@ -398,7 +442,7 @@ void main() {
       expect(hiddenIndex, lessThan(showIndex));
     });
 
-    test('静默启动 showOnReady: false 时恢复几何与最大化状态并隐藏，不 show/focus', () async {
+    test('静默启动 showOnReady: false 时恢复几何并推迟最大化到首次显示', () async {
       final adapter = FakeWindowAdapter();
       final store = FakeWindowStore()
         ..bools[DesktopWindowService.keyMaximized] = true;
@@ -408,11 +452,69 @@ void main() {
       await service.applyRestoredGeometry(showOnReady: false);
 
       expect(adapter.calls, contains('setTitleBarStyleHidden'));
-      expect(adapter.maximized, isTrue);
+      expect(adapter.maximized, isFalse);
       expect(service.isMaximizedNotifier.value, isTrue);
       expect(adapter.calls, isNot(contains('show')));
       expect(adapter.calls, isNot(contains('focus')));
       expect(adapter.calls.last, 'hide');
+
+      await service.showAndFocus();
+      expect(adapter.maximized, isTrue);
+      expect(service.isMaximizedNotifier.value, isTrue);
+      expect(adapter.calls, contains('show'));
+      expect(adapter.calls, contains('focus'));
+    });
+
+    test('forceExit 忽略最小化到托盘偏好并解除关闭拦截后销毁窗口', () async {
+      final adapter = FakeWindowAdapter();
+      var toTray = false;
+      var flushed = false;
+      var exited = false;
+      final service = _buildService(
+        adapter: adapter,
+        flushSave: () async {
+          flushed = true;
+        },
+        onMinimizeToTray: () async {
+          toTray = true;
+        },
+        onExit: () async {
+          exited = true;
+        },
+      );
+      await service.ensureInitialized();
+      await service.setCloseAction(DesktopCloseAction.minimizeToTray);
+
+      await service.forceExit();
+
+      expect(toTray, isFalse);
+      expect(flushed, isTrue);
+      expect(exited, isTrue);
+      expect(adapter.preventedClose, isFalse);
+      expect(adapter.destroyed, isTrue);
+    });
+
+    test('onExit 与 onMinimizeToTray 超时后不卡死关闭流程', () async {
+      final trayAdapter = FakeWindowAdapter();
+      final trayService = _buildService(
+        adapter: trayAdapter,
+        onMinimizeToTray: () =>
+            Future<void>.delayed(const Duration(seconds: 5)),
+      );
+      await trayService.ensureInitialized();
+      await trayService.setCloseAction(DesktopCloseAction.minimizeToTray);
+      await trayService.requestClose();
+      expect(trayService.isClosing, isFalse);
+
+      final exitAdapter = FakeWindowAdapter();
+      final exitService = _buildService(
+        adapter: exitAdapter,
+        onExit: () => Future<void>.delayed(const Duration(seconds: 5)),
+      );
+      await exitService.ensureInitialized();
+      await exitService.requestClose();
+      expect(exitAdapter.preventedClose, isFalse);
+      expect(exitAdapter.destroyed, isTrue);
     });
 
     test('默认 showOnReady: true 行为不变：应用几何后 show + focus 且不 hide', () async {

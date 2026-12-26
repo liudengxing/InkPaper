@@ -348,6 +348,7 @@ class DesktopWindowService {
 
   bool _initialized = false;
   bool _closing = false;
+  bool _pendingMaximizeOnShow = false;
   DesktopCloseAction _closeAction = DesktopCloseAction.exit;
 
   /// 窗口最大化状态（标题栏「最大化 / 还原」按钮图标随此值切换）。
@@ -403,16 +404,39 @@ class DesktopWindowService {
     await _adapter.waitUntilReadyToShow();
     // 自绘纸本标题栏：隐藏原生标题栏（仅改样式，不动 Win32 窗口类名与标题，
     // WP-03 的 FindWindowW 单实例唤起不受影响）。
-    await _adapter.setTitleBarStyleHidden();
-    await _adapter.setBounds(resolved);
-    if (maximized) {
-      await _adapter.maximize();
-    }
-    isMaximizedNotifier.value = maximized;
     if (showOnReady) {
-      await _adapter.show();
-      await _adapter.focus();
+      _pendingMaximizeOnShow = false;
+      var appliedMaximized = maximized;
+      try {
+        await _adapter.setTitleBarStyleHidden();
+        await _adapter.setBounds(resolved);
+        if (maximized) {
+          await _adapter.maximize();
+        }
+      } on Object {
+        // 即使隐藏标题栏 / 恢复边界 / 最大化任一步抛错，也要继续显示并聚焦窗口，
+        // 避免窗口永久停留在隐藏状态。
+        appliedMaximized = false;
+      } finally {
+        isMaximizedNotifier.value = appliedMaximized;
+        try {
+          await _adapter.show();
+        } on Object {
+          // 忽略。
+        }
+        try {
+          await _adapter.focus();
+        } on Object {
+          // 忽略。
+        }
+      }
     } else {
+      await _adapter.setTitleBarStyleHidden();
+      await _adapter.setBounds(resolved);
+      // 静默启动时不在 hide 之前触发 maximize，避免 Windows 上
+      // PostMessage(SC_MAXIMIZE) 与 SW_HIDE 竞态闪现窗口；改为首次显示时应用。
+      _pendingMaximizeOnShow = maximized;
+      isMaximizedNotifier.value = maximized;
       await _adapter.hide();
     }
   }
@@ -466,6 +490,11 @@ class DesktopWindowService {
     }
     try {
       await _adapter.show();
+      if (_pendingMaximizeOnShow) {
+        _pendingMaximizeOnShow = false;
+        await _adapter.maximize();
+        isMaximizedNotifier.value = true;
+      }
       await _adapter.focus();
     } on Object {
       // 忽略。
@@ -518,6 +547,36 @@ class DesktopWindowService {
     }
   }
 
+  /// 强制退出应用：跳过「最小化到托盘」偏好，保存几何并带超时执行
+  /// `flushSave` / `onExit` 后解除关闭拦截并销毁窗口。
+  Future<void> forceExit() async {
+    if (!_enabled || _closing) {
+      return;
+    }
+    _closing = true;
+    try {
+      final snapshot = await _captureGeometry();
+      try {
+        await _adapter.hide();
+      } on Object {
+        // 隐藏失败不阻断退出流程。
+      }
+      await Future.wait<void>([
+        if (snapshot != null) _writeGeometry(snapshot),
+        _runFlushSaveSafely(),
+      ]);
+      await _runCallbackSafelyWithTimeout(_onExit);
+      try {
+        await _adapter.setPreventClose(false);
+      } on Object {
+        // 解除关闭拦截失败不阻断销毁窗口。
+      }
+      await _adapter.destroy();
+    } on Object {
+      _closing = false;
+    }
+  }
+
   /// 注入关闭流程所需回调。
   ///
   /// [flushSave]：编辑器防抖落盘回调（关闭前 await，带 [flushTimeout] 兜底）。
@@ -544,14 +603,31 @@ class DesktopWindowService {
     if (!_enabled) {
       return;
     }
+    final snapshot = await _captureGeometry();
+    if (snapshot != null) {
+      await _writeGeometry(snapshot);
+    }
+  }
+
+  Future<({Rect bounds, bool maximized})?> _captureGeometry() async {
     try {
       final bounds = await _adapter.getBounds();
       final maximized = await _adapter.isMaximized();
-      await _store.writeDouble(keyX, bounds.left);
-      await _store.writeDouble(keyY, bounds.top);
-      await _store.writeDouble(keyWidth, bounds.width);
-      await _store.writeDouble(keyHeight, bounds.height);
-      await _store.writeBool(keyMaximized, maximized);
+      return (bounds: bounds, maximized: maximized);
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<void> _writeGeometry(({Rect bounds, bool maximized}) snapshot) async {
+    try {
+      await Future.wait<void>([
+        _store.writeDouble(keyX, snapshot.bounds.left),
+        _store.writeDouble(keyY, snapshot.bounds.top),
+        _store.writeDouble(keyWidth, snapshot.bounds.width),
+        _store.writeDouble(keyHeight, snapshot.bounds.height),
+        _store.writeBool(keyMaximized, snapshot.maximized),
+      ]);
     } on Object {
       // 写失败不回滚内存态：下次启动再回默认即可。
     }
@@ -575,14 +651,28 @@ class DesktopWindowService {
     }
     _closing = true;
     try {
-      await persistCurrentGeometry();
-      await _runFlushSaveSafely();
+      final snapshot = await _captureGeometry();
+      // 先立即隐藏窗口再落盘和执行回调，消除点击关闭时的卡顿感。
+      try {
+        await _adapter.hide();
+      } on Object {
+        // 隐藏失败不阻断关闭流程。
+      }
+      await Future.wait<void>([
+        if (snapshot != null) _writeGeometry(snapshot),
+        _runFlushSaveSafely(),
+      ]);
       if (_shouldMinimizeToTray()) {
-        await _runCallbackSafely(_onMinimizeToTray);
+        await _runCallbackSafelyWithTimeout(_onMinimizeToTray);
         // 托盘路径下进程存活，复位重入标记以便下一次关闭仍可拦截。
         _closing = false;
       } else {
-        await _runCallbackSafely(_onExit);
+        await _runCallbackSafelyWithTimeout(_onExit);
+        try {
+          await _adapter.setPreventClose(false);
+        } on Object {
+          // 解除关闭拦截失败不阻断销毁窗口。
+        }
         await _adapter.destroy();
       }
     } on Object {
@@ -607,14 +697,16 @@ class DesktopWindowService {
     }
   }
 
-  Future<void> _runCallbackSafely(Future<void> Function()? callback) async {
+  Future<void> _runCallbackSafelyWithTimeout(
+    Future<void> Function()? callback,
+  ) async {
     if (callback == null) {
       return;
     }
     try {
-      await callback();
+      await callback().timeout(flushTimeout);
     } on Object {
-      // 收尾回调异常不阻断后续关闭动作。
+      // 超时或收尾回调异常不阻断后续关闭动作。
     }
   }
 

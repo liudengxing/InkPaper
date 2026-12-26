@@ -40,6 +40,7 @@ import 'package:inkpaper/services/widget_snapshot_service.dart';
 import 'package:inkpaper/utils/error_handler.dart';
 import 'package:inkpaper/utils/home_tag_filter.dart';
 // 🚀 大厂标准：监控工具
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/note_dedupe.dart';
 import 'package:inkpaper/utils/note_reference.dart';
@@ -48,6 +49,7 @@ import 'package:inkpaper/utils/note_tags_helper.dart' as note_tags;
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/performance_tracker.dart';
 import 'package:inkpaper/utils/revisioned_future_cache.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
@@ -104,6 +106,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   /// 退回自己动手之前的样子。但如果期间已经有新的刷新 / 续页 / 切排序写过
   /// 分页状态，那份状态属于新操作，旧操作不能覆盖它——用这个计数做归属判断。
   int _pagingStateRevision = 0;
+
+  /// 用户主动发起的本地写操作版本号（不包含远端同步回写）。
+  int _localMutationRevision = 0;
+  int get localMutationRevision => _localMutationRevision;
 
   /// 写分页状态并记一次归属版本，见 [_pagingStateRevision]。
   void _setPagingState(paging.NotesPaginationState state) {
@@ -1490,7 +1496,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
     try {
       final appDir = await getAppDataDirectory();
-      final imagesDir = Directory('${appDir.path}/images');
+      final imagesDir = Directory(p.join(appDir.path, 'images'));
 
       if (!await imagesDir.exists()) {
         // 图片目录不存在，无需修复
@@ -1504,7 +1510,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           .cast<File>()
           .toList();
       final imageFileNames =
-          imageFiles.map((file) => file.path.split('/').last).toSet();
+          imageFiles.map((file) => p.basename(file.path)).toSet();
 
       // 找到图片文件
 
@@ -1521,16 +1527,17 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         var noteUpdated = false;
 
         for (final match in matches) {
-          final fullPath = match.group(1)!;
-          final fileName = fullPath.split('/').last;
+          final rawPath = match.group(1)!;
+          final fullPath = localPathFromFileUri('file://$rawPath');
+          final fileName = p.basename(fullPath);
 
           // 检查文件是否存在
           final file = File(fullPath);
           if (!await file.exists()) {
             // 文件不存在，尝试在当前应用目录中找到同名文件
             if (imageFileNames.contains(fileName)) {
-              final newPath = '${imagesDir.path}/$fileName';
-              final newImageMarkdown = '![图片](file://$newPath)';
+              final newPath = p.join(imagesDir.path, fileName);
+              final newImageMarkdown = '![图片](${toLocalFileUri(newPath)})';
               updatedContent =
                   updatedContent.replaceAll(match.group(0)!, newImageMarkdown);
               noteUpdated = true;
@@ -1854,6 +1861,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
       // 更新本地数据库
       await _databaseService.updateNote(updatedNote);
+      _localMutationRevision++;
 
       // 先立即更新内存中的列表，让UI快速响应
       final index = _notesStore.notes.indexWhere((n) => n.id == note.id);
@@ -1916,6 +1924,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 纯本地保存：不再有「后台发布到服务端」这一步。
       debugPrint('AppProvider: 保存到本地库');
       await _databaseService.saveNote(note);
+      _localMutationRevision++;
 
       // 添加到内存列表
       _notesStore.notes.insert(0, note); // 添加到列表顶部而不是末尾
@@ -2046,6 +2055,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
       // 落库、写内存、重建引用（正文变了）、重排、通知 UI 一次做完
       await _commitNoteChange(noteWithTags, persist: true);
+      _localMutationRevision++;
       debugPrint('AppProvider: 笔记本地更新完成');
 
       // 🚀 自动同步到 Notion（异步执行，不阻塞UI）
@@ -2071,6 +2081,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         persist: true,
         rebuildReferences: false,
       );
+      _localMutationRevision++;
       debugPrint('AppProvider: 本地更新完成');
 
       return true;
@@ -2101,6 +2112,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         persist: true,
         rebuildReferences: false,
       );
+      _localMutationRevision++;
 
       return true;
     } on Object catch (e) {
@@ -2183,6 +2195,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         await _databaseService.restoreDeletedNote(id);
         return true;
       }
+
+      _localMutationRevision++;
 
       // 总数、引用清理、媒体筛选都不阻塞 UI，放后台收尾。
       unawaited(_afterDeleteMaintenance(id));
@@ -2287,6 +2301,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       //    恢复后总数要跟着回来，否则「共 N 条」会少一条。
       await _databaseService
           .restoreDeletedNote(_notesStore.lastDeletedNote!.id);
+      _localMutationRevision++;
       _setTotalNotesCount(await _databaseService.getNotesCount());
 
       // 2. 恢复到内存列表。搜索结果删除的笔记可能不在当前分页内，默认恢复到顶部。
@@ -2324,6 +2339,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<bool> restoreRecentlyDeletedNote(String id) async {
     try {
       await _databaseService.restoreDeletedNote(id);
+      _localMutationRevision++;
       // 刚删掉的那条也在「最近删除」里：撤销窗口的标记和快照要一起清掉，
       // 否则 [loadNotesFromLocal] 会把它当成「正在删除」继续过滤掉，
       // 表现为恢复了但列表里看不到。
@@ -2346,6 +2362,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<bool> purgeRecentlyDeletedNote(String id) async {
     try {
       await _databaseService.purgeDeletedNote(id);
+      _localMutationRevision++;
       // 笔记行没了，历史版本也一并清掉
       unawaited(NoteEditHistoryService.instance.clearForNote(id));
       // 录音（关联行 + 物理文件）跟着这条笔记一起彻底清掉（6.2 第 5 条）。
@@ -2364,6 +2381,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           .map((note) => note.id)
           .toList();
       final count = await _databaseService.purgeAllDeletedNotes();
+      if (count > 0) {
+        _localMutationRevision++;
+      }
       for (final id in ids) {
         unawaited(NoteEditHistoryService.instance.clearForNote(id));
       }
@@ -2401,6 +2421,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<bool> markDesktopSyncConflictResolved(
     Map<String, dynamic> record,
   ) async {
+    if (_webDavTransferActive) {
+      return false;
+    }
     try {
       final appData = await getAppDataDirectory();
       final file = File(
@@ -2442,7 +2465,22 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         return true;
       }
       decoded['conflicts'] = remaining;
-      await file.writeAsString(jsonEncode(decoded), flush: true);
+      final tmpFile = File('${file.path}.tmp');
+      try {
+        await tmpFile.writeAsString(jsonEncode(decoded), flush: true);
+        if (_webDavTransferActive) {
+          if (await tmpFile.exists()) {
+            await tmpFile.delete();
+          }
+          return false;
+        }
+        await tmpFile.rename(file.path);
+      } on Object {
+        if (await tmpFile.exists()) {
+          await tmpFile.delete();
+        }
+        rethrow;
+      }
       return true;
     } on Object catch (e) {
       debugPrint('AppProvider: 标记同步冲突已解决失败: $e');
@@ -2481,6 +2519,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       } else {
         await _databaseService.saveNote(note);
       }
+      _localMutationRevision++;
       await loadNotesFromLocal(reset: true);
       notifyListeners();
       return true;
@@ -2687,6 +2726,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await notifications.cancelNoteReminder(notificationId);
       return false;
     }
+    _localMutationRevision++;
     final noteIndex = _notesStore.notes.indexWhere((note) => note.id == noteId);
     if (noteIndex != -1) {
       _notesStore.notes[noteIndex] =
@@ -2803,6 +2843,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     final clearedInDatabase = await _databaseService.clearNoteReminderTime(
       noteId,
     );
+    if (clearedInDatabase) {
+      _localMutationRevision++;
+    }
 
     if (clearedInMemory || clearedInDatabase) {
       notifyListeners();
@@ -2967,7 +3010,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       return;
     }
 
-    final updated = _webDavStore.config.copyWith(
+    final previous = _webDavStore.config;
+    final updated = previous.copyWith(
       enabled: enabled,
       syncV2Enabled: syncV2Enabled,
       backupImages: backupImages,
@@ -2976,6 +3020,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       autoSyncInterval: autoSyncInterval,
     );
     _webDavStore.config = updated;
+
+    final servicePolicyChanged = previous.enabled != updated.enabled ||
+        previous.syncV2Enabled != updated.syncV2Enabled ||
+        previous.backupImages != updated.backupImages ||
+        previous.backupRecordings != updated.backupRecordings;
+    if (servicePolicyChanged) {
+      _disposeWebDavService();
+    }
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -3036,6 +3088,18 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   // 恢复使用临时客户端，不能再只靠同一个同步引擎的状态避免并发。
   bool _webDavTransferActive = false;
 
+  bool _hasSameWebDavConfigFields(WebDavConfig a, WebDavConfig b) =>
+      a.serverUrl == b.serverUrl &&
+      a.username == b.username &&
+      a.password == b.password &&
+      a.syncPath == b.syncPath &&
+      a.enabled == b.enabled &&
+      a.syncV2Enabled == b.syncV2Enabled &&
+      a.autoSync == b.autoSync &&
+      a.backupImages == b.backupImages &&
+      a.backupRecordings == b.backupRecordings &&
+      a.autoSyncInterval == b.autoSyncInterval;
+
   void _beginWebDavTransfer() {
     if (_webDavTransferActive) {
       throw StateError('WebDAV 正在传输，请稍后再试');
@@ -3057,9 +3121,11 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
     _beginWebDavTransfer();
     try {
-      if (candidate != null) {
+      if (candidate != null &&
+          !_hasSameWebDavConfigFields(_webDavStore.config, config)) {
         await updateWebDavConfig(config, skipInitialize: true);
       }
+      final activeConfig = _webDavStore.config;
       SyncStats stats;
       if (config.syncV2Enabled) {
         final client = WebDavV2Client(_databaseService, config);
@@ -3070,7 +3136,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
             rethrow;
           }
           if (!await confirmV2Setup() ||
-              !identical(_webDavStore.config, config)) {
+              !identical(_webDavStore.config, activeConfig)) {
             return null;
           }
           stats = await client.sync(allowSetup: true);
@@ -3387,15 +3453,19 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         debugPrint('AppProvider: 开始执行 WebDAV 自动同步');
       }
 
-      // 桌面端：自动任务跑文件级双向同步（启动时检查 + 定时）；移动端保持
+      // 桌面端或开启 V2 双向同步时：自动任务跑双向同步；否则移动端保持
       // 原有自动备份行为不受影响。
-      if (PlatformCapabilities.isDesktop) {
-        final stats = await syncWithWebDav();
-        if (kDebugMode) {
-          debugPrint(
-            'AppProvider: WebDAV 自动同步完成 - 上传 ${stats?.uploaded} 下载 ${stats?.downloaded} '
-            '冲突 ${stats?.conflicts} 错误 ${stats?.errors}',
-          );
+      if (PlatformCapabilities.isDesktop || _webDavStore.config.syncV2Enabled) {
+        try {
+          final stats = await syncWithWebDav();
+          if (kDebugMode) {
+            debugPrint(
+              'AppProvider: WebDAV 自动同步完成 - 上传 ${stats?.uploaded} 下载 ${stats?.downloaded} '
+              '冲突 ${stats?.conflicts} 错误 ${stats?.errors}',
+            );
+          }
+        } on WebDavV2SetupRequired {
+          // 尚未经过用户确认初始化 V2 命名空间时，静默跳过自动同步。
         }
         return;
       }

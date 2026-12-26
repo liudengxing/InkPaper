@@ -180,6 +180,14 @@ void main() {
         find.byKey(const ValueKey<String>('desktop-live-code-0')),
       );
       await _tapHandleAndPick(tester, 0, '下移');
+      expect(controller.text, '上文\n```dart\nfinal a = 1;\n```\n下文');
+
+      await _hoverOver(
+        tester,
+        mouse,
+        find.byKey(const ValueKey<String>('desktop-live-code-1')),
+      );
+      await _tapHandleAndPick(tester, 1, '下移');
       expect(controller.text, '上文\n下文\n```dart\nfinal a = 1;\n```');
 
       await _hoverOver(
@@ -215,6 +223,14 @@ void main() {
         find.byKey(const ValueKey<String>('desktop-live-rule-0')),
       );
       await _tapHandleAndPick(tester, 0, '下移');
+      expect(controller.text, '上文\n---\n下文');
+
+      await _hoverOver(
+        tester,
+        mouse,
+        find.byKey(const ValueKey<String>('desktop-live-rule-1')),
+      );
+      await _tapHandleAndPick(tester, 1, '下移');
       expect(controller.text, '上文\n下文\n---');
 
       await _hoverOver(
@@ -288,6 +304,68 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.byType(EditorBlockDropSlot), findsWidgets);
+    });
+
+    testWidgets('图片上移仅跨越紧邻的第二段而非直接跳到文档顶部', (tester) async {
+      const imageUri = 'file:///nonexistent_step_move_test.png';
+      final controller = LiveMarkdownEditingController(
+        text: '段落1\n\n段落2\n\n![图]($imageUri)',
+      );
+      final scroll = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scroll.dispose);
+
+      await tester.pumpWidget(
+        _wrapEditor(controller: controller, scrollController: scroll),
+      );
+      await tester.pumpAndSettle();
+
+      final mouse = await _createMouse(tester);
+      final imageCard =
+          find.byKey(const ValueKey<String>('desktop-live-image-1-$imageUri'));
+      await _hoverOver(tester, mouse, imageCard);
+      await _tapHandleAndPick(tester, 1, '上移');
+
+      expect(controller.text, '段落1\n\n![图]($imageUri)\n\n段落2');
+    });
+
+    testWidgets('长自动换行段落中光标移到末尾时左侧手柄仍对齐首行', (tester) async {
+      const longParagraph = '这是一段足够长以便在窄编辑器视口内自动换行的中文段落内容，'
+          '用于验证当光标移动到第二行或第三行末尾时左侧手柄依然对齐该逻辑段的首行。';
+      final controller = LiveMarkdownEditingController(text: longParagraph);
+      final scroll = ScrollController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(scroll.dispose);
+      addTearDown(focusNode.dispose);
+
+      await tester.pumpWidget(
+        _wrapEditor(
+          controller: controller,
+          scrollController: scroll,
+          focusNode: focusNode,
+          width: 340,
+          height: 500,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final field = find.byKey(const Key('desktop-editor-field'));
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      final tf = tester.widget<TextField>(field);
+
+      tf.controller!.selection = const TextSelection.collapsed(offset: 0);
+      await tester.pumpAndSettle();
+      final handle = find.byKey(const Key('editor-gutter-handle-0'));
+      final topAtStart = tester.getTopLeft(handle).dy;
+
+      tf.controller!.selection =
+          const TextSelection.collapsed(offset: longParagraph.length);
+      await tester.pumpAndSettle();
+      final topAtEnd = tester.getTopLeft(handle).dy;
+
+      expect(topAtEnd, closeTo(topAtStart, 0.5));
     });
   });
 }

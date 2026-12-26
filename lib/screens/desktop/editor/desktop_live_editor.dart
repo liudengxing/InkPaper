@@ -1513,10 +1513,21 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
       if (editable == null || !editable.hasSize) {
         return;
       }
+      final lineStartOffset =
+          offset > 0 ? value.text.lastIndexOf('\n', offset - 1) + 1 : 0;
       final caretRect = editable.getLocalRectForCaret(
-        TextPosition(offset: offset),
+        TextPosition(offset: lineStartOffset),
       );
-      final nextTop = caretRect.top.clamp(0.0, double.infinity);
+      var caretTop = caretRect.top;
+      if (renderObject is RenderBox &&
+          renderObject.attached &&
+          renderObject.hasSize &&
+          editable.attached) {
+        caretTop = renderObject
+            .globalToLocal(editable.localToGlobal(Offset(0, caretRect.top)))
+            .dy;
+      }
+      final nextTop = caretTop.clamp(0.0, double.infinity);
       final nextHeight =
           caretRect.height > 0 ? caretRect.height : 22.0 * widget.zoom;
       final lineChanged = logicalLine != entry.lastLogicalLine;
@@ -1688,7 +1699,20 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
             );
           }
         } else if (blockIndex > 0) {
-          _handleReorderBlock(blockIndex, blockIndex - 1);
+          final nextText =
+              moveLiveMarkdownBlockOneStep(_blocks, blockIndex, up: true);
+          if (nextText != fullText) {
+            final savedOffset = widget.controller.selection.isValid
+                ? widget.controller.selection.extentOffset
+                : 0;
+            widget.controller.value = TextEditingValue(
+              text: nextText,
+              selection: TextSelection.collapsed(
+                offset: savedOffset.clamp(0, nextText.length),
+              ),
+            );
+          }
+          _restoreFocusAfterAction(savedTarget);
           return;
         }
       case EditorBlockMenuAction.moveDown:
@@ -1701,7 +1725,20 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
             );
           }
         } else if (lastRealIdx != -1 && blockIndex < lastRealIdx) {
-          _handleReorderBlock(blockIndex, blockIndex + 2);
+          final nextText =
+              moveLiveMarkdownBlockOneStep(_blocks, blockIndex, up: false);
+          if (nextText != fullText) {
+            final savedOffset = widget.controller.selection.isValid
+                ? widget.controller.selection.extentOffset
+                : 0;
+            widget.controller.value = TextEditingValue(
+              text: nextText,
+              selection: TextSelection.collapsed(
+                offset: savedOffset.clamp(0, nextText.length),
+              ),
+            );
+          }
+          _restoreFocusAfterAction(savedTarget);
           return;
         }
       case EditorBlockMenuAction.duplicate:

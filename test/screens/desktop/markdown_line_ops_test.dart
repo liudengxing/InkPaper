@@ -301,4 +301,107 @@ void main() {
       expect(reorderLiveMarkdownBlocks(blocks, 0, 1), md);
     });
   });
+
+  group('moveLiveMarkdownBlockOneStep', () {
+    test('steps image up and down one blank-separated paragraph at a time', () {
+      const start = '段落1\n\n段落2\n\n![图](file:///a.png)';
+      final up1 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(start),
+        1,
+        up: true,
+      );
+      expect(up1, '段落1\n\n![图](file:///a.png)\n\n段落2');
+
+      final up2 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(up1),
+        1,
+        up: true,
+      );
+      expect(up2, '![图](file:///a.png)\n\n段落1\n\n段落2');
+
+      final down1 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(up2),
+        0,
+        up: false,
+      );
+      expect(down1, '段落1\n\n![图](file:///a.png)\n\n段落2');
+
+      final down2 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(down1),
+        1,
+        up: false,
+      );
+      expect(down2, start);
+    });
+
+    test('steps image up and down one adjacent line at a time', () {
+      const start = '行1\n行2\n![图](file:///a.png)';
+      final up1 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(start),
+        1,
+        up: true,
+      );
+      expect(up1, '行1\n![图](file:///a.png)\n行2');
+
+      final up2 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(up1),
+        1,
+        up: true,
+      );
+      expect(up2, '![图](file:///a.png)\n行1\n行2');
+
+      final down1 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(up2),
+        0,
+        up: false,
+      );
+      expect(down1, '行1\n![图](file:///a.png)\n行2');
+
+      final down2 = moveLiveMarkdownBlockOneStep(
+        parseLiveMarkdownBlocks(down1),
+        1,
+        up: false,
+      );
+      expect(down2, start);
+    });
+
+    test('swaps cleanly across adjacent standalone blocks', () {
+      const ruleAndImage = '---\n![图](file:///a.png)';
+      expect(
+        moveLiveMarkdownBlockOneStep(
+          parseLiveMarkdownBlocks(ruleAndImage),
+          1,
+          up: true,
+        ),
+        '![图](file:///a.png)\n---',
+      );
+      expect(
+        moveLiveMarkdownBlockOneStep(
+          parseLiveMarkdownBlocks(ruleAndImage),
+          0,
+          up: false,
+        ),
+        '![图](file:///a.png)\n---',
+      );
+
+      const codeAndTodo = '```dart\nfinal x = 1;\n```\n- [ ] task';
+      expect(
+        moveLiveMarkdownBlockOneStep(
+          parseLiveMarkdownBlocks(codeAndTodo),
+          0,
+          up: false,
+        ),
+        '- [ ] task\n```dart\nfinal x = 1;\n```',
+      );
+    });
+
+    test('returns unchanged markdown at boundaries or invalid index', () {
+      const md = 'a\n---\nb';
+      final blocks = parseLiveMarkdownBlocks(md);
+      expect(moveLiveMarkdownBlockOneStep(blocks, -1, up: true), md);
+      expect(moveLiveMarkdownBlockOneStep(blocks, 0, up: true), md);
+      expect(moveLiveMarkdownBlockOneStep(blocks, 2, up: false), md);
+      expect(moveLiveMarkdownBlockOneStep(blocks, 99, up: false), md);
+    });
+  });
 }

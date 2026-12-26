@@ -478,6 +478,120 @@ String reorderLiveMarkdownBlocks(
   return joinLiveMarkdownBlocks(reordered);
 }
 
+String _liveBlockRaw(LiveMarkdownBlock block) {
+  return switch (block) {
+    LiveTextBlock() => block.text,
+    LiveImageBlock() => block.raw,
+    LiveRuleBlock() => block.raw,
+    LiveCodeBlock() => block.raw,
+    LiveTodoBlock() => block.raw,
+  };
+}
+
+/// 将 [blockIndex] 处的独立块单步上移或下移一行/一段（跨 [LiveTextBlock] 时
+/// 仅跨越相邻的一个非空行，并保留原有的空行分隔）。
+///
+/// 约定：
+/// - 末尾 `LiveTextBlock.isSynthetic == true` 的虚拟空块不参与移动；
+/// - 下标越界或位于边界时返回原 `joinLiveMarkdownBlocks(blocks)`；
+/// - 相邻块为其他独立块或纯空白文本块时，回退至 [reorderLiveMarkdownBlocks]。
+String moveLiveMarkdownBlockOneStep(
+  List<LiveMarkdownBlock> blocks,
+  int blockIndex, {
+  required bool up,
+}) {
+  final realBlocks = <LiveMarkdownBlock>[
+    for (final block in blocks)
+      if (!(block is LiveTextBlock && block.isSynthetic)) block,
+  ];
+  if (blockIndex < 0 || blockIndex >= realBlocks.length) {
+    return joinLiveMarkdownBlocks(blocks);
+  }
+  final lastRealIdx = realBlocks.length - 1;
+  if (up && blockIndex == 0) {
+    return joinLiveMarkdownBlocks(blocks);
+  }
+  if (!up && blockIndex >= lastRealIdx) {
+    return joinLiveMarkdownBlocks(blocks);
+  }
+
+  final movedRaw = _liveBlockRaw(realBlocks[blockIndex]);
+  if (up) {
+    final prev = realBlocks[blockIndex - 1];
+    if (prev is LiveTextBlock) {
+      final prevLines = prev.text.split('\n');
+      final targetIdx = prevLines.lastIndexWhere((l) => l.trim().isNotEmpty);
+      if (targetIdx >= 0) {
+        final prevNonEmptyEnd = prevLines
+            .sublist(0, targetIdx)
+            .lastIndexWhere((l) => l.trim().isNotEmpty);
+        final headLines = prevNonEmptyEnd >= 0
+            ? prevLines.sublist(0, prevNonEmptyEnd + 1)
+            : const <String>[];
+        final sepLines = prevNonEmptyEnd >= 0
+            ? prevLines.sublist(prevNonEmptyEnd + 1, targetIdx)
+            : prevLines.sublist(0, targetIdx);
+        final targetLine = prevLines[targetIdx];
+        final trailingEmpty = prevLines.sublist(targetIdx + 1);
+        final merged = <String>[
+          ...headLines,
+          ...sepLines,
+          movedRaw,
+          ...trailingEmpty,
+          targetLine,
+        ].join('\n');
+        final parts = <String>[
+          for (var i = 0; i < blockIndex - 1; i++) _liveBlockRaw(realBlocks[i]),
+          merged,
+          for (var i = blockIndex + 1; i < realBlocks.length; i++)
+            _liveBlockRaw(realBlocks[i]),
+        ];
+        return parts.join('\n');
+      }
+    }
+    return reorderLiveMarkdownBlocks(blocks, blockIndex, blockIndex - 1);
+  } else {
+    final next = realBlocks[blockIndex + 1];
+    if (next is LiveTextBlock) {
+      final nextLines = next.text.split('\n');
+      final firstIdx = nextLines.indexWhere((l) => l.trim().isNotEmpty);
+      if (firstIdx >= 0) {
+        final leadingEmpty = nextLines.sublist(0, firstIdx);
+        final firstLine = nextLines[firstIdx];
+        final afterFirst = nextLines.sublist(firstIdx + 1);
+        final secondRelIdx = afterFirst.indexWhere((l) => l.trim().isNotEmpty);
+        final List<String> mergedLines;
+        if (secondRelIdx >= 0) {
+          final sepLines = afterFirst.sublist(0, secondRelIdx);
+          final tailLines = afterFirst.sublist(secondRelIdx);
+          mergedLines = <String>[
+            firstLine,
+            ...leadingEmpty,
+            movedRaw,
+            ...sepLines,
+            ...tailLines,
+          ];
+        } else {
+          mergedLines = <String>[
+            firstLine,
+            ...leadingEmpty,
+            movedRaw,
+            ...afterFirst,
+          ];
+        }
+        final parts = <String>[
+          for (var i = 0; i < blockIndex; i++) _liveBlockRaw(realBlocks[i]),
+          mergedLines.join('\n'),
+          for (var i = blockIndex + 2; i < realBlocks.length; i++)
+            _liveBlockRaw(realBlocks[i]),
+        ];
+        return parts.join('\n');
+      }
+    }
+    return reorderLiveMarkdownBlocks(blocks, blockIndex, blockIndex + 2);
+  }
+}
+
 /// 基于当前块列表重新计算每个块的精确 `[start, end]` 与行号。
 List<LiveMarkdownBlock> reindexLiveMarkdownBlocks(
   List<LiveMarkdownBlock> blocks,

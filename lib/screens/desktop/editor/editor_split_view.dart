@@ -72,6 +72,7 @@ class EditorSplitView extends StatefulWidget {
     this.fieldKey,
     this.inputFormatters,
     this.onPasteImage,
+    this.headerWidget,
     super.key,
   });
 
@@ -105,6 +106,10 @@ class EditorSplitView extends StatefulWidget {
   /// Ctrl/⌘+V 粘贴拦截：返回 `true` 表示已处理（如剪贴板是图片已落盘插入），
   /// 返回 `false` 则回退为纯文本粘贴。
   final Future<bool> Function()? onPasteImage;
+
+  /// 可选的文档头部组件（如标签胶囊与创建/更新时间），渲染在 740px 居中文档列顶部，
+  /// 随正文一起滚动。
+  final Widget? headerWidget;
 
   @override
   State<EditorSplitView> createState() => _EditorSplitViewState();
@@ -202,11 +207,10 @@ class _EditorSplitViewState extends State<EditorSplitView> {
   }
 
   TextStyle _editorStyle(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return TextStyle(
       fontSize: 15 * widget.zoom,
       height: 1.75,
-      color: scheme.onSurface.withValues(alpha: 0.92),
+      color: DesktopTokens.inkPrimary(context),
     );
   }
 
@@ -324,7 +328,16 @@ class _EditorSplitViewState extends State<EditorSplitView> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxContentWidth),
-            child: editorField,
+            child: widget.headerWidget == null
+                ? editorField
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      widget.headerWidget!,
+                      editorField,
+                    ],
+                  ),
           ),
         ),
       ),
@@ -333,6 +346,9 @@ class _EditorSplitViewState extends State<EditorSplitView> {
 
   Widget _buildPreview(BuildContext context) {
     final builder = widget.previewBuilder;
+    final previewContent = builder != null
+        ? builder(context, _previewText)
+        : _buildPlaceholder(context);
     return Scrollbar(
       controller: _previewScroll,
       child: SingleChildScrollView(
@@ -341,9 +357,16 @@ class _EditorSplitViewState extends State<EditorSplitView> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxContentWidth),
-            child: builder != null
-                ? builder(context, _previewText)
-                : _buildPlaceholder(context),
+            child: widget.headerWidget == null
+                ? previewContent
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      widget.headerWidget!,
+                      previewContent,
+                    ],
+                  ),
           ),
         ),
       ),

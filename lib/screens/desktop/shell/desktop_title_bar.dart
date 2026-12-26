@@ -238,6 +238,8 @@ class DesktopTitleBar extends StatelessWidget {
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
               ),
+              const SizedBox(width: 4),
+              _SyncDot(state: syncState),
             ],
           ),
         ),
@@ -320,10 +322,6 @@ class DesktopTitleBar extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        if (!zenMode) ...<Widget>[
-          _SyncDot(state: syncState),
-          const SizedBox(width: 4),
-        ],
         _CaptionButton(
           tooltip: '最小化',
           semantics: '最小化窗口',

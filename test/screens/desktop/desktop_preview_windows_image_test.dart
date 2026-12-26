@@ -119,16 +119,20 @@ void main() {
     expect(find.byType(EditorSplitView), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // edit → split（切换分栏预览）
-    await tester.tap(find.byTooltip('分栏预览 (Ctrl+E)'));
+    // edit → split（经更多菜单切换分栏预览）
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分栏预览'));
     await tester.pump();
     expect(tester.takeException(), isNull);
     await pumpRealIo(tester);
     expect(tester.takeException(), isNull);
     expect(find.byType(MemosMarkdownRenderer), findsWidgets);
 
-    // split → preview（切换纯阅读预览）
-    await tester.tap(find.byTooltip('阅读预览 (Ctrl+E)'));
+    // split → preview（经更多菜单切换纯阅读预览）
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('纯阅读'));
     await tester.pump();
     expect(tester.takeException(), isNull);
     await pumpRealIo(tester);

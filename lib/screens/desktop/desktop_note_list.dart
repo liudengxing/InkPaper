@@ -110,18 +110,63 @@ class DesktopNoteList extends StatefulWidget {
 
 class _DesktopNoteListState extends State<DesktopNoteList> {
   final ScrollController _scrollController = ScrollController();
+  bool _filtersExpanded = false;
+
+  bool get _shouldShowFilters =>
+      _filtersExpanded ||
+      widget.searchFocusNode.hasFocus ||
+      widget.searchController.text.isNotEmpty ||
+      !widget.filter.isEmpty ||
+      widget.isSearchMode;
+
+  bool get _hasActiveFilterOrQuery =>
+      widget.filter.activeFilterCount > 0 ||
+      widget.searchController.text.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    widget.searchFocusNode.addListener(_onSearchStateChanged);
+    widget.searchController.addListener(_onSearchStateChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopNoteList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.searchFocusNode != widget.searchFocusNode) {
+      oldWidget.searchFocusNode.removeListener(_onSearchStateChanged);
+      widget.searchFocusNode.addListener(_onSearchStateChanged);
+    }
+    if (oldWidget.searchController != widget.searchController) {
+      oldWidget.searchController.removeListener(_onSearchStateChanged);
+      widget.searchController.addListener(_onSearchStateChanged);
+    }
   }
 
   @override
   void dispose() {
+    widget.searchFocusNode.removeListener(_onSearchStateChanged);
+    widget.searchController.removeListener(_onSearchStateChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onSearchStateChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _toggleFilters() {
+    final currentlyVisible = _shouldShowFilters;
+    setState(() {
+      _filtersExpanded = !currentlyVisible;
+    });
+    if (currentlyVisible && widget.searchFocusNode.hasFocus) {
+      widget.searchFocusNode.unfocus();
+    }
   }
 
   void _onScroll() {
@@ -145,15 +190,34 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildHeader(context),
-          _buildSearchField(context),
-          if (widget.onFilterChanged != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-              child: DesktopFilterBar(
-                filter: widget.filter,
-                onChanged: widget.onFilterChanged!,
+          ClipRect(
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topCenter,
+              heightFactor: _shouldShowFilters ? 1.0 : 0.0,
+              child: IgnorePointer(
+                ignoring: !_shouldShowFilters,
+                child: ExcludeSemantics(
+                  excluding: !_shouldShowFilters,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildSearchField(context),
+                      if (widget.onFilterChanged != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+                          child: DesktopFilterBar(
+                            filter: widget.filter,
+                            onChanged: widget.onFilterChanged!,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ),
             ),
+          ),
           DesktopTokens.hairlineDivider(context),
           if (widget.statusMessage != null) _buildStatusRow(context),
           Expanded(child: _buildList(context)),
@@ -222,6 +286,11 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
                   ],
                 ),
               ),
+              _FilterToggleButton(
+                expanded: _shouldShowFilters,
+                hasActiveIndicator: _hasActiveFilterOrQuery,
+                onTap: _toggleFilters,
+              ),
               if (!widget.isSearchMode)
                 DesktopPaperMenuButton<SortOrder>(
                   tooltip: '排序方式',
@@ -258,13 +327,6 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
                   ],
                   onSelected: widget.onSortChanged,
                 ),
-              DesktopPaperIconButton(
-                tooltip: '刷新列表 (F5)',
-                glyph: SettingsGlyph.refresh,
-                size: 28,
-                iconSize: 16,
-                onTap: widget.loading ? null : widget.onRefresh,
-              ),
               const SizedBox(width: 4),
               _NewNoteHeaderButton(
                 compact: isCompactHeader,
@@ -413,6 +475,51 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           ),
         );
       },
+    );
+  }
+}
+
+/// 列表头部筛选展开按钮：带 6px 强调色激活指示点。
+class _FilterToggleButton extends StatelessWidget {
+  const _FilterToggleButton({
+    required this.expanded,
+    required this.hasActiveIndicator,
+    required this.onTap,
+  });
+
+  final bool expanded;
+  final bool hasActiveIndicator;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        DesktopPaperIconButton(
+          tooltip: '搜索与筛选',
+          glyph: SettingsGlyph.filter,
+          size: 28,
+          iconSize: 16,
+          selected: expanded,
+          onTap: onTap,
+        ),
+        if (hasActiveIndicator)
+          Positioned(
+            right: 4,
+            top: 4,
+            child: IgnorePointer(
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: DesktopTokens.accent(context),
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

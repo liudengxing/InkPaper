@@ -41,11 +41,11 @@ import 'package:inkpaper/widgets/settings_kit.dart';
 /// 最后中文兜底。项目运行时导入的字体由 `interface_font_service` 注册，
 /// 装配层可在 [applyDesktopTypography] 传入活动字体名作为首选。
 const List<String> kDesktopFontFallback = <String>[
-  'LXGW WenKai',
-  'Source Han Serif SC',
   'Source Han Sans SC',
   'Segoe UI',
   'Microsoft YaHei UI',
+  'LXGW WenKai',
+  'Source Han Serif SC',
 ];
 
 /// 等宽 / 代码回退栈。

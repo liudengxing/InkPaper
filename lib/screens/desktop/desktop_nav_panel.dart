@@ -258,7 +258,6 @@ class DesktopNavPanel extends StatelessWidget {
         section == DesktopSection.tag &&
         activeTag == node.path;
     final accent = DesktopTokens.accent(context);
-    final iconColor = selected ? accent : DesktopTokens.icon(context);
 
     final row = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -309,8 +308,18 @@ class DesktopNavPanel extends StatelessWidget {
                           )
                         : const SizedBox.shrink(),
                   ),
-                  SettingsIcon(SettingsGlyph.tag, size: 14, color: iconColor),
-                  const SizedBox(width: 7),
+                  Text(
+                    '#',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      height: 1.2,
+                      color: selected
+                          ? accent
+                          : DesktopTokens.inkTertiary(context),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   Expanded(
                     child: Text(
                       node.name,
@@ -329,6 +338,7 @@ class DesktopNavPanel extends StatelessWidget {
                       ),
                     ),
                   ),
+                  const SizedBox(width: 12),
                   Text(
                     '${node.totalCount}',
                     style: DesktopText.rowMeta(context).copyWith(
@@ -412,39 +422,80 @@ class DesktopNavPanel extends StatelessWidget {
     final result = lastWebDavResult;
     final failed = result != null && !result.success;
     final danger = DesktopTokens.danger(context);
+    final warning = DesktopTokens.warning(context);
+    final statusLabel = failed
+        ? '上次同步失败'
+        : enabled
+            ? 'WebDAV 已同步'
+            : 'WebDAV 未启用';
+    final statusTooltip = enabled
+        ? (lastTime != null
+            ? '上次同步 ${DesktopNoteText.formatTime(lastTime)} · 点击打开同步设置'
+            : '点击打开同步设置')
+        : '点击配置 WebDAV 同步';
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              SettingsIcon(
-                SettingsGlyph.cloud,
-                size: 16,
-                color: failed
-                    ? danger
-                    : enabled
-                        ? accent
-                        : DesktopTokens.icon(context),
-              ),
-              const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  enabled ? 'WebDAV 同步' : 'WebDAV 未启用',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    height: 1.3,
-                    color: colors.onSurface,
+                child: Tooltip(
+                  message: statusTooltip,
+                  waitDuration: const Duration(milliseconds: 450),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: onOpenWebDav,
+                        hoverColor: DesktopTokens.hover(context),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              SettingsIcon(
+                                SettingsGlyph.cloud,
+                                size: 15,
+                                color: failed
+                                    ? danger
+                                    : enabled
+                                        ? accent
+                                        : DesktopTokens.icon(context),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  statusLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.2,
+                                    color: failed ? danger : colors.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
               if (enabled && webDavSyncing)
                 Padding(
-                  padding: const EdgeInsets.all(7),
+                  padding: const EdgeInsets.all(6),
                   child: SizedBox(
                     width: 14,
                     height: 14,
@@ -458,90 +509,48 @@ class DesktopNavPanel extends StatelessWidget {
                 DesktopPaperIconButton(
                   tooltip: '立即同步',
                   glyph: SettingsGlyph.refresh,
-                  size: 28,
-                  iconSize: 16,
+                  size: 26,
+                  iconSize: 15,
                   onTap: onSyncNow,
                 ),
             ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            enabled
-                ? (lastTime != null
-                    ? '上次同步 ${DesktopNoteText.formatTime(lastTime)}'
-                    : '尚未同步')
-                : '点击配置自己的 WebDAV 空间',
-            style: DesktopText.meta(context).copyWith(fontSize: 12),
-          ),
-          if (failed)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(
-                '上次同步失败',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: DesktopText.meta(context)
-                    .copyWith(fontSize: 12, color: danger),
-              ),
-            ),
           if (conflictCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(3),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Row(
-                      children: [
-                        SettingsIcon(
-                          SettingsGlyph.warning,
-                          size: 14,
-                          color: DesktopTokens.warning(context),
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            '同步冲突 $conflictCount 项',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopText.meta(context).copyWith(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: DesktopTokens.warning(context),
-                            ),
+            Material(
+              color: Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
+                hoverColor: DesktopTokens.hover(context),
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+                  child: Row(
+                    children: [
+                      SettingsIcon(
+                        SettingsGlyph.warning,
+                        size: 13,
+                        color: warning,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '同步冲突 $conflictCount 项',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesktopText.meta(context).copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: warning,
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-          const SizedBox(height: 4),
-          Material(
-            color: Colors.transparent,
-            borderRadius: BorderRadius.circular(3),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onOpenWebDav,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  enabled ? '同步设置' : '配置同步',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    height: 1.3,
-                    fontWeight: FontWeight.w500,
-                    color: accent,
-                  ),
-                ),
-              ),
-            ),
-          ),
         ],
       ),
     );

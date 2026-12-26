@@ -852,6 +852,22 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         _openInlineAi(continueWrite: false);
         return KeyEventResult.handled;
       }
+      if (key == LogicalKeyboardKey.equal ||
+          key == LogicalKeyboardKey.numpadAdd) {
+        _setZoom(_zoom + EditorStatusBar.zoomStep);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.minus ||
+          key == LogicalKeyboardKey.numpadSubtract) {
+        _setZoom(_zoom - EditorStatusBar.zoomStep);
+        return KeyEventResult.handled;
+      }
+      if ((key == LogicalKeyboardKey.digit0 ||
+              key == LogicalKeyboardKey.numpad0) &&
+          !shift) {
+        _setZoom(1.0);
+        return KeyEventResult.handled;
+      }
       // 其余 Ctrl 组合（Ctrl+S / Ctrl+N / Ctrl+Shift+F / Ctrl+Shift+Z 等）不拦截。
       return KeyEventResult.ignored;
     }
@@ -1824,7 +1840,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         _buildHeader(context, note),
         DesktopTokens.hairlineDivider(context),
         if (_externalConflict) _buildExternalConflictBanner(context),
-        if (tags.isNotEmpty || !isDraft) _buildTagRow(context, tags),
         if (mode == EditorViewMode.preview) ...[
           _buildPreviewHint(context),
           DesktopTokens.hairlineDivider(context),
@@ -1834,7 +1849,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             key: _editorStackKey,
             clipBehavior: Clip.none,
             children: [
-              Positioned.fill(child: _buildEditorArea(context, note, mode)),
+              Positioned.fill(
+                child: _buildEditorArea(context, note, mode, tags),
+              ),
               if (_findOpen)
                 Positioned(
                   top: 8,
@@ -1931,22 +1948,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             ],
           ),
         ),
-        ValueListenableBuilder<TextEditingValue>(
-          valueListenable: _controller,
-          builder: (context, value, _) => EditorStatusBar(
-            text: value.text,
-            saveStatus: _saveStatus,
-            mode: mode,
-            zoom: _zoom,
-            onModeChanged: _setViewMode,
-            onZoomChanged: (value) {
-              final next = EditorStatusBar.clampZoom(value);
-              if (next != _zoom) {
-                setState(() => _zoom = next);
-              }
-            },
-          ),
-        ),
       ],
     );
 
@@ -2002,14 +2003,11 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     }
   }
 
-  EditorSaveStatus get _saveStatus {
-    if (_saving) {
-      return EditorSaveStatus.saving;
+  void _setZoom(double value) {
+    final next = EditorStatusBar.clampZoom(value);
+    if (next != _zoom && mounted) {
+      setState(() => _zoom = next);
     }
-    if (_dirty) {
-      return EditorSaveStatus.dirty;
-    }
-    return EditorSaveStatus.saved;
   }
 
   void _handleFindCurrentMatch(TextRange? match) {
@@ -2213,6 +2211,26 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                       selected: widget.zenMode,
                     ),
                   const DesktopPaperMenuDivider<String>(),
+                  DesktopPaperMenuHeader<String>(
+                    '字号缩放 (${(_zoom * 100).round()}%)',
+                  ),
+                  const DesktopPaperMenuDivider<String>(),
+                  const DesktopPaperMenuItem(
+                    value: 'zoom_in',
+                    label: '放大字号',
+                    glyph: SettingsGlyph.zoomIn,
+                  ),
+                  const DesktopPaperMenuItem(
+                    value: 'zoom_out',
+                    label: '缩小字号',
+                    glyph: SettingsGlyph.zoomOut,
+                  ),
+                  const DesktopPaperMenuItem(
+                    value: 'zoom_reset',
+                    label: '重置字号 (100%)',
+                    glyph: SettingsGlyph.refresh,
+                  ),
+                  const DesktopPaperMenuDivider<String>(),
                   const DesktopPaperMenuHeader<String>('笔记操作'),
                   const DesktopPaperMenuDivider<String>(),
                   const DesktopPaperMenuItem(
@@ -2248,6 +2266,12 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                       _setViewMode(EditorViewMode.preview);
                     case 'zen':
                       widget.onToggleZenMode?.call();
+                    case 'zoom_in':
+                      _setZoom(_zoom + EditorStatusBar.zoomStep);
+                    case 'zoom_out':
+                      _setZoom(_zoom - EditorStatusBar.zoomStep);
+                    case 'zoom_reset':
+                      _setZoom(1.0);
                     case 'open':
                       await flushSave();
                       if (mounted && context.mounted) {
@@ -2333,7 +2357,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   Widget _buildTagRow(BuildContext context, List<String> tags) {
     final note = widget.note;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
+      padding: const EdgeInsets.only(bottom: 12),
       child: Wrap(
         spacing: 8,
         runSpacing: 6,
@@ -2392,12 +2416,15 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     BuildContext context,
     Note? note,
     EditorViewMode mode,
+    List<String> tags,
   ) {
     return EditorSplitView(
       controller: _controller,
       mode: mode,
       zoom: _zoom,
       focusNode: _focusNode,
+      headerWidget:
+          (tags.isNotEmpty || !isDraft) ? _buildTagRow(context, tags) : null,
       fieldKey: const Key('desktop-editor-field'),
       inputFormatters: const <TextInputFormatter>[
         MarkdownPairCloserFormatter(),

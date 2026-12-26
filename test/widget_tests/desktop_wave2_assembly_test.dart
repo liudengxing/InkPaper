@@ -242,10 +242,12 @@ void main() {
     addTearDown(provider.dispose);
     await _pumpShell(tester, provider);
 
-    expect(find.byType(DesktopFilterBar), findsOneWidget);
     expect(find.byType(DesktopBatchActionBar), findsNothing);
 
-    // 筛选「已置顶」：只保留置顶笔记。
+    // 展开筛选条后筛选「已置顶」：只保留置顶笔记。
+    await tester.tap(find.byTooltip('搜索与筛选'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopFilterBar), findsOneWidget);
     await tester.tap(find.text('已置顶'));
     await tester.pumpAndSettle();
     expect(

@@ -16,8 +16,11 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/desktop_typography.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_floating_toolbar.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_status_bar.dart';
 import 'package:provider/provider.dart';
 
 Note _note(String id, String content, {bool pinned = false}) {
@@ -329,6 +332,222 @@ void main() {
       expect(currentMode(), EditorViewMode.preview);
       expect(find.byType(EditorFloatingToolbar), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Phase 1.5 视觉减噪与层级优化', () {
+    test('kDesktopFontFallback 无衬线优先', () {
+      expect(
+        kDesktopFontFallback.take(3).toList(),
+        <String>['Source Han Sans SC', 'Segoe UI', 'Microsoft YaHei UI'],
+      );
+    });
+
+    testWidgets('单标签时 DesktopEditorTabs 隐藏不占位', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DesktopEditorTabs(
+              tabs: const <DesktopEditorTab>[
+                DesktopEditorTab(id: 'only', title: '唯一标签'),
+              ],
+              activeId: 'only',
+              onSelect: (_) {},
+              onClose: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('唯一标签'), findsNothing);
+      expect(tester.getSize(find.byType(DesktopEditorTabs)).height, 0);
+    });
+
+    testWidgets('选中笔记卡片标题保持深炭墨色 inkPrimary，不染绿', (tester) async {
+      final controller = TextEditingController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+      final notes = <Note>[
+        _note('n1', '选中卡片标题\n摘要正文 #设计'),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: Brightness.light,
+            colorScheme:
+                ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          ),
+          home: Scaffold(
+            body: SizedBox(
+              width: 248,
+              height: 480,
+              child: DesktopNoteList(
+                title: '全部笔记',
+                totalCount: 1,
+                notes: notes,
+                selectedNoteId: 'n1',
+                searchController: controller,
+                searchFocusNode: focusNode,
+                onSearchChanged: (_) {},
+                onClearSearch: () {},
+                onSelect: (_) {},
+                onContextMenu: (_, __) {},
+                onNewNote: () {},
+                onLoadMore: () {},
+                onRefresh: () {},
+                sortOrder: SortOrder.newest,
+                onSortChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final titleWidget = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const ValueKey('desktop-note-tile-n1')),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is Text &&
+                w.textSpan != null &&
+                w.textSpan!.toPlainText() == '选中卡片标题',
+          ),
+        ),
+      );
+      final span = titleWidget.textSpan! as TextSpan;
+      final firstChild = span.children!.first as TextSpan;
+      expect(firstChild.style?.color, const Color(0xFF1F2328));
+    });
+
+    testWidgets('DesktopNoteList 搜索筛选区默认折叠，点击筛选按钮或聚焦搜索框展开', (tester) async {
+      final controller = TextEditingController();
+      final focusNode = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focusNode.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            colorScheme:
+                ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          ),
+          home: Scaffold(
+            body: SizedBox(
+              width: 260,
+              height: 480,
+              child: DesktopNoteList(
+                title: '全部笔记',
+                totalCount: 0,
+                notes: const <Note>[],
+                selectedNoteId: null,
+                searchController: controller,
+                searchFocusNode: focusNode,
+                onSearchChanged: (_) {},
+                onClearSearch: () {},
+                onSelect: (_) {},
+                onContextMenu: (_, __) {},
+                onNewNote: () {},
+                onLoadMore: () {},
+                onRefresh: () {},
+                sortOrder: SortOrder.newest,
+                onSortChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final alignFinder = find.descendant(
+        of: find.byType(DesktopNoteList),
+        matching: find.byType(AnimatedAlign),
+      );
+      expect(tester.widget<AnimatedAlign>(alignFinder).heightFactor, 0.0);
+
+      // 点击筛选按钮展开
+      await tester.tap(find.byTooltip('搜索与筛选'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedAlign>(alignFinder).heightFactor, 1.0);
+
+      // 再次点击收起
+      await tester.tap(find.byTooltip('搜索与筛选'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedAlign>(alignFinder).heightFactor, 0.0);
+
+      // 程序化聚焦搜索框（模拟 Ctrl+F）自动展开
+      focusNode.requestFocus();
+      await tester.pumpAndSettle();
+      expect(tester.widget<AnimatedAlign>(alignFinder).heightFactor, 1.0);
+    });
+
+    testWidgets('DesktopEditorPane 移除底部状态栏，更多菜单和 Ctrl+=/- /0 控制缩放',
+        (tester) async {
+      final note = _note('n1', '正文缩放测试 #标签');
+      final provider = _StubProvider(<Note>[note]);
+      addTearDown(provider.dispose);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: ThemeData(
+              colorScheme:
+                  ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+            ),
+            home: Scaffold(
+              body: DesktopEditorPane(
+                note: note,
+                onCreated: (_) {},
+                onDeleted: (_) {},
+                onCancelDraft: () {},
+                onTagTap: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(EditorStatusBar), findsNothing);
+      double currentZoom() =>
+          tester.widget<EditorSplitView>(find.byType(EditorSplitView)).zoom;
+
+      expect(currentZoom(), 1.0);
+
+      // 更多菜单包含缩放项
+      await tester.tap(find.byTooltip('更多操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('放大字号'), findsOneWidget);
+      expect(find.text('缩小字号'), findsOneWidget);
+      expect(find.text('重置字号 (100%)'), findsOneWidget);
+      await tester.tap(find.text('放大字号'));
+      await tester.pumpAndSettle();
+      expect(currentZoom(), closeTo(1.1, 0.001));
+
+      // Ctrl+= 放大、Ctrl+- 缩小、Ctrl+0 重置
+      await tester.tap(find.byKey(const Key('desktop-editor-field')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(currentZoom(), closeTo(1.2, 0.001));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.minus);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(currentZoom(), closeTo(1.1, 0.001));
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(currentZoom(), closeTo(1.0, 0.001));
     });
   });
 }

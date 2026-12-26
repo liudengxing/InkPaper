@@ -106,7 +106,7 @@ class DesktopEditorTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (tabs.isEmpty) {
+    if (tabs.length < 2) {
       return const SizedBox.shrink();
     }
     return SizedBox(
@@ -131,7 +131,12 @@ class DesktopEditorTabs extends StatelessWidget {
                         active: tab.id == activeId,
                         onSelect: () => onSelect(tab.id),
                         onClose: () => onClose(tab.id),
-                        onOpenMenu: _openOverflowMenu,
+                        onOpenMenu: (anchorContext, globalPosition) =>
+                            _openOverflowMenu(
+                          anchorContext,
+                          globalPosition,
+                          tab.id,
+                        ),
                       ),
                   ],
                 ),
@@ -150,11 +155,12 @@ class DesktopEditorTabs extends StatelessWidget {
     );
   }
 
-  void _handleMenuAction(_EditorTabMenuAction action) {
+  void _handleMenuAction(_EditorTabMenuAction action, {String? targetId}) {
     switch (action) {
       case _EditorTabMenuAction.closeOthers:
-        if (activeId != null) {
-          onCloseOthers?.call(activeId!);
+        final keepId = targetId ?? activeId;
+        if (keepId != null) {
+          onCloseOthers?.call(keepId);
         }
       case _EditorTabMenuAction.closeAll:
         onCloseAll?.call();
@@ -164,6 +170,7 @@ class DesktopEditorTabs extends StatelessWidget {
   void _openOverflowMenu(
     BuildContext anchorContext,
     Offset globalPosition,
+    String tabId,
   ) {
     final position = desktopMenuPositionAt(anchorContext, globalPosition);
     showDesktopPaperMenu<_EditorTabMenuAction>(
@@ -172,7 +179,7 @@ class DesktopEditorTabs extends StatelessWidget {
       entries: _menuEntries,
     ).then((selected) {
       if (selected != null) {
-        _handleMenuAction(selected);
+        _handleMenuAction(selected, targetId: tabId);
       }
     });
   }

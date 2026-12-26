@@ -363,6 +363,8 @@ void main() {
     addTearDown(provider.dispose);
     await _pumpShell(tester, provider, width: 1280, height: 720);
 
+    await tester.tap(find.byTooltip('搜索与筛选'));
+    await tester.pumpAndSettle();
     expect(_searchField, findsOneWidget);
     await tester.enterText(_searchField, '爬山');
     await tester.pump(const Duration(milliseconds: 300));
@@ -719,11 +721,15 @@ void main() {
         tester.widget<EditorSplitView>(find.byType(EditorSplitView)).mode;
 
     expect(currentMode(), EditorViewMode.edit);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
     expect(
-      find.byTooltip('分栏预览 (Ctrl+E)'),
+      find.text('分栏预览'),
       findsOneWidget,
-      reason: '底部状态栏提供三态按钮',
+      reason: '更多菜单提供三态视图切换',
     );
+    await tester.tap(find.text('纯编辑'));
+    await tester.pumpAndSettle();
 
     await pressCtrl(tester, LogicalKeyboardKey.keyE);
     expect(currentMode(), EditorViewMode.split, reason: '第一次 Ctrl+E 进入分栏');
@@ -738,8 +744,10 @@ void main() {
     expect(find.textContaining('纯阅读模式'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: '纯阅读渲染不应抛错');
 
-    // 纯阅读态下输入框已卸载，经状态栏线框按钮切回纯编辑。
-    await tester.tap(find.byTooltip('纯编辑 (Ctrl+E)'));
+    // 纯阅读态下输入框已卸载，经更多菜单切回纯编辑。
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('纯编辑'));
     await tester.pumpAndSettle();
     expect(currentMode(), EditorViewMode.edit);
     expect(_editorField, findsOneWidget);
@@ -776,6 +784,8 @@ void main() {
     addTearDown(provider.dispose);
     await _pumpShell(tester, provider, width: 1280, height: 720);
 
+    await tester.tap(find.byTooltip('搜索与筛选'));
+    await tester.pumpAndSettle();
     await tester.enterText(_searchField, '旧词');
     await tester.pump(const Duration(milliseconds: 300));
     expect(provider.gatedQuery, '旧词', reason: '旧关键词的查询已发出并卡在半路');

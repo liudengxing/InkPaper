@@ -135,6 +135,30 @@ class DesktopTokens {
     return accent(context).withValues(alpha: dark ? 0.14 : 0.08);
   }
 
+  /// 主墨色（正文 / 标题）：浅色 #1F2328，深色 onSurface 92%。
+  static Color inkPrimary(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark
+        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.92)
+        : const Color(0xFF1F2328);
+  }
+
+  /// 次墨色（摘要 / 辅助描述）：浅色 #57606A，深色 onSurface 60%。
+  static Color inkSecondary(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark
+        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.60)
+        : const Color(0xFF57606A);
+  }
+
+  /// 弱墨色（时间戳 / 占位 / 元信息）：浅色 #8C959F，深色 onSurface 42%。
+  static Color inkTertiary(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark
+        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.42)
+        : const Color(0xFF8C959F);
+  }
+
   static BoxDecoration paneDivider(BuildContext context) => BoxDecoration(
         border: Border(
           right: BorderSide(color: hairline(context)),
@@ -204,21 +228,19 @@ class DesktopText {
             : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.86),
       );
 
-  /// 笔记列表标题。
+  /// 笔记列表标题（选中态保持深炭墨色，不染绿）。
   static TextStyle rowTitle(BuildContext context, {bool selected = false}) =>
       TextStyle(
-        fontSize: 14.5,
+        fontSize: 13.5,
         height: 1.35,
-        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-        color: selected
-            ? SettingsPalette.accent(context)
-            : Theme.of(context).colorScheme.onSurface,
+        fontWeight: FontWeight.w600,
+        color: DesktopTokens.inkPrimary(context),
       );
 
   static TextStyle rowSnippet(BuildContext context) => TextStyle(
-        fontSize: 12.5,
+        fontSize: 12,
         height: 1.5,
-        color: SettingsPalette.subtitle(context),
+        color: DesktopTokens.inkSecondary(context),
       );
 
   static TextStyle rowMeta(BuildContext context) => TextStyle(

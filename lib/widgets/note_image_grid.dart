@@ -30,6 +30,21 @@ class NoteImageGrid extends StatefulWidget {
   /// 长按回调（详情页用来弹保存菜单）；为空时长按不响应。
   final void Function(String path)? onLongPress;
 
+  /// 微信朋友圈式动态列数：1 张 1 列，2/4 张 2 列（4 图 2×2），3 张 3 列，5 张及以上按 [maxColumns]（默认 3 列九宫格）。
+  static int columnsForCount(int count, {int maxColumns = 3}) {
+    final cap = maxColumns < 1 ? 1 : maxColumns;
+    if (count <= 1) {
+      return 1;
+    }
+    if (count == 2 || count == 4) {
+      return cap < 2 ? cap : 2;
+    }
+    if (count == 3) {
+      return cap < 3 ? cap : 3;
+    }
+    return cap;
+  }
+
   @override
   State<NoteImageGrid> createState() => _NoteImageGridState();
 
@@ -97,7 +112,8 @@ class _NoteImageGridState extends State<NoteImageGrid> {
         if (count == 1) {
           decodeWidth = bucketedDecodeWidth(contentWidth, dpr);
         } else {
-          final columns = count <= 3 ? count : 3;
+          final columns =
+              NoteImageGrid.columnsForCount(count, maxColumns: crossAxisCount);
           final tileWidth = (contentWidth - spacing * (columns - 1)) / columns;
           decodeWidth = gridTileDecodeWidth(tileWidth, dpr);
         }
@@ -137,7 +153,7 @@ class _NoteImageGridState extends State<NoteImageGrid> {
       return const SizedBox.shrink();
     }
 
-    // flomo 式自适应：1 张铺满，2~3 张一行，4 张以上九宫格
+    // 微信朋友圈式自适应：1 张铺满，2~3 张一行，4 张 2×2，5 张及以上九宫格
     if (imagePaths.length == 1) {
       return _buildSingle(context);
     }
@@ -221,7 +237,10 @@ class _NoteImageGridState extends State<NoteImageGrid> {
   Widget _buildGrid(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = crossAxisCount;
+        final columns = NoteImageGrid.columnsForCount(
+          imagePaths.length,
+          maxColumns: crossAxisCount,
+        );
         final tileWidth =
             (constraints.maxWidth - spacing * (columns - 1)) / columns;
         // 按格子实际像素解码（并收敛到固定档位），避免整页原图像素解码把内存顶满；
@@ -409,7 +428,7 @@ class _NoteImageGridState extends State<NoteImageGrid> {
     if (count == 1) {
       decodeWidth = bucketedDecodeWidth(contentWidth, dpr);
     } else {
-      final columns = count <= 3 ? count : 3;
+      final columns = NoteImageGrid.columnsForCount(count);
       final tileWidth = (contentWidth - 6.0 * (columns - 1)) / columns;
       decodeWidth = gridTileDecodeWidth(tileWidth, dpr);
     }

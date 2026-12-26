@@ -144,6 +144,22 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
 
+  HINSTANCE instance = GetModuleHandle(nullptr);
+  if (HANDLE big_icon = LoadImage(
+          instance, MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
+          GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+          LR_DEFAULTCOLOR | LR_SHARED)) {
+    SendMessage(window_handle_, WM_SETICON, ICON_BIG,
+                reinterpret_cast<LPARAM>(big_icon));
+  }
+  if (HANDLE small_icon = LoadImage(
+          instance, MAKEINTRESOURCE(IDI_APP_ICON), IMAGE_ICON,
+          GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+          LR_DEFAULTCOLOR | LR_SHARED)) {
+    SendMessage(window_handle_, WM_SETICON, ICON_SMALL,
+                reinterpret_cast<LPARAM>(small_icon));
+  }
+
   UpdateTheme(window);
 
   return OnCreate();
@@ -210,6 +226,7 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_GETMINMAXINFO: {
       // Enforce a minimum window size so the three-pane layout stays readable.
       // 960x600 logical pixels at 96 DPI, scaled linearly by window DPI.
+      // GetDpiForWindow requires Windows 10 1607+ (MinVersion=10.0.14393).
       auto info = reinterpret_cast<MINMAXINFO*>(lparam);
       const UINT dpi = GetDpiForWindow(hwnd);
       const double scale = (dpi == 0 ? 96 : dpi) / 96.0;

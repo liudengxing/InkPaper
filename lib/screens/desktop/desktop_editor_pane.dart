@@ -32,6 +32,7 @@ import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
 import 'package:inkpaper/screens/desktop/editor/markdown_smart_editing.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
+import 'package:inkpaper/services/note_edit_history_service.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -105,6 +106,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   late final LiveMarkdownEditingController _controller;
   final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
+  Timer? _historySnapshotTimer;
+  bool _sessionSnapshotRecorded = false;
+  String? _lastHistorySnapshotContent;
 
   /// 是否启用单画布实时渲染（Live Preview）；关闭时为纯源码模式。
   bool _livePreviewEnabled = true;
@@ -192,6 +196,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     _focusNode.onKeyEvent = _handleEditorKeyEvent;
     _speech.addListener(_handleSpeechChanged);
     _voiceLevelSub = _speech.levelStream.listen(_handleVoiceLevel);
+    _restartHistorySnapshotTimer();
     if (widget.autoFocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -217,6 +222,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       _externalConflict = false;
       _remoteDivergedContent = null;
       _savedAt = null;
+      _sessionSnapshotRecorded = false;
+      _lastHistorySnapshotContent = null;
+      _restartHistorySnapshotTimer();
       // 切换笔记时收起文内查找浮条，视图模式保持用户当前选择。
       _findOpen = false;
       _findShowReplace = false;
@@ -283,6 +291,8 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _historySnapshotTimer?.cancel();
+    _historySnapshotTimer = null;
     _voiceTicker?.cancel();
     _voiceTicker = null;
     unawaited(_voiceLevelSub?.cancel());
@@ -509,6 +519,8 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     _debounce?.cancel();
     _noteSession++;
     _savedContent = remote.trimRight();
+    _sessionSnapshotRecorded = false;
+    _lastHistorySnapshotContent = null;
     setState(() {
       _externalConflict = false;
       _remoteDivergedContent = null;
@@ -559,6 +571,35 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         return;
       }
     }
+  }
+
+  void _restartHistorySnapshotTimer() {
+    _historySnapshotTimer?.cancel();
+    _historySnapshotTimer = null;
+    if (isDraft || widget.note == null) {
+      return;
+    }
+    _historySnapshotTimer = Timer.periodic(
+      NoteEditHistoryService.midEditInterval,
+      (_) => _snapshotMidEdit(),
+    );
+  }
+
+  void _snapshotMidEdit() {
+    if (isDraft || widget.note == null || !_dirty || _externalConflict) {
+      return;
+    }
+    final content = _controller.text.trimRight();
+    if (content.isEmpty || content == _lastHistorySnapshotContent) {
+      return;
+    }
+    _lastHistorySnapshotContent = content;
+    unawaited(
+      NoteEditHistoryService.instance.addSnapshot(
+        noteId: widget.note!.id,
+        content: content,
+      ),
+    );
   }
 
   Future<bool> _save() {
@@ -621,6 +662,19 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     }
 
     setState(() => _saving = true);
+    if (!_sessionSnapshotRecorded &&
+        note.content.isNotEmpty &&
+        note.content.trimRight() != normalized) {
+      final preEditContent = note.content;
+      _sessionSnapshotRecorded = true;
+      _lastHistorySnapshotContent = preEditContent;
+      unawaited(
+        NoteEditHistoryService.instance.addSnapshot(
+          noteId: note.id,
+          content: preEditContent,
+        ),
+      );
+    }
     final ok = await provider.updateNote(note, normalized);
     if (!mounted || session != _noteSession) {
       return ok;

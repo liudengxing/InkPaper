@@ -132,7 +132,7 @@ void main() {
     // split → preview（经更多菜单切换纯阅读预览）
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('纯阅读'));
+    await tester.tap(find.text('纯阅读预览'));
     await tester.pump();
     expect(tester.takeException(), isNull);
     await pumpRealIo(tester);

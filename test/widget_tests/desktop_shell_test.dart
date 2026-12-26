@@ -728,7 +728,7 @@ void main() {
       findsOneWidget,
       reason: '更多菜单提供三态视图切换',
     );
-    await tester.tap(find.text('纯编辑'));
+    await tester.tap(find.text('实时渲染'));
     await tester.pumpAndSettle();
 
     await pressCtrl(tester, LogicalKeyboardKey.keyE);
@@ -747,7 +747,7 @@ void main() {
     // 纯阅读态下输入框已卸载，经更多菜单切回纯编辑。
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('纯编辑'));
+    await tester.tap(find.text('实时渲染'));
     await tester.pumpAndSettle();
     expect(currentMode(), EditorViewMode.edit);
     expect(_editorField, findsOneWidget);

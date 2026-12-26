@@ -280,7 +280,7 @@ void main() {
   });
 
   group('DesktopEditorPane v2.0 极简顶栏与快捷键', () {
-    testWidgets('更多菜单可切换视图模式，Ctrl+/ 可循环视图模式', (tester) async {
+    testWidgets('更多菜单可切换视图模式，Ctrl+E 循环视图模式，Ctrl+/ 切换实时渲染与纯源码', (tester) async {
       final note = _note('n1', '# 测试标题\n\n正文内容');
       final provider = _StubProvider(<Note>[note]);
       addTearDown(provider.dispose);
@@ -307,12 +307,32 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      EditorViewMode currentMode() =>
-          tester.widget<EditorSplitView>(find.byType(EditorSplitView)).mode;
+      EditorSplitView currentSplitView() =>
+          tester.widget<EditorSplitView>(find.byType(EditorSplitView));
+      EditorViewMode currentMode() => currentSplitView().mode;
 
       expect(currentMode(), EditorViewMode.edit);
+      expect(currentSplitView().livePreviewEnabled, isTrue);
       expect(find.byType(EditorFloatingToolbar), findsOneWidget);
       expect(find.text('全部笔记 / '), findsOneWidget);
+
+      // Ctrl+/ 在实时渲染与纯源码模式之间切换
+      await tester.tap(find.byKey(const Key('desktop-editor-field')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(currentMode(), EditorViewMode.edit);
+      expect(currentSplitView().livePreviewEnabled, isFalse);
+
+      // 再按 Ctrl+/ 切回实时渲染
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(currentMode(), EditorViewMode.edit);
+      expect(currentSplitView().livePreviewEnabled, isTrue);
 
       // 更多菜单切换分栏预览
       await tester.tap(find.byTooltip('更多操作'));
@@ -321,11 +341,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(currentMode(), EditorViewMode.split);
 
-      // Ctrl+/ 循环到纯阅读模式，悬浮格式条自动隐藏
+      // Ctrl+E 循环到纯阅读模式，悬浮格式条自动隐藏
       await tester.tap(find.byKey(const Key('desktop-editor-field')));
       await tester.pump();
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
 

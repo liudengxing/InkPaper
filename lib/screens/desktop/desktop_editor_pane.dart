@@ -28,6 +28,7 @@ import 'package:inkpaper/screens/desktop/editor/editor_status_bar.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_tag_suggestions.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_trigger_detector.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_voice_bar.dart';
+import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
 import 'package:inkpaper/screens/desktop/editor/markdown_smart_editing.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/services/ai_enhanced_service.dart';
@@ -101,9 +102,12 @@ class DesktopEditorPane extends StatefulWidget {
 class DesktopEditorPaneState extends State<DesktopEditorPane> {
   static const Duration _autoSaveDelay = Duration(milliseconds: 900);
 
-  late final TextEditingController _controller;
+  late final LiveMarkdownEditingController _controller;
   final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
+
+  /// 是否启用单画布实时渲染（Live Preview）；关闭时为纯源码模式。
+  bool _livePreviewEnabled = true;
 
   /// 最近一次确认已落库的正文（trimRight 后）。
   String _savedContent = '';
@@ -174,8 +178,13 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   void initState() {
     super.initState();
     final initial = widget.note?.content ?? widget.draftContent ?? '';
-    _controller = TextEditingController(text: initial);
     _localViewMode = widget.viewMode;
+    _controller = LiveMarkdownEditingController(
+      text: initial,
+      livePreviewEnabled:
+          _livePreviewEnabled && _localViewMode != EditorViewMode.preview,
+      zoom: _zoom,
+    );
     _savedContent = (widget.note?.content ?? '').trimRight();
     _dirty = widget.note == null && _controller.text.trim().isNotEmpty;
     _controller.addListener(_handleTextChanged);
@@ -705,12 +714,32 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     if (mode == EditorViewMode.preview) {
       _closeAutocomplete();
     }
+    _controller.livePreviewEnabled =
+        _livePreviewEnabled && mode != EditorViewMode.preview;
     if (widget.onViewModeChanged != null) {
       widget.onViewModeChanged!(mode);
     } else {
       setState(() => _localViewMode = mode);
     }
     if (mode != EditorViewMode.preview) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _focusNode.requestFocus();
+        }
+      });
+    }
+  }
+
+  /// `Ctrl+/`：在单画布实时渲染与纯源码模式之间切换（非编辑态先切回编辑态）。
+  void _toggleLivePreview() {
+    final next = !_livePreviewEnabled;
+    setState(() {
+      _livePreviewEnabled = next;
+      _controller.livePreviewEnabled = next;
+    });
+    if (_viewMode != EditorViewMode.edit) {
+      _setViewMode(EditorViewMode.edit);
+    } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _focusNode.requestFocus();
@@ -835,9 +864,12 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
           _smartEditing.handleFormat(text, selection, action),
         );
       }
-      if ((key == LogicalKeyboardKey.keyE || key == LogicalKeyboardKey.slash) &&
-          !shift) {
+      if (key == LogicalKeyboardKey.keyE && !shift) {
         _cycleViewMode();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.slash && !shift) {
+        _toggleLivePreview();
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyF && !shift) {
@@ -2007,6 +2039,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final next = EditorStatusBar.clampZoom(value);
     if (next != _zoom && mounted) {
       setState(() => _zoom = next);
+      _controller.zoom = next;
     }
   }
 
@@ -2186,10 +2219,18 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                   const DesktopPaperMenuHeader<String>('视图模式'),
                   const DesktopPaperMenuDivider<String>(),
                   DesktopPaperMenuItem(
-                    value: 'mode_edit',
-                    label: '纯编辑',
+                    value: 'mode_live',
+                    label: '实时渲染',
                     glyph: SettingsGlyph.editNote,
-                    selected: viewMode == EditorViewMode.edit,
+                    selected:
+                        viewMode == EditorViewMode.edit && _livePreviewEnabled,
+                  ),
+                  DesktopPaperMenuItem(
+                    value: 'mode_source',
+                    label: '纯源码模式',
+                    glyph: SettingsGlyph.code,
+                    selected:
+                        viewMode == EditorViewMode.edit && !_livePreviewEnabled,
                   ),
                   DesktopPaperMenuItem(
                     value: 'mode_split',
@@ -2199,7 +2240,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                   ),
                   DesktopPaperMenuItem(
                     value: 'mode_preview',
-                    label: '纯阅读',
+                    label: '纯阅读预览',
                     glyph: SettingsGlyph.eye,
                     selected: viewMode == EditorViewMode.preview,
                   ),
@@ -2258,7 +2299,11 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
                 ],
                 onSelected: (value) async {
                   switch (value) {
-                    case 'mode_edit':
+                    case 'mode_live':
+                      setState(() => _livePreviewEnabled = true);
+                      _setViewMode(EditorViewMode.edit);
+                    case 'mode_source':
+                      setState(() => _livePreviewEnabled = false);
                       _setViewMode(EditorViewMode.edit);
                     case 'mode_split':
                       _setViewMode(EditorViewMode.split);
@@ -2421,6 +2466,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     return EditorSplitView(
       controller: _controller,
       mode: mode,
+      livePreviewEnabled: _livePreviewEnabled,
       zoom: _zoom,
       focusNode: _focusNode,
       headerWidget:
@@ -2430,6 +2476,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         MarkdownPairCloserFormatter(),
       ],
       onPasteImage: _pasteImageFromClipboard,
+      onImageTap: (path) => unawaited(_openImageLightbox(path)),
       hintText: '开始记录…\n\n支持 Markdown，输入 #标签 归类，拖不进来的图片可点工具栏插入',
       previewBuilder: (previewContext, text) =>
           _buildPreview(previewContext, note, text),

@@ -17,6 +17,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_live_editor.dart';
 
 /// 编辑器视图模式。
 enum EditorViewMode {
@@ -64,6 +65,7 @@ class EditorSplitView extends StatefulWidget {
   const EditorSplitView({
     required this.controller,
     required this.mode,
+    this.livePreviewEnabled = true,
     this.zoom = 1.0,
     this.previewBuilder,
     this.onImageTap,
@@ -81,6 +83,9 @@ class EditorSplitView extends StatefulWidget {
 
   /// 当前视图模式。
   final EditorViewMode mode;
+
+  /// 编辑模式下是否启用单画布 Live Preview（false 为纯源码模式）。
+  final bool livePreviewEnabled;
 
   /// 正文缩放 0.9–1.4（由状态栏夹取后传入）。
   final double zoom;
@@ -218,6 +223,20 @@ class _EditorSplitViewState extends State<EditorSplitView> {
   Widget build(BuildContext context) {
     switch (widget.mode) {
       case EditorViewMode.edit:
+        if (widget.livePreviewEnabled) {
+          return DesktopLiveEditor(
+            controller: widget.controller,
+            scrollController: _editorScroll,
+            zoom: widget.zoom,
+            focusNode: widget.focusNode,
+            hintText: widget.hintText,
+            fieldKey: widget.fieldKey,
+            inputFormatters: widget.inputFormatters,
+            onPasteImage: widget.onPasteImage,
+            onImageTap: widget.onImageTap,
+            headerWidget: widget.headerWidget,
+          );
+        }
         return _buildEditor(context);
       case EditorViewMode.preview:
         return _buildPreview(context);

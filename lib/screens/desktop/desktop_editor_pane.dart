@@ -507,6 +507,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       return;
     }
     _debounce?.cancel();
+    _noteSession++;
     _savedContent = remote.trimRight();
     setState(() {
       _externalConflict = false;
@@ -2476,6 +2477,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     EditorViewMode mode,
   ) {
     return EditorSplitView(
+      key: ValueKey<int>(_noteSession),
       controller: _controller,
       mode: mode,
       livePreviewEnabled: _livePreviewEnabled,

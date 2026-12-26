@@ -789,5 +789,70 @@ void main() {
       expect(rawField().controller!.text, '---');
       expect(paneState, isNotNull);
     });
+
+    testWidgets('切换笔记后 Ctrl+Z 不会回退到上一篇笔记的内容', (tester) async {
+      final noteA = _makeNote('note-a', 'LEGACY_FILE_URI_TEST');
+      final noteB = _makeNote('note-b', '当前笔记正文');
+      final provider = _FakeProvider(<Note>[noteA, noteB]);
+      addTearDown(provider.dispose);
+
+      Widget buildEditor(Note note) {
+        return ChangeNotifierProvider<AppProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: ThemeData(
+              colorScheme:
+                  ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: 900,
+                height: 600,
+                child: DesktopEditorPane(
+                  note: note,
+                  onCreated: (_) {},
+                  onDeleted: (_) {},
+                  onCancelDraft: () {},
+                  onTagTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildEditor(noteA));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('desktop-editor-field')))
+            .controller!
+            .text,
+        'LEGACY_FILE_URI_TEST',
+      );
+
+      // 切换到笔记 B。
+      await tester.pumpWidget(buildEditor(noteB));
+      await tester.pumpAndSettle();
+
+      final fieldFinder = find.byKey(const Key('desktop-editor-field'));
+      expect(
+        tester.widget<TextField>(fieldFinder).controller!.text,
+        '当前笔记正文',
+      );
+
+      // 聚焦编辑器并按下 Ctrl+Z，不应回退到笔记 A 的内容。
+      await tester.tap(fieldFinder);
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<TextField>(fieldFinder).controller!.text,
+        '当前笔记正文',
+      );
+    });
   });
 }

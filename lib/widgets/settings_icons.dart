@@ -97,6 +97,7 @@ enum SettingsGlyph {
 
   // 桌面端（Windows 三栏壳与编辑工具栏）
   more,
+  grip,
   chat,
   checklist,
   quote,
@@ -543,6 +544,15 @@ const Map<SettingsGlyph, List<List<double>>> _glyphCircles =
     <double>[5, 12, 1.4],
     <double>[12, 12, 1.4],
     <double>[19, 12, 1.4],
+  ],
+  // 块级拖拽把手：2 列 × 3 行 6 个圆点
+  SettingsGlyph.grip: <List<double>>[
+    <double>[9, 6.5, 1.2],
+    <double>[15, 6.5, 1.2],
+    <double>[9, 12, 1.2],
+    <double>[15, 12, 1.2],
+    <double>[9, 17.5, 1.2],
+    <double>[15, 17.5, 1.2],
   ],
   // 无序列表的圆点
   SettingsGlyph.list: <List<double>>[

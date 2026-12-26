@@ -355,5 +355,24 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets('hiddenHomeTags 屏蔽 1/2 篇笔记时，全部笔记头部计数显示 1 篇', (tester) async {
+      final provider = _ParityProvider(
+        notes: [
+          _makeNote('n-show', '工作记录 #工作'),
+          _makeNote('n-hide', '阅读笔记 #读书/笔记'),
+        ],
+      );
+      addTearDown(provider.dispose);
+
+      await pumpShell(tester, provider);
+      expect(find.text('2 篇'), findsOneWidget);
+
+      provider.setHiddenTagsForTest(const {'读书'});
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 篇'), findsOneWidget);
+      expect(find.text('2 篇'), findsNothing);
+    });
   });
 }

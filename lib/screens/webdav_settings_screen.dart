@@ -327,8 +327,17 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 SettingsRow(
                   glyph: SettingsGlyph.trash,
                   title: '远端归档回收站',
-                  subtitle: '查看删除传播到远端时归档的笔记，并恢复到本机',
-                  onTap: _enabled ? _openRemoteTrash : null,
+                  subtitle: _syncV2Enabled
+                      ? '仅适用于 V1 文件级同步；V2 模式下请在「最近删除」中管理'
+                      : '查看删除传播到远端时归档的笔记，并恢复到本机',
+                  onTap: _enabled
+                      ? (_syncV2Enabled
+                          ? () => SnackBarUtils.showInfo(
+                                context,
+                                '远端归档回收站仅适用于 V1 文件级同步，V2 模式下请在「最近删除」中管理。',
+                              )
+                          : _openRemoteTrash)
+                      : null,
                   enabled: _enabled,
                   trailing: SettingsIcon(
                     SettingsGlyph.chevronRight,
@@ -393,7 +402,8 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.draft,
                   title: '双向同步 V2（实验性）',
-                  subtitle: '默认关闭。开启后使用条件请求进行多端双向同步，切完立即生效。',
+                  subtitle:
+                      '默认关闭。需服务端支持 ETag，坚果云请保持关闭；开启后使用条件请求进行多端双向同步，切完立即生效。',
                   value: _syncV2Enabled,
                   onChanged: (value) {
                     setState(() => _syncV2Enabled = value);
@@ -511,9 +521,8 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
               color: theme.colorScheme.onSurface.withValues(alpha: 0.14),
             ),
           ),
-          child: SizedBox(
-            width: 820,
-            height: 580,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 820, maxHeight: 580),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -986,7 +995,35 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     }
   }
 
-  /// 文件级双向同步：复用当前表单里的配置，走 WebDavFolderSyncEngine。
+  Future<bool> _confirmV2Setup() async {
+    if (!mounted) {
+      return false;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('初始化双向同步 V2'),
+        content: const Text(
+          '首次启用 V2 会在远端初始化/绑定独立同步命名空间，并在本机生成同步前备份。\n\n'
+          '注意：V2 需要服务端完整支持强 ETag 与条件写入请求，坚果云请保持关闭（建议改用 V1 文件级同步）。\n\n'
+          '确定继续启用并初始化 V2 同步吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('确认并同步'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  /// 文件级/V2 双向同步：复用当前表单里的配置。
   Future<void> _syncNow() async {
     if (!_enabled) {
       SnackBarUtils.showWarning(context, '请先启用 WebDAV 同步');
@@ -999,8 +1036,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       password: _passwordController.text,
       syncPath: _syncPathController.text.trim(),
       enabled: _enabled,
+      syncV2Enabled: _syncV2Enabled,
       autoSync: _autoBackup,
       backupImages: _backupImages,
+      backupRecordings: _backupRecordings,
       autoSyncInterval: _getIntervalFromTiming(_autoBackupTiming),
     );
     if (!config.isValid) {
@@ -1008,20 +1047,35 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       return;
     }
 
+    var v2SetupCancelled = false;
     setState(() => _isSyncing = true);
     try {
-      await appProvider.updateWebDavConfig(config, skipInitialize: true);
-      final stats = await appProvider.syncWithWebDav();
+      final stats = await appProvider.syncWithWebDav(
+        candidate: config,
+        confirmV2Setup: () async {
+          final ok = await _confirmV2Setup();
+          if (!ok) {
+            v2SetupCancelled = true;
+          }
+          return ok;
+        },
+      );
       if (!mounted) {
         return;
       }
       if (stats == null) {
-        SnackBarUtils.showWarning(context, 'WebDAV 同步未启用或配置不完整');
+        if (!v2SetupCancelled) {
+          SnackBarUtils.showWarning(context, 'WebDAV 同步未启用或配置不完整');
+        }
         return;
       }
+      final detail = stats.errors > 0 && stats.errorSamples.isNotEmpty
+          ? '\n详情：${stats.errorSamples.take(2).join('；')}'
+          : '';
       final summary = '双向同步完成：上传 ${stats.uploaded}，下载 ${stats.downloaded}，'
           '删除 ${stats.deleted}，冲突 ${stats.conflicts}'
-          '${stats.errors > 0 ? '，错误 ${stats.errors}' : ''}';
+          '${stats.errors > 0 ? '，错误 ${stats.errors}' : ''}'
+          '$detail';
       if (stats.errors > 0) {
         SnackBarUtils.showWarning(
           context,

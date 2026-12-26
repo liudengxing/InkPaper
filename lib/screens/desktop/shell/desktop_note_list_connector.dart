@@ -18,6 +18,7 @@ import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
+import 'package:inkpaper/utils/home_tag_filter.dart';
 import 'package:inkpaper/utils/note_sorting_helper.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -600,8 +601,18 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
                       ),
                 totalCount: isSearch
                     ? filtered.length
-                    : workspace.section == DesktopSection.all && _filter.isEmpty
-                        ? slice.totalNotes
+                    : workspace.section == DesktopSection.all &&
+                            search.trimmedQuery.isEmpty &&
+                            _filter.isEmpty
+                        ? (hiddenTags.isNotEmpty
+                            ? (tagIndex != null &&
+                                    tagIndex.allVisibleNotes.isNotEmpty
+                                ? filterNotesByHiddenTags(
+                                    tagIndex.allVisibleNotes,
+                                    hiddenTags,
+                                  ).length
+                                : visible.length)
+                            : slice.totalNotes)
                         : filtered.length,
                 notes: filtered,
                 selectedNoteId:

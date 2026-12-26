@@ -79,12 +79,19 @@ void main() {
       expect(joinLiveMarkdownBlocks(blocks), source);
     });
 
-    test('images inside fenced code blocks stay in LiveTextBlock', () {
+    test('images inside fenced code blocks stay inside LiveCodeBlock', () {
       const source = '前言\n```md\n![code](file:///C:/x.png)\n```\n结语';
       final blocks = parseLiveMarkdownBlocks(source);
 
-      expect(blocks.length, 1);
-      expect(blocks.single, isA<LiveTextBlock>());
+      expect(blocks.length, 3);
+      expect(blocks[0], isA<LiveTextBlock>());
+      expect(blocks[1], isA<LiveCodeBlock>());
+      expect(blocks[2], isA<LiveTextBlock>());
+      expect(blocks.whereType<LiveImageBlock>(), isEmpty);
+      expect(
+        (blocks[1] as LiveCodeBlock).body,
+        '![code](file:///C:/x.png)',
+      );
       expect(joinLiveMarkdownBlocks(blocks), source);
     });
 
@@ -179,6 +186,91 @@ void main() {
         removeLiveImageFromMarkdown(source, target),
         '![a](file:///C:/a.png)\n![c](file:///C:/c.png)',
       );
+    });
+
+    test(
+        'byte-for-byte lossless round-trip across text, image, rule, code, and todo blocks',
+        () {
+      const mixed = '标题段落\n'
+          '\n'
+          '---\n'
+          '***\n'
+          '___\n'
+          '\n'
+          '- [ ] 未完成任务\n'
+          '- [x] 已完成任务\n'
+          '  * [ ] 缩进待办\n'
+          '+ [X] 大写勾选\n'
+          '\n'
+          '```dart\n'
+          'final a = "---";\n'
+          '- [ ] not a todo\n'
+          '![not](file:///C:/no.png)\n'
+          '```\n'
+          '\n'
+          '```\n'
+          '\n'
+          '```\n'
+          '\n'
+          '~~~\n'
+          '~~~\n'
+          '\n'
+          '![图](file:///C:/a.png)\n'
+          '结尾';
+
+      final blocks = parseLiveMarkdownBlocks(mixed);
+      expect(joinLiveMarkdownBlocks(blocks), mixed);
+      expect(blocks.whereType<LiveRuleBlock>().length, 3);
+      expect(blocks.whereType<LiveTodoBlock>().length, 4);
+      expect(blocks.whereType<LiveCodeBlock>().length, 3);
+      expect(blocks.whereType<LiveImageBlock>().length, 1);
+
+      final codes = blocks.whereType<LiveCodeBlock>().toList();
+      expect(codes[0].language, 'dart');
+      expect(codes[0].hasBodyLine, isTrue);
+      expect(
+        codes[0].body,
+        'final a = "---";\n- [ ] not a todo\n![not](file:///C:/no.png)',
+      );
+      expect(codes[1].language, '');
+      expect(codes[1].hasBodyLine, isTrue);
+      expect(codes[1].body, '');
+      expect(codes[2].openingLine, '~~~');
+      expect(codes[2].closingLine, '~~~');
+      expect(codes[2].hasBodyLine, isFalse);
+      expect(codes[2].body, '');
+
+      final todos = blocks.whereType<LiveTodoBlock>().toList();
+      expect(todos[0].checked, isFalse);
+      expect(todos[1].checked, isTrue);
+      expect(todos[2].indent, '  ');
+      expect(todos[2].marker, '*');
+      expect(todos[3].marker, '+');
+      expect(todos[3].checked, isTrue);
+    });
+
+    test(
+        'trailing rule and code blocks append synthetic empty text block without extra newline',
+        () {
+      const ruleDoc = '前文\n---';
+      final ruleBlocks = parseLiveMarkdownBlocks(ruleDoc);
+      expect(ruleBlocks.last, isA<LiveTextBlock>());
+      expect((ruleBlocks.last as LiveTextBlock).isSynthetic, isTrue);
+      expect(joinLiveMarkdownBlocks(ruleBlocks), ruleDoc);
+
+      const codeDoc = '前文\n```js\nconsole.log(1);\n```';
+      final codeBlocks = parseLiveMarkdownBlocks(codeDoc);
+      expect(codeBlocks.last, isA<LiveTextBlock>());
+      expect((codeBlocks.last as LiveTextBlock).isSynthetic, isTrue);
+      expect(joinLiveMarkdownBlocks(codeBlocks), codeDoc);
+    });
+
+    test('unclosed fenced code block stays in LiveTextBlock losslessly', () {
+      const unclosed = '前言\n```dart\nfinal x = 1;\n---\n- [ ] stay';
+      final blocks = parseLiveMarkdownBlocks(unclosed);
+      expect(blocks.length, 1);
+      expect(blocks.single, isA<LiveTextBlock>());
+      expect(joinLiveMarkdownBlocks(blocks), unclosed);
     });
   });
 }

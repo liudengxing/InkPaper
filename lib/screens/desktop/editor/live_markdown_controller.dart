@@ -57,12 +57,14 @@ class LiveMarkdownEditingController extends TextEditingController {
   static final RegExp _todoPattern =
       RegExp(r'^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+)');
 
-  /// 行内格式匹配：代码 / 加粗 / 删除线 / 斜体 / 标签。
+  /// 行内格式匹配：代码 / 加粗 / 删除线 / 斜体 / 下划线 / 链接 / 标签。
   static final RegExp _inlinePattern = RegExp(
     r'(`[^`\n]+`)'
     r'|(\*\*[^*\n]+?\*\*)'
     r'|(~~[^~\n]+?~~)'
     r'|((?<!\*)\*[^*\n]+?\*(?!\*))'
+    r'|(<u>(?:(?!</u>)[^\n])+?</u>)'
+    r'|((?<!\!)\[[^\]\n]+\]\((?:<[^>\r\n]+>|[^)\r\n]+)\))'
     r'|((?:^|[ \t])#[^\s#，。,.!?；;]+)',
   );
 
@@ -381,7 +383,9 @@ class LiveMarkdownEditingController extends TextEditingController {
       final boldToken = match.group(2);
       final strikeToken = match.group(3);
       final italicToken = match.group(4);
-      final tagToken = match.group(5);
+      final underlineToken = match.group(5);
+      final linkToken = match.group(6);
+      final tagToken = match.group(7);
 
       if (codeToken != null) {
         final delimStyle = _syntaxPrefixStyle(baseStyle, isActive, inkTertiary);
@@ -488,6 +492,69 @@ class LiveMarkdownEditingController extends TextEditingController {
           ..add(
             _SpanRun(
               offset + match.end - 1,
+              offset + match.end,
+              delimStyle,
+            ),
+          );
+      } else if (underlineToken != null) {
+        final delimStyle = _syntaxPrefixStyle(baseStyle, isActive, inkTertiary);
+        final innerStyle = baseStyle.copyWith(
+          decoration: _combineDecoration(
+            baseStyle.decoration,
+            TextDecoration.underline,
+          ),
+        );
+        runs
+          ..add(
+            _SpanRun(
+              offset + match.start,
+              offset + match.start + 3,
+              delimStyle,
+            ),
+          )
+          ..add(
+            _SpanRun(
+              offset + match.start + 3,
+              offset + match.end - 4,
+              innerStyle,
+            ),
+          )
+          ..add(
+            _SpanRun(
+              offset + match.end - 4,
+              offset + match.end,
+              delimStyle,
+            ),
+          );
+      } else if (linkToken != null) {
+        final closeBracket = linkToken.indexOf('](');
+        final delimStyle = _syntaxPrefixStyle(baseStyle, isActive, inkTertiary);
+        final labelStyle = baseStyle.copyWith(
+          color: accent,
+          decoration: _combineDecoration(
+            baseStyle.decoration,
+            TextDecoration.underline,
+          ),
+          decorationColor: accent,
+        );
+        runs
+          ..add(
+            _SpanRun(
+              offset + match.start,
+              offset + match.start + 1,
+              delimStyle,
+            ),
+          )
+          ..add(
+            _SpanRun(
+              offset + match.start + 1,
+              offset + match.start + closeBracket,
+              labelStyle,
+            ),
+          )
+          ..add(
+            _SpanRun(
+              offset + match.start + closeBracket,
               offset + match.end,
               delimStyle,
             ),

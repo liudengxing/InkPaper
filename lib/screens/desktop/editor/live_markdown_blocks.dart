@@ -1,8 +1,8 @@
 /// Windows 桌面端单画布 Live Preview 文档流块级解析与无损重拼工具。
 ///
-/// 将纯 Markdown 正文按行切分为有序的文本块与独立图片块，确保：
-/// - 围栏代码块内的 `![...](...)` 保持在文本块内，不被误解析为图片块；
-/// - `joinLiveMarkdownBlocks` 可字节级无损还原原文（包括合成尾部空文本块）；
+/// 将纯 Markdown 正文按行切分为有序的文本块、图片块、分割线块、围栏代码块与待办块，确保：
+/// - 未闭合围栏代码块内的 `![...](...)`、`---`、`- [ ]` 保持在文本块内，不被误解析；
+/// - `joinLiveMarkdownBlocks` 可字节级无损还原原文（包括合成尾部空文本块与围栏标记）；
 /// - 同时支持标准 `file:///C:/...` 与历史 `file://C:\...` 图片引用。
 library;
 
@@ -12,6 +12,19 @@ import 'package:inkpaper/utils/markdown_fence.dart';
 final RegExp standaloneLiveImagePattern = RegExp(
   r'^[ \t]*!\[([^\]]*)\]\((?:<([^>\r\n]+)>|([^)\r\n]+))\)[ \t]*$',
 );
+
+/// 独占一行的 Markdown 分割线语法（允许前后空白）。
+final RegExp standaloneLiveRulePattern = RegExp(
+  r'^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$',
+);
+
+/// 独占一行的 Markdown 待办语法（保留原始缩进、项目符号、勾选字符与间距）。
+final RegExp standaloneLiveTodoPattern = RegExp(
+  r'^([ \t]*([-*+])[ \t]+\[([ xX])\][ \t]*)(.*)$',
+);
+
+/// 围栏代码块起始 / 结束标记。
+final RegExp _fenceMarkerPattern = RegExp(r'^[ \t]*(`{3,}|~{3,})(.*)$');
 
 /// 文档流中的单个块级元素。
 sealed class LiveMarkdownBlock {
@@ -27,7 +40,7 @@ sealed class LiveMarkdownBlock {
   final int end;
 }
 
-/// 连续的非图片文本行（包含空行与围栏代码块）。
+/// 连续的非特殊文本行（包含空行与未闭合围栏代码块）。
 final class LiveTextBlock extends LiveMarkdownBlock {
   const LiveTextBlock({
     required this.text,
@@ -40,7 +53,7 @@ final class LiveTextBlock extends LiveMarkdownBlock {
   final String text;
   final int startLine;
 
-  /// 当文档以图片结尾时补出的虚拟可编辑空行；未输入内容前重拼时不额外附加 `\n`。
+  /// 当文档以图片/分割线/代码块结尾时补出的虚拟可编辑空行；未输入内容前重拼时不额外附加 `\n`。
   final bool isSynthetic;
 
   LiveTextBlock copyWith({
@@ -77,12 +90,172 @@ final class LiveImageBlock extends LiveMarkdownBlock {
   final int lineNumber;
 }
 
-/// 将完整 Markdown 正文解析为有序的 [LiveTextBlock] / [LiveImageBlock] 列表。
+/// 独占一行的 Markdown 水平分割线块（`---` / `***` / `___`）。
+final class LiveRuleBlock extends LiveMarkdownBlock {
+  const LiveRuleBlock({
+    required this.raw,
+    required super.start,
+    required super.end,
+    required this.lineNumber,
+  });
+
+  final String raw;
+  final int lineNumber;
+}
+
+/// 完整的围栏代码块（`` ```lang\n...\n``` `` 或 `~~~`）。
+final class LiveCodeBlock extends LiveMarkdownBlock {
+  const LiveCodeBlock({
+    required this.openingLine,
+    required this.closingLine,
+    required this.language,
+    required this.body,
+    required this.hasBodyLine,
+    required super.start,
+    required super.end,
+    required this.startLine,
+    required this.endLine,
+  });
+
+  /// 原始起始围栏行（如 ```` ```dart ```` 或 `~~~python`）。
+  final String openingLine;
+
+  /// 原始结束围栏行（如 ```` ``` ```` 或 `~~~`）。
+  final String closingLine;
+
+  /// 归一化后的语言标签（无语言时为空串）。
+  final String language;
+
+  /// 代码体原文（不包含开闭围栏行与其相邻换行）。
+  final String body;
+
+  /// 开闭围栏之间是否存在代码行（含单空行 ```` ```\n\n``` ````）；
+  /// 仅 2 行 ```` ```\n``` ```` 时为 `false`，以保证字节级无损还原。
+  final bool hasBodyLine;
+
+  final int startLine;
+  final int endLine;
+
+  /// 代码体在完整 Markdown 正文中的起始偏移。
+  int get bodyStart => start + openingLine.length + 1;
+
+  /// 代码体在完整 Markdown 正文中的结束偏移。
+  int get bodyEnd => bodyStart + body.length;
+
+  /// 无损序列化后的完整围栏块文本。
+  String get raw => hasBodyLine
+      ? '$openingLine\n$body\n$closingLine'
+      : '$openingLine\n$closingLine';
+
+  LiveCodeBlock copyWith({
+    String? openingLine,
+    String? closingLine,
+    String? language,
+    String? body,
+    bool? hasBodyLine,
+    int? start,
+    int? end,
+    int? startLine,
+    int? endLine,
+  }) {
+    return LiveCodeBlock(
+      openingLine: openingLine ?? this.openingLine,
+      closingLine: closingLine ?? this.closingLine,
+      language: language ?? this.language,
+      body: body ?? this.body,
+      hasBodyLine: hasBodyLine ?? this.hasBodyLine,
+      start: start ?? this.start,
+      end: end ?? this.end,
+      startLine: startLine ?? this.startLine,
+      endLine: endLine ?? this.endLine,
+    );
+  }
+}
+
+/// 独占一行的 Markdown 待办块（`- [ ] ...` / `- [x] ...` / `* [ ] ...` / `+ [ ] ...`）。
+final class LiveTodoBlock extends LiveMarkdownBlock {
+  const LiveTodoBlock({
+    required this.prefix,
+    required this.marker,
+    required this.checked,
+    required this.text,
+    required super.start,
+    required super.end,
+    required this.lineNumber,
+  });
+
+  /// 原始前缀（如 `- [ ] `、`  * [x] `）。
+  final String prefix;
+
+  /// 列表标记字符（`-`、`*` 或 `+`）。
+  final String marker;
+
+  final bool checked;
+
+  /// 待办正文（不含前缀）。
+  final String text;
+
+  final int lineNumber;
+
+  /// 待办正文在完整 Markdown 正文中的起始偏移。
+  int get textStart => start + prefix.length;
+
+  /// 无损序列化后的完整行文本。
+  String get raw => '$prefix$text';
+
+  /// 返回切换勾选状态后的新块（保留原始缩进、标记与空格）。
+  LiveTodoBlock toggled() {
+    final bracketIdx = prefix.indexOf('[');
+    if (bracketIdx == -1 || bracketIdx + 2 >= prefix.length) {
+      return this;
+    }
+    final nextCheck = checked ? ' ' : 'x';
+    final nextPrefix =
+        '${prefix.substring(0, bracketIdx + 1)}$nextCheck${prefix.substring(bracketIdx + 2)}';
+    return LiveTodoBlock(
+      prefix: nextPrefix,
+      marker: marker,
+      checked: !checked,
+      text: text,
+      start: start,
+      end: end,
+      lineNumber: lineNumber,
+    );
+  }
+
+  /// 提取行首缩进（供回车新建待办时继承）。
+  String get indent {
+    final trimmedLeft = prefix.trimLeft();
+    return prefix.substring(0, prefix.length - trimmedLeft.length);
+  }
+
+  LiveTodoBlock copyWith({
+    String? prefix,
+    String? marker,
+    bool? checked,
+    String? text,
+    int? start,
+    int? end,
+    int? lineNumber,
+  }) {
+    return LiveTodoBlock(
+      prefix: prefix ?? this.prefix,
+      marker: marker ?? this.marker,
+      checked: checked ?? this.checked,
+      text: text ?? this.text,
+      start: start ?? this.start,
+      end: end ?? this.end,
+      lineNumber: lineNumber ?? this.lineNumber,
+    );
+  }
+}
+
+/// 将完整 Markdown 正文解析为有序的块级列表。
 ///
 /// 保证：
 /// - 至少返回一个 [LiveTextBlock]（空文本时返回 `[LiveTextBlock("", 0, 0, 0)]`）；
-/// - 最后一个块若是图片，则自动追加一个 `isSynthetic: true` 的空 [LiveTextBlock]，
-///   以便用户随时点击图片下方继续输入或用方向键下移。
+/// - 最后一个块若是图片、分割线或代码块，则自动追加一个 `isSynthetic: true` 的空 [LiveTextBlock]，
+///   以便用户随时点击其下方继续输入或用方向键下移。
 List<LiveMarkdownBlock> parseLiveMarkdownBlocks(String content) {
   if (content.isEmpty) {
     return const <LiveMarkdownBlock>[
@@ -92,9 +265,15 @@ List<LiveMarkdownBlock> parseLiveMarkdownBlocks(String content) {
 
   final blocks = <LiveMarkdownBlock>[];
   final lines = content.split('\n');
+  final lineStarts = List<int>.filled(lines.length, 0);
+  var runningOffset = 0;
+  for (var i = 0; i < lines.length; i++) {
+    lineStarts[i] = runningOffset;
+    runningOffset += lines[i].length + 1;
+  }
+
   final fence = MarkdownFence();
 
-  var lineOffset = 0;
   var textStart = -1;
   var textStartLine = 0;
   var textEnd = 0;
@@ -116,20 +295,57 @@ List<LiveMarkdownBlock> parseLiveMarkdownBlocks(String content) {
 
   for (var i = 0; i < lines.length; i++) {
     final line = lines[i];
-    final currentLineStart = lineOffset;
+    final currentLineStart = lineStarts[i];
     final currentLineEnd = currentLineStart + line.length;
-    lineOffset = currentLineEnd + 1;
+
+    // 尝试匹配完整的围栏代码块（仅在非未闭合围栏上下文中）。
+    final fenceMatch = _fenceMarkerPattern.firstMatch(line);
+    if (fenceMatch != null) {
+      final openingMarker = fenceMatch.group(1)!;
+      var closeIdx = -1;
+      for (var j = i + 1; j < lines.length; j++) {
+        final closeMatch = _fenceMarkerPattern.firstMatch(lines[j]);
+        if (closeMatch != null &&
+            closeMatch.group(1)!.startsWith(openingMarker) &&
+            closeMatch.group(2)!.trim().isEmpty) {
+          closeIdx = j;
+          break;
+        }
+      }
+      if (closeIdx != -1) {
+        flushTextBlock();
+        final hasBodyLine = closeIdx > i + 1;
+        final body =
+            hasBodyLine ? lines.sublist(i + 1, closeIdx).join('\n') : '';
+        final blockEnd = lineStarts[closeIdx] + lines[closeIdx].length;
+        blocks.add(
+          LiveCodeBlock(
+            openingLine: line,
+            closingLine: lines[closeIdx],
+            language: fenceMatch.group(2)!.trim(),
+            body: body,
+            hasBodyLine: hasBodyLine,
+            start: currentLineStart,
+            end: blockEnd,
+            startLine: i,
+            endLine: closeIdx,
+          ),
+        );
+        i = closeIdx;
+        continue;
+      }
+    }
 
     final inFence = fence.consume(line);
     if (!inFence) {
-      final match = standaloneLiveImagePattern.firstMatch(line);
-      if (match != null) {
-        final uri = (match.group(2) ?? match.group(3) ?? '').trim();
+      final imageMatch = standaloneLiveImagePattern.firstMatch(line);
+      if (imageMatch != null) {
+        final uri = (imageMatch.group(2) ?? imageMatch.group(3) ?? '').trim();
         if (uri.isNotEmpty) {
           flushTextBlock();
           blocks.add(
             LiveImageBlock(
-              alt: match.group(1) ?? '',
+              alt: imageMatch.group(1) ?? '',
               uri: uri,
               raw: line,
               start: currentLineStart,
@@ -139,6 +355,36 @@ List<LiveMarkdownBlock> parseLiveMarkdownBlocks(String content) {
           );
           continue;
         }
+      }
+
+      if (standaloneLiveRulePattern.hasMatch(line)) {
+        flushTextBlock();
+        blocks.add(
+          LiveRuleBlock(
+            raw: line,
+            start: currentLineStart,
+            end: currentLineEnd,
+            lineNumber: i,
+          ),
+        );
+        continue;
+      }
+
+      final todoMatch = standaloneLiveTodoPattern.firstMatch(line);
+      if (todoMatch != null) {
+        flushTextBlock();
+        blocks.add(
+          LiveTodoBlock(
+            prefix: todoMatch.group(1)!,
+            marker: todoMatch.group(2)!,
+            checked: todoMatch.group(3)!.toLowerCase() == 'x',
+            text: todoMatch.group(4)!,
+            start: currentLineStart,
+            end: currentLineEnd,
+            lineNumber: i,
+          ),
+        );
+        continue;
       }
     }
 
@@ -157,7 +403,10 @@ List<LiveMarkdownBlock> parseLiveMarkdownBlocks(String content) {
     ];
   }
 
-  if (blocks.last is LiveImageBlock) {
+  final last = blocks.last;
+  if (last is LiveImageBlock ||
+      last is LiveRuleBlock ||
+      last is LiveCodeBlock) {
     blocks.add(
       LiveTextBlock(
         text: '',
@@ -184,12 +433,18 @@ String joinLiveMarkdownBlocks(List<LiveMarkdownBlock> blocks) {
         parts.add(block.text);
       case LiveImageBlock():
         parts.add(block.raw);
+      case LiveRuleBlock():
+        parts.add(block.raw);
+      case LiveCodeBlock():
+        parts.add(block.raw);
+      case LiveTodoBlock():
+        parts.add(block.raw);
     }
   }
   return parts.join('\n');
 }
 
-/// 基于当前块列表重新计算每个块的精确 `[start, end]` 与 `startLine` / `lineNumber`。
+/// 基于当前块列表重新计算每个块的精确 `[start, end]` 与行号。
 List<LiveMarkdownBlock> reindexLiveMarkdownBlocks(
   List<LiveMarkdownBlock> blocks,
 ) {
@@ -250,19 +505,75 @@ List<LiveMarkdownBlock> reindexLiveMarkdownBlocks(
         offset = end;
         line += '\n'.allMatches(block.raw).length;
         emittedAny = true;
+      case LiveRuleBlock():
+        if (emittedAny) {
+          offset += 1;
+          line += 1;
+        }
+        final start = offset;
+        final end = start + block.raw.length;
+        result.add(
+          LiveRuleBlock(
+            raw: block.raw,
+            start: start,
+            end: end,
+            lineNumber: line,
+          ),
+        );
+        offset = end;
+        line += '\n'.allMatches(block.raw).length;
+        emittedAny = true;
+      case LiveCodeBlock():
+        if (emittedAny) {
+          offset += 1;
+          line += 1;
+        }
+        final raw = block.raw;
+        final start = offset;
+        final end = start + raw.length;
+        final spanLines = '\n'.allMatches(raw).length;
+        result.add(
+          block.copyWith(
+            start: start,
+            end: end,
+            startLine: line,
+            endLine: line + spanLines,
+          ),
+        );
+        offset = end;
+        line += spanLines;
+        emittedAny = true;
+      case LiveTodoBlock():
+        if (emittedAny) {
+          offset += 1;
+          line += 1;
+        }
+        final raw = block.raw;
+        final start = offset;
+        final end = start + raw.length;
+        result.add(
+          block.copyWith(
+            start: start,
+            end: end,
+            lineNumber: line,
+          ),
+        );
+        offset = end;
+        line += '\n'.allMatches(raw).length;
+        emittedAny = true;
     }
   }
 
   return result;
 }
 
-/// 从正文中干净地移除指定图片块（避免留下多余的双空行）。
-String removeLiveImageFromMarkdown(String text, LiveImageBlock image) {
-  if (image.start < 0 || image.end > text.length || image.start >= image.end) {
+/// 从正文中干净地移除指定块（避免留下多余的三连续换行）。
+String removeLiveBlockFromMarkdown(String text, LiveMarkdownBlock block) {
+  if (block.start < 0 || block.end > text.length || block.start >= block.end) {
     return text;
   }
-  var start = image.start;
-  var end = image.end;
+  var start = block.start;
+  var end = block.end;
   if (start > 0 &&
       text[start - 1] == '\n' &&
       end < text.length &&
@@ -273,7 +584,6 @@ String removeLiveImageFromMarkdown(String text, LiveImageBlock image) {
   } else if (start == 0 && end < text.length && text[end] == '\n') {
     end += 1;
   }
-  // 若删除后拼接处留下 3 个及以上连续换行（如前后各有一空行），收敛为 2 个换行。
   var leadingNewlines = 0;
   var i = start - 1;
   while (i >= 0 && text[i] == '\n') {
@@ -294,6 +604,11 @@ String removeLiveImageFromMarkdown(String text, LiveImageBlock image) {
   return text.replaceRange(start, end, '');
 }
 
+/// 从正文中干净地移除指定图片块（避免留下多余的双空行）。
+String removeLiveImageFromMarkdown(String text, LiveImageBlock image) {
+  return removeLiveBlockFromMarkdown(text, image);
+}
+
 /// 绑定原始块索引的图片条目，供多图网格精确删除 / 编辑源码。
 class LiveIndexedImage {
   const LiveIndexedImage({
@@ -305,7 +620,7 @@ class LiveIndexedImage {
   final LiveImageBlock block;
 }
 
-/// 文档流渲染项：把连续多图（中间仅隔空行或纯空白文本块）聚合为自适应网格。
+/// 文档流渲染项：把连续多图聚合为自适应网格，把连续待办归组。
 sealed class LiveRenderItem {
   const LiveRenderItem();
 }
@@ -338,24 +653,82 @@ final class LiveRenderImageGridItem extends LiveRenderItem {
   final List<LiveIndexedImage> images;
 }
 
+final class LiveRenderRuleItem extends LiveRenderItem {
+  const LiveRenderRuleItem({
+    required this.blockIndex,
+    required this.block,
+  });
+
+  final int blockIndex;
+  final LiveRuleBlock block;
+}
+
+final class LiveRenderCodeItem extends LiveRenderItem {
+  const LiveRenderCodeItem({
+    required this.blockIndex,
+    required this.block,
+    required this.codeIndex,
+  });
+
+  final int blockIndex;
+  final LiveCodeBlock block;
+  final int codeIndex;
+}
+
+final class LiveIndexedTodo {
+  const LiveIndexedTodo({
+    required this.blockIndex,
+    required this.block,
+    required this.todoIndex,
+  });
+
+  final int blockIndex;
+  final LiveTodoBlock block;
+  final int todoIndex;
+}
+
+final class LiveRenderTodoGroupItem extends LiveRenderItem {
+  const LiveRenderTodoGroupItem({
+    required this.groupIndex,
+    required this.todos,
+  });
+
+  final int groupIndex;
+  final List<LiveIndexedTodo> todos;
+}
+
 /// 将 [parseLiveMarkdownBlocks] 的块序列分组为渲染项。
 ///
 /// 规则：
 /// - 2 张及以上连续的 [LiveImageBlock]（彼此之间仅隔空或纯空白的 [LiveTextBlock]）
 ///   合并为单个 [LiveRenderImageGridItem]；
-/// - 若两张图片之间包含非空白正文，不合并；
 /// - 孤立单张图片保持为 [LiveRenderSingleImageItem]；
+/// - 连续的 [LiveTodoBlock] 归入 [LiveRenderTodoGroupItem]；
+/// - [LiveRuleBlock] / [LiveCodeBlock] 一一对应为独立渲染项；
 /// - 末尾合成 / 空白可编辑 [LiveTextBlock] 始终保留为 [LiveRenderTextItem]。
 List<LiveRenderItem> groupLiveMarkdownBlocks(List<LiveMarkdownBlock> blocks) {
   final textSegmentByBlock = <int, int>{};
+  final codeIndexByBlock = <int, int>{};
+  final todoIndexByBlock = <int, int>{};
   var segIdx = 0;
+  var codeIdx = 0;
+  var todoIdx = 0;
   for (var i = 0; i < blocks.length; i++) {
-    if (blocks[i] is LiveTextBlock) {
-      textSegmentByBlock[i] = segIdx++;
+    switch (blocks[i]) {
+      case LiveTextBlock():
+        textSegmentByBlock[i] = segIdx++;
+      case LiveCodeBlock():
+        codeIndexByBlock[i] = codeIdx++;
+      case LiveTodoBlock():
+        todoIndexByBlock[i] = todoIdx++;
+      case LiveImageBlock():
+      case LiveRuleBlock():
+        break;
     }
   }
 
   final items = <LiveRenderItem>[];
+  var todoGroupIdx = 0;
   var i = 0;
   while (i < blocks.length) {
     final block = blocks[i];
@@ -368,6 +741,53 @@ List<LiveRenderItem> groupLiveMarkdownBlocks(List<LiveMarkdownBlock> blocks) {
         ),
       );
       i++;
+      continue;
+    }
+
+    if (block is LiveRuleBlock) {
+      items.add(LiveRenderRuleItem(blockIndex: i, block: block));
+      i++;
+      continue;
+    }
+
+    if (block is LiveCodeBlock) {
+      items.add(
+        LiveRenderCodeItem(
+          blockIndex: i,
+          block: block,
+          codeIndex: codeIndexByBlock[i]!,
+        ),
+      );
+      i++;
+      continue;
+    }
+
+    if (block is LiveTodoBlock) {
+      final todos = <LiveIndexedTodo>[
+        LiveIndexedTodo(
+          blockIndex: i,
+          block: block,
+          todoIndex: todoIndexByBlock[i]!,
+        ),
+      ];
+      var cursor = i + 1;
+      while (cursor < blocks.length && blocks[cursor] is LiveTodoBlock) {
+        todos.add(
+          LiveIndexedTodo(
+            blockIndex: cursor,
+            block: blocks[cursor] as LiveTodoBlock,
+            todoIndex: todoIndexByBlock[cursor]!,
+          ),
+        );
+        cursor++;
+      }
+      items.add(
+        LiveRenderTodoGroupItem(
+          groupIndex: todoGroupIdx++,
+          todos: List<LiveIndexedTodo>.unmodifiable(todos),
+        ),
+      );
+      i = cursor;
       continue;
     }
 

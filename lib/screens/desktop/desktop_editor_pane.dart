@@ -675,11 +675,21 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final selEnd = selection.isValid ? selection.end : text.length;
 
     final firstLineStart =
-        text.lastIndexOf('\n', selStart == 0 ? 0 : selStart - 1) + 1;
+        selStart == 0 ? 0 : text.lastIndexOf('\n', selStart - 1) + 1;
     final lastLineEndIdx = text.indexOf('\n', selEnd);
     final lastLineEnd = lastLineEndIdx == -1 ? text.length : lastLineEndIdx;
     final block = text.substring(firstLineStart, lastLineEnd);
     final lines = block.split('\n');
+    if (lines.length == 1 && lines.first.trim().isEmpty) {
+      final updated = '$prefix${lines.first}';
+      final newText = text.replaceRange(firstLineStart, lastLineEnd, updated);
+      _setTextAndSelection(
+        newText,
+        TextSelection.collapsed(offset: firstLineStart + prefix.length),
+      );
+      _focusNode.requestFocus();
+      return;
+    }
     final allPrefixed = lines.every(
       (line) => line.startsWith(prefix) || line.trim().isEmpty,
     );
@@ -704,7 +714,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     _focusNode.requestFocus();
   }
 
-  void _insertBlockOnNewLine(String block) {
+  void _insertBlockOnNewLine(String block, {int? cursorOffsetInBlock}) {
     final text = _controller.text;
     final selection = _controller.selection;
     final start = selection.isValid ? selection.start : text.length;
@@ -716,7 +726,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     final insertion =
         '${needsLeadingBreak ? '\n' : ''}$block${needsTrailingBreak ? '\n' : ''}';
     final newText = before + insertion + after;
-    final cursor = (before + insertion).length - (needsTrailingBreak ? 1 : 0);
+    final cursor = cursorOffsetInBlock != null
+        ? (before.length + (needsLeadingBreak ? 1 : 0) + cursorOffsetInBlock)
+            .clamp(0, newText.length)
+        : (before + insertion).length - (needsTrailingBreak ? 1 : 0);
     _setTextAndSelection(newText, TextSelection.collapsed(offset: cursor));
     _focusNode.requestFocus();
   }
@@ -2042,7 +2055,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       case EditorFloatingMoreAction.checklist:
         _toggleLinePrefix('- [ ] ');
       case EditorFloatingMoreAction.codeBlock:
-        _insertBlockOnNewLine('```\n\n```');
+        _insertBlockOnNewLine('```\n\n```', cursorOffsetInBlock: 4);
       case EditorFloatingMoreAction.rule:
         _insertBlockOnNewLine('---');
       case EditorFloatingMoreAction.attachment:

@@ -252,5 +252,96 @@ void main() {
         isTrue,
       );
     });
+
+    testWidgets('<u>下划线</u> 与 [链接](url) 在非活跃行隐藏标记并保留 1:1 偏移', (tester) async {
+      const doc = '<u>下划线</u> 和 [链接](https://example.com#anchor)\n第二行';
+      final controller = LiveMarkdownEditingController(text: doc)
+        ..selection = TextSelection.collapsed(offset: doc.indexOf('第二行'));
+      addTearDown(controller.dispose);
+
+      late Color accent;
+      late TextSpan span;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: Brightness.light,
+            colorScheme:
+                ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          ),
+          home: Builder(
+            builder: (context) {
+              accent = DesktopTokens.accent(context);
+              span = controller.buildTextSpan(
+                context: context,
+                style: const TextStyle(fontSize: 15, height: 1.75),
+                withComposing: true,
+              );
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(span.toPlainText(), doc);
+      expect(span.toPlainText().length, doc.length);
+      final slices = _flatten(span);
+
+      // 非活跃行：<u> 与 </u> 缩微透明，内部「下划线」带 underline。
+      final uOpen = _sliceAt(slices, 0);
+      final uBody = _sliceAt(slices, 3);
+      final uClose = _sliceAt(slices, doc.indexOf('</u>'));
+      expect(uOpen.style.fontSize, 1.0);
+      expect(uOpen.style.color, Colors.transparent);
+      expect(
+        uBody.style.decoration?.contains(TextDecoration.underline),
+        isTrue,
+      );
+      expect(uClose.style.fontSize, 1.0);
+      expect(uClose.style.color, Colors.transparent);
+
+      // 非活跃行：[ 与 ](url) 缩微透明，内部「链接」为 accent 色 + underline。
+      final linkOpen = _sliceAt(slices, doc.indexOf('['));
+      final linkLabel = _sliceAt(slices, doc.indexOf('链接'));
+      final linkClose = _sliceAt(slices, doc.indexOf(']('));
+      expect(linkOpen.style.fontSize, 1.0);
+      expect(linkOpen.style.color, Colors.transparent);
+      expect(linkLabel.style.color, accent);
+      expect(
+        linkLabel.style.decoration?.contains(TextDecoration.underline),
+        isTrue,
+      );
+      expect(linkClose.style.fontSize, 1.0);
+      expect(linkClose.style.color, Colors.transparent);
+
+      // 活跃行：标记温柔显示（非透明、非 1.0）。
+      controller.selection = TextSelection.collapsed(offset: doc.indexOf('链接'));
+      final activeSpan = await buildSpan(tester, controller);
+      final activeSlices = _flatten(activeSpan);
+      expect(_sliceAt(activeSlices, 0).style.color, isNot(Colors.transparent));
+      expect(
+        _sliceAt(activeSlices, doc.indexOf('](')).style.fontSize,
+        isNot(1.0),
+      );
+    });
+
+    testWidgets('<u> 与 [链接] 在 CJK 组词期间保持 1:1 偏移不变式，且图片语法不误判为链接',
+        (tester) async {
+      const doc = '<u>你好</u> [文档](https://a.test) ![图](file:///C:/a.png)';
+      final controller = LiveMarkdownEditingController()
+        ..value = const TextEditingValue(
+          text: doc,
+          selection: TextSelection.collapsed(offset: 5),
+          composing: TextRange(start: 3, end: 5),
+        );
+      addTearDown(controller.dispose);
+
+      final span = await buildSpan(tester, controller);
+      final slices = _flatten(span);
+      final imgLabelSlice = _sliceAt(slices, doc.indexOf('图'));
+      expect(
+        imgLabelSlice.style.decoration?.contains(TextDecoration.underline) ??
+            false,
+        isFalse,
+      );
+    });
   });
 }

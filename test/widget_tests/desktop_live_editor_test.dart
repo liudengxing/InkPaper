@@ -123,11 +123,20 @@ void main() {
           .tap(find.byKey(const ValueKey<String>('desktop-live-todo-0')));
       await tester.pump(const Duration(milliseconds: 1000));
 
+      expect(provider.updatedContents, isNotEmpty);
+      expect(provider.updatedContents.last, '- [x] 买牛奶\n- [x] 写报告');
+
+      // 切回纯源码模式验证宿主控制器中完整无损的 Markdown。
+      await tester.tap(find.byKey(const Key('desktop-editor-field')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
       final field = tester
           .widget<TextField>(find.byKey(const Key('desktop-editor-field')));
       expect(field.controller!.text, '- [x] 买牛奶\n- [x] 写报告');
-      expect(provider.updatedContents, isNotEmpty);
-      expect(provider.updatedContents.last, '- [x] 买牛奶\n- [x] 写报告');
     });
 
     testWidgets('text -> image -> text 原地内联渲染，隐藏 raw file:///，且编辑后段落保持全文完整',
@@ -592,6 +601,193 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(EditorAutocompleteOverlay), findsNothing);
       expect(find.textContaining('创建 '), findsOneWidget);
+    });
+
+    testWidgets('--- 渲染为 1px 水平分割线（不显示原始 ---），支持点击选中与删除', (tester) async {
+      const initial = '上文\n---\n下文';
+      final controller = LiveMarkdownEditingController(text: initial);
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            colorScheme:
+                ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          ),
+          home: Scaffold(
+            body: DesktopLiveEditor(
+              controller: controller,
+              scrollController: scrollController,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final fields =
+          tester.widgetList<TextField>(find.byType(TextField)).toList();
+      for (final f in fields) {
+        expect(f.controller!.text.contains('---'), isFalse);
+      }
+
+      final ruleFinder =
+          find.byKey(const ValueKey<String>('desktop-live-rule-1'));
+      expect(ruleFinder, findsOneWidget);
+
+      await tester.tap(ruleFinder);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('删除分割线'));
+      await tester.pumpAndSettle();
+
+      expect(controller.text, '上文\n下文');
+    });
+
+    testWidgets('围栏代码块渲染为代码卡片（语言标签 + 复制 + 删除），代码体编辑无损同步宿主控制器', (tester) async {
+      const initial = '前文\n```dart\nfinal x = 1;\n```\n后文';
+      final controller = LiveMarkdownEditingController(text: initial);
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            colorScheme:
+                ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          ),
+          home: Scaffold(
+            body: DesktopLiveEditor(
+              controller: controller,
+              scrollController: scrollController,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('dart'), findsOneWidget);
+      expect(find.byTooltip('复制代码'), findsOneWidget);
+      expect(find.byTooltip('删除代码块'), findsOneWidget);
+
+      final codeField =
+          find.byKey(const ValueKey<String>('desktop-live-code-field-0'));
+      expect(codeField, findsOneWidget);
+      expect(
+        tester.widget<TextField>(codeField).controller!.text,
+        'final x = 1;',
+      );
+
+      await tester.enterText(codeField, 'final x = 42;');
+      await tester.pumpAndSettle();
+      expect(controller.text, '前文\n```dart\nfinal x = 42;\n```\n后文');
+    });
+
+    testWidgets('悬浮工具栏在空行插入 H1/H2/引用/列表/待办/代码块/分割线/下划线/链接', (tester) async {
+      final note = _makeNote('n-empty', '');
+      final provider = _FakeProvider(<Note>[note]);
+      addTearDown(provider.dispose);
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AppProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: ThemeData(
+              colorScheme:
+                  ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: 960,
+                height: 640,
+                child: DesktopEditorPane(
+                  note: note,
+                  onCreated: (_) {},
+                  onDeleted: (_) {},
+                  onCancelDraft: () {},
+                  onTagTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final paneState = tester.state<DesktopEditorPaneState>(
+        find.byType(DesktopEditorPane),
+      );
+      // H1 空行插入
+      await tester.tap(find.text('H1'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('desktop-editor-field')))
+            .controller!
+            .text,
+        '# ',
+      );
+
+      // 切回纯源码方便逐个断言精确原文。
+      await tester.tap(find.byKey(const Key('desktop-editor-field')));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+
+      TextField rawField() => tester
+          .widget<TextField>(find.byKey(const Key('desktop-editor-field')));
+
+      // 清空并测 H2
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await tester.tap(find.text('H2'));
+      await tester.pump();
+      expect(rawField().controller!.text, '## ');
+
+      // 下划线
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await tester.tap(find.text('U'));
+      await tester.pump();
+      expect(rawField().controller!.text, '<u>下划线文字</u>');
+
+      // 链接
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await tester.tap(find.byTooltip('插入链接 (Ctrl+K)'));
+      await tester.pump();
+      expect(rawField().controller!.text, '[链接文字](https://)');
+
+      // 更多 -> 引用 / 列表 / 待办 / 代码块（光标位于中间空行）/ 分割线
+      Future<void> triggerMore(String label) async {
+        await tester.tap(find.byTooltip('更多格式'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await triggerMore('引用');
+      expect(rawField().controller!.text, '> ');
+
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await triggerMore('无序列表');
+      expect(rawField().controller!.text, '- ');
+
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await triggerMore('待办');
+      expect(rawField().controller!.text, '- [ ] ');
+
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await triggerMore('代码块');
+      expect(rawField().controller!.text, '```\n\n```');
+      expect(rawField().controller!.selection.baseOffset, 4);
+
+      await tester.enterText(find.byKey(const Key('desktop-editor-field')), '');
+      await triggerMore('分割线');
+      expect(rawField().controller!.text, '---');
+      expect(paneState, isNotNull);
     });
   });
 }

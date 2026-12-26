@@ -67,6 +67,7 @@ class EditorSplitView extends StatefulWidget {
     required this.mode,
     this.livePreviewEnabled = true,
     this.zoom = 1.0,
+    this.noteFontFamily,
     this.previewBuilder,
     this.onImageTap,
     this.focusNode,
@@ -89,6 +90,9 @@ class EditorSplitView extends StatefulWidget {
 
   /// 正文缩放 0.9–1.4（由状态栏夹取后传入）。
   final double zoom;
+
+  /// 正文字体族（为空时跟随界面主题字体）。
+  final String? noteFontFamily;
 
   /// 预览构建器；不传时预览区显示占位。宿主可在此挂载 Markdown 渲染器。
   final Widget Function(BuildContext context, String text)? previewBuilder;
@@ -213,6 +217,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
 
   TextStyle _editorStyle(BuildContext context) {
     return TextStyle(
+      fontFamily: widget.noteFontFamily,
       fontSize: 15 * widget.zoom,
       height: 1.75,
       color: DesktopTokens.inkPrimary(context),
@@ -228,6 +233,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
             controller: widget.controller,
             scrollController: _editorScroll,
             zoom: widget.zoom,
+            noteFontFamily: widget.noteFontFamily,
             focusNode: widget.focusNode,
             hintText: widget.hintText,
             fieldKey: widget.fieldKey,
@@ -309,6 +315,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
         focusedErrorBorder: InputBorder.none,
         hintText: widget.hintText ?? '开始记录…',
         hintStyle: TextStyle(
+          fontFamily: widget.noteFontFamily,
           fontSize: 15 * widget.zoom,
           height: 1.75,
           color: scheme.onSurface.withValues(alpha: 0.35),

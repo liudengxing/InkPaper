@@ -2204,33 +2204,25 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showTimestamps = note != null && constraints.maxWidth >= 480;
+        final showTimestamps = note != null && constraints.maxWidth >= 560;
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 40),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
             child: Row(
               children: [
-                if (showTimestamps) ...[
-                  breadcrumb,
-                  const SizedBox(width: 10),
-                  const Spacer(),
-                ] else ...[
-                  Expanded(child: breadcrumb),
-                  const SizedBox(width: 10),
-                ],
+                Expanded(child: breadcrumb),
+                const SizedBox(width: 10),
                 // 字数统计（等宽数字防抖动）
                 wordCount,
                 if (showTimestamps) ...[
                   const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      '创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopText.rowMeta(context).copyWith(
-                        color: DesktopTokens.faint(context),
-                      ),
+                  Text(
+                    '创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: DesktopText.rowMeta(context).copyWith(
+                      color: DesktopTokens.faint(context),
                     ),
                   ),
                 ],
@@ -2530,12 +2522,15 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     Note? note,
     EditorViewMode mode,
   ) {
+    final noteFontFamily =
+        Provider.of<AppProvider?>(context)?.appConfig.noteBodyFontFamily;
     return EditorSplitView(
       key: ValueKey<int>(_noteSession),
       controller: _controller,
       mode: mode,
       livePreviewEnabled: _livePreviewEnabled,
       zoom: _zoom,
+      noteFontFamily: noteFontFamily,
       focusNode: _focusNode,
       fieldKey: const Key('desktop-editor-field'),
       inputFormatters: const <TextInputFormatter>[

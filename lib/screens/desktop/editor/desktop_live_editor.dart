@@ -174,6 +174,7 @@ class DesktopLiveEditor extends StatefulWidget {
     required this.controller,
     required this.scrollController,
     this.zoom = 1.0,
+    this.noteFontFamily,
     this.focusNode,
     this.hintText,
     this.fieldKey,
@@ -189,6 +190,7 @@ class DesktopLiveEditor extends StatefulWidget {
   final TextEditingController controller;
   final ScrollController scrollController;
   final double zoom;
+  final String? noteFontFamily;
   final FocusNode? focusNode;
   final String? hintText;
   final Key? fieldKey;
@@ -1448,6 +1450,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
 
   TextStyle _editorStyle(BuildContext context) {
     return TextStyle(
+      fontFamily: widget.noteFontFamily,
       fontSize: 15 * widget.zoom,
       height: 1.75,
       color: DesktopTokens.inkPrimary(context),
@@ -1888,6 +1891,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
           focusedErrorBorder: InputBorder.none,
           hintText: showHint ? (widget.hintText ?? '开始记录…') : null,
           hintStyle: TextStyle(
+            fontFamily: widget.noteFontFamily,
             fontSize: 15 * widget.zoom,
             height: 1.75,
             color: scheme.onSurface.withValues(alpha: 0.35),
@@ -2122,6 +2126,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
                 controller: _todoEntries[item.todoIndex].controller,
                 focusNode: _todoEntries[item.todoIndex].focusNode,
                 zoom: widget.zoom,
+                fontFamily: widget.noteFontFamily,
                 onToggle: () => _toggleTodoBlock(item.blockIndex),
               ),
             ),
@@ -2648,6 +2653,7 @@ class _LiveTodoBlockRow extends StatelessWidget {
     required this.focusNode,
     required this.zoom,
     required this.onToggle,
+    this.fontFamily,
     this.fieldKey,
     super.key,
   });
@@ -2658,6 +2664,7 @@ class _LiveTodoBlockRow extends StatelessWidget {
   final LiveMarkdownEditingController controller;
   final FocusNode focusNode;
   final double zoom;
+  final String? fontFamily;
   final VoidCallback onToggle;
 
   @override
@@ -2713,6 +2720,7 @@ class _LiveTodoBlockRow extends StatelessWidget {
               textAlignVertical: TextAlignVertical.top,
               cursorColor: accent,
               style: TextStyle(
+                fontFamily: fontFamily,
                 fontSize: 15 * zoom,
                 height: 1.6,
                 color: checked ? muted : DesktopTokens.inkPrimary(context),

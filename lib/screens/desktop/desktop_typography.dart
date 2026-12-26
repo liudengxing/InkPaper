@@ -29,6 +29,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/models/app_config_model.dart';
+import 'package:inkpaper/models/imported_interface_font.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -48,6 +50,16 @@ const List<String> kDesktopFontFallback = <String>[
   'Source Han Serif SC',
 ];
 
+/// 衬线 / 宋体回退栈（Windows ClearType 中英混排）。
+const List<String> kDesktopSerifFontFallback = <String>[
+  'Source Han Serif SC',
+  'SimSun',
+  'NSimSun',
+  'Georgia',
+  'Times New Roman',
+  'Microsoft YaHei UI',
+];
+
 /// 等宽 / 代码回退栈。
 const List<String> kDesktopMonoFontFallback = <String>[
   'JetBrains Mono',
@@ -55,6 +67,43 @@ const List<String> kDesktopMonoFontFallback = <String>[
   'Consolas',
   'Microsoft YaHei UI',
 ];
+
+/// 将配置里的字体 ID 解析为桌面端可用的首选字体名与回退栈。
+({String? fontFamily, List<String> fallback}) resolveDesktopFontConfig(
+  String rawFontFamily,
+) {
+  final normalized = rawFontFamily.trim();
+  if (normalized.isEmpty || normalized == AppConfig.FONT_FAMILY_DEFAULT) {
+    return (fontFamily: null, fallback: kDesktopFontFallback);
+  }
+  if (normalized == AppConfig.FONT_FAMILY_NOTO_SANS) {
+    return (
+      fontFamily: 'Source Han Sans SC',
+      fallback: kDesktopFontFallback,
+    );
+  }
+  if (normalized == AppConfig.FONT_FAMILY_NOTO_SERIF) {
+    return (
+      fontFamily: 'Source Han Serif SC',
+      fallback: kDesktopSerifFontFallback,
+    );
+  }
+  if (normalized.startsWith('imported:')) {
+    final candidate = normalized.substring('imported:'.length);
+    return (
+      fontFamily: ImportedInterfaceFont.parse(candidate)?.family,
+      fallback: kDesktopFontFallback,
+    );
+  }
+  final parsed = ImportedInterfaceFont.parse(normalized);
+  if (parsed != null) {
+    return (
+      fontFamily: parsed.family,
+      fallback: kDesktopFontFallback,
+    );
+  }
+  return (fontFamily: normalized, fallback: kDesktopFontFallback);
+}
 
 /// 把回退栈附加到单个 [TextStyle]；保留原有字族与其余字段。
 TextStyle applyDesktopFonts(

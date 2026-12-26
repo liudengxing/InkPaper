@@ -811,8 +811,16 @@ class _ThemeCache {
       final base = AppTheme.getTheme(mode, isDark, fontFamily: fontFamily);
       // WP-14：Windows 桌面端应用 ClearType 中英混排回退栈 + 6px 细纸本滚动条；
       // 移动端 / 默认测试平台保持原主题零回归。
-      _cache[key] =
-          desktop ? applyDesktopTypography(base, fontFamily: fontFamily) : base;
+      if (desktop) {
+        final resolvedFont = resolveDesktopFontConfig(fontFamily);
+        _cache[key] = applyDesktopTypography(
+          base,
+          fontFamily: resolvedFont.fontFamily,
+          fallback: resolvedFont.fallback,
+        );
+      } else {
+        _cache[key] = base;
+      }
     }
     return _cache[key]!;
   }

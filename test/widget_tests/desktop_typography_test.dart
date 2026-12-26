@@ -68,4 +68,47 @@ void main() {
       expect(theme.trackColor!.resolve(<WidgetState>{}), Colors.transparent);
     });
   });
+
+  group('resolveDesktopFontConfig', () {
+    test('default 与空字符串回退系统默认与正文回退栈', () {
+      final def = resolveDesktopFontConfig('default');
+      expect(def.fontFamily, isNull);
+      expect(def.fallback, kDesktopFontFallback);
+
+      final empty = resolveDesktopFontConfig('   ');
+      expect(empty.fontFamily, isNull);
+      expect(empty.fallback, kDesktopFontFallback);
+    });
+
+    test('noto-sans 解析为思源黑体', () {
+      final resolved = resolveDesktopFontConfig('noto-sans');
+      expect(resolved.fontFamily, 'Source Han Sans SC');
+      expect(resolved.fallback, kDesktopFontFallback);
+    });
+
+    test('noto-serif 解析为思源宋体与衬线回退栈', () {
+      final resolved = resolveDesktopFontConfig('noto-serif');
+      expect(resolved.fontFamily, 'Source Han Serif SC');
+      expect(resolved.fallback, kDesktopSerifFontFallback);
+    });
+
+    test('imported:... 合法值解析为导入族名，非法值回退 null', () {
+      final digest = 'a' * 64;
+      final valid = resolveDesktopFontConfig(
+        'imported:font-${digest}_MyFont.ttf',
+      );
+      expect(valid.fontFamily, 'InkPaperImported_$digest');
+      expect(valid.fallback, kDesktopFontFallback);
+
+      final invalid = resolveDesktopFontConfig('imported:invalid');
+      expect(invalid.fontFamily, isNull);
+      expect(invalid.fallback, kDesktopFontFallback);
+    });
+
+    test('原始字体名原样透传', () {
+      final resolved = resolveDesktopFontConfig('LXGW WenKai');
+      expect(resolved.fontFamily, 'LXGW WenKai');
+      expect(resolved.fallback, kDesktopFontFallback);
+    });
+  });
 }

@@ -854,5 +854,88 @@ void main() {
         '当前笔记正文',
       );
     });
+
+    testWidgets('顶栏右侧操作区贴齐右边缘，且切换不同字数/时间戳的笔记时水平位置不变', (tester) async {
+      const width = 900.0;
+      final noteShort = Note(
+        id: 'short',
+        content: '短',
+        tags: const <String>[],
+        createdAt: DateTime(2026, 12, 26, 9, 5),
+        updatedAt: DateTime(2026, 12, 26, 9, 5),
+      );
+      final noteLong = Note(
+        id: 'long',
+        content: List<String>.filled(80, '长文本测试内容').join(' '),
+        tags: const <String>[],
+        createdAt: DateTime(2024, 1, 12, 23, 59),
+        updatedAt: DateTime(2026, 12, 26, 18, 30),
+      );
+      final provider = _FakeProvider(<Note>[noteShort, noteLong]);
+      addTearDown(provider.dispose);
+
+      Widget buildEditor(Note note) {
+        return ChangeNotifierProvider<AppProvider>.value(
+          value: provider,
+          child: MaterialApp(
+            theme: ThemeData(
+              colorScheme:
+                  ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: width,
+                height: 600,
+                child: DesktopEditorPane(
+                  note: note,
+                  onCreated: (_) {},
+                  onDeleted: (_) {},
+                  onCancelDraft: () {},
+                  onTagTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildEditor(noteShort));
+      await tester.pumpAndSettle();
+      final paneWidth = tester.getSize(find.byType(DesktopEditorPane)).width;
+      final moreShortRect = tester.getRect(find.byTooltip('更多操作'));
+      expect(moreShortRect.right, greaterThanOrEqualTo(paneWidth - 16));
+
+      await tester.pumpWidget(buildEditor(noteLong));
+      await tester.pumpAndSettle();
+      final moreLongRect = tester.getRect(find.byTooltip('更多操作'));
+      expect(moreLongRect.right, greaterThanOrEqualTo(paneWidth - 16));
+      expect(moreLongRect.left, moreShortRect.left);
+    });
+
+    testWidgets('DesktopLiveEditor 将 noteFontFamily 应用到正文 TextField',
+        (tester) async {
+      final controller = LiveMarkdownEditingController(text: '正文字体测试');
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DesktopLiveEditor(
+              controller: controller,
+              scrollController: scrollController,
+              fieldKey: const Key('desktop-editor-field'),
+              noteFontFamily: 'LXGW WenKai',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final field = tester
+          .widget<TextField>(find.byKey(const Key('desktop-editor-field')));
+      expect(field.style?.fontFamily, 'LXGW WenKai');
+    });
   });
 }

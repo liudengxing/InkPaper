@@ -1,10 +1,14 @@
-/// Windows 桌面端单画布 Live Preview 编辑器。
+/// Windows 桌面端单画布 Live Preview 文档流编辑器（Typora / Obsidian 风格）。
 ///
-/// 保持唯一一个 [TextField]（确保 IME 组词、选区、Ctrl+A、Ctrl+F、`/` 斜杠命令、
-/// `#` 标签补全与 Undo 栈 100% 可靠），并在同一个 740px 居中可滚动文档列内实时同步
-/// 可交互块级元素：
-/// - 待办清单交互勾选（直接写回对应行的 `[ ]` ↔ `[x]`）；
-/// - 图片圆角预览卡片（点击打开灯箱，悬停支持「定位」与「删除」）。
+/// 将纯 Markdown 正文按块切分为有序的 `TextSegment → ImageSegment → TextSegment`
+/// 文档流，同时保持：
+/// - 宿主 `widget.controller` 始终持有完整、无损的纯 Markdown 正文；
+/// - 文本分段控制器按索引复用，确保 CJK 输入法组词与光标不跳动、不丢字；
+/// - 宿主快捷键（Ctrl+B/I/K/`/`/E/F/H/J/`=`/`-`/`0`、Enter 智能续行、Tab 缩进）
+///   通过外层 `Focus(focusNode: widget.focusNode)` 自然冒泡工作，不重复触发；
+/// - 独立图片块原地以自然比例内联渲染（无黑边、无底栏图库堆叠），支持键盘选中删除、
+///   悬停「编辑源码」与「删除」、点击打开灯箱；
+/// - 待办复选框就近渲染在其所属文本块下方，点击直接写回 `[ ]` ↔ `[x]`。
 library;
 
 import 'dart:async';
@@ -13,6 +17,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/live_markdown_blocks.dart';
+import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/markdown_fence.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
@@ -80,8 +86,22 @@ class _LiveEditorPasteIntent extends Intent {
   const _LiveEditorPasteIntent();
 }
 
-/// 单画布 Live Preview 编辑器组件。
-class DesktopLiveEditor extends StatelessWidget {
+class _SegmentEntry {
+  _SegmentEntry({
+    required this.controller,
+    required this.focusNode,
+    required this.blockIndex,
+  });
+
+  final LiveMarkdownEditingController controller;
+  final FocusNode focusNode;
+  int blockIndex;
+  VoidCallback? controllerListener;
+  VoidCallback? focusListener;
+}
+
+/// 单画布 Live Preview 文档流编辑器组件。
+class DesktopLiveEditor extends StatefulWidget {
   const DesktopLiveEditor({
     required this.controller,
     required this.scrollController,
@@ -109,16 +129,503 @@ class DesktopLiveEditor extends StatelessWidget {
   final ValueChanged<String>? onImageTap;
   final Widget? headerWidget;
 
-  TextStyle _editorStyle(BuildContext context) {
-    return TextStyle(
-      fontSize: 15 * zoom,
-      height: 1.75,
-      color: DesktopTokens.inkPrimary(context),
+  @override
+  State<DesktopLiveEditor> createState() => _DesktopLiveEditorState();
+}
+
+class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
+  final List<_SegmentEntry> _segments = <_SegmentEntry>[];
+  late final FocusNode _imageSelectionFocusNode;
+  FocusNode? _ownedHostFocusNode;
+
+  List<LiveMarkdownBlock> _blocks = const <LiveMarkdownBlock>[];
+  int _activeTextIndex = 0;
+  int? _selectedImageBlockIndex;
+  int? _editingImageBlockIndex;
+
+  bool _syncingFromSegment = false;
+  bool _syncingFromHost = false;
+  bool _forwardingHostFocus = false;
+
+  FocusNode get _hostFocusNode =>
+      widget.focusNode ?? (_ownedHostFocusNode ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _imageSelectionFocusNode = FocusNode(
+      debugLabel: 'desktop-live-image-selection',
+      onKeyEvent: _handleSelectedImageKeyEvent,
     );
+    widget.controller.addListener(_handleHostControllerChanged);
+    _hostFocusNode.addListener(_handleHostFocusChanged);
+    _rebuildBlocksFromHost(requestSelectionFocus: false);
   }
 
-  Future<void> _handlePasteIntent(BuildContext context) async {
-    final onImage = onPasteImage;
+  @override
+  void didUpdateWidget(covariant DesktopLiveEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_handleHostControllerChanged);
+      widget.controller.addListener(_handleHostControllerChanged);
+      _editingImageBlockIndex = null;
+      _selectedImageBlockIndex = null;
+      _rebuildBlocksFromHost(requestSelectionFocus: false);
+    }
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownedHostFocusNode)
+          ?.removeListener(_handleHostFocusChanged);
+      _hostFocusNode.addListener(_handleHostFocusChanged);
+    }
+    if (oldWidget.zoom != widget.zoom) {
+      final nextZoom = widget.zoom;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) {
+          return;
+        }
+        for (final entry in _segments) {
+          entry.controller.zoom = nextZoom;
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_handleHostControllerChanged);
+    (widget.focusNode ?? _ownedHostFocusNode)
+        ?.removeListener(_handleHostFocusChanged);
+    _imageSelectionFocusNode.dispose();
+    for (final entry in _segments) {
+      _disposeSegment(entry);
+    }
+    _segments.clear();
+    _ownedHostFocusNode?.dispose();
+    super.dispose();
+  }
+
+  void _disposeSegment(_SegmentEntry entry) {
+    if (entry.controllerListener != null) {
+      entry.controller.removeListener(entry.controllerListener!);
+      entry.controllerListener = null;
+    }
+    if (entry.focusListener != null) {
+      entry.focusNode.removeListener(entry.focusListener!);
+      entry.focusListener = null;
+    }
+    entry.controller.dispose();
+    entry.focusNode.dispose();
+  }
+
+  void _handleHostFocusChanged() {
+    if (_forwardingHostFocus || !mounted) {
+      return;
+    }
+    // 当宿主直接对 widget.focusNode 调用 requestFocus() 时，将主焦点转发到
+    // 当前活跃（或首个）文本分段，确保键盘输入与光标立即可用。
+    if (_hostFocusNode.hasPrimaryFocus && _segments.isNotEmpty) {
+      if (_editingImageBlockIndex != null) {
+        return;
+      }
+      _forwardingHostFocus = true;
+      final targetIndex = _activeTextIndex.clamp(0, _segments.length - 1);
+      _segments[targetIndex].focusNode.requestFocus();
+      _forwardingHostFocus = false;
+    }
+  }
+
+  void _handleHostControllerChanged() {
+    if (_syncingFromSegment || !mounted) {
+      return;
+    }
+    final hadFocus = _hostFocusNode.hasFocus;
+    _rebuildBlocksFromHost(
+      requestSelectionFocus: hadFocus && _editingImageBlockIndex == null,
+    );
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  int _textSegmentIndexForBlock(int blockIndex) {
+    var textIdx = 0;
+    for (var i = 0; i < _blocks.length; i++) {
+      if (_blocks[i] is LiveTextBlock) {
+        if (i == blockIndex) {
+          return textIdx;
+        }
+        textIdx++;
+      }
+    }
+    return 0;
+  }
+
+  void _rebuildBlocksFromHost({required bool requestSelectionFocus}) {
+    _syncingFromHost = true;
+    try {
+      final fullText = widget.controller.text;
+      final hostSel = widget.controller.selection;
+      final nextBlocks = parseLiveMarkdownBlocks(fullText);
+      _blocks = nextBlocks;
+
+      final textBlockIndices = <int>[];
+      for (var i = 0; i < nextBlocks.length; i++) {
+        if (nextBlocks[i] is LiveTextBlock) {
+          textBlockIndices.add(i);
+        }
+      }
+
+      // 复用已有控制器与 FocusNode，仅在增多时创建、减少时销毁。
+      while (_segments.length < textBlockIndices.length) {
+        final segIdx = _segments.length;
+        final controller = LiveMarkdownEditingController(
+          zoom: widget.zoom,
+        );
+        final focusNode = FocusNode(
+          debugLabel: 'desktop-live-segment-$segIdx',
+          onKeyEvent: (node, event) =>
+              _handleSegmentKeyEvent(segIdx, node, event),
+        );
+        final entry = _SegmentEntry(
+          controller: controller,
+          focusNode: focusNode,
+          blockIndex: textBlockIndices[segIdx],
+        );
+        entry.controllerListener = () => _handleSegmentChanged(segIdx);
+        entry.focusListener = () => _handleSegmentFocusChanged(segIdx);
+        controller.addListener(entry.controllerListener!);
+        focusNode.addListener(entry.focusListener!);
+        _segments.add(entry);
+      }
+      while (_segments.length > textBlockIndices.length) {
+        _disposeSegment(_segments.removeLast());
+      }
+
+      int? targetSegIndex;
+      TextSelection? targetLocalSelection;
+      if (hostSel.isValid) {
+        final extent = hostSel.extentOffset.clamp(0, fullText.length);
+        for (var segIdx = 0; segIdx < textBlockIndices.length; segIdx++) {
+          final blockIdx = textBlockIndices[segIdx];
+          final block = nextBlocks[blockIdx] as LiveTextBlock;
+          final isMatch = (extent >= block.start && extent <= block.end) ||
+              (segIdx == textBlockIndices.length - 1 && extent > block.end);
+          if (isMatch) {
+            targetSegIndex = segIdx;
+            final localBase =
+                (hostSel.baseOffset - block.start).clamp(0, block.text.length);
+            final localExtent = (hostSel.extentOffset - block.start)
+                .clamp(0, block.text.length);
+            targetLocalSelection = TextSelection(
+              baseOffset: localBase,
+              extentOffset: localExtent,
+            );
+            break;
+          }
+        }
+      }
+
+      for (var segIdx = 0; segIdx < textBlockIndices.length; segIdx++) {
+        final blockIdx = textBlockIndices[segIdx];
+        final block = nextBlocks[blockIdx] as LiveTextBlock;
+        final entry = _segments[segIdx];
+        entry.blockIndex = blockIdx;
+
+        final textChanged = entry.controller.text != block.text;
+        final isTarget =
+            targetSegIndex == segIdx && targetLocalSelection != null;
+        if (textChanged) {
+          entry.controller.value = TextEditingValue(
+            text: block.text,
+            selection: isTarget
+                ? targetLocalSelection
+                : TextSelection.collapsed(
+                    offset: entry.controller.selection.isValid
+                        ? entry.controller.selection.extentOffset
+                            .clamp(0, block.text.length)
+                        : block.text.length,
+                  ),
+          );
+        } else if (isTarget &&
+            entry.controller.selection != targetLocalSelection) {
+          entry.controller.selection = targetLocalSelection;
+        }
+      }
+
+      if (_selectedImageBlockIndex != null &&
+          (_selectedImageBlockIndex! >= nextBlocks.length ||
+              nextBlocks[_selectedImageBlockIndex!] is! LiveImageBlock)) {
+        _selectedImageBlockIndex = null;
+      }
+      if (_editingImageBlockIndex != null &&
+          (_editingImageBlockIndex! >= nextBlocks.length ||
+              nextBlocks[_editingImageBlockIndex!] is! LiveImageBlock)) {
+        _editingImageBlockIndex = null;
+      }
+
+      if (targetSegIndex != null) {
+        _activeTextIndex = targetSegIndex;
+        if (requestSelectionFocus && _segments.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted ||
+                _editingImageBlockIndex != null ||
+                _selectedImageBlockIndex != null) {
+              return;
+            }
+            if (targetSegIndex! < _segments.length &&
+                !_segments[targetSegIndex].focusNode.hasFocus) {
+              _segments[targetSegIndex].focusNode.requestFocus();
+            }
+          });
+        }
+      } else if (_activeTextIndex >= _segments.length) {
+        _activeTextIndex = _segments.isEmpty ? 0 : _segments.length - 1;
+      }
+    } finally {
+      _syncingFromHost = false;
+    }
+  }
+
+  void _handleSegmentFocusChanged(int segIdx) {
+    if (!mounted || segIdx < 0 || segIdx >= _segments.length) {
+      return;
+    }
+    final entry = _segments[segIdx];
+    if (entry.focusNode.hasFocus) {
+      _activeTextIndex = segIdx;
+      if (_selectedImageBlockIndex != null) {
+        setState(() => _selectedImageBlockIndex = null);
+      }
+      _mirrorSegmentSelectionToHost(segIdx);
+    }
+  }
+
+  void _mirrorSegmentSelectionToHost(int segIdx) {
+    if (_syncingFromHost || segIdx < 0 || segIdx >= _segments.length) {
+      return;
+    }
+    final entry = _segments[segIdx];
+    if (entry.blockIndex < 0 || entry.blockIndex >= _blocks.length) {
+      return;
+    }
+    final block = _blocks[entry.blockIndex];
+    if (block is! LiveTextBlock) {
+      return;
+    }
+    final localSel = entry.controller.selection;
+    if (!localSel.isValid) {
+      return;
+    }
+    final hostLen = widget.controller.text.length;
+    final globalBase = (block.start + localSel.baseOffset).clamp(0, hostLen);
+    final globalExtent =
+        (block.start + localSel.extentOffset).clamp(0, hostLen);
+    final globalSel =
+        TextSelection(baseOffset: globalBase, extentOffset: globalExtent);
+    if (widget.controller.selection != globalSel) {
+      _syncingFromSegment = true;
+      try {
+        widget.controller.selection = globalSel;
+      } finally {
+        _syncingFromSegment = false;
+      }
+    }
+  }
+
+  void _handleSegmentChanged(int segIdx) {
+    if (_syncingFromHost ||
+        !mounted ||
+        segIdx < 0 ||
+        segIdx >= _segments.length) {
+      return;
+    }
+    final entry = _segments[segIdx];
+    if (entry.blockIndex < 0 || entry.blockIndex >= _blocks.length) {
+      return;
+    }
+    final currentBlock = _blocks[entry.blockIndex];
+    if (currentBlock is! LiveTextBlock) {
+      return;
+    }
+
+    final newText = entry.controller.text;
+    final localSel = entry.controller.selection;
+
+    if (newText == currentBlock.text) {
+      _mirrorSegmentSelectionToHost(segIdx);
+      return;
+    }
+
+    final updatedBlocks = List<LiveMarkdownBlock>.from(_blocks);
+    updatedBlocks[entry.blockIndex] = currentBlock.copyWith(
+      text: newText,
+      isSynthetic: currentBlock.isSynthetic && newText.isEmpty,
+    );
+    final reindexed = reindexLiveMarkdownBlocks(updatedBlocks);
+    final fullText = joinLiveMarkdownBlocks(reindexed);
+    final updatedBlock = reindexed[entry.blockIndex] as LiveTextBlock;
+
+    final globalSel = localSel.isValid
+        ? TextSelection(
+            baseOffset: (updatedBlock.start + localSel.baseOffset)
+                .clamp(0, fullText.length),
+            extentOffset: (updatedBlock.start + localSel.extentOffset)
+                .clamp(0, fullText.length),
+          )
+        : TextSelection.collapsed(offset: updatedBlock.end);
+
+    _blocks = reindexed;
+    _syncingFromSegment = true;
+    try {
+      widget.controller.value = TextEditingValue(
+        text: fullText,
+        selection: globalSel,
+      );
+    } finally {
+      _syncingFromSegment = false;
+    }
+
+    // 同步刷新就近待办行（如用户输入或删除 `- [ ] `）。
+    setState(() {});
+  }
+
+  KeyEventResult _handleSegmentKeyEvent(
+    int segIdx,
+    FocusNode node,
+    KeyEvent event,
+  ) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (segIdx < 0 || segIdx >= _segments.length) {
+      return KeyEventResult.ignored;
+    }
+    final entry = _segments[segIdx];
+    final text = entry.controller.text;
+    final sel = entry.controller.selection;
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.backspace &&
+        sel.isValid &&
+        sel.isCollapsed &&
+        sel.baseOffset == 0) {
+      final prevBlockIndex = entry.blockIndex - 1;
+      if (prevBlockIndex >= 0 && _blocks[prevBlockIndex] is LiveImageBlock) {
+        setState(() => _selectedImageBlockIndex = prevBlockIndex);
+        _imageSelectionFocusNode.requestFocus();
+        return KeyEventResult.handled;
+      }
+    }
+
+    if (key == LogicalKeyboardKey.arrowDown && sel.isValid) {
+      final extent = sel.extentOffset.clamp(0, text.length);
+      final hasNewlineAfter = text.indexOf('\n', extent) != -1;
+      if (!hasNewlineAfter && segIdx + 1 < _segments.length) {
+        _focusSegmentAt(segIdx + 1, 0);
+        return KeyEventResult.handled;
+      }
+    }
+
+    if (key == LogicalKeyboardKey.arrowUp && sel.isValid) {
+      final base = sel.baseOffset.clamp(0, text.length);
+      final hasNewlineBefore =
+          base > 0 && text.lastIndexOf('\n', base - 1) != -1;
+      if (!hasNewlineBefore && segIdx - 1 >= 0) {
+        _focusSegmentAt(
+          segIdx - 1,
+          _segments[segIdx - 1].controller.text.length,
+        );
+        return KeyEventResult.handled;
+      }
+    }
+
+    return KeyEventResult.ignored;
+  }
+
+  KeyEventResult _handleSelectedImageKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final imageIdx = _selectedImageBlockIndex;
+    if (imageIdx == null ||
+        imageIdx < 0 ||
+        imageIdx >= _blocks.length ||
+        _blocks[imageIdx] is! LiveImageBlock) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.backspace ||
+        key == LogicalKeyboardKey.delete) {
+      _removeImageAtBlock(imageIdx);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowRight) {
+      final next = _nextTextSegmentAfter(imageIdx);
+      if (next != null) {
+        setState(() => _selectedImageBlockIndex = null);
+        _focusSegmentAt(next, 0);
+        return KeyEventResult.handled;
+      }
+    }
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowLeft) {
+      final prev = _prevTextSegmentBefore(imageIdx);
+      if (prev != null) {
+        setState(() => _selectedImageBlockIndex = null);
+        _focusSegmentAt(prev, _segments[prev].controller.text.length);
+        return KeyEventResult.handled;
+      }
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      final target =
+          _nextTextSegmentAfter(imageIdx) ?? _prevTextSegmentBefore(imageIdx);
+      setState(() => _selectedImageBlockIndex = null);
+      if (target != null) {
+        _focusSegmentAt(target, 0);
+      }
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  int? _nextTextSegmentAfter(int blockIndex) {
+    for (var i = blockIndex + 1; i < _blocks.length; i++) {
+      if (_blocks[i] is LiveTextBlock) {
+        return _textSegmentIndexForBlock(i);
+      }
+    }
+    return null;
+  }
+
+  int? _prevTextSegmentBefore(int blockIndex) {
+    for (var i = blockIndex - 1; i >= 0; i--) {
+      if (_blocks[i] is LiveTextBlock) {
+        return _textSegmentIndexForBlock(i);
+      }
+    }
+    return null;
+  }
+
+  void _focusSegmentAt(int segIdx, int offset) {
+    if (segIdx < 0 || segIdx >= _segments.length) {
+      return;
+    }
+    final entry = _segments[segIdx];
+    final clamped = offset.clamp(0, entry.controller.text.length);
+    _activeTextIndex = segIdx;
+    entry.controller.selection = TextSelection.collapsed(offset: clamped);
+    entry.focusNode.requestFocus();
+  }
+
+  Future<void> _handlePasteIntent(BuildContext context, int segIdx) async {
+    final onImage = widget.onPasteImage;
     if (onImage != null) {
       try {
         if (await onImage()) {
@@ -135,85 +642,139 @@ class DesktopLiveEditor extends StatelessWidget {
     } on Object {
       text = null;
     }
-    if (!context.mounted || text == null || text.isEmpty) {
+    if (!mounted ||
+        text == null ||
+        text.isEmpty ||
+        segIdx >= _segments.length) {
       return;
     }
-    final value = controller.value;
+    final segController = _segments[segIdx].controller;
+    final value = segController.value;
     final selection = value.selection;
     final start = selection.isValid ? selection.start : value.text.length;
     final end = selection.isValid ? selection.end : value.text.length;
     final newText = value.text.replaceRange(start, end, text);
-    controller.value = TextEditingValue(
+    segController.value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: start + text.length),
     );
   }
 
-  void _toggleTodo(TodoItem todo) {
-    final current = controller.text;
-    final updated = TodoParser.toggleTodoAtLine(current, todo.lineNumber);
-    if (updated == current) {
+  void _toggleTodoInBlock(int blockIndex, int localLineNumber) {
+    if (blockIndex < 0 || blockIndex >= _blocks.length) {
       return;
     }
-    final sel = controller.selection;
+    final block = _blocks[blockIndex];
+    if (block is! LiveTextBlock) {
+      return;
+    }
+    final updated = TodoParser.toggleTodoAtLine(block.text, localLineNumber);
+    if (updated == block.text) {
+      return;
+    }
+    final segIdx = _textSegmentIndexForBlock(blockIndex);
+    if (segIdx >= _segments.length) {
+      return;
+    }
+    final entry = _segments[segIdx];
+    final sel = entry.controller.selection;
     final nextOffset = sel.isValid
         ? sel.extentOffset.clamp(0, updated.length)
         : updated.length;
-    controller.value = TextEditingValue(
+    entry.controller.value = TextEditingValue(
       text: updated,
       selection: TextSelection.collapsed(offset: nextOffset),
     );
   }
 
-  void _locateImage(LiveMarkdownImage image) {
-    final length = controller.text.length;
-    final start = image.start.clamp(0, length);
-    final end = image.end.clamp(start, length);
-    controller.selection = TextSelection(baseOffset: start, extentOffset: end);
-    focusNode?.requestFocus();
-  }
-
-  void _removeImage(LiveMarkdownImage image) {
-    final text = controller.text;
-    if (image.start < 0 ||
-        image.end > text.length ||
-        image.start >= image.end) {
+  void _removeImageAtBlock(int blockIndex) {
+    if (blockIndex < 0 || blockIndex >= _blocks.length) {
       return;
     }
-    var start = image.start;
-    var end = image.end;
-    // 若图片独占一行且前后存在空行，温和收掉多余换行避免留下双空行。
-    if (start > 0 &&
-        text[start - 1] == '\n' &&
-        end < text.length &&
-        text[end] == '\n') {
-      end += 1;
-    } else if (start > 0 && text[start - 1] == '\n' && end == text.length) {
-      start -= 1;
+    final block = _blocks[blockIndex];
+    if (block is! LiveImageBlock) {
+      return;
     }
-    final nextText = text.replaceRange(start, end, '');
-    final cursor = start.clamp(0, nextText.length);
-    controller.value = TextEditingValue(
+    final fullText = widget.controller.text;
+    final nextText = removeLiveImageFromMarkdown(fullText, block);
+    final cursor = block.start.clamp(0, nextText.length);
+    setState(() {
+      _selectedImageBlockIndex = null;
+      _editingImageBlockIndex = null;
+    });
+    widget.controller.value = TextEditingValue(
       text: nextText,
       selection: TextSelection.collapsed(offset: cursor),
     );
-    focusNode?.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _segments.isNotEmpty) {
+        final target = _activeTextIndex.clamp(0, _segments.length - 1);
+        _segments[target].focusNode.requestFocus();
+      }
+    });
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void _commitImageSourceEdit(int blockIndex, String rawValue) {
+    if (blockIndex < 0 || blockIndex >= _blocks.length) {
+      setState(() => _editingImageBlockIndex = null);
+      return;
+    }
+    final block = _blocks[blockIndex];
+    if (block is! LiveImageBlock) {
+      setState(() => _editingImageBlockIndex = null);
+      return;
+    }
+    final fullText = widget.controller.text;
+    final trimmed = rawValue.trimRight();
+    final safeStart = block.start.clamp(0, fullText.length);
+    final safeEnd = block.end.clamp(safeStart, fullText.length);
+    final nextText = fullText.replaceRange(safeStart, safeEnd, trimmed);
+    final cursor = (safeStart + trimmed.length).clamp(0, nextText.length);
+    setState(() {
+      _editingImageBlockIndex = null;
+      _selectedImageBlockIndex = null;
+    });
+    if (nextText != fullText) {
+      widget.controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: cursor),
+      );
+    }
+  }
+
+  TextStyle _editorStyle(BuildContext context) {
+    return TextStyle(
+      fontSize: 15 * widget.zoom,
+      height: 1.75,
+      color: DesktopTokens.inkPrimary(context),
+    );
+  }
+
+  Widget _buildTextSegment(
+    BuildContext context,
+    int blockIndex,
+    int segIdx,
+    LiveTextBlock block,
+  ) {
     final scheme = Theme.of(context).colorScheme;
+    final entry = _segments[segIdx];
+    final isPrimaryField = segIdx == 0;
+    final showHint = _blocks.length == 1 && block.text.isEmpty;
+
     final field = TextField(
-      key: fieldKey,
-      controller: controller,
-      focusNode: focusNode,
+      key: isPrimaryField
+          ? widget.fieldKey
+          : ValueKey<String>('desktop-live-segment-$segIdx'),
+      controller: entry.controller,
+      focusNode: entry.focusNode,
       maxLines: null,
       keyboardType: TextInputType.multiline,
       textAlignVertical: TextAlignVertical.top,
       style: _editorStyle(context),
       cursorColor: DesktopTokens.accent(context),
-      inputFormatters: inputFormatters,
+      inputFormatters: widget.inputFormatters,
       decoration: InputDecoration(
+        isDense: true,
         filled: false,
         hoverColor: Colors.transparent,
         border: InputBorder.none,
@@ -222,17 +783,17 @@ class DesktopLiveEditor extends StatelessWidget {
         disabledBorder: InputBorder.none,
         errorBorder: InputBorder.none,
         focusedErrorBorder: InputBorder.none,
-        hintText: hintText ?? '开始记录…',
+        hintText: showHint ? (widget.hintText ?? '开始记录…') : null,
         hintStyle: TextStyle(
-          fontSize: 15 * zoom,
+          fontSize: 15 * widget.zoom,
           height: 1.75,
           color: scheme.onSurface.withValues(alpha: 0.35),
         ),
-        contentPadding: const EdgeInsets.only(bottom: 20),
+        contentPadding: const EdgeInsets.symmetric(vertical: 2),
       ),
     );
 
-    final editorField = onPasteImage == null
+    final editorField = widget.onPasteImage == null
         ? field
         : Shortcuts(
             shortcuts: const <ShortcutActivator, Intent>{
@@ -245,7 +806,7 @@ class DesktopLiveEditor extends StatelessWidget {
               actions: <Type, Action<Intent>>{
                 _LiveEditorPasteIntent: CallbackAction<_LiveEditorPasteIntent>(
                   onInvoke: (_) {
-                    unawaited(_handlePasteIntent(context));
+                    unawaited(_handlePasteIntent(context, segIdx));
                     return null;
                   },
                 ),
@@ -254,96 +815,135 @@ class DesktopLiveEditor extends StatelessWidget {
             ),
           );
 
-    return Scrollbar(
-      controller: scrollController,
-      child: SingleChildScrollView(
-        controller: scrollController,
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _maxContentWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (headerWidget != null) headerWidget!,
-                editorField,
-                ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: controller,
-                  builder: (context, value, _) {
-                    final todos = TodoParser.parseTodos(value.text);
-                    final images = parseLiveMarkdownImages(value.text);
-                    if (todos.isEmpty && images.isEmpty) {
-                      return const SizedBox.shrink();
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        const SizedBox(height: 8),
-                        DesktopTokens.hairlineDivider(context),
-                        if (todos.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 12),
-                          _LiveTodoStrip(
-                            todos: todos,
-                            onToggle: _toggleTodo,
-                          ),
-                        ],
-                        if (images.isNotEmpty) ...<Widget>[
-                          const SizedBox(height: 14),
-                          _LiveImageGallery(
-                            images: images,
-                            onTap: onImageTap,
-                            onLocate: _locateImage,
-                            onDelete: _removeImage,
-                          ),
-                        ],
-                      ],
-                    );
-                  },
+    final todos = TodoParser.parseTodos(block.text);
+    if (todos.isEmpty) {
+      return editorField;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        editorField,
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 8),
+          child: Column(
+            key: segIdx == 0
+                ? const Key('desktop-live-todo-list')
+                : ValueKey<String>('desktop-live-todo-list-$segIdx'),
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (final todo in todos)
+                _LiveTodoRow(
+                  key: ValueKey<String>(
+                    'desktop-live-todo-${block.startLine + todo.lineNumber}',
+                  ),
+                  todo: todo,
+                  onToggle: () =>
+                      _toggleTodoInBlock(blockIndex, todo.lineNumber),
                 ),
-              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildImageSegment(int blockIndex, LiveImageBlock image) {
+    final isSelected = _selectedImageBlockIndex == blockIndex;
+    final isEditingSource = _editingImageBlockIndex == blockIndex;
+    return _LiveImageBlockCard(
+      key: ValueKey<String>(
+        'desktop-live-image-$blockIndex-${image.uri}',
+      ),
+      image: image,
+      selected: isSelected,
+      editingSource: isEditingSource,
+      zoom: widget.zoom,
+      onTap: widget.onImageTap == null
+          ? null
+          : () => widget.onImageTap!(image.uri),
+      onEnterEditSource: () => setState(() {
+        _editingImageBlockIndex = blockIndex;
+        _selectedImageBlockIndex = null;
+      }),
+      onCommitEditSource: (newRaw) =>
+          _commitImageSourceEdit(blockIndex, newRaw),
+      onDelete: () => _removeImageAtBlock(blockIndex),
+    );
+  }
+
+  void _focusTrailingSegment() {
+    if (_segments.isEmpty) {
+      return;
+    }
+    final lastIdx = _segments.length - 1;
+    setState(() => _selectedImageBlockIndex = null);
+    _focusSegmentAt(lastIdx, _segments[lastIdx].controller.text.length);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final children = <Widget>[];
+    if (widget.headerWidget != null) {
+      children.add(widget.headerWidget!);
+    }
+
+    var segIdx = 0;
+    for (var i = 0; i < _blocks.length; i++) {
+      final block = _blocks[i];
+      switch (block) {
+        case LiveTextBlock():
+          if (segIdx < _segments.length) {
+            children.add(_buildTextSegment(context, i, segIdx, block));
+          }
+          segIdx++;
+        case LiveImageBlock():
+          children.add(_buildImageSegment(i, block));
+      }
+    }
+
+    // 隐藏的键盘选中焦点节点，用于在 Backspace 选中图片块时接收删除 / 方向键。
+    children.add(
+      Focus(
+        focusNode: _imageSelectionFocusNode,
+        skipTraversal: true,
+        child: const SizedBox.shrink(),
+      ),
+    );
+
+    // 点击文档流下方空白区域聚焦到末尾文本分段。
+    children.add(
+      GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: _focusTrailingSegment,
+        child: const SizedBox(height: 120),
+      ),
+    );
+
+    return Focus(
+      focusNode: _hostFocusNode,
+      skipTraversal: true,
+      child: Scrollbar(
+        controller: widget.scrollController,
+        child: SingleChildScrollView(
+          controller: widget.scrollController,
+          padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: DesktopLiveEditor._maxContentWidth,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: children,
+              ),
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-class _LiveTodoStrip extends StatelessWidget {
-  const _LiveTodoStrip({
-    required this.todos,
-    required this.onToggle,
-  });
-
-  final List<TodoItem> todos;
-  final ValueChanged<TodoItem> onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      key: const Key('desktop-live-todo-list'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.only(bottom: 6),
-          child: Text(
-            '待办清单 (${todos.where((t) => t.checked).length}/${todos.length})',
-            style: DesktopText.rowMeta(context).copyWith(
-              color: DesktopTokens.inkTertiary(context),
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-        for (final todo in todos)
-          _LiveTodoRow(
-            key: ValueKey<String>('desktop-live-todo-${todo.lineNumber}'),
-            todo: todo,
-            onToggle: () => onToggle(todo),
-          ),
-      ],
     );
   }
 }
@@ -369,7 +969,7 @@ class _LiveTodoRow extends StatelessWidget {
         hoverColor: DesktopTokens.hover(context),
         borderRadius: BorderRadius.circular(6),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
           child: Row(
             children: <Widget>[
               Container(
@@ -418,61 +1018,104 @@ class _LiveTodoRow extends StatelessWidget {
   }
 }
 
-class _LiveImageGallery extends StatelessWidget {
-  const _LiveImageGallery({
-    required this.images,
-    required this.onTap,
-    required this.onLocate,
-    required this.onDelete,
-  });
-
-  final List<LiveMarkdownImage> images;
-  final ValueChanged<String>? onTap;
-  final ValueChanged<LiveMarkdownImage> onLocate;
-  final ValueChanged<LiveMarkdownImage> onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      key: const Key('desktop-live-image-gallery'),
-      spacing: 12,
-      runSpacing: 12,
-      children: <Widget>[
-        for (final image in images)
-          _LiveImageCard(
-            key: ValueKey<String>(
-              'desktop-live-image-${image.start}-${image.uri}',
-            ),
-            image: image,
-            onTap: onTap == null ? null : () => onTap!(image.uri),
-            onLocate: () => onLocate(image),
-            onDelete: () => onDelete(image),
-          ),
-      ],
-    );
-  }
-}
-
-class _LiveImageCard extends StatefulWidget {
-  const _LiveImageCard({
+class _LiveImageBlockCard extends StatefulWidget {
+  const _LiveImageBlockCard({
     required this.image,
+    required this.selected,
+    required this.editingSource,
+    required this.zoom,
     required this.onTap,
-    required this.onLocate,
+    required this.onEnterEditSource,
+    required this.onCommitEditSource,
     required this.onDelete,
     super.key,
   });
 
-  final LiveMarkdownImage image;
+  final LiveImageBlock image;
+  final bool selected;
+  final bool editingSource;
+  final double zoom;
   final VoidCallback? onTap;
-  final VoidCallback onLocate;
+  final VoidCallback onEnterEditSource;
+  final ValueChanged<String> onCommitEditSource;
   final VoidCallback onDelete;
 
   @override
-  State<_LiveImageCard> createState() => _LiveImageCardState();
+  State<_LiveImageBlockCard> createState() => _LiveImageBlockCardState();
 }
 
-class _LiveImageCardState extends State<_LiveImageCard> {
+class _LiveImageBlockCardState extends State<_LiveImageBlockCard> {
   bool _hovered = false;
+  TextEditingController? _sourceController;
+  FocusNode? _sourceFocusNode;
+  bool _committed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.editingSource) {
+      _initSourceEditor();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveImageBlockCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.editingSource && widget.editingSource) {
+      _initSourceEditor();
+    } else if (oldWidget.editingSource && !widget.editingSource) {
+      _disposeSourceEditor();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeSourceEditor();
+    super.dispose();
+  }
+
+  void _initSourceEditor() {
+    _committed = false;
+    _sourceController?.dispose();
+    _sourceFocusNode?.dispose();
+    _sourceController = TextEditingController(text: widget.image.raw);
+    _sourceFocusNode = FocusNode(
+      debugLabel: 'desktop-live-image-source',
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          _commitSource();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+    )..addListener(() {
+        if (_sourceFocusNode != null && !_sourceFocusNode!.hasFocus) {
+          _commitSource();
+        }
+      });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _sourceFocusNode?.requestFocus();
+      }
+    });
+  }
+
+  void _disposeSourceEditor() {
+    _sourceController?.dispose();
+    _sourceFocusNode?.dispose();
+    _sourceController = null;
+    _sourceFocusNode = null;
+  }
+
+  void _commitSource() {
+    if (_committed || !widget.editingSource) {
+      return;
+    }
+    _committed = true;
+    final text = _sourceController?.text ?? widget.image.raw;
+    widget.onCommitEditSource(text);
+  }
 
   Widget _buildImageContent(BuildContext context) {
     final uri = widget.image.uri.trim();
@@ -480,9 +1123,7 @@ class _LiveImageCardState extends State<_LiveImageCard> {
     if (isNetwork) {
       return Image.network(
         uri,
-        fit: BoxFit.cover,
-        width: 240,
-        height: 150,
+        fit: BoxFit.contain,
         errorBuilder: (context, _, __) => _buildFallback(context),
       );
     }
@@ -493,20 +1134,18 @@ class _LiveImageCardState extends State<_LiveImageCard> {
     }
     return Image.file(
       file,
-      fit: BoxFit.cover,
-      width: 240,
-      height: 150,
+      fit: BoxFit.contain,
       errorBuilder: (context, _, __) => _buildFallback(context),
     );
   }
 
   Widget _buildFallback(BuildContext context) {
     return Container(
-      width: 240,
-      height: 112,
-      padding: const EdgeInsets.all(12),
+      constraints: const BoxConstraints(minWidth: 220, maxWidth: 420),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
       color: DesktopTokens.listSurface(context),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: <Widget>[
           SettingsIcon(
@@ -529,71 +1168,137 @@ class _LiveImageCardState extends State<_LiveImageCard> {
 
   @override
   Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(10);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Stack(
-        children: <Widget>[
-          GestureDetector(
-            onTap: widget.onTap,
-            child: Container(
-              decoration: BoxDecoration(
-                color: DesktopTokens.noteCardSurface(context),
-                borderRadius: radius,
-                border: Border.all(
-                  color: DesktopTokens.noteCardBorder(context),
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: _buildImageContent(context),
+    if (widget.editingSource) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: DesktopTokens.listSurface(context),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: DesktopTokens.accent(context),
+              width: 1.5,
             ),
           ),
-          Positioned(
-            top: 8,
-            right: 8,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 120),
-              opacity: _hovered ? 1.0 : 0.0,
-              child: IgnorePointer(
-                ignoring: !_hovered,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: TextField(
+                  controller: _sourceController,
+                  focusNode: _sourceFocusNode,
+                  style: TextStyle(
+                    fontSize: 13.5 * widget.zoom,
+                    color: DesktopTokens.inkPrimary(context),
                   ),
-                  decoration: BoxDecoration(
-                    color: DesktopTokens.elevatedSurface(context),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: DesktopTokens.noteCardBorder(context),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 4),
+                  ),
+                  onSubmitted: (_) => _commitSource(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: _commitSource,
+                style: TextButton.styleFrom(
+                  foregroundColor: DesktopTokens.accent(context),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 28),
+                ),
+                child: const Text('完成'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final borderColor = widget.selected
+        ? DesktopTokens.accent(context)
+        : DesktopTokens.noteCardBorder(context);
+    final borderWidth = widget.selected ? 1.5 : 1.0;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 420),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: Stack(
+              children: <Widget>[
+                GestureDetector(
+                  onTap: widget.onTap,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: borderColor,
+                        width: borderWidth,
+                      ),
                     ),
-                    boxShadow: DesktopTokens.elevatedShadow(context),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      _OverlayActionButton(
-                        tooltip: '定位图片源码',
-                        glyph: SettingsGlyph.search,
-                        color: DesktopTokens.inkSecondary(context),
-                        onTap: widget.onLocate,
-                      ),
-                      const SizedBox(width: 4),
-                      _OverlayActionButton(
-                        tooltip: '删除图片引用',
-                        glyph: SettingsGlyph.trash,
-                        color: DesktopTokens.danger(context),
-                        onTap: widget.onDelete,
-                      ),
-                    ],
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: _buildImageContent(context),
+                    ),
                   ),
                 ),
-              ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 120),
+                    opacity: _hovered ? 1.0 : 0.0,
+                    child: IgnorePointer(
+                      ignoring: !_hovered,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DesktopTokens.elevatedSurface(context)
+                              .withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: DesktopTokens.noteCardBorder(context),
+                          ),
+                          boxShadow: DesktopTokens.elevatedShadow(context),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            _OverlayActionButton(
+                              tooltip: '编辑源码',
+                              glyph: SettingsGlyph.code,
+                              color: DesktopTokens.inkSecondary(context),
+                              onTap: widget.onEnterEditSource,
+                            ),
+                            const SizedBox(width: 4),
+                            _OverlayActionButton(
+                              tooltip: '删除',
+                              glyph: SettingsGlyph.trash,
+                              color: DesktopTokens.danger(context),
+                              onTap: widget.onDelete,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

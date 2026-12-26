@@ -107,6 +107,7 @@ class SnackBarUtils {
     BuildContext context,
     String message, {
     Duration duration = const Duration(milliseconds: 1500),
+    int maxLines = 2,
   }) {
     if (_tryDesktopToast(
       context,
@@ -122,6 +123,7 @@ class SnackBarUtils {
       backgroundColor: Colors.orange.shade600,
       icon: Icons.warning,
       duration: duration,
+      maxLines: maxLines,
     );
   }
 

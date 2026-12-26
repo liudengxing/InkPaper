@@ -105,30 +105,58 @@ class _NoteEditHistoryScreenState extends State<NoteEditHistoryScreen> {
                           ),
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '历史版本仅保存在本机，不随 WebDAV 同步',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.5,
+                          color: secondaryColor,
+                        ),
+                      ),
                     ],
                   ),
                 )
-              : RefreshIndicator(
-                  onRefresh: () async {
-                    await _load();
-                  },
-                  child: ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                    itemCount: _entries!.length,
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(height: 10),
-                    itemBuilder: (context, index) {
-                      final entry = _entries![index];
-                      return _HistoryCard(
-                        entry: entry,
-                        isDarkMode: isDarkMode,
-                        cardColor: cardColor,
-                        textColor: textColor,
-                        secondaryColor: secondaryColor,
-                        onTap: () => _showEntryDetail(entry),
-                      );
-                    },
-                  ),
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                      child: Text(
+                        '历史版本仅保存在本机，不随 WebDAV 同步',
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.4,
+                          color: secondaryColor,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: RefreshIndicator(
+                        onRefresh: () async {
+                          await _load();
+                        },
+                        child: ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                          itemCount: _entries!.length,
+                          separatorBuilder: (context, index) =>
+                              const SizedBox(height: 10),
+                          itemBuilder: (context, index) {
+                            final entry = _entries![index];
+                            return _HistoryCard(
+                              entry: entry,
+                              isDarkMode: isDarkMode,
+                              cardColor: cardColor,
+                              textColor: textColor,
+                              secondaryColor: secondaryColor,
+                              onTap: () => _showEntryDetail(entry),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
     );
   }

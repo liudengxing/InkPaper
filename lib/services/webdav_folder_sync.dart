@@ -49,8 +49,8 @@ String deletedNoteHash(String noteId) =>
     sha1.convert(utf8.encode('DELETED|$noteId')).toString();
 
 final RegExp _localFileRefPattern = RegExp(
-  r'''\]\([ \t]*(?:<(file://[^>\r\n]+)>|(file://[^)\r\n]+?))'''
-  r'''(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?[ \t]*\)|(file://[^\s)]+)''',
+  r'''\]\([ \t]*(?:<(file://[^>\r\n]+)>|(file://(?:[^()\r\n]|\([^()\r\n]*\))+?))'''
+  r'''(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'))?[ \t]*\)|(file://(?:[^\s()]|\([^\s()]*\))+)''',
 );
 final RegExp _noteHashPattern = RegExp(r'^[a-f0-9]{40}$');
 final RegExp _syncFileDigestPattern = RegExp(r'^[a-f0-9]{64}$');
@@ -104,13 +104,7 @@ List<String> extractLocalFileRefs(String content) {
 }
 
 /// `file:///C:/a/b.png` / `file://C:\a\b.png` / `file:///data/...` → 本地文件系统路径。
-String localPathFromFileRef(String ref) {
-  var path = ref.trim();
-  if (path.endsWith(')')) {
-    path = path.substring(0, path.length - 1);
-  }
-  return localPathFromFileUri(path);
-}
+String localPathFromFileRef(String ref) => localPathFromFileUri(ref.trim());
 
 /// 远程同步目录下的一条笔记元数据（记录在 manifest.json 中）。
 class RemoteNoteEntry {
@@ -540,6 +534,32 @@ class WebDavFolderSyncEngine {
   /// 单个附件参与同步的体积上限（超过的大视频跳过并计入 unavailable）。
   static const int maxAssetBytes = 64 * 1024 * 1024;
 
+  static final Map<String, DateTime> _missingAssetCooldown =
+      <String, DateTime>{};
+  static const Duration missingAssetCooldownDuration = Duration(minutes: 30);
+
+  /// 清除缺失附件冷却缓存（手动触发同步时调用）。
+  static void clearMissingAssetCooldown() => _missingAssetCooldown.clear();
+
+  /// 判断某个附件 key（本地引用或远端文件名）是否处于缺失冷却期内。
+  static bool isAssetInCooldown(String key, {DateTime? now}) {
+    final recorded = _missingAssetCooldown[key];
+    if (recorded == null) {
+      return false;
+    }
+    final current = now ?? DateTime.now();
+    if (current.difference(recorded) >= missingAssetCooldownDuration) {
+      _missingAssetCooldown.remove(key);
+      return false;
+    }
+    return true;
+  }
+
+  /// 记录缺失附件，避免短期内反复重试并刷屏错误日志。
+  static void recordMissingAsset(String key, {DateTime? now}) {
+    _missingAssetCooldown[key] = now ?? DateTime.now();
+  }
+
   final WebDavService _service;
   final DatabaseService _database;
   final String? _stateFilePathOverride;
@@ -575,11 +595,25 @@ class WebDavFolderSyncEngine {
   Future<LocalSyncState> readState() async {
     final path = await _stateFilePath();
     final file = File(path);
-    if (!await file.exists()) {
+    final tmp = File('$path.tmp');
+    final File source;
+    if (await file.exists()) {
+      source = file;
+    } else if (await tmp.exists()) {
+      // Recover from an interrupted atomic state write.
+      var renamed = false;
+      try {
+        await tmp.rename(path);
+        renamed = true;
+      } on FileSystemException {
+        renamed = false;
+      }
+      source = renamed ? file : tmp;
+    } else {
       return _createState();
     }
     try {
-      final decoded = jsonDecode(await file.readAsString());
+      final decoded = jsonDecode(await source.readAsString());
       if (decoded is! Map) {
         return _createState();
       }
@@ -767,88 +801,114 @@ class WebDavFolderSyncEngine {
     }.toList()
       ..sort();
 
-    for (final id in ids) {
-      try {
-        await session.processNote(id);
-      } on Object catch (error) {
-        log.error('笔记 $id 同步失败：$error');
-        if (session.pendingWrites.writeInFlight) {
-          // PUT 报错时远端可能已经落盘，保留原清单供下次核验。
-          return session.stats(committed: false);
+    final persistedBaselines = Map<String, SyncBase>.of(state.notes);
+    final persistedLastSyncAt = state.lastSyncAt;
+    var stateCommitted = false;
+    try {
+      for (final id in ids) {
+        try {
+          await session.processNote(id);
+        } on Object catch (error) {
+          log.error('笔记 $id 同步失败：$error');
+          if (session.pendingWrites.writeInFlight) {
+            // PUT 报错时远端可能已经落盘，保留原清单供下次核验。
+            return session.stats(committed: false);
+          }
+        }
+      }
+
+      // 6. 清理超过保留期的墓碑（仅清理既不在本地也不在本轮改动中的）。
+      final pruned = session.manifestNotes;
+      final expiredIds = <String>[];
+      pruned.forEach((id, entry) {
+        if (!entry.deleted || session.touchedIds.contains(id)) {
+          return;
+        }
+        final deletedAt = entry.deletedAt ?? entry.updatedAt;
+        if (now.difference(deletedAt) > _tombstoneRetention &&
+            !local.containsKey(id)) {
+          expiredIds.add(id);
+        }
+      });
+      for (final id in expiredIds) {
+        pruned.remove(id);
+      }
+
+      // 7. 写设备信息 + manifest（提交点：所有笔记文件先落盘，manifest 最后写）。
+      final nowIso = now.toUtc().toIso8601String();
+      devices[state.deviceId] = <String, dynamic>{
+        'name': state.deviceName,
+        'platform': state.platform,
+        'lastSyncAt': nowIso,
+        'appVersion': state.appVersion,
+      };
+      await _service.uploadFile(
+        '${syncRoot}devices/${state.deviceId}.json',
+        jsonEncode(<String, dynamic>{
+          'protocol': protocolVersion,
+          'deviceId': state.deviceId,
+          'name': state.deviceName,
+          'platform': state.platform,
+          'appVersion': state.appVersion,
+          'lastSyncAt': nowIso,
+        }),
+      );
+      await session.pendingWrites.verifyBodies(_service, syncRoot);
+      final manifestJson = _encodeManifest(
+        pruned,
+        devices,
+        state.deviceId,
+        now,
+        previous: manifest,
+      );
+      await _writeManifest(syncRoot, manifestJson, previous: manifest.raw);
+
+      // 8. 保存本地状态（基线与冲突日志）。
+      state.lastSyncAt = now;
+      state.conflicts.addAll(session.newConflicts);
+      if (state.conflicts.length > _maxConflictLog) {
+        state.conflicts.removeRange(
+          0,
+          state.conflicts.length - _maxConflictLog,
+        );
+      }
+      await _saveState(state);
+      stateCommitted = true;
+      await session.pendingWrites.clearCompleted();
+
+      // 9. 一致性检查：本轮涉及的笔记，本地指纹必须与写入 manifest 的指纹一致。
+      final mismatches = await session.verifyConsistency(pruned);
+      for (final message in mismatches) {
+        log.error(message);
+      }
+
+      Log.custom('WebDavSync').info(
+        '同步完成：上传 ${session.uploaded}，下载 ${session.downloaded}，'
+        '删除 ${session.deleted}，冲突 ${session.conflicts}，错误 ${log.errors}',
+      );
+
+      return session.stats(committed: true);
+    } finally {
+      if (!stateCommitted && session.downloadedBaselines.isNotEmpty) {
+        final checkpoint = LocalSyncState(
+          deviceId: state.deviceId,
+          deviceName: state.deviceName,
+          platform: state.platform,
+          appVersion: state.appVersion,
+          lastSyncAt: persistedLastSyncAt,
+          notes: <String, SyncBase>{
+            ...persistedBaselines,
+            ...session.downloadedBaselines,
+          },
+          conflicts: List<Map<String, dynamic>>.of(state.conflicts),
+        );
+        try {
+          await _saveState(checkpoint);
+        } on Object catch (error) {
+          log.error('保存已下载基线失败：$error');
         }
       }
     }
-
-    // 6. 清理超过保留期的墓碑（仅清理既不在本地也不在本轮改动中的）。
-    final pruned = session.manifestNotes;
-    final expiredIds = <String>[];
-    pruned.forEach((id, entry) {
-      if (!entry.deleted || session.touchedIds.contains(id)) {
-        return;
-      }
-      final deletedAt = entry.deletedAt ?? entry.updatedAt;
-      if (now.difference(deletedAt) > _tombstoneRetention &&
-          !local.containsKey(id)) {
-        expiredIds.add(id);
-      }
-    });
-    for (final id in expiredIds) {
-      pruned.remove(id);
-    }
-
-    // 7. 写设备信息 + manifest（提交点：所有笔记文件先落盘，manifest 最后写）。
-    final nowIso = now.toUtc().toIso8601String();
-    devices[state.deviceId] = <String, dynamic>{
-      'name': state.deviceName,
-      'platform': state.platform,
-      'lastSyncAt': nowIso,
-      'appVersion': state.appVersion,
-    };
-    await _service.uploadFile(
-      '${syncRoot}devices/${state.deviceId}.json',
-      jsonEncode(<String, dynamic>{
-        'protocol': protocolVersion,
-        'deviceId': state.deviceId,
-        'name': state.deviceName,
-        'platform': state.platform,
-        'appVersion': state.appVersion,
-        'lastSyncAt': nowIso,
-      }),
-    );
-    await session.pendingWrites.verifyBodies(_service, syncRoot);
-    final manifestJson = _encodeManifest(
-      pruned,
-      devices,
-      state.deviceId,
-      now,
-      previous: manifest,
-    );
-    await _writeManifest(syncRoot, manifestJson, previous: manifest.raw);
-
-    // 8. 保存本地状态（基线与冲突日志）。
-    state.lastSyncAt = now;
-    state.conflicts.addAll(session.newConflicts);
-    if (state.conflicts.length > _maxConflictLog) {
-      state.conflicts.removeRange(
-        0,
-        state.conflicts.length - _maxConflictLog,
-      );
-    }
-    await _saveState(state);
-    await session.pendingWrites.clearCompleted();
-
-    // 9. 一致性检查：本轮涉及的笔记，本地指纹必须与写入 manifest 的指纹一致。
-    final mismatches = await session.verifyConsistency(pruned);
-    for (final message in mismatches) {
-      log.error(message);
-    }
-
-    Log.custom('WebDavSync').info(
-      '同步完成：上传 ${session.uploaded}，下载 ${session.downloaded}，'
-      '删除 ${session.deleted}，冲突 ${session.conflicts}，错误 ${log.errors}',
-    );
-
-    return session.stats(committed: true);
   }
 
   static const _syncSubdirectories = {'notes', 'devices', 'trash', 'assets'};
@@ -1013,6 +1073,13 @@ class WebDavFolderSyncEngine {
           needsCommit = true;
         }
         synced[id] = entry;
+      } else if (digest == intent['previousBody']) {
+        // 中断的 PUT 未覆盖远端，清理过期意图。
+      } else if (!alreadyCommitted &&
+          raw != null &&
+          manifest.notes[id] != null &&
+          _matchesCommittedManifestEntry(id, raw, manifest.notes[id]!)) {
+        // 远端正文与当前已提交清单条目一致（如另一台设备已完成提交），删除陈旧意图。
       } else if (alreadyCommitted || digest != intent['previousBody']) {
         throw StateError('远端正文已变化，无法恢复笔记写入：$id');
       }
@@ -1045,6 +1112,22 @@ class WebDavFolderSyncEngine {
       await file.delete();
     }
     return committed;
+  }
+
+  bool _matchesCommittedManifestEntry(
+    String id,
+    String raw,
+    RemoteNoteEntry expected,
+  ) {
+    if (expected.deleted) {
+      return false;
+    }
+    try {
+      _SyncSession._decodeRecord(id, raw, expected: expected);
+      return true;
+    } on Object {
+      return false;
+    }
   }
 
   Future<void> _verifyEmptySyncDirectory(String syncRoot) async {
@@ -1118,6 +1201,7 @@ class _SyncSession {
   final Set<String> remoteAssets;
   final _PendingNoteWrites pendingWrites;
   final Set<String> touchedIds = <String>{};
+  final Map<String, SyncBase> downloadedBaselines = <String, SyncBase>{};
   final List<Map<String, dynamic>> newConflicts = <Map<String, dynamic>>[];
 
   int uploaded = 0;
@@ -1385,6 +1469,8 @@ class _SyncSession {
     if (refs.isEmpty) {
       return const <SyncAssetRef>[];
     }
+    final appData = await getAppDataDirectory();
+    final resolvedAppData = await appData.resolveSymbolicLinks();
     final result = <SyncAssetRef>[];
     for (final ref in refs) {
       final path = localPathFromFileRef(ref);
@@ -1393,14 +1479,27 @@ class _SyncSession {
       }
       try {
         final file = File(path);
-        if (!await file.exists()) {
+        final entityType =
+            await FileSystemEntity.type(file.path, followLinks: false);
+        if (entityType != FileSystemEntityType.file) {
           if (requireAssets) {
             throw StateError('冲突版本附件不存在：$ref');
           }
+          WebDavFolderSyncEngine.recordMissingAsset(ref, now: now);
           assetsUnavailable++;
           continue;
         }
-        final size = await file.length();
+        final resolvedPath = await file.resolveSymbolicLinks();
+        if (!p.isWithin(resolvedAppData, resolvedPath)) {
+          if (requireAssets) {
+            throw StateError('冲突版本附件不在应用数据目录内：$ref');
+          }
+          assetsUnavailable++;
+          log.error('拒绝上传应用数据目录外的附件：$ref');
+          continue;
+        }
+        final confinedFile = File(resolvedPath);
+        final size = await confinedFile.length();
         if (size <= 0 || size > WebDavFolderSyncEngine.maxAssetBytes) {
           if (requireAssets) {
             throw StateError('冲突版本附件大小无效：$ref');
@@ -1408,11 +1507,12 @@ class _SyncSession {
           assetsUnavailable++;
           continue;
         }
-        final bytes = await file.readAsBytes();
-        final digest = sha1.convert(bytes).toString();
-        final name = '${digest.substring(0, 24)}${_assetExtension(path)}';
+        final digest =
+            (await sha1.bind(confinedFile.openRead()).first).toString();
+        final name =
+            '${digest.substring(0, 24)}${_assetExtension(resolvedPath)}';
         if (!remoteAssets.contains(name)) {
-          await service.uploadFileFromPath('$_assetsDir$name', path);
+          await service.uploadFileFromPath('$_assetsDir$name', resolvedPath);
           remoteAssets.add(name);
           assetsUploaded++;
         } else {
@@ -1548,6 +1648,14 @@ class _SyncSession {
         try {
           final alreadyLocal = await localFile.exists();
           if (!alreadyLocal || requireAssets) {
+            if (!requireAssets &&
+                WebDavFolderSyncEngine.isAssetInCooldown(
+                  asset.name,
+                  now: now,
+                )) {
+              assetsUnavailable++;
+              continue;
+            }
             final bytes = await service.downloadBinaryFile(
               '$_assetsDir${asset.name}',
             );
@@ -1560,6 +1668,15 @@ class _SyncSession {
             await localFile.writeAsBytes(bytes, flush: true);
           }
           content = content.replaceAll(asset.ref, toLocalFileUri(localPath));
+        } on WebDavException catch (error) {
+          if (requireAssets) {
+            rethrow;
+          }
+          if (error.statusCode == HttpStatus.notFound) {
+            WebDavFolderSyncEngine.recordMissingAsset(asset.name, now: now);
+            assetsUnavailable++;
+          }
+          log.error('附件下载失败 ${asset.name}：$error');
         } on Object catch (error) {
           if (requireAssets) {
             rethrow;
@@ -1603,13 +1720,15 @@ class _SyncSession {
     );
     final savedSnap = _LocalSnapshot.fromNote(note);
     local[id] = savedSnap;
-    state.notes[id] = SyncBase(
+    final baseline = SyncBase(
       // 基线记「本机落地后的指纹」：带图片的笔记下载后正文里的资源引用被改写为
       // 本机路径，本地指纹不再等于远端指纹，但基线对齐后不会被误判为本地修改。
       baseHash: savedSnap.hash,
       remoteHash: remote.hash,
       syncedAt: now,
     );
+    state.notes[id] = baseline;
+    downloadedBaselines[id] = baseline;
     touchedIds.add(id);
     downloaded++;
   }
@@ -1781,7 +1900,7 @@ class _SyncSession {
         problems.add(
           '一致性检查：笔记 $id 本地指纹与远端清单不一致'
           '（local=${localSnap.hash} manifest=${entry.hash} base=$expectedBase '
-          'pinned=${n.isPinned} tags=${n.tags} content=${jsonEncode(n.content)}）',
+          'pinned=${n.isPinned} contentLength=${n.content.length}）',
         );
       }
     }

@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:inkpaper/config/app_config.dart' as Config;
 import 'package:inkpaper/models/app_config_model.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class PreferencesService {
@@ -102,30 +106,59 @@ class PreferencesService {
     return json;
   }
 
+  Future<void> _writeSecure(String key, String value) async {
+    String? current;
+    try {
+      current = await _storage.read(key: key);
+    } on Object {
+      // 读取失败时继续走预检与写入流程。
+    }
+    if (current == value) {
+      return;
+    }
+    if (Platform.isWindows) {
+      String? supportPath;
+      try {
+        final dir = await getApplicationSupportDirectory();
+        supportPath = dir.path;
+      } on MissingPluginException {
+        supportPath = null;
+      }
+      if (supportPath != null) {
+        final probePath = p.join(supportPath, '.write_probe_$pid.tmp');
+        try {
+          final probe = File(probePath);
+          await probe.writeAsString('ok', flush: true);
+          await probe.delete();
+        } on FileSystemException {
+          throw FileSystemException(
+            '无法写入应用数据目录，已跳过安全存储写入以防崩溃',
+            probePath,
+          );
+        }
+      }
+    }
+    await _storage.write(key: key, value: value);
+  }
+
   Future<void> _persistSensitiveAppConfigFields(AppConfig config) async {
     final aiApiKey = config.aiApiKey?.trim();
     if (aiApiKey != null && aiApiKey.isNotEmpty) {
-      await _storage.write(key: _aiApiKeySecureKey, value: aiApiKey);
+      await _writeSecure(_aiApiKeySecureKey, aiApiKey);
     } else {
       await _storage.delete(key: _aiApiKeySecureKey);
     }
 
     final iflytekApiKey = config.iflytekApiKey?.trim();
     if (iflytekApiKey != null && iflytekApiKey.isNotEmpty) {
-      await _storage.write(
-        key: _iflytekApiKeySecureKey,
-        value: iflytekApiKey,
-      );
+      await _writeSecure(_iflytekApiKeySecureKey, iflytekApiKey);
     } else {
       await _storage.delete(key: _iflytekApiKeySecureKey);
     }
 
     final iflytekApiSecret = config.iflytekApiSecret?.trim();
     if (iflytekApiSecret != null && iflytekApiSecret.isNotEmpty) {
-      await _storage.write(
-        key: _iflytekApiSecretSecureKey,
-        value: iflytekApiSecret,
-      );
+      await _writeSecure(_iflytekApiSecretSecureKey, iflytekApiSecret);
     } else {
       await _storage.delete(key: _iflytekApiSecretSecureKey);
     }
@@ -201,7 +234,7 @@ class PreferencesService {
       await _storage.delete(key: _webDavPasswordSecureKey);
       return;
     }
-    await _storage.write(key: _webDavPasswordSecureKey, value: password);
+    await _writeSecure(_webDavPasswordSecureKey, password);
   }
 
   Future<String?> getWebDavPassword() async =>
@@ -217,7 +250,7 @@ class PreferencesService {
       await _storage.delete(key: _wereadApiKeySecureKey);
       return;
     }
-    await _storage.write(key: _wereadApiKeySecureKey, value: key);
+    await _writeSecure(_wereadApiKeySecureKey, key);
   }
 
   Future<String?> getWeReadApiKey() async =>

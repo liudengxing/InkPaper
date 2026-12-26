@@ -7,6 +7,7 @@ import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_remote_trash_section.dart';
+import 'package:inkpaper/services/webdav_folder_sync.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -41,6 +42,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   bool _isBackingUp = false;
   bool _isRestoring = false;
   bool _isSyncing = false;
+  List<String> _lastSyncErrors = const <String>[];
 
   @override
   void initState() {
@@ -324,6 +326,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                           color: SettingsPalette.chevron(context),
                         ),
                 ),
+                if (_lastSyncErrors.isNotEmpty) _buildSyncErrorsPanel(),
                 SettingsRow(
                   glyph: SettingsGlyph.trash,
                   title: '远端归档回收站',
@@ -399,15 +402,23 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             SettingsSection(
               title: l10n?.timedBackupSettings ?? '定时备份',
               children: [
-                SettingsSwitchRow(
-                  glyph: SettingsGlyph.draft,
-                  title: '双向同步 V2（实验性）',
-                  subtitle:
-                      '默认关闭。需服务端支持 ETag，坚果云请保持关闭；开启后使用条件请求进行多端双向同步，切完立即生效。',
-                  value: _syncV2Enabled,
-                  onChanged: (value) {
-                    setState(() => _syncV2Enabled = value);
-                    unawaited(_persistBackupPolicy());
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _serverUrlController,
+                  builder: (context, address, _) {
+                    final isJianguoyun =
+                        address.text.toLowerCase().contains('jianguoyun.com');
+                    return SettingsSwitchRow(
+                      glyph: SettingsGlyph.draft,
+                      title: '双向同步 V2（实验性）',
+                      subtitle: isJianguoyun
+                          ? '坚果云建议使用默认 V1 文件级同步；Nextcloud 等支持强 ETag 的服务可启用 V2'
+                          : '默认关闭。需服务端支持 ETag，坚果云请保持关闭；开启后使用条件请求进行多端双向同步，切完立即生效。',
+                      value: _syncV2Enabled,
+                      onChanged: (value) {
+                        setState(() => _syncV2Enabled = value);
+                        unawaited(_persistBackupPolicy());
+                      },
+                    );
                   },
                 ),
                 SettingsSwitchRow(
@@ -550,6 +561,94 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSyncErrorsPanel() {
+    final theme = Theme.of(context);
+    final dangerColor = SettingsPalette.danger(context);
+    final isBusy = _isSyncing || _isBackingUp || _isRestoring || !_enabled;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: dangerColor.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: dangerColor.withValues(alpha: 0.25),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SettingsIcon(
+                  SettingsGlyph.warning,
+                  size: 14,
+                  color: dangerColor,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '最近同步异常（${_lastSyncErrors.length} 条）',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: isBusy ? null : _syncNow,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: SettingsIcon(
+                    SettingsGlyph.refresh,
+                    size: 13,
+                    color: isBusy
+                        ? SettingsPalette.subtitle(context)
+                        : SettingsPalette.accent(context),
+                  ),
+                  label: Text(
+                    '重试同步',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: isBusy
+                          ? SettingsPalette.subtitle(context)
+                          : SettingsPalette.accent(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            ..._lastSyncErrors.map(
+              (err) => Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: SelectableText(
+                  '· $err',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.45,
+                    color: SettingsPalette.value(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1047,6 +1146,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       return;
     }
 
+    WebDavFolderSyncEngine.clearMissingAssetCooldown();
     var v2SetupCancelled = false;
     setState(() => _isSyncing = true);
     try {
@@ -1069,6 +1169,11 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         }
         return;
       }
+      setState(() {
+        _lastSyncErrors = stats.errors > 0
+            ? List<String>.unmodifiable(stats.errorSamples)
+            : const <String>[];
+      });
       final detail = stats.errors > 0 && stats.errorSamples.isNotEmpty
           ? '\n详情：${stats.errorSamples.take(2).join('；')}'
           : '';
@@ -1081,6 +1186,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           context,
           summary,
           duration: const Duration(seconds: 8),
+          maxLines: 5,
         );
       } else {
         SnackBarUtils.showSuccess(

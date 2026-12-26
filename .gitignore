@@ -165,6 +165,11 @@ _backup/
 # Local MCP client configuration (WorkBuddy / CloudBase)
 /config/mcporter.json
 
+# Local CloudBase backend files and CLS analytics rollup tooling
+/cloudbase/
+/scripts/analytics_daily_rollup.py
+/scripts/tests/test_analytics_daily_rollup.py
+
 # Local scratch: emulator logs, adb screenshots and UI dumps (never project source)
 .emulator_qb_boot*.err
 .tmp_untracked_list.txt

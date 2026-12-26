@@ -22,7 +22,9 @@ import 'package:flutter/services.dart';
 import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/platform/desktop_clipboard_service.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_live_editor.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_media_import.dart';
+import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -93,7 +95,7 @@ class DesktopImageLightbox extends StatefulWidget {
 
 /// 公开状态便于 Widget 测试断言缩放 / 旋转结果。
 class DesktopImageLightboxState extends State<DesktopImageLightbox> {
-  late final String _localPath;
+  late String _localPath;
   Uint8List? _bytes;
   bool _loading = true;
   double _scale = 1;
@@ -111,7 +113,8 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
   @override
   void initState() {
     super.initState();
-    _localPath = localPathFromFileUri(widget.imagePathOrUri);
+    _localPath = resolveDesktopLocalImageFile(widget.imagePathOrUri)?.path ??
+        localPathFromFileUri(widget.imagePathOrUri);
     unawaited(_load());
     ServicesBinding.instance.keyboard.addHandler(_onKeyEvent);
   }
@@ -135,6 +138,13 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
 
   Future<void> _load() async {
     final reader = widget.adapters?.readBytes ?? _defaultReadBytes;
+    if (widget.adapters?.readBytes == null) {
+      await AttachmentCache.instance.prepare();
+      final resolved = resolveDesktopLocalImageFile(widget.imagePathOrUri);
+      if (resolved != null) {
+        _localPath = resolved.path;
+      }
+    }
     final bytes = await reader(_localPath);
     if (!mounted) {
       return;

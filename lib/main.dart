@@ -42,6 +42,7 @@ import 'package:inkpaper/themes/app_theme.dart';
 // 🚀 大厂标准：新增工具
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/error_handler.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
@@ -91,7 +92,7 @@ File? _thumbnailFileFor(String imagePath) {
   }
   if (imagePath.startsWith('file://')) {
     return ThumbCache.instance.lookup(
-      imagePath.replaceFirst('file://', ''),
+      localPathFromFileUri(imagePath),
       generateOnMiss: false,
     );
   }
@@ -128,6 +129,16 @@ void main(List<String> args) async {
   final startMinimized = args.contains('--minimized');
   // 桌面端把 SQLite 切到 FFI 实现；Android/iOS 保持原生 sqflite 插件，空操作。
   await initializePlatformDatabase();
+  if (Config.AppConfig.isReleaseBuild) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
+
+  // 🚀 大厂标准：初始化错误监控
+  GlobalErrorCatcher.initialize();
+
+  // 单一真源：初始化版本信息（来自 pubspec.yaml）
+  await AppInfoService.init();
+
   // WP-03：桌面窗口服务初始化（读取关闭偏好、注册关闭拦截、开启防丢稿拦截）。
   // 非 Windows 环境自动短路；任何异常都不阻塞启动。
   try {
@@ -173,15 +184,6 @@ void main(List<String> args) async {
       );
     }
   });
-  if (Config.AppConfig.isReleaseBuild) {
-    debugPrint = (String? message, {int? wrapWidth}) {};
-  }
-
-  // 🚀 大厂标准：初始化错误监控
-  GlobalErrorCatcher.initialize();
-
-  // 单一真源：初始化版本信息（来自 pubspec.yaml）
-  await AppInfoService.init();
 
   // 2026-12 起不再初始化 Sentry：正式包从来没注入过 SENTRY_DSN，等于一直是关的；
   // 错误走 GlobalErrorCatcher → ErrorHandler 的本地日志。
@@ -599,6 +601,13 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
   // WidgetsBindingObserver，避免出现两套前后台判定；统计故障全部在模块内部
   // 吞掉，不影响这里原有的缩略图补齐。
   AppLifecycleListener(
+    onHide: PlatformCapabilities.isDesktop
+        ? () {
+            ThumbCache.instance.pauseBackfill();
+            AnalyticsCoordinator.instance.onAppPaused();
+            unawaited(appLockController.onAppPaused());
+          }
+        : null,
     onPause: () {
       ThumbCache.instance.pauseBackfill();
       AnalyticsCoordinator.instance.onAppPaused();
@@ -913,8 +922,9 @@ class _MyAppState extends State<MyApp> {
 
             return MaterialApp.router(
               key: ValueKey(
-                'app_${themeSelection}_$locale',
-              ), // 主题和语言需要重建；字体缩放交给MediaQuery局部生效，避免路由树抖动
+                'app_$locale',
+              ), // 仅语言变化需要重建；主题切换通过主题动画实时过渡，避免销毁桌面壳与编辑状态
+              themeAnimationDuration: const Duration(milliseconds: 150),
               // 这个标题会成为 Android 最近任务（后台卡片）里显示的应用名，
               // 必须是纯品牌名，不要再拼任何中文别名后缀。
               title: Config.AppConfig.appName,

@@ -508,6 +508,7 @@ class LiveMarkdownEditingController extends TextEditingController {
             offset + match.start + hashOffset,
             offset + match.end,
             baseStyle.copyWith(
+              fontSize: 13 * _zoom,
               color: accent,
               fontWeight: FontWeight.w500,
               backgroundColor: tagPillBg,

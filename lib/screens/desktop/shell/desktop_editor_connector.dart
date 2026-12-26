@@ -9,6 +9,7 @@ import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
+import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:provider/provider.dart';
@@ -63,6 +64,9 @@ class DesktopEditorConnector extends StatelessWidget {
           shouldRebuild: (a, b) =>
               a?.id != b?.id ||
               a?.content != b?.content ||
+              a?.isPinned != b?.isPinned ||
+              a?.updatedAt != b?.updatedAt ||
+              a?.reminderTime != b?.reminderTime ||
               (a == null) != (b == null),
           builder: (context, byId, _) {
             var selected = byId;
@@ -71,7 +75,8 @@ class DesktopEditorConnector extends StatelessWidget {
                   _firstWhere(context.read<AppProvider>().notes, selectedId) ??
                   (workspace.cachedSelectedNote?.id == selectedId
                       ? workspace.cachedSelectedNote
-                      : null);
+                      : null) ??
+                  workspace.cachedNoteFor(selectedId);
               if (selected == null) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (workspace.selectedNoteId == selectedId) {
@@ -86,6 +91,7 @@ class DesktopEditorConnector extends StatelessWidget {
                     key: editorKey,
                     note: showDraft ? null : selected,
                     draftContent: workspace.draftSeed,
+                    draftRevision: workspace.draftRevision,
                     autoFocus: showDraft || selectedId == null,
                     onCreated: onCreated,
                     onDeleted: onDeleted,
@@ -104,6 +110,7 @@ class DesktopEditorConnector extends StatelessWidget {
           },
         );
 
+        final tagIndex = Provider.of<DesktopTagIndexController?>(context);
         final openIds = workspace.openTabs;
         final showTabs = !zenMode && openIds.length > 1;
         if (!showTabs) {
@@ -111,10 +118,19 @@ class DesktopEditorConnector extends StatelessWidget {
         }
 
         return Selector<AppProvider, Map<String, String>>(
-          selector: (_, provider) => <String, String>{
-            for (final id in openIds)
-              if (provider.getNoteById(id) != null)
-                id: DesktopNoteText.titleOf(provider.getNoteById(id)!.content),
+          selector: (_, provider) {
+            final titles = <String, String>{};
+            for (final id in openIds) {
+              final note = provider.getNoteById(id) ??
+                  workspace.cachedNoteFor(id) ??
+                  (tagIndex == null
+                      ? null
+                      : _firstWhere(tagIndex.allVisibleNotes, id));
+              if (note != null) {
+                titles[id] = DesktopNoteText.titleOf(note.content);
+              }
+            }
+            return titles;
           },
           shouldRebuild: (a, b) => !mapEquals(a, b),
           builder: (context, tabTitles, _) {

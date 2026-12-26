@@ -131,6 +131,40 @@ void main() {
       final entries = filterDesktopPaletteEntries(_sampleData(), '不存在的关键词');
       expect(entries, isEmpty);
     });
+
+    test('支持带或不带 # 前缀搜索标签，并匹配笔记 tags 中非首个标签', () {
+      const data = DesktopCommandPaletteData(
+        notes: <DesktopPaletteNote>[
+          DesktopPaletteNote(
+            id: 'n-multi',
+            title: '日常记录',
+            firstTag: '生活',
+            tags: <String>['生活', '碎碎念'],
+          ),
+          DesktopPaletteNote(
+            id: 'n-other',
+            title: '工作周报',
+            firstTag: '工作',
+            tags: <String>['工作'],
+          ),
+        ],
+        tags: <DesktopPaletteTag>[
+          DesktopPaletteTag(tag: '碎碎念', count: 1),
+          DesktopPaletteTag(tag: '工作', count: 1),
+        ],
+      );
+
+      for (final q in const <String>['碎碎念', '#碎碎念']) {
+        final entries = filterDesktopPaletteEntries(data, q);
+        expect(entries.any((e) => e.note?.id == 'n-multi'), isTrue, reason: q);
+        expect(entries.any((e) => e.tag?.tag == '碎碎念'), isTrue, reason: q);
+        expect(
+          entries.any((e) => e.note?.id == 'n-other'),
+          isFalse,
+          reason: q,
+        );
+      }
+    });
   });
 
   group('buildDesktopDefaultCommands 工厂', () {

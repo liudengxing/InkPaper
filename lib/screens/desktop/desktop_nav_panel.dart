@@ -16,7 +16,7 @@ enum DesktopSection { all, recent, pinned, todo, tag }
 ///
 /// 视觉遵循素白工作台规范 v2.0：`navSurface` 底面、发丝分隔线、线框图标；
 /// 选中项使用 8px 圆角 `selectedWash` 铺底 + 左侧 2.5px 圆角强调色竖线。
-class DesktopNavPanel extends StatelessWidget {
+class DesktopNavPanel extends StatefulWidget {
   const DesktopNavPanel({
     required this.section,
     required this.view,
@@ -71,13 +71,34 @@ class DesktopNavPanel extends StatelessWidget {
   final bool showBrand;
 
   @override
+  State<DesktopNavPanel> createState() => _DesktopNavPanelState();
+}
+
+class _DesktopNavPanelState extends State<DesktopNavPanel> {
+  bool _tagsExpanded = true;
+
+  @override
   Widget build(BuildContext context) {
+    final section = widget.section;
+    final view = widget.view;
+    final activeTag = widget.activeTag;
+    final collapsed = widget.collapsed;
+    final totalNotes = widget.totalNotes;
+    final trashCount = widget.trashCount;
+    final tagTree = widget.tagTree;
+    final onSelectSection = widget.onSelectSection;
+    final onSelectView = widget.onSelectView;
+    final onOpenSettings = widget.onOpenSettings;
+
     return Material(
       color: DesktopTokens.navSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (showBrand) _buildBrand(context) else const SizedBox(height: 10),
+          if (widget.showBrand)
+            _buildBrand(context)
+          else
+            const SizedBox(height: 10),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -129,38 +150,72 @@ class DesktopNavPanel extends StatelessWidget {
                 ),
                 if (!collapsed) ...[
                   const SizedBox(height: 14),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 4, 6),
-                    child: Row(
-                      children: [
-                        Text('标签', style: DesktopText.sectionLabel(context)),
-                        const Spacer(),
-                        if (tagTree.isNotEmpty)
-                          Tooltip(
-                            message: '在「全部笔记」中管理标签',
-                            child: SettingsIcon(
-                              SettingsGlyph.tag,
-                              size: 14,
-                              color: DesktopTokens.faint(context),
-                            ),
+                  MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(6),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        key: const ValueKey('desktop-nav-tags-header'),
+                        onTap: () =>
+                            setState(() => _tagsExpanded = !_tagsExpanded),
+                        hoverColor: DesktopTokens.hover(context),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                          child: Row(
+                            children: [
+                              SettingsIcon(
+                                _tagsExpanded
+                                    ? SettingsGlyph.chevronDown
+                                    : SettingsGlyph.chevronRight,
+                                size: 13,
+                                color: DesktopTokens.faint(context),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '标签',
+                                style: DesktopText.sectionLabel(context),
+                              ),
+                              const Spacer(),
+                              if (tagTree.isNotEmpty)
+                                Tooltip(
+                                  message: '在「全部笔记」中管理标签',
+                                  child: SettingsIcon(
+                                    SettingsGlyph.tag,
+                                    size: 14,
+                                    color: DesktopTokens.faint(context),
+                                  ),
+                                ),
+                            ],
                           ),
-                      ],
+                        ),
+                      ),
                     ),
                   ),
-                  if (tagTree.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      child: Text(
-                        '还没有标签，在笔记里输入 #标签',
-                        style: DesktopText.meta(context),
-                      ),
-                    )
-                  else
-                    for (final node in tagTree)
-                      ..._buildTagRows(context, node, 0),
+                  if (_tagsExpanded) ...[
+                    const SizedBox(height: 2),
+                    if (tagTree.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        child: Text(
+                          '还没有标签，在笔记里输入 #标签',
+                          style: DesktopText.meta(context),
+                        ),
+                      )
+                    else
+                      for (final node in tagTree)
+                        ..._buildTagRows(
+                          context,
+                          node,
+                          0,
+                          activeTag: activeTag,
+                        ),
+                  ],
                 ],
               ],
             ),
@@ -212,6 +267,7 @@ class DesktopNavPanel extends StatelessWidget {
   }
 
   Widget _buildBrand(BuildContext context) {
+    final collapsed = widget.collapsed;
     final accent = DesktopTokens.accent(context);
     return Padding(
       padding:
@@ -249,13 +305,14 @@ class DesktopNavPanel extends StatelessWidget {
   List<Widget> _buildTagRows(
     BuildContext context,
     DesktopTagNode node,
-    int depth,
-  ) {
+    int depth, {
+    required String? activeTag,
+  }) {
     final rows = <Widget>[];
     final hasChildren = node.children.isNotEmpty;
-    final expanded = expandedTags.contains(node.path);
-    final selected = view == DesktopWorkspaceView.notes &&
-        section == DesktopSection.tag &&
+    final expanded = widget.expandedTags.contains(node.path);
+    final selected = widget.view == DesktopWorkspaceView.notes &&
+        widget.section == DesktopSection.tag &&
         activeTag == node.path;
     final accent = DesktopTokens.accent(context);
 
@@ -267,9 +324,9 @@ class DesktopNavPanel extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => onSelectTag(node.path),
+          onTap: () => widget.onSelectTag(node.path),
           onSecondaryTapDown: (details) {
-            onTagContextMenu(node.path, details.globalPosition);
+            widget.onTagContextMenu(node.path, details.globalPosition);
           },
           hoverColor: DesktopTokens.hover(context),
           focusColor: accent.withValues(alpha: 0.10),
@@ -295,7 +352,7 @@ class DesktopNavPanel extends StatelessWidget {
                     child: hasChildren
                         ? InkWell(
                             customBorder: const CircleBorder(),
-                            onTap: () => onToggleTagExpanded(node.path),
+                            onTap: () => widget.onToggleTagExpanded(node.path),
                             child: Center(
                               child: SettingsIcon(
                                 expanded
@@ -357,7 +414,14 @@ class DesktopNavPanel extends StatelessWidget {
     rows.add(row);
     if (hasChildren && expanded) {
       for (final child in node.sortedChildren) {
-        rows.addAll(_buildTagRows(context, child, depth + 1));
+        rows.addAll(
+          _buildTagRows(
+            context,
+            child,
+            depth + 1,
+            activeTag: activeTag,
+          ),
+        );
       }
     }
     return rows;
@@ -366,6 +430,13 @@ class DesktopNavPanel extends StatelessWidget {
   Widget _buildSyncCard(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final accent = DesktopTokens.accent(context);
+    final collapsed = widget.collapsed;
+    final conflictCount = widget.conflictCount;
+    final webDavConfig = widget.webDavConfig;
+    final webDavSyncing = widget.webDavSyncing;
+    final onSyncNow = widget.onSyncNow;
+    final onOpenWebDav = widget.onOpenWebDav;
+    final onSelectView = widget.onSelectView;
     final enabled = webDavConfig.enabled && webDavConfig.isValid;
     final lastTime = webDavConfig.lastSyncTime;
 
@@ -377,39 +448,46 @@ class DesktopNavPanel extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (webDavSyncing)
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: Center(
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
-                      color: accent,
+              Center(
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Center(
+                    child: SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: accent,
+                      ),
                     ),
                   ),
                 ),
               )
             else
-              DesktopPaperIconButton(
-                tooltip: enabled ? '立即同步（WebDAV）' : '配置 WebDAV 同步',
-                glyph: SettingsGlyph.cloud,
-                size: 28,
-                color: enabled ? accent : DesktopTokens.icon(context),
-                onTap: enabled && !webDavSyncing ? onSyncNow : onOpenWebDav,
+              Center(
+                child: DesktopPaperIconButton(
+                  tooltip: enabled ? '立即同步（WebDAV）' : '配置 WebDAV 同步',
+                  glyph: SettingsGlyph.cloud,
+                  size: 28,
+                  color: enabled ? accent : DesktopTokens.icon(context),
+                  onTap: enabled && !webDavSyncing ? onSyncNow : onOpenWebDav,
+                ),
               ),
             if (conflictCount > 0)
-              Tooltip(
-                message: '同步冲突 $conflictCount 项',
-                child: InkWell(
-                  onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: SettingsIcon(
-                      SettingsGlyph.warning,
-                      size: 16,
-                      color: warning,
+              Center(
+                child: Tooltip(
+                  message: '同步冲突 $conflictCount 项',
+                  child: InkWell(
+                    onTap: () =>
+                        onSelectView(DesktopWorkspaceView.syncConflict),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: SettingsIcon(
+                        SettingsGlyph.warning,
+                        size: 16,
+                        color: warning,
+                      ),
                     ),
                   ),
                 ),
@@ -419,7 +497,7 @@ class DesktopNavPanel extends StatelessWidget {
       );
     }
 
-    final result = lastWebDavResult;
+    final result = widget.lastWebDavResult;
     final failed = result != null && !result.success;
     final danger = DesktopTokens.danger(context);
     final warning = DesktopTokens.warning(context);
@@ -433,8 +511,9 @@ class DesktopNavPanel extends StatelessWidget {
             ? '上次同步 ${DesktopNoteText.formatTime(lastTime)} · 点击打开同步设置'
             : '点击打开同步设置')
         : '点击配置 WebDAV 同步';
+    // 水平 padding 8 + 内部 left 15 = 23.0，与 _NavItem 图标左边缘完全对齐（18px 图标中心 32.0）。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -456,22 +535,19 @@ class DesktopNavPanel extends StatelessWidget {
                         hoverColor: DesktopTokens.hover(context),
                         borderRadius: BorderRadius.circular(6),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 6,
-                          ),
+                          padding: const EdgeInsets.fromLTRB(15, 6, 4, 6),
                           child: Row(
                             children: [
                               SettingsIcon(
                                 SettingsGlyph.cloud,
-                                size: 15,
+                                size: DesktopTokens.navIconSize,
                                 color: failed
                                     ? danger
                                     : enabled
                                         ? accent
                                         : DesktopTokens.icon(context),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: DesktopTokens.navIconGap),
                               Expanded(
                                 child: Text(
                                   statusLabel,
@@ -525,15 +601,20 @@ class DesktopNavPanel extends StatelessWidget {
                 hoverColor: DesktopTokens.hover(context),
                 borderRadius: BorderRadius.circular(6),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+                  padding: const EdgeInsets.fromLTRB(15, 2, 4, 4),
                   child: Row(
                     children: [
-                      SettingsIcon(
-                        SettingsGlyph.warning,
-                        size: 13,
-                        color: warning,
+                      SizedBox(
+                        width: DesktopTokens.navIconSize,
+                        child: Center(
+                          child: SettingsIcon(
+                            SettingsGlyph.warning,
+                            size: 13,
+                            color: warning,
+                          ),
+                        ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: DesktopTokens.navIconGap),
                       Expanded(
                         child: Text(
                           '同步冲突 $conflictCount 项',
@@ -601,56 +682,52 @@ class _NavItem extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             child: SizedBox(
               height: DesktopTokens.navItemHeight,
-              child: collapsed
-                  ? Center(
-                      child: SettingsIcon(
-                        glyph,
-                        size: 19,
-                        color: iconColor,
-                      ),
-                    )
-                  : Padding(
-                      padding: const EdgeInsets.only(left: 4, right: 10),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 2.5,
-                            margin: const EdgeInsets.symmetric(vertical: 7),
-                            decoration: BoxDecoration(
-                              color: isSelected ? accent : Colors.transparent,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          SettingsIcon(
-                            glyph,
-                            size: DesktopTokens.navIconSize,
-                            color: iconColor,
-                          ),
-                          const SizedBox(width: DesktopTokens.navIconGap),
-                          Expanded(
-                            child: Text(
-                              label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: DesktopText.navItem(
-                                context,
-                                selected: isSelected,
-                              ),
-                            ),
-                          ),
-                          if (trailing != null)
-                            Text(
-                              trailing!,
-                              style: DesktopText.rowMeta(context).copyWith(
-                                color: isSelected
-                                    ? accent.withValues(alpha: 0.85)
-                                    : SettingsPalette.value(context),
-                              ),
-                            ),
-                        ],
+              // 收起/展开共用同一套左缘几何：8 (容器) + 4 (padding) + 2.5 (竖线) + 8.5 (间距) = 23.0，
+              // 18px 图标跨越 x = 23..41，精确居中于 navCollapsedWidth = 64 的 32.0px 处。
+              child: Padding(
+                padding: EdgeInsets.only(left: 4, right: collapsed ? 4 : 10),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 2.5,
+                      margin: const EdgeInsets.symmetric(vertical: 7),
+                      decoration: BoxDecoration(
+                        color: isSelected ? accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
+                    const SizedBox(width: 8.5),
+                    SettingsIcon(
+                      glyph,
+                      size: DesktopTokens.navIconSize,
+                      color: iconColor,
+                    ),
+                    if (!collapsed) ...[
+                      const SizedBox(width: DesktopTokens.navIconGap),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesktopText.navItem(
+                            context,
+                            selected: isSelected,
+                          ),
+                        ),
+                      ),
+                      if (trailing != null)
+                        Text(
+                          trailing!,
+                          style: DesktopText.rowMeta(context).copyWith(
+                            color: isSelected
+                                ? accent.withValues(alpha: 0.85)
+                                : SettingsPalette.value(context),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),

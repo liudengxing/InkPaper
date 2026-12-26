@@ -150,6 +150,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   List<SlashCommand> _slashCommands = const <SlashCommand>[];
   int _autocompleteIndex = 0;
   String _autocompleteQuery = '';
+  bool _suppressAutocomplete = false;
 
   bool _aiBarOpen = false;
   bool _aiContinueWrite = false;
@@ -225,10 +226,15 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       _resetVoiceState(cancelService: true);
       final incoming = widget.note?.content ?? widget.draftContent ?? '';
       _savedContent = (widget.note?.content ?? '').trimRight();
-      _controller.value = TextEditingValue(
-        text: incoming,
-        selection: TextSelection.collapsed(offset: incoming.length),
-      );
+      _suppressAutocomplete = true;
+      try {
+        _controller.value = TextEditingValue(
+          text: incoming,
+          selection: TextSelection.collapsed(offset: incoming.length),
+        );
+      } finally {
+        _suppressAutocomplete = false;
+      }
       _dirty = widget.note == null && incoming.trim().isNotEmpty;
       if (widget.autoFocus) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -251,11 +257,17 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
           _savedContent = incomingTrimmed;
           _externalConflict = false;
           _remoteDivergedContent = null;
-          _controller.value = TextEditingValue(
-            text: incomingNote.content,
-            selection:
-                TextSelection.collapsed(offset: incomingNote.content.length),
-          );
+          _closeAutocomplete(silent: true);
+          _suppressAutocomplete = true;
+          try {
+            _controller.value = TextEditingValue(
+              text: incomingNote.content,
+              selection:
+                  TextSelection.collapsed(offset: incomingNote.content.length),
+            );
+          } finally {
+            _suppressAutocomplete = false;
+          }
         }
       } else if (incomingTrimmed != _savedContent) {
         _debounce?.cancel();
@@ -501,10 +513,16 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       _remoteDivergedContent = null;
       _dirty = false;
     });
-    _controller.value = TextEditingValue(
-      text: remote,
-      selection: TextSelection.collapsed(offset: remote.length),
-    );
+    _closeAutocomplete(silent: true);
+    _suppressAutocomplete = true;
+    try {
+      _controller.value = TextEditingValue(
+        text: remote,
+        selection: TextSelection.collapsed(offset: remote.length),
+      );
+    } finally {
+      _suppressAutocomplete = false;
+    }
     widget.onDirtyChanged?.call(false);
   }
 
@@ -711,7 +729,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
 
   /// 切换编辑器三态视图：注入回调时交给壳层布局控制器持久化，否则仅本地切换。
   void _setViewMode(EditorViewMode mode) {
-    if (mode == EditorViewMode.preview) {
+    if (mode != _viewMode || mode == EditorViewMode.preview) {
       _closeAutocomplete();
     }
     _controller.livePreviewEnabled =
@@ -971,6 +989,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     if (!mounted) {
       return;
     }
+    if (_suppressAutocomplete || !_focusNode.hasFocus) {
+      _closeAutocomplete();
+      return;
+    }
     final value = _controller.value;
     // 输入法组词中（composing 非空）不切换候选，避免打断中文输入。
     if (value.composing.isValid && !value.composing.isCollapsed) {
@@ -1095,8 +1117,11 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Offset? _caretGlobalPosition() {
-    final editable =
-        _findRenderEditable(_focusNode.context?.findRenderObject());
+    final focusContext = _focusNode.context;
+    if (focusContext == null || !focusContext.mounted) {
+      return null;
+    }
+    final editable = _findRenderEditable(focusContext.findRenderObject());
     if (editable == null || !editable.hasSize) {
       return null;
     }
@@ -1116,8 +1141,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   /// 补全浮层：以光标位置为锚点，限制在编辑区 Stack 内并自动防溢出翻转。
   Widget _buildAutocompleteLayer(BuildContext context) {
     final trigger = _autocompleteTrigger!;
-    final stackBox =
-        _editorStackKey.currentContext?.findRenderObject() as RenderBox?;
+    final stackContext = _editorStackKey.currentContext;
+    final stackBox = stackContext != null && stackContext.mounted
+        ? stackContext.findRenderObject() as RenderBox?
+        : null;
     final viewport = stackBox != null && stackBox.hasSize
         ? stackBox.size
         : MediaQuery.sizeOf(context);
@@ -1743,27 +1770,16 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             ? ''
             : '\n';
     final newText = '${text.trimRight()}$separator$token ';
-    _setTextAndSelection(
-      newText,
-      TextSelection.collapsed(offset: newText.length),
-    );
-    await _save();
-  }
-
-  Future<void> _removeTag(String tag) async {
-    final text = _controller.text;
-    final pattern = RegExp(
-      '(^|[ \\t])#${RegExp.escape(tag)}(?=\$|[\\s，。,.!?；;])',
-      multiLine: true,
-    );
-    final newText = text.replaceAllMapped(pattern, (m) => m.group(1) ?? '');
-    if (newText == text) {
-      return;
+    _closeAutocomplete(silent: true);
+    _suppressAutocomplete = true;
+    try {
+      _setTextAndSelection(
+        newText,
+        TextSelection.collapsed(offset: newText.length),
+      );
+    } finally {
+      _suppressAutocomplete = false;
     }
-    _setTextAndSelection(
-      newText.trimRight(),
-      TextSelection.collapsed(offset: newText.trimRight().length),
-    );
     await _save();
   }
 
@@ -1863,7 +1879,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   @override
   Widget build(BuildContext context) {
     final note = widget.note;
-    final tags = note?.tags ?? const <String>[];
     final mode = _viewMode;
 
     final column = Column(
@@ -1882,7 +1897,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
-                child: _buildEditorArea(context, note, mode, tags),
+                child: _buildEditorArea(context, note, mode),
               ),
               if (_findOpen)
                 Positioned(
@@ -2081,254 +2096,286 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             ? SettingsGlyph.editNote
             : SettingsGlyph.checkCircle;
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 40),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
-        child: Row(
-          children: [
-            Expanded(
-              child: ValueListenableBuilder<TextEditingValue>(
-                valueListenable: _controller,
-                builder: (context, value, _) {
-                  final title = value.text.trim().isEmpty
-                      ? '新建笔记'
-                      : DesktopNoteText.titleOf(value.text);
-                  if (isDraft) {
-                    return Text(
-                      title,
+    final breadcrumb = ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _controller,
+      builder: (context, value, _) {
+        final title = value.text.trim().isEmpty
+            ? '新建笔记'
+            : DesktopNoteText.titleOf(value.text);
+        if (isDraft) {
+          return Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: DesktopText.title(context).copyWith(fontSize: 15),
+          );
+        }
+        return Text(
+          '全部笔记',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: DesktopText.meta(context).copyWith(
+            fontSize: 12.5,
+            color: DesktopTokens.faint(context),
+          ),
+        );
+      },
+    );
+    final wordCount = ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _controller,
+      builder: (context, value, _) {
+        final count = EditorStatusBar.countWords(value.text);
+        return Text(
+          '$count 字',
+          style: DesktopText.rowMeta(context).copyWith(
+            color: DesktopTokens.muted(context),
+          ),
+        );
+      },
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showTimestamps = note != null && constraints.maxWidth >= 480;
+        return ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
+            child: Row(
+              children: [
+                if (showTimestamps) ...[
+                  breadcrumb,
+                  const SizedBox(width: 10),
+                  const Spacer(),
+                ] else ...[
+                  Expanded(child: breadcrumb),
+                  const SizedBox(width: 10),
+                ],
+                // 字数统计（等宽数字防抖动）
+                wordCount,
+                if (showTimestamps) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: DesktopText.title(context).copyWith(fontSize: 15),
-                    );
-                  }
-                  return Text(
-                    '全部笔记',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DesktopText.meta(context).copyWith(
-                      fontSize: 12.5,
-                      color: DesktopTokens.faint(context),
+                      style: DesktopText.rowMeta(context).copyWith(
+                        color: DesktopTokens.faint(context),
+                      ),
                     ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(width: 10),
-            // 字数统计（等宽数字防抖动）
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _controller,
-              builder: (context, value, _) {
-                final count = EditorStatusBar.countWords(value.text);
-                return Text(
-                  '$count 字',
-                  style: DesktopText.rowMeta(context).copyWith(
-                    color: DesktopTokens.muted(context),
-                  ),
-                );
-              },
-            ),
-            const SizedBox(width: 10),
-            // 保存状态：线框小图标 + 文字
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SettingsIcon(statusGlyph, size: 13, color: statusColor),
-                const SizedBox(width: 4),
-                Text(
-                  statusText,
-                  style: DesktopText.rowMeta(context).copyWith(
-                    color: statusColor,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(width: 8),
-            if (isDraft) ...[
-              _HeaderTextButton(
-                label: '取消',
-                onTap: widget.onCancelDraft,
-              ),
-              const SizedBox(width: 6),
-              _HeaderPrimaryButton(
-                label: '保存',
-                glyph: SettingsGlyph.check,
-                onTap: _saving ? null : () => unawaited(_save()),
-              ),
-            ] else ...[
-              if (widget.zenMode && widget.onToggleZenMode != null) ...[
-                DesktopPaperIconButton(
-                  tooltip: '退出禅模式 (Esc)',
-                  glyph: SettingsGlyph.zen,
-                  size: 28,
-                  iconSize: 16,
-                  selected: true,
-                  onTap: widget.onToggleZenMode,
-                ),
-                const SizedBox(width: 2),
-              ],
-              DesktopPaperIconButton(
-                tooltip: '复制 Markdown',
-                glyph: SettingsGlyph.share,
-                size: 28,
-                iconSize: 16,
-                onTap: () => unawaited(_copyMarkdown()),
-              ),
-              const SizedBox(width: 2),
-              DesktopPaperIconButton(
-                tooltip: note!.isPinned ? '取消置顶' : '置顶笔记',
-                glyph: SettingsGlyph.pin,
-                size: 28,
-                iconSize: 16,
-                selected: note.isPinned,
-                onTap: () async {
-                  final provider = context.read<AppProvider>();
-                  await flushSave();
-                  if (mounted) {
-                    final latest = provider.getNoteById(note.id) ?? note;
-                    await provider.togglePinStatus(latest);
-                  }
-                },
-              ),
-              const SizedBox(width: 2),
-              DesktopPaperMenuButton<String>(
-                tooltip: '更多操作',
-                glyph: SettingsGlyph.more,
-                size: 28,
-                iconSize: 16,
-                entries: [
-                  const DesktopPaperMenuHeader<String>('视图模式'),
-                  const DesktopPaperMenuDivider<String>(),
-                  DesktopPaperMenuItem(
-                    value: 'mode_live',
-                    label: '实时渲染',
-                    glyph: SettingsGlyph.editNote,
-                    selected:
-                        viewMode == EditorViewMode.edit && _livePreviewEnabled,
-                  ),
-                  DesktopPaperMenuItem(
-                    value: 'mode_source',
-                    label: '纯源码模式',
-                    glyph: SettingsGlyph.code,
-                    selected:
-                        viewMode == EditorViewMode.edit && !_livePreviewEnabled,
-                  ),
-                  DesktopPaperMenuItem(
-                    value: 'mode_split',
-                    label: '分栏预览',
-                    glyph: SettingsGlyph.split,
-                    selected: viewMode == EditorViewMode.split,
-                  ),
-                  DesktopPaperMenuItem(
-                    value: 'mode_preview',
-                    label: '纯阅读预览',
-                    glyph: SettingsGlyph.eye,
-                    selected: viewMode == EditorViewMode.preview,
-                  ),
-                  if (widget.onToggleZenMode != null)
-                    DesktopPaperMenuItem(
-                      value: 'zen',
-                      label: widget.zenMode ? '退出禅模式' : '切换禅模式',
-                      glyph: SettingsGlyph.zen,
-                      selected: widget.zenMode,
-                    ),
-                  const DesktopPaperMenuDivider<String>(),
-                  DesktopPaperMenuHeader<String>(
-                    '字号缩放 (${(_zoom * 100).round()}%)',
-                  ),
-                  const DesktopPaperMenuDivider<String>(),
-                  const DesktopPaperMenuItem(
-                    value: 'zoom_in',
-                    label: '放大字号',
-                    glyph: SettingsGlyph.zoomIn,
-                  ),
-                  const DesktopPaperMenuItem(
-                    value: 'zoom_out',
-                    label: '缩小字号',
-                    glyph: SettingsGlyph.zoomOut,
-                  ),
-                  const DesktopPaperMenuItem(
-                    value: 'zoom_reset',
-                    label: '重置字号 (100%)',
-                    glyph: SettingsGlyph.refresh,
-                  ),
-                  const DesktopPaperMenuDivider<String>(),
-                  const DesktopPaperMenuHeader<String>('笔记操作'),
-                  const DesktopPaperMenuDivider<String>(),
-                  const DesktopPaperMenuItem(
-                    value: 'open',
-                    label: '在独立页面打开',
-                    glyph: SettingsGlyph.openExternal,
-                  ),
-                  const DesktopPaperMenuItem(
-                    value: 'copy',
-                    label: '复制 Markdown',
-                    glyph: SettingsGlyph.copy,
-                  ),
-                  const DesktopPaperMenuItem(
-                    value: 'history',
-                    label: '历史版本',
-                    glyph: SettingsGlyph.history,
-                  ),
-                  const DesktopPaperMenuDivider<String>(),
-                  const DesktopPaperMenuItem(
-                    value: 'delete',
-                    label: '删除笔记',
-                    glyph: SettingsGlyph.trash,
-                    destructive: true,
                   ),
                 ],
-                onSelected: (value) async {
-                  switch (value) {
-                    case 'mode_live':
-                      setState(() => _livePreviewEnabled = true);
-                      _setViewMode(EditorViewMode.edit);
-                    case 'mode_source':
-                      setState(() => _livePreviewEnabled = false);
-                      _setViewMode(EditorViewMode.edit);
-                    case 'mode_split':
-                      _setViewMode(EditorViewMode.split);
-                    case 'mode_preview':
-                      _setViewMode(EditorViewMode.preview);
-                    case 'zen':
-                      widget.onToggleZenMode?.call();
-                    case 'zoom_in':
-                      _setZoom(_zoom + EditorStatusBar.zoomStep);
-                    case 'zoom_out':
-                      _setZoom(_zoom - EditorStatusBar.zoomStep);
-                    case 'zoom_reset':
-                      _setZoom(1.0);
-                    case 'open':
+                const SizedBox(width: 10),
+                // 保存状态：线框小图标 + 文字
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SettingsIcon(statusGlyph, size: 13, color: statusColor),
+                    const SizedBox(width: 4),
+                    Text(
+                      statusText,
+                      style: DesktopText.rowMeta(context).copyWith(
+                        color: statusColor,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 8),
+                if (isDraft) ...[
+                  _HeaderTextButton(
+                    label: '取消',
+                    onTap: widget.onCancelDraft,
+                  ),
+                  const SizedBox(width: 6),
+                  _HeaderPrimaryButton(
+                    label: '保存',
+                    glyph: SettingsGlyph.check,
+                    onTap: _saving ? null : () => unawaited(_save()),
+                  ),
+                ] else ...[
+                  if (widget.zenMode && widget.onToggleZenMode != null) ...[
+                    DesktopPaperIconButton(
+                      tooltip: '退出禅模式 (Esc)',
+                      glyph: SettingsGlyph.zen,
+                      size: 28,
+                      iconSize: 16,
+                      selected: true,
+                      onTap: widget.onToggleZenMode,
+                    ),
+                    const SizedBox(width: 2),
+                  ],
+                  DesktopPaperIconButton(
+                    tooltip: '复制 Markdown',
+                    glyph: SettingsGlyph.share,
+                    size: 28,
+                    iconSize: 16,
+                    onTap: () => unawaited(_copyMarkdown()),
+                  ),
+                  const SizedBox(width: 2),
+                  DesktopPaperIconButton(
+                    tooltip: note!.isPinned ? '取消置顶' : '置顶笔记',
+                    glyph: SettingsGlyph.pin,
+                    size: 28,
+                    iconSize: 16,
+                    selected: note.isPinned,
+                    onTap: () async {
+                      final provider = context.read<AppProvider>();
                       await flushSave();
-                      if (mounted && context.mounted) {
-                        unawaited(
-                          context.pushNamed(
-                            'noteDetail',
-                            pathParameters: {'id': note.id},
-                          ),
-                        );
+                      if (mounted) {
+                        final latest = provider.getNoteById(note.id) ?? note;
+                        await provider.togglePinStatus(latest);
                       }
-                    case 'copy':
-                      await _copyMarkdown();
-                    case 'history':
-                      await flushSave();
-                      if (mounted && context.mounted) {
-                        unawaited(
-                          context.pushNamed(
-                            'noteHistory',
-                            pathParameters: {'noteId': note.id},
-                          ),
-                        );
+                    },
+                  ),
+                  const SizedBox(width: 2),
+                  DesktopPaperMenuButton<String>(
+                    tooltip: '更多操作',
+                    glyph: SettingsGlyph.more,
+                    size: 28,
+                    iconSize: 16,
+                    entries: [
+                      const DesktopPaperMenuHeader<String>('视图模式'),
+                      const DesktopPaperMenuDivider<String>(),
+                      DesktopPaperMenuItem(
+                        value: 'mode_live',
+                        label: '实时渲染',
+                        glyph: SettingsGlyph.editNote,
+                        selected: viewMode == EditorViewMode.edit &&
+                            _livePreviewEnabled,
+                      ),
+                      DesktopPaperMenuItem(
+                        value: 'mode_source',
+                        label: '纯源码模式',
+                        glyph: SettingsGlyph.code,
+                        selected: viewMode == EditorViewMode.edit &&
+                            !_livePreviewEnabled,
+                      ),
+                      DesktopPaperMenuItem(
+                        value: 'mode_split',
+                        label: '分栏预览',
+                        glyph: SettingsGlyph.split,
+                        selected: viewMode == EditorViewMode.split,
+                      ),
+                      DesktopPaperMenuItem(
+                        value: 'mode_preview',
+                        label: '纯阅读预览',
+                        glyph: SettingsGlyph.eye,
+                        selected: viewMode == EditorViewMode.preview,
+                      ),
+                      if (widget.onToggleZenMode != null)
+                        DesktopPaperMenuItem(
+                          value: 'zen',
+                          label: widget.zenMode ? '退出禅模式' : '切换禅模式',
+                          glyph: SettingsGlyph.zen,
+                          selected: widget.zenMode,
+                        ),
+                      const DesktopPaperMenuDivider<String>(),
+                      DesktopPaperMenuHeader<String>(
+                        '字号缩放 (${(_zoom * 100).round()}%)',
+                      ),
+                      const DesktopPaperMenuDivider<String>(),
+                      const DesktopPaperMenuItem(
+                        value: 'zoom_in',
+                        label: '放大字号',
+                        glyph: SettingsGlyph.zoomIn,
+                      ),
+                      const DesktopPaperMenuItem(
+                        value: 'zoom_out',
+                        label: '缩小字号',
+                        glyph: SettingsGlyph.zoomOut,
+                      ),
+                      const DesktopPaperMenuItem(
+                        value: 'zoom_reset',
+                        label: '重置字号 (100%)',
+                        glyph: SettingsGlyph.refresh,
+                      ),
+                      const DesktopPaperMenuDivider<String>(),
+                      const DesktopPaperMenuHeader<String>('笔记操作'),
+                      const DesktopPaperMenuDivider<String>(),
+                      const DesktopPaperMenuItem(
+                        value: 'add_tag',
+                        label: '添加标签',
+                        glyph: SettingsGlyph.tag,
+                      ),
+                      const DesktopPaperMenuItem(
+                        value: 'open',
+                        label: '在独立页面打开',
+                        glyph: SettingsGlyph.openExternal,
+                      ),
+                      const DesktopPaperMenuItem(
+                        value: 'copy',
+                        label: '复制 Markdown',
+                        glyph: SettingsGlyph.copy,
+                      ),
+                      const DesktopPaperMenuItem(
+                        value: 'history',
+                        label: '历史版本',
+                        glyph: SettingsGlyph.history,
+                      ),
+                      const DesktopPaperMenuDivider<String>(),
+                      const DesktopPaperMenuItem(
+                        value: 'delete',
+                        label: '删除笔记',
+                        glyph: SettingsGlyph.trash,
+                        destructive: true,
+                      ),
+                    ],
+                    onSelected: (value) async {
+                      switch (value) {
+                        case 'mode_live':
+                          setState(() => _livePreviewEnabled = true);
+                          _setViewMode(EditorViewMode.edit);
+                        case 'mode_source':
+                          setState(() => _livePreviewEnabled = false);
+                          _setViewMode(EditorViewMode.edit);
+                        case 'mode_split':
+                          _setViewMode(EditorViewMode.split);
+                        case 'mode_preview':
+                          _setViewMode(EditorViewMode.preview);
+                        case 'zen':
+                          widget.onToggleZenMode?.call();
+                        case 'zoom_in':
+                          _setZoom(_zoom + EditorStatusBar.zoomStep);
+                        case 'zoom_out':
+                          _setZoom(_zoom - EditorStatusBar.zoomStep);
+                        case 'zoom_reset':
+                          _setZoom(1.0);
+                        case 'add_tag':
+                          await _addTag();
+                        case 'open':
+                          await flushSave();
+                          if (mounted && context.mounted) {
+                            unawaited(
+                              context.pushNamed(
+                                'noteDetail',
+                                pathParameters: {'id': note.id},
+                              ),
+                            );
+                          }
+                        case 'copy':
+                          await _copyMarkdown();
+                        case 'history':
+                          await flushSave();
+                          if (mounted && context.mounted) {
+                            unawaited(
+                              context.pushNamed(
+                                'noteHistory',
+                                pathParameters: {'noteId': note.id},
+                              ),
+                            );
+                          }
+                        case 'delete':
+                          await _deleteNote();
                       }
-                    case 'delete':
-                      await _deleteNote();
-                  }
-                },
-              ),
-            ],
-          ],
-        ),
-      ),
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -2380,34 +2427,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     );
   }
 
-  Widget _buildTagRow(BuildContext context, List<String> tags) {
-    final note = widget.note;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 6,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (final tag in tags)
-            DesktopTagPill(
-              label: '#$tag',
-              onTap: () => widget.onTagTap(tag),
-              onRemove: () => _removeTag(tag),
-            ),
-          _AddTagChip(onTap: _addTag),
-          if (note != null) ...[
-            const SizedBox(width: 2),
-            Text(
-              '创建 ${DesktopNoteText.formatTime(note.createdAt)} · 更新 ${DesktopNoteText.formatTime(note.updatedAt)}',
-              style: DesktopText.rowMeta(context),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
   Widget _buildPreviewHint(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(22, 8, 22, 8),
@@ -2442,7 +2461,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     BuildContext context,
     Note? note,
     EditorViewMode mode,
-    List<String> tags,
   ) {
     return EditorSplitView(
       controller: _controller,
@@ -2450,8 +2468,6 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       livePreviewEnabled: _livePreviewEnabled,
       zoom: _zoom,
       focusNode: _focusNode,
-      headerWidget:
-          (tags.isNotEmpty || !isDraft) ? _buildTagRow(context, tags) : null,
       fieldKey: const Key('desktop-editor-field'),
       inputFormatters: const <TextInputFormatter>[
         MarkdownPairCloserFormatter(),
@@ -2570,60 +2586,6 @@ class _HeaderPrimaryButton extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                     height: 1.3,
                     color: onAccent,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 标签行尾的「+ 标签」胶囊，和标签胶囊同一套 6px 轻圆角语言。
-class _AddTagChip extends StatelessWidget {
-  const _AddTagChip({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final borderRadius = BorderRadius.circular(6);
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: Material(
-        color: DesktopTokens.noteCardSurface(context),
-        borderRadius: borderRadius,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor: DesktopTokens.hover(context),
-          borderRadius: borderRadius,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 24),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              borderRadius: borderRadius,
-              border: Border.all(
-                color: DesktopTokens.noteCardBorder(context),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SettingsIcon(
-                  SettingsGlyph.plus,
-                  size: 11,
-                  color: SettingsPalette.icon(context),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '标签',
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.3,
-                    color: DesktopTokens.muted(context),
                   ),
                 ),
               ],

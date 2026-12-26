@@ -19,11 +19,31 @@ import 'package:flutter/services.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/live_markdown_blocks.dart';
 import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
+import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/markdown_fence.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
 import 'package:inkpaper/widgets/note_image_grid.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
+
+/// 解析桌面端本地图片文件：先查 [AttachmentCache]（覆盖 `images/...` 相对路径与
+/// 已缓存的远程附件 `/file/attachments/...`、`/o/r/...`），再回退 `file://` / 绝对路径。
+File? resolveDesktopLocalImageFile(String uri) {
+  final trimmed = uri.trim();
+  if (trimmed.isEmpty) {
+    return null;
+  }
+  final cached = AttachmentCache.instance.fileFor(trimmed);
+  if (cached != null) {
+    return cached;
+  }
+  final localPath = localPathFromFileUri(trimmed);
+  if (localPath.isEmpty) {
+    return null;
+  }
+  final file = File(localPath);
+  return file.existsSync() ? file : null;
+}
 
 /// 从 Markdown 正文中解析出的图片引用（跳过围栏代码块）。
 class LiveMarkdownImage {
@@ -161,6 +181,13 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
     widget.controller.addListener(_handleHostControllerChanged);
     _hostFocusNode.addListener(_handleHostFocusChanged);
     _rebuildBlocksFromHost(requestSelectionFocus: false);
+    unawaited(
+      AttachmentCache.instance.prepare().then((_) {
+        if (mounted) {
+          setState(() {});
+        }
+      }),
+    );
   }
 
   @override
@@ -1229,9 +1256,8 @@ class _LiveImageBlockCardState extends State<_LiveImageBlockCard> {
         errorBuilder: (context, _, __) => _buildFallback(context),
       );
     }
-    final localPath = localPathFromFileUri(uri);
-    final file = File(localPath);
-    if (localPath.isEmpty || !file.existsSync()) {
+    final file = resolveDesktopLocalImageFile(uri);
+    if (file == null) {
       return _buildFallback(context);
     }
     return Image.file(
@@ -1439,9 +1465,8 @@ class _LiveImageGridTileState extends State<_LiveImageGridTile> {
         errorBuilder: (context, _, __) => _buildFallback(context),
       );
     }
-    final localPath = localPathFromFileUri(uri);
-    final file = File(localPath);
-    if (localPath.isEmpty || !file.existsSync()) {
+    final file = resolveDesktopLocalImageFile(uri);
+    if (file == null) {
       return _buildFallback(context);
     }
     return Image.file(

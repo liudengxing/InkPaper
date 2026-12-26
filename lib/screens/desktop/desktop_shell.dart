@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
@@ -135,6 +136,7 @@ class _DesktopShellState extends State<DesktopShell>
     _autoSyncScheduler = WebDavAutoSyncScheduler(onSync: _handleAutoSync);
     _autoSyncScheduler.addListener(_onSchedulerChanged);
     WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_handleGlobalShortcutKey);
     // WP-12：Toast 点击 → 唤起主窗口并定位到对应笔记。
     DesktopNotificationService.instance.configureCallbacks(
       onNotificationTap: (noteId, reminderId) {
@@ -201,6 +203,7 @@ class _DesktopShellState extends State<DesktopShell>
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalShortcutKey);
     WidgetsBinding.instance.removeObserver(this);
     _reminderTimer?.cancel();
     _reminderTimer = null;
@@ -973,13 +976,17 @@ class _DesktopShellState extends State<DesktopShell>
     _paletteOpen = true;
     try {
       final provider = _provider ?? context.read<AppProvider>();
+      final sourceNotes = _tagIndex.allVisibleNotes.isNotEmpty
+          ? _tagIndex.allVisibleNotes
+          : provider.notes;
       final data = DesktopCommandPaletteData(
         notes: <DesktopPaletteNote>[
-          for (final note in provider.notes)
+          for (final note in sourceNotes)
             DesktopPaletteNote(
               id: note.id,
               title: DesktopNoteText.titleOf(note.content),
               firstTag: note.tags.isEmpty ? null : note.tags.first,
+              tags: note.tags,
             ),
         ],
         tags: <DesktopPaletteTag>[
@@ -1007,7 +1014,15 @@ class _DesktopShellState extends State<DesktopShell>
         context,
         data: data,
         onSelectNote: (id) {
-          final note = provider.getNoteById(id);
+          var note = provider.getNoteById(id) ?? _workspace.cachedNoteFor(id);
+          if (note == null) {
+            for (final candidate in _tagIndex.allVisibleNotes) {
+              if (candidate.id == id) {
+                note = candidate;
+                break;
+              }
+            }
+          }
           if (note != null) {
             unawaited(_selectNote(note));
           }
@@ -1043,6 +1058,35 @@ class _DesktopShellState extends State<DesktopShell>
         onOpenInNewTab: _openInNewTab,
       );
 
+  bool _handleGlobalShortcutKey(KeyEvent event) {
+    if (!mounted ||
+        _workspace.settingsOpen ||
+        _paletteOpen ||
+        event is! KeyDownEvent) {
+      return false;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return false;
+    }
+    // 不吞 Esc：留给弹窗、浮层、查找栏、补全菜单与 CallbackShortcuts 按焦点优先级处理。
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      return false;
+    }
+    // 光标在编辑区内时，Ctrl+/ 交给编辑区切换实时渲染 / 纯源码。
+    if (event.logicalKey == LogicalKeyboardKey.slash &&
+        (_editorKey.currentState?.hasEditorFocus ?? false)) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    for (final entry in _shortcuts().entries) {
+      if (entry.key.accepts(event, keyboard)) {
+        entry.value();
+        return true;
+      }
+    }
+    return false;
+  }
+
   Map<ShortcutActivator, VoidCallback> _shortcuts() =>
       buildDesktopShellShortcuts(
         onNewNote: () => unawaited(_startNewNote()),
@@ -1076,7 +1120,10 @@ class _DesktopShellState extends State<DesktopShell>
               return CallbackShortcuts(
                 bindings: settingsOpen
                     ? const <ShortcutActivator, VoidCallback>{}
-                    : _shortcuts(),
+                    : <ShortcutActivator, VoidCallback>{
+                        const SingleActivator(LogicalKeyboardKey.escape):
+                            _handleEscape,
+                      },
                 child: Focus(
                   focusNode: _shellFocusNode,
                   autofocus: true,

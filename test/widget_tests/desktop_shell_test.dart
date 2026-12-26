@@ -456,7 +456,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除笔记'));
+    final deleteItem = find.text('删除笔记');
+    await tester.ensureVisible(deleteItem);
+    await tester.pumpAndSettle();
+    await tester.tap(deleteItem);
     await tester.pumpAndSettle();
     expect(find.text('删除这篇笔记？'), findsOneWidget);
 
@@ -793,7 +796,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除笔记'));
+    final deleteItem = find.text('删除笔记');
+    await tester.ensureVisible(deleteItem);
+    await tester.pumpAndSettle();
+    await tester.tap(deleteItem);
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
     await tester.pumpAndSettle();
@@ -937,5 +943,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('desktop-settings-page')), findsNothing);
     expect(_searchField, findsOneWidget, reason: '退出后回到三栏壳');
+  });
+
+  testWidgets('全局快捷键 Ctrl+N 在焦点位于其他控件时仍能触发新建笔记', (tester) async {
+    final note = _note('n1', '第一篇笔记');
+    final provider = _DesktopProvider(<Note>[note]);
+    addTearDown(provider.dispose);
+
+    await _pumpShell(tester, provider, width: 1280, height: 800);
+    await tester.pumpAndSettle();
+
+    // 让焦点落在搜索框，而不是壳层根节点。
+    await tester.tap(_searchField);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('新建笔记'), findsWidgets);
   });
 }

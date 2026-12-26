@@ -5,6 +5,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/views/desktop_embedded_workspace.dart';
 
 Future<void> _pump(
@@ -91,5 +92,56 @@ void main() {
       await _pump(tester, width: width);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('根容器使用 DesktopTokens.paperSurface 底色且无限宽时铺满可用宽度', (tester) async {
+    tester.view.physicalSize = const Size(1200, 700);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+          useMaterial3: true,
+        ),
+        home: const Scaffold(
+          body: SizedBox(
+            width: 1200,
+            height: 700,
+            child: DesktopEmbeddedWorkspace(
+              title: 'AI 洞察',
+              maxContentWidth: double.infinity,
+              scrollable: false,
+              padding: EdgeInsets.zero,
+              child: ColoredBox(
+                key: ValueKey('full-width-child'),
+                color: Colors.transparent,
+                child: SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final workspaceContext =
+        tester.element(find.byType(DesktopEmbeddedWorkspace));
+    final rootBox = tester.widget<ColoredBox>(
+      find
+          .descendant(
+            of: find.byType(DesktopEmbeddedWorkspace),
+            matching: find.byType(ColoredBox),
+          )
+          .first,
+    );
+    expect(rootBox.color, DesktopTokens.paperSurface(workspaceContext));
+
+    final childWidth =
+        tester.getSize(find.byKey(const ValueKey('full-width-child'))).width;
+    expect(childWidth, 1200);
+    expect(tester.takeException(), isNull);
   });
 }

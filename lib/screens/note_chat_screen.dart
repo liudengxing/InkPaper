@@ -385,12 +385,17 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final backgroundColor = widget.embedded
+        ? DesktopTokens.paperSurface(context)
+        : (isDarkMode
+            ? AppTheme.darkBackgroundColor
+            : AppTheme.backgroundColor);
+    final textColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : (isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87);
+    final iconColor = widget.embedded
+        ? DesktopTokens.accent(context)
+        : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
 
     return Scaffold(
       key: _scaffoldKey,
@@ -479,12 +484,25 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                   ListView.builder(
                     controller: _scrollController,
                     // 角色浮在列表上，消息仍可滑到它身下。
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    padding: widget.embedded
+                        ? const EdgeInsets.fromLTRB(32, 20, 32, 20)
+                        : const EdgeInsets.fromLTRB(16, 12, 16, 12),
                     itemCount: _messages.length,
-                    itemBuilder: (context, index) => _buildBubble(
-                      _messages[index],
-                      isDarkMode,
-                    ),
+                    itemBuilder: (context, index) {
+                      final bubble = _buildBubble(
+                        _messages[index],
+                        isDarkMode,
+                      );
+                      if (!widget.embedded) {
+                        return bubble;
+                      }
+                      return Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 780),
+                          child: bubble,
+                        ),
+                      );
+                    },
                   ),
                 // 消息区下边就是输入面板上边，自动跟随安全区、键盘和输入高度。
                 if (Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
@@ -512,9 +530,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final accent = DesktopTokens.accent(context);
     final hasActiveRange = _range.isActive || _selectedTags.isNotEmpty;
     return Container(
-      height: 40,
+      height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
+        color: DesktopTokens.paperSurface(context),
         border: Border(
           bottom: BorderSide(color: DesktopTokens.hairline(context)),
         ),
@@ -528,11 +547,16 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                     _contextLabel(_lastContext!),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: DesktopText.meta(context).copyWith(fontSize: 11.5),
+                    style: DesktopText.meta(context).copyWith(
+                      fontSize: 11.5,
+                      color: DesktopTokens.inkTertiary(context),
+                    ),
                   ),
           ),
           const SizedBox(width: 8),
           InkWell(
+            borderRadius: BorderRadius.circular(6),
+            hoverColor: DesktopTokens.hover(context),
             onTap: _isSending ? null : _pickRange,
             child: SizedBox(
               height: 32,
@@ -578,91 +602,159 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   }
 
   Widget _buildEmptyState(bool isDarkMode) {
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
-    final secondaryColor = isDarkMode ? Colors.grey[400] : Colors.grey[600];
-    final accent =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final textColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : (isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87);
+    final secondaryColor = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : (isDarkMode ? Colors.grey[400] : Colors.grey[600]);
+    final accent = widget.embedded
+        ? DesktopTokens.accent(context)
+        : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
     final noteCountText = _range.isActive
         ? '本机${_range.label}的笔记'
         : (_totalNoteCount > 0 ? '本机 $_totalNoteCount 条笔记' : '本机全部笔记');
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 40, 20, 20),
-      children: [
-        // 与首页右上角「问笔记」入口同一枚官方 DeepSeek logo 资产
-        Image.asset(
-          'assets/images/deepseek_logo.png',
-          width: 56,
-          height: 56,
-          fit: BoxFit.contain,
+    final children = <Widget>[
+      // 与首页右上角「问笔记」入口同一枚官方 DeepSeek logo 资产
+      Image.asset(
+        'assets/images/deepseek_logo.png',
+        width: 56,
+        height: 56,
+        fit: BoxFit.contain,
+      ),
+      const SizedBox(height: 18),
+      Text(
+        '就你的笔记问点什么',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 18,
+          fontWeight: FontWeight.w600,
+          color: textColor,
         ),
-        const SizedBox(height: 18),
-        Text(
-          '就你的笔记问点什么',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        '会把$noteCountText（不含图片）作为资料交给 AI，'
+        '回答只依据这些内容。',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 13, color: secondaryColor, height: 1.5),
+      ),
+      const SizedBox(height: 24),
+      Text(
+        '试试这些',
+        style: TextStyle(
+          fontSize: 12,
+          color: widget.embedded
+              ? DesktopTokens.inkTertiary(context)
+              : secondaryColor,
         ),
-        const SizedBox(height: 8),
-        Text(
-          '会把$noteCountText（不含图片）作为资料交给 AI，'
-          '回答只依据这些内容。',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 13, color: secondaryColor, height: 1.5),
-        ),
-        const SizedBox(height: 24),
-        Text(
-          '试试这些',
-          style: TextStyle(fontSize: 12, color: secondaryColor),
-        ),
-        const SizedBox(height: 10),
-        for (final suggestion in _suggestions)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: GestureDetector(
-              onTap: () => _send(suggestion),
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(
-                  color: isDarkMode ? AppTheme.darkCardColor : Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: isDarkMode
-                        ? Colors.white.withValues(alpha: 0.06)
-                        : Colors.black.withValues(alpha: 0.05),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        suggestion,
-                        style: TextStyle(fontSize: 14, color: textColor),
+      ),
+      const SizedBox(height: 10),
+      for (final suggestion in _suggestions)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: widget.embedded
+              ? Material(
+                  color: DesktopTokens.noteCardSurface(context),
+                  borderRadius: BorderRadius.circular(10),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => _send(suggestion),
+                    hoverColor: DesktopTokens.hover(context),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: DesktopTokens.noteCardBorder(context),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              suggestion,
+                              style: TextStyle(fontSize: 14, color: textColor),
+                            ),
+                          ),
+                          SettingsIcon(
+                            SettingsGlyph.chevronRight,
+                            size: 16,
+                            color: accent,
+                          ),
+                        ],
                       ),
                     ),
-                    Icon(Icons.north_east_rounded, size: 16, color: accent),
-                  ],
+                  ),
+                )
+              : GestureDetector(
+                  onTap: () => _send(suggestion),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDarkMode ? AppTheme.darkCardColor : Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isDarkMode
+                            ? Colors.white.withValues(alpha: 0.06)
+                            : Colors.black.withValues(alpha: 0.05),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            suggestion,
+                            style: TextStyle(fontSize: 14, color: textColor),
+                          ),
+                        ),
+                        Icon(Icons.north_east_rounded, size: 16, color: accent),
+                      ],
+                    ),
+                  ),
                 ),
-              ),
+        ),
+    ];
+
+    if (widget.embedded) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 48, 32, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
             ),
           ),
-      ],
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 40, 20, 20),
+      children: children,
     );
   }
 
   Widget _buildBubble(_ChatMessage message, bool isDarkMode) {
-    final accent =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
+    final accent = widget.embedded
+        ? DesktopTokens.accent(context)
+        : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
+    final cardColor = widget.embedded
+        ? DesktopTokens.noteCardSurface(context)
+        : (isDarkMode ? AppTheme.darkCardColor : Colors.white);
 
     if (message.isUser) {
       return Align(
@@ -786,11 +878,17 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       onPressed: () => _copy(message.text),
-                      icon: Icon(
-                        Icons.copy_rounded,
-                        size: 14,
-                        color: Colors.white.withValues(alpha: 0.75),
-                      ),
+                      icon: widget.embedded
+                          ? SettingsIcon(
+                              SettingsGlyph.copy,
+                              size: 14,
+                              color: Colors.white.withValues(alpha: 0.75),
+                            )
+                          : Icon(
+                              Icons.copy_rounded,
+                              size: 14,
+                              color: Colors.white.withValues(alpha: 0.75),
+                            ),
                       label: Text(
                         '复制',
                         style: TextStyle(
@@ -823,90 +921,119 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   }
 
   Widget _buildInputBar(bool isDarkMode) {
-    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
-    final accent =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final cardColor = widget.embedded
+        ? DesktopTokens.noteCardSurface(context)
+        : (isDarkMode ? AppTheme.darkCardColor : Colors.white);
+    final textColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : (isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87);
+    final accent = widget.embedded
+        ? DesktopTokens.accent(context)
+        : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Container(
+            constraints: const BoxConstraints(maxHeight: 120),
+            decoration: BoxDecoration(
+              color: cardColor,
+              borderRadius: BorderRadius.circular(widget.embedded ? 12 : 20),
+              border: Border.all(
+                color: widget.embedded
+                    ? DesktopTokens.noteCardBorder(context)
+                    : (isDarkMode
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.06)),
+              ),
+            ),
+            child: TextField(
+              controller: _inputController,
+              focusNode: _inputFocusNode,
+              minLines: 1,
+              maxLines: 4,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _send(),
+              style: TextStyle(fontSize: 14, color: textColor),
+              decoration: InputDecoration(
+                hintText: AppLocalizationsSimple.of(context)?.askNotesHint ??
+                    '问问你的笔记…',
+                hintStyle: TextStyle(
+                  fontSize: 14,
+                  color: widget.embedded
+                      ? DesktopTokens.inkTertiary(context)
+                      : Colors.grey[500],
+                ),
+                border: InputBorder.none,
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        GestureDetector(
+          onTap: _isSending ? null : _send,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: _isSending ? accent.withValues(alpha: 0.4) : accent,
+              shape: BoxShape.circle,
+            ),
+            child: widget.embedded
+                ? Center(
+                    child: SettingsIcon(
+                      _isSending ? SettingsGlyph.clock : SettingsGlyph.arrowUp,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  )
+                : Icon(
+                    _isSending
+                        ? Icons.hourglass_top_rounded
+                        : Icons.arrow_upward_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+          ),
+        ),
+      ],
+    );
 
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        padding: widget.embedded
+            ? const EdgeInsets.fromLTRB(32, 10, 32, 12)
+            : const EdgeInsets.fromLTRB(12, 8, 12, 8),
         decoration: BoxDecoration(
-          color: isDarkMode
-              ? AppTheme.darkBackgroundColor
-              : AppTheme.backgroundColor,
+          color: widget.embedded
+              ? DesktopTokens.paperSurface(context)
+              : (isDarkMode
+                  ? AppTheme.darkBackgroundColor
+                  : AppTheme.backgroundColor),
           border: Border(
             top: BorderSide(
-              color: isDarkMode
-                  ? Colors.white.withValues(alpha: 0.06)
-                  : Colors.black.withValues(alpha: 0.05),
+              color: widget.embedded
+                  ? DesktopTokens.hairline(context)
+                  : (isDarkMode
+                      ? Colors.white.withValues(alpha: 0.06)
+                      : Colors.black.withValues(alpha: 0.05)),
             ),
           ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Container(
-                constraints: const BoxConstraints(maxHeight: 120),
-                decoration: BoxDecoration(
-                  color: cardColor,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isDarkMode
-                        ? Colors.white.withValues(alpha: 0.08)
-                        : Colors.black.withValues(alpha: 0.06),
-                  ),
+        child: widget.embedded
+            ? Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 780),
+                  child: row,
                 ),
-                child: TextField(
-                  controller: _inputController,
-                  focusNode: _inputFocusNode,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                  style: TextStyle(fontSize: 14, color: textColor),
-                  decoration: InputDecoration(
-                    hintText:
-                        AppLocalizationsSimple.of(context)?.askNotesHint ??
-                            '问问你的笔记…',
-                    hintStyle: TextStyle(
-                      fontSize: 14,
-                      color: isDarkMode ? Colors.grey[500] : Colors.grey[500],
-                    ),
-                    border: InputBorder.none,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _isSending ? null : _send,
-              child: Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: _isSending ? accent.withValues(alpha: 0.4) : accent,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  _isSending
-                      ? Icons.hourglass_top_rounded
-                      : Icons.arrow_upward_rounded,
-                  color: Colors.white,
-                  size: 20,
-                ),
-              ),
-            ),
-          ],
-        ),
+              )
+            : row,
       ),
     );
   }

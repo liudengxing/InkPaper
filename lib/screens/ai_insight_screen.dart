@@ -274,12 +274,19 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizationsSimple.of(context);
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final iconColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final backgroundColor = widget.embedded
+        ? DesktopTokens.paperSurface(context)
+        : (isDarkMode
+            ? AppTheme.darkBackgroundColor
+            : AppTheme.backgroundColor);
+    final textColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : (isDarkMode
+            ? AppTheme.darkTextPrimaryColor
+            : AppTheme.textPrimaryColor);
+    final iconColor = widget.embedded
+        ? DesktopTokens.accent(context)
+        : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
     final showResult = _result != null || _generating || _error != null;
     // 结果页是「洞察页里的第二层」，不是独立页面：系统返回应该退回视角
     // 列表，而不是一路退到笔记列表。生成中不拦——用户想中断就让他走。
@@ -373,9 +380,10 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   Widget _buildEmbeddedToolbar(bool showResult) {
     final accent = DesktopTokens.accent(context);
     return Container(
-      height: 40,
+      height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
+        color: DesktopTokens.paperSurface(context),
         border: Border(
           bottom: BorderSide(color: DesktopTokens.hairline(context)),
         ),
@@ -396,6 +404,8 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
           Tooltip(
             message: '历史记录',
             child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              hoverColor: DesktopTokens.hover(context),
               onTap: _openHistory,
               child: SizedBox(
                 height: 32,
@@ -429,67 +439,92 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   Widget _buildPicker(AppLocalizationsSimple? l10n) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final muted = colorScheme.onSurfaceVariant;
-    return ListView(
-      padding: _pagePadding,
-      children: [
-        // 分析范围 + 历史入口并排：历史是「回顾已经发生过的事」，
-        // 和范围选择同属「这次看哪些」的上下文，放在一行里不打断列表。
-        Row(
-          children: [
-            Expanded(child: _buildScopeRow(l10n)),
-            const SizedBox(width: 10),
-            _buildHistoryEntry(),
-          ],
+    final muted = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : colorScheme.onSurfaceVariant;
+    final titleColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : colorScheme.onSurface;
+    final children = <Widget>[
+      // 分析范围 + 历史入口并排：历史是「回顾已经发生过的事」，
+      // 和范围选择同属「这次看哪些」的上下文，放在一行里不打断列表。
+      Row(
+        children: [
+          Expanded(child: _buildScopeRow(l10n)),
+          const SizedBox(width: 10),
+          _buildHistoryEntry(),
+        ],
+      ),
+      const SizedBox(height: 26),
+      Text(
+        l10n?.aiInsightPickLens ?? '选择一个视角，开始洞察',
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontSize: 21,
+          height: 1.25,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.2,
+          color: titleColor,
         ),
-        const SizedBox(height: 26),
-        Text(
-          l10n?.aiInsightPickLens ?? '选择一个视角，开始洞察',
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontSize: 21,
-            height: 1.25,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.2,
-          ),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        '同一个你，换个视角看，会得出不同的结论。',
+        style: theme.textTheme.bodySmall?.copyWith(
+          fontSize: 12.5,
+          height: 1.5,
+          color: widget.embedded
+              ? DesktopTokens.inkSecondary(context)
+              : muted.withValues(alpha: 0.85),
         ),
-        const SizedBox(height: 6),
-        Text(
-          '同一个你，换个视角看，会得出不同的结论。',
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontSize: 12.5,
-            height: 1.5,
-            color: muted.withValues(alpha: 0.85),
-          ),
-        ),
-        const SizedBox(height: 16),
-        if (_loadingLenses)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else ...[
-          // flomo 的模板是纵向一条一条排的（一行一个视角），不是双列方块。
-          // 行式列表还能让描述写满整行宽度，不再被半宽卡切碎。
-          for (var i = 0; i < _lenses.length; i++) ...[
-            if (i > 0) const SizedBox(height: _rowGap),
-            _buildLensRow(
-              _lenses[i],
-              onLongPress: () => _showLensMenu(_lenses[i]),
-            ),
-          ],
-          const SizedBox(height: _rowGap),
-          _buildAddLensRow(l10n),
-          const SizedBox(height: 20),
-          Text(
-            '长按视角可以查看或修改它的提示词。',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 11.5,
-              color: muted.withValues(alpha: 0.7),
-            ),
+      ),
+      const SizedBox(height: 16),
+      if (_loadingLenses)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 40),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else ...[
+        // flomo 的模板是纵向一条一条排的（一行一个视角），不是双列方块。
+        // 行式列表还能让描述写满整行宽度，不再被半宽卡切碎。
+        for (var i = 0; i < _lenses.length; i++) ...[
+          if (i > 0) const SizedBox(height: _rowGap),
+          _buildLensRow(
+            _lenses[i],
+            onLongPress: () => _showLensMenu(_lenses[i]),
           ),
         ],
+        const SizedBox(height: _rowGap),
+        _buildAddLensRow(l10n),
+        const SizedBox(height: 20),
+        Text(
+          '长按视角可以查看或修改它的提示词。',
+          textAlign: TextAlign.center,
+          style: theme.textTheme.bodySmall?.copyWith(
+            fontSize: 11.5,
+            color: widget.embedded
+                ? DesktopTokens.inkTertiary(context)
+                : muted.withValues(alpha: 0.7),
+          ),
+        ),
       ],
+    ];
+    if (widget.embedded) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 24, 32, 40),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 780),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
+          ),
+        ),
+      );
+    }
+    return ListView(
+      padding: _pagePadding,
+      children: children,
     );
   }
 
@@ -497,9 +532,11 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
 
   /// 卡片底：浅色纯白，深色用卡片色。不用 surfaceContainerHighest ——
   /// 深色下它偏蓝，和 flomo 的中性灰不是一回事。
-  Color get _cardFill => _isDark ? AppTheme.darkCardColor : Colors.white;
+  Color get _cardFill => widget.embedded
+      ? DesktopTokens.noteCardSurface(context)
+      : (_isDark ? AppTheme.darkCardColor : Colors.white);
 
-  List<BoxShadow> get _cardShadow => _isDark
+  List<BoxShadow> get _cardShadow => (widget.embedded || _isDark)
       ? const []
       : [
           BoxShadow(
@@ -510,22 +547,28 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
         ];
 
   /// 所有行共用的白卡外壳：12dp 圆角 + 极浅阴影，点按有水波纹。
+  /// 桌面内嵌模式下对齐 Clean Paper Desk v2.0：10px 圆角 + 1px 发丝描边 + 无阴影。
   Widget _rowCard({
     required Widget child,
     required VoidCallback? onTap,
     VoidCallback? onLongPress,
   }) {
+    final radius = widget.embedded ? 10.0 : _cardRadius;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: _cardFill,
-        borderRadius: BorderRadius.circular(_cardRadius),
+        borderRadius: BorderRadius.circular(radius),
+        border: widget.embedded
+            ? Border.all(color: DesktopTokens.noteCardBorder(context))
+            : null,
         boxShadow: _cardShadow,
       ),
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(_cardRadius),
+        borderRadius: BorderRadius.circular(radius),
         child: InkWell(
-          borderRadius: BorderRadius.circular(_cardRadius),
+          borderRadius: BorderRadius.circular(radius),
+          hoverColor: widget.embedded ? DesktopTokens.hover(context) : null,
           onTap: onTap,
           onLongPress: onLongPress,
           child: child,
@@ -538,22 +581,35 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   /// 不用一排 ChoiceChip —— 四个选项在小屏会折成两排，视觉很碎。
   Widget _buildScopeRow(AppLocalizationsSimple? l10n) {
     final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final muted = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : theme.colorScheme.onSurfaceVariant;
+    final primaryText = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : theme.colorScheme.onSurface;
     return _rowCard(
       onTap: _generating ? null : () => _showRangePicker(l10n),
       child: SizedBox(
-        height: 52,
+        height: widget.embedded ? 46 : 52,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             children: [
-              Icon(Icons.tune_rounded, size: 16, color: muted),
+              if (widget.embedded)
+                SettingsIcon(
+                  SettingsGlyph.tune,
+                  size: 16,
+                  color: DesktopTokens.icon(context),
+                )
+              else
+                Icon(Icons.tune_rounded, size: 16, color: muted),
               const SizedBox(width: 10),
               Text(
                 l10n?.aiInsightScope ?? '分析范围',
                 style: theme.textTheme.bodyMedium?.copyWith(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
+                  color: primaryText,
                 ),
               ),
               const Spacer(),
@@ -564,8 +620,15 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
                   color: muted,
                 ),
               ),
-              const SizedBox(width: 2),
-              Icon(Icons.chevron_right_rounded, size: 18, color: muted),
+              const SizedBox(width: 4),
+              if (widget.embedded)
+                SettingsIcon(
+                  SettingsGlyph.chevronRight,
+                  size: 15,
+                  color: DesktopTokens.faint(context),
+                )
+              else
+                Icon(Icons.chevron_right_rounded, size: 18, color: muted),
             ],
           ),
         ),
@@ -592,22 +655,35 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
 
   Widget _buildHistoryEntry() {
     final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final muted = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : theme.colorScheme.onSurfaceVariant;
+    final primaryText = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : theme.colorScheme.onSurface;
     return SizedBox(
       width: 88,
-      height: 52,
+      height: widget.embedded ? 46 : 52,
       child: _rowCard(
         onTap: _openHistory,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.history_rounded, size: 16, color: muted),
+            if (widget.embedded)
+              SettingsIcon(
+                SettingsGlyph.history,
+                size: 16,
+                color: DesktopTokens.icon(context),
+              )
+            else
+              Icon(Icons.history_rounded, size: 16, color: muted),
             const SizedBox(width: 6),
             Text(
               '历史',
               style: theme.textTheme.bodyMedium?.copyWith(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
+                color: primaryText,
               ),
             ),
           ],
@@ -649,7 +725,14 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   Widget _buildLensRow(InsightLens lens, {required VoidCallback onLongPress}) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final muted = colorScheme.onSurfaceVariant;
+    final muted = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : colorScheme.onSurfaceVariant;
+    final accent =
+        widget.embedded ? DesktopTokens.accent(context) : colorScheme.primary;
+    final titleColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : colorScheme.onSurface;
     return _rowCard(
       onTap: () => _generate(lens),
       onLongPress: onLongPress,
@@ -662,7 +745,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
               child: Icon(
                 lens.icon.icon,
                 size: 22,
-                color: colorScheme.primary,
+                color: accent,
               ),
             ),
             const SizedBox(width: 12),
@@ -682,6 +765,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
                             height: 1.2,
                             fontWeight: FontWeight.w600,
                             letterSpacing: -0.1,
+                            color: titleColor,
                           ),
                         ),
                       ),
@@ -692,7 +776,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
                           width: 5,
                           height: 5,
                           decoration: BoxDecoration(
-                            color: colorScheme.primary.withValues(alpha: 0.6),
+                            color: accent.withValues(alpha: 0.6),
                             shape: BoxShape.circle,
                           ),
                         ),
@@ -707,7 +791,9 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontSize: 12.5,
                       height: 1.45,
-                      color: muted.withValues(alpha: 0.85),
+                      color: widget.embedded
+                          ? DesktopTokens.inkSecondary(context)
+                          : muted.withValues(alpha: 0.85),
                     ),
                   ),
                   // 行里不回署名：内置视角全是「by InkPaper」，纯噪音；
@@ -716,11 +802,18 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
               ),
             ),
             const SizedBox(width: 6),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: muted.withValues(alpha: 0.45),
-            ),
+            if (widget.embedded)
+              SettingsIcon(
+                SettingsGlyph.chevronRight,
+                size: 16,
+                color: DesktopTokens.faint(context),
+              )
+            else
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: muted.withValues(alpha: 0.45),
+              ),
           ],
         ),
       ),
@@ -729,7 +822,9 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
 
   Widget _buildAddLensRow(AppLocalizationsSimple? l10n) {
     final theme = Theme.of(context);
-    final muted = theme.colorScheme.onSurfaceVariant;
+    final muted = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : theme.colorScheme.onSurfaceVariant;
     return _rowCard(
       onTap: () => _editLensDialog(l10n),
       child: Padding(
@@ -738,11 +833,19 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
           children: [
             SizedBox(
               width: _iconSlot,
-              child: Icon(
-                Icons.add_rounded,
-                size: 20,
-                color: muted.withValues(alpha: 0.5),
-              ),
+              child: widget.embedded
+                  ? Center(
+                      child: SettingsIcon(
+                        SettingsGlyph.plus,
+                        size: 18,
+                        color: DesktopTokens.inkTertiary(context),
+                      ),
+                    )
+                  : Icon(
+                      Icons.add_rounded,
+                      size: 20,
+                      color: muted.withValues(alpha: 0.5),
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -755,11 +858,18 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
                 ),
               ),
             ),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 18,
-              color: muted.withValues(alpha: 0.45),
-            ),
+            if (widget.embedded)
+              SettingsIcon(
+                SettingsGlyph.chevronRight,
+                size: 16,
+                color: DesktopTokens.faint(context),
+              )
+            else
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: muted.withValues(alpha: 0.45),
+              ),
           ],
         ),
       ),
@@ -822,134 +932,168 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   Widget _buildResultView(AppLocalizationsSimple? l10n) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
-    final muted = colorScheme.onSurfaceVariant;
+    final muted = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : colorScheme.onSurfaceVariant;
+    final accent =
+        widget.embedded ? DesktopTokens.accent(context) : colorScheme.primary;
     final result = _result!;
     final lens = _activeLens;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
-      children: [
-        // 小标 + 条数，给下面的大标题做语境。
-        // 模型给了标题时，大标题就是标题句，视角名降到小标里（否则视角名就
-        // 丢了）；模型没给标题时，大标题退回视角名，小标只写 AI Insight，
-        // 两行都写视角名等于说了两遍。
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                result.title.isEmpty
-                    ? 'AI Insight'
-                    : 'AI Insight · ${lens?.name ?? '洞察'}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.6,
-                  color: colorScheme.primary.withValues(alpha: 0.85),
-                ),
-              ),
-            ),
-            Text(
-              '${result.noteCount} 条笔记',
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 11.5,
-                color: muted.withValues(alpha: 0.7),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Text(
-          result.title.isEmpty ? (lens?.name ?? '洞察') : result.title,
-          style: theme.textTheme.headlineSmall?.copyWith(
-            fontSize: 21,
-            height: 1.32,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.2,
-          ),
-        ),
-        if (result.truncated)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
+    final children = <Widget>[
+      // 小标 + 条数，给下面的大标题做语境。
+      // 模型给了标题时，大标题就是标题句，视角名降到小标里（否则视角名就
+      // 丢了）；模型没给标题时，大标题退回视角名，小标只写 AI Insight，
+      // 两行都写视角名等于说了两遍。
+      Row(
+        children: [
+          Expanded(
             child: Text(
-              '库内共 ${result.totalCandidates} 条可分析的笔记，按时间加权抽取了其中 ${result.noteCount} 条。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontSize: 11.5,
-                height: 1.5,
-                color: muted.withValues(alpha: 0.75),
+              result.title.isEmpty
+                  ? 'AI Insight'
+                  : 'AI Insight · ${lens?.name ?? '洞察'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.6,
+                color: accent.withValues(alpha: 0.85),
               ),
             ),
           ),
-        if (result.summary.trim().isNotEmpty) ...[
-          const SizedBox(height: 16),
-          InsightSummaryCard(
-            summary: result.summary.trim(),
-            style: _bodyStyle(theme),
+          Text(
+            '${result.noteCount} 条笔记',
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 11.5,
+              color: widget.embedded
+                  ? DesktopTokens.inkTertiary(context)
+                  : muted.withValues(alpha: 0.7),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Text(
+        result.title.isEmpty ? (lens?.name ?? '洞察') : result.title,
+        style: theme.textTheme.headlineSmall?.copyWith(
+          fontSize: 21,
+          height: 1.32,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.2,
+          color: widget.embedded ? DesktopTokens.inkPrimary(context) : null,
+        ),
+      ),
+      if (result.truncated)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            '库内共 ${result.totalCandidates} 条可分析的笔记，按时间加权抽取了其中 ${result.noteCount} 条。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 11.5,
+              height: 1.5,
+              color: muted.withValues(alpha: 0.75),
+            ),
+          ),
+        ),
+      if (result.summary.trim().isNotEmpty) ...[
+        const SizedBox(height: 16),
+        InsightSummaryCard(
+          summary: result.summary.trim(),
+          style: _bodyStyle(theme),
+          recognizers: _refRecognizers,
+          onTapRef: (index) => _showSource(result, index),
+        ),
+      ],
+      if (result.reasoning.trim().isNotEmpty) ...[
+        const SizedBox(height: 16),
+        InsightReasoningPanel(reasoning: result.reasoning.trim()),
+      ],
+      const SizedBox(height: 20),
+      // 一小段短线代替整条 Divider：断点更轻，不打断阅读
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          width: 40,
+          height: 1.5,
+          color: accent.withValues(alpha: 0.25),
+        ),
+      ),
+      const SizedBox(height: 20),
+      // 用 Text.rich 而不是 SelectableText：编辑控件里的 span recognizer
+      // 不参与点击分发，角标就点不开了。复制全文有下面的按钮兼顾。
+      Text.rich(
+        TextSpan(
+          children: buildInsightSpans(
+            result.text,
+            _bodyStyle(theme),
+            colorScheme,
             recognizers: _refRecognizers,
             onTapRef: (index) => _showSource(result, index),
           ),
+        ),
+        style: _bodyStyle(theme),
+      ),
+      const SizedBox(height: 32),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          FilledButton.tonalIcon(
+            onPressed: _copyResult,
+            icon: widget.embedded
+                ? SettingsIcon(SettingsGlyph.copy, size: 16, color: accent)
+                : const Icon(Icons.copy_rounded, size: 18),
+            label: Text(l10n?.aiInsightCopy ?? '复制全文'),
+          ),
+          TextButton.icon(
+            onPressed: lens == null ? null : () => _generate(lens),
+            icon: widget.embedded
+                ? SettingsIcon(SettingsGlyph.refresh, size: 16, color: accent)
+                : const Icon(Icons.refresh_rounded, size: 18),
+            label: Text(l10n?.aiInsightRegenerate ?? '重新生成'),
+          ),
+          TextButton.icon(
+            onPressed: _backToPicker,
+            icon: widget.embedded
+                ? SettingsIcon(
+                    SettingsGlyph.chevronLeft,
+                    size: 16,
+                    color: accent,
+                  )
+                : const Icon(Icons.swap_horiz_rounded, size: 18),
+            label: Text(l10n?.aiInsightSwitchLens ?? '换个视角'),
+          ),
         ],
-        if (result.reasoning.trim().isNotEmpty) ...[
-          const SizedBox(height: 16),
-          InsightReasoningPanel(reasoning: result.reasoning.trim()),
-        ],
-        const SizedBox(height: 20),
-        // 一小段短线代替整条 Divider：断点更轻，不打断阅读
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Container(
-            width: 40,
-            height: 1.5,
-            color: colorScheme.primary.withValues(alpha: 0.25),
-          ),
+      ),
+      const SizedBox(height: 20),
+      Text(
+        '洞察只基于你自己的记录，不是事实判断。有共鸣的部分可以继续想，不认同的部分直接略过。',
+        style: theme.textTheme.bodySmall?.copyWith(
+          fontSize: 11.5,
+          height: 1.5,
+          color: widget.embedded
+              ? DesktopTokens.inkTertiary(context)
+              : muted.withValues(alpha: 0.6),
         ),
-        const SizedBox(height: 20),
-        // 用 Text.rich 而不是 SelectableText：编辑控件里的 span recognizer
-        // 不参与点击分发，角标就点不开了。复制全文有下面的按钮兼顾。
-        Text.rich(
-          TextSpan(
-            children: buildInsightSpans(
-              result.text,
-              _bodyStyle(theme),
-              colorScheme,
-              recognizers: _refRecognizers,
-              onTapRef: (index) => _showSource(result, index),
+      ),
+    ];
+    if (widget.embedded) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 24, 32, 48),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 780),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
             ),
           ),
-          style: _bodyStyle(theme),
         ),
-        const SizedBox(height: 32),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            FilledButton.tonalIcon(
-              onPressed: _copyResult,
-              icon: const Icon(Icons.copy_rounded, size: 18),
-              label: Text(l10n?.aiInsightCopy ?? '复制全文'),
-            ),
-            TextButton.icon(
-              onPressed: lens == null ? null : () => _generate(lens),
-              icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(l10n?.aiInsightRegenerate ?? '重新生成'),
-            ),
-            TextButton.icon(
-              onPressed: _backToPicker,
-              icon: const Icon(Icons.swap_horiz_rounded, size: 18),
-              label: Text(l10n?.aiInsightSwitchLens ?? '换个视角'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        Text(
-          '洞察只基于你自己的记录，不是事实判断。有共鸣的部分可以继续想，不认同的部分直接略过。',
-          style: theme.textTheme.bodySmall?.copyWith(
-            fontSize: 11.5,
-            height: 1.5,
-            color: muted.withValues(alpha: 0.6),
-          ),
-        ),
-      ],
+      );
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
+      children: children,
     );
   }
 

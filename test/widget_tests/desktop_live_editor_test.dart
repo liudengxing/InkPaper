@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,8 +9,12 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_live_editor.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_autocomplete_overlay.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
+import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
+import 'package:inkpaper/utils/attachment_cache.dart';
+import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
 
 Note _makeNote(String id, String content) {
@@ -510,6 +516,82 @@ void main() {
       expect(controller.text.contains('![图2]'), isFalse);
       expect(controller.text.contains('![图3]'), isTrue);
       expect(controller.text.contains('![图4]'), isTrue);
+    });
+
+    test('resolveDesktopLocalImageFile 优先走 AttachmentCache 并回退 file:///', () {
+      final tempDir = Directory.systemTemp.createTempSync('inkpaper_img_test_');
+      addTearDown(() {
+        AttachmentCache.instance.debugSetImagesDir(null);
+        if (tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      });
+
+      final cachedImg = File(p.join(tempDir.path, 'sample.png'))
+        ..writeAsBytesSync(const <int>[0x89, 0x50, 0x4E, 0x47]);
+      AttachmentCache.instance.debugSetImagesDir(tempDir.path);
+
+      final byRelative = resolveDesktopLocalImageFile('images/sample.png');
+      expect(byRelative?.path, cachedImg.path);
+
+      final byFileUri =
+          resolveDesktopLocalImageFile(Uri.file(cachedImg.path).toString());
+      expect(byFileUri?.path, cachedImg.path);
+
+      expect(resolveDesktopLocalImageFile('images/missing.png'), isNull);
+    });
+
+    testWidgets('初始加载或切换至以 #tag 结尾的笔记时不弹出标签补全，且顶栏显示时间戳而无顶部标签行', (tester) async {
+      final noteA = _makeNote('a', '笔记 A\n#碎碎念');
+      final noteB = _makeNote('b', '笔记 B\n#碎碎念');
+      final provider = _FakeProvider(<Note>[noteA, noteB]);
+      final tagIndex = DesktopTagIndexController(
+        fetchVisibleNotes: () async => <Note>[noteA, noteB],
+      );
+      addTearDown(provider.dispose);
+      addTearDown(tagIndex.dispose);
+      await tagIndex.reload();
+
+      Widget buildEditor(Note note) {
+        return MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AppProvider>.value(value: provider),
+            ChangeNotifierProvider<DesktopTagIndexController>.value(
+              value: tagIndex,
+            ),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(
+              colorScheme:
+                  ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: 900,
+                height: 600,
+                child: DesktopEditorPane(
+                  note: note,
+                  onCreated: (_) {},
+                  onDeleted: (_) {},
+                  onCancelDraft: () {},
+                  onTagTap: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildEditor(noteA));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditorAutocompleteOverlay), findsNothing);
+      expect(find.textContaining('创建 '), findsOneWidget);
+      expect(find.text('标签'), findsNothing);
+
+      await tester.pumpWidget(buildEditor(noteB));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditorAutocompleteOverlay), findsNothing);
+      expect(find.textContaining('创建 '), findsOneWidget);
     });
   });
 }

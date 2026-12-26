@@ -34,11 +34,13 @@ class DesktopPaletteNote {
     required this.id,
     required this.title,
     this.firstTag,
+    this.tags = const <String>[],
   });
 
   final String id;
   final String title;
   final String? firstTag;
+  final List<String> tags;
 }
 
 /// 标签条目（切换标签筛选）。
@@ -182,22 +184,34 @@ bool _isAsciiSubsequence(String query, String text) {
   return qi == query.length;
 }
 
+String _stripLeadingHash(String query) {
+  final q = query.trim();
+  return q.startsWith('#') ? q.substring(1).trim() : q;
+}
+
 int? _entryScore(DesktopPaletteEntry entry, String query) {
+  final tagQuery = _stripLeadingHash(query);
   switch (entry.kind) {
     case DesktopPaletteKind.note:
-      final titleScore = fuzzyMatchScore(entry.note!.title, query);
-      final tagScore = entry.note!.firstTag == null
-          ? null
-          : fuzzyMatchScore(entry.note!.firstTag!, query);
-      int? best;
-      for (final score in <int?>[titleScore, tagScore]) {
-        if (score != null && (best == null || score > best)) {
-          best = score;
+      var best = fuzzyMatchScore(entry.note!.title, query);
+      if (tagQuery.isNotEmpty) {
+        final candidates = <String>[
+          if (entry.note!.firstTag != null) entry.note!.firstTag!,
+          ...entry.note!.tags,
+        ];
+        for (final tag in candidates) {
+          final score = fuzzyMatchScore(tag, tagQuery);
+          if (score != null && (best == null || score > best)) {
+            best = score;
+          }
         }
       }
       return best;
     case DesktopPaletteKind.tag:
-      return fuzzyMatchScore(entry.tag!.tag, query);
+      if (tagQuery.isEmpty) {
+        return null;
+      }
+      return fuzzyMatchScore(entry.tag!.tag, tagQuery);
     case DesktopPaletteKind.command:
       return fuzzyMatchScore(entry.command!.label, query);
   }

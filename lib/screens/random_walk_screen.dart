@@ -259,15 +259,34 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
             .any((id) => !pathIds.contains(id) && !_invalid.contains(id)) ??
         false;
     final focus = _path.lastOrNull?.note;
-    final paper = RandomWalkCanvas.paperColor(theme);
+    final paper = widget.embedded
+        ? DesktopTokens.paperSurface(context)
+        : RandomWalkCanvas.paperColor(theme);
     final walkBody = SafeArea(
       child: switch ((focus, _loading, _failed)) {
-        (_, true, _) => const Center(child: CircularProgressIndicator()),
+        (_, true, _) => Center(
+            child: CircularProgressIndicator(
+              color: widget.embedded ? DesktopTokens.accent(context) : null,
+            ),
+          ),
         (_, _, true) => Center(
             child: TextButton.icon(
               onPressed: _start,
-              icon: const Icon(Icons.refresh),
-              label: Text(l10n.randomWalkError),
+              icon: widget.embedded
+                  ? SettingsIcon(
+                      SettingsGlyph.refresh,
+                      size: 16,
+                      color: DesktopTokens.accent(context),
+                    )
+                  : const Icon(Icons.refresh),
+              label: Text(
+                l10n.randomWalkError,
+                style: widget.embedded
+                    ? DesktopText.body(context).copyWith(
+                        color: DesktopTokens.inkSecondary(context),
+                      )
+                    : null,
+              ),
             ),
           ),
         (final note?, _, _) => RandomWalkCanvas(
@@ -285,19 +304,55 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
             onSelect: _select,
             action: TextButton.icon(
               onPressed: _busy ? null : _showRecap,
-              icon: const Icon(Icons.summarize_outlined, size: 19),
-              label: Text(l10n.randomWalkRecap),
+              icon: widget.embedded
+                  ? SettingsIcon(
+                      SettingsGlyph.book,
+                      size: 16,
+                      color: DesktopTokens.accent(context),
+                    )
+                  : const Icon(Icons.summarize_outlined, size: 19),
+              label: Text(
+                l10n.randomWalkRecap,
+                style: widget.embedded
+                    ? DesktopText.body(context).copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: DesktopTokens.accent(context),
+                      )
+                    : null,
+              ),
             ),
             status: _busy
-                ? const SizedBox.square(
+                ? SizedBox.square(
                     dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: widget.embedded
+                          ? DesktopTokens.accent(context)
+                          : null,
+                    ),
                   )
                 : _choices.isEmpty
-                    ? Text(l10n.randomWalkEnd)
+                    ? Text(
+                        l10n.randomWalkEnd,
+                        style: widget.embedded
+                            ? DesktopText.meta(context).copyWith(
+                                color: DesktopTokens.inkTertiary(context),
+                              )
+                            : null,
+                      )
                     : null,
           ),
-        _ => Center(child: Text(l10n.randomWalkEmpty)),
+        _ => Center(
+            child: Text(
+              l10n.randomWalkEmpty,
+              style: widget.embedded
+                  ? DesktopText.meta(context).copyWith(
+                      color: DesktopTokens.inkSecondary(context),
+                    )
+                  : null,
+            ),
+          ),
       },
     );
     return Scaffold(
@@ -337,9 +392,10 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Container(
-                  height: 40,
+                  height: 44,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   decoration: BoxDecoration(
+                    color: DesktopTokens.paperSurface(context),
                     border: Border(
                       bottom: BorderSide(
                         color: DesktopTokens.hairline(context),

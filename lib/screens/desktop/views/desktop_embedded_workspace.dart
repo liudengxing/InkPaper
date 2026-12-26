@@ -54,62 +54,62 @@ class DesktopEmbeddedWorkspace extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(title, style: DesktopText.title(context)),
-                    if (subtitle != null && subtitle!.isNotEmpty) ...[
-                      const SizedBox(height: 3),
-                      Text(subtitle!, style: DesktopText.meta(context)),
+    final fullWidth = maxContentWidth.isInfinite;
+    Widget buildBody() => fullWidth
+        ? child
+        : Align(
+            alignment: centered ? Alignment.topCenter : Alignment.topLeft,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxContentWidth),
+              child: child,
+            ),
+          );
+
+    return ColoredBox(
+      color: DesktopTokens.paperSurface(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(title, style: DesktopText.title(context)),
+                      if (subtitle != null && subtitle!.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(subtitle!, style: DesktopText.meta(context)),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              if (actions.isNotEmpty)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: actions,
-                ),
-            ],
+                if (actions.isNotEmpty)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: actions,
+                  ),
+              ],
+            ),
           ),
-        ),
-        DesktopTokens.hairlineDivider(context),
-        Expanded(
-          child: scrollable
-              ? SingleChildScrollView(
-                  padding: padding,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: maxContentWidth),
-                    child: Align(
-                      alignment:
-                          centered ? Alignment.topCenter : Alignment.topLeft,
-                      child: child,
-                    ),
+          DesktopTokens.hairlineDivider(context),
+          Expanded(
+            child: scrollable
+                ? SingleChildScrollView(
+                    padding: padding,
+                    child: buildBody(),
+                  )
+                : Padding(
+                    padding: padding,
+                    child: buildBody(),
                   ),
-                )
-              : Padding(
-                  padding: padding,
-                  child: Align(
-                    alignment:
-                        centered ? Alignment.topCenter : Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: maxContentWidth),
-                      child: child,
-                    ),
-                  ),
-                ),
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 }

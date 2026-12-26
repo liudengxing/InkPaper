@@ -49,25 +49,25 @@ class DesktopWorkspacePanel extends StatelessWidget {
       case DesktopWorkspaceView.randomWalk:
         return const DesktopEmbeddedWorkspace(
           title: '随机漫步',
-          maxContentWidth: 1040,
+          maxContentWidth: double.infinity,
           scrollable: false,
-          padding: EdgeInsets.fromLTRB(0, 0, 0, 0),
+          padding: EdgeInsets.zero,
           child: RandomWalkScreen(embedded: true),
         );
       case DesktopWorkspaceView.aiInsight:
         return const DesktopEmbeddedWorkspace(
           title: 'AI 洞察',
-          maxContentWidth: 1040,
+          maxContentWidth: double.infinity,
           scrollable: false,
-          padding: EdgeInsets.fromLTRB(0, 0, 0, 0),
+          padding: EdgeInsets.zero,
           child: AiInsightScreen(embedded: true),
         );
       case DesktopWorkspaceView.noteChat:
         return const DesktopEmbeddedWorkspace(
           title: '问笔记',
-          maxContentWidth: 1040,
+          maxContentWidth: double.infinity,
           scrollable: false,
-          padding: EdgeInsets.fromLTRB(0, 0, 0, 0),
+          padding: EdgeInsets.zero,
           child: NoteChatScreen(embedded: true),
         );
       case DesktopWorkspaceView.syncConflict:
@@ -340,6 +340,7 @@ class _ConflictContext {
     required this.localNote,
     required this.copyId,
     required this.remoteContent,
+    required this.hasRemoteCopy,
   });
 
   final Map<String, dynamic> record;
@@ -347,6 +348,7 @@ class _ConflictContext {
   final Note? localNote;
   final String? copyId;
   final String remoteContent;
+  final bool hasRemoteCopy;
 }
 
 class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
@@ -397,6 +399,7 @@ class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
         final copyNote = copyId == null
             ? null
             : await provider.databaseService.getNoteById(copyId);
+        final hasRemoteCopy = copyNote != null;
         final remoteContent =
             copyNote == null ? '' : stripConflictBanner(copyNote.content);
         final localContent = localNote?.content ?? '';
@@ -415,6 +418,7 @@ class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
             reason: record['message']?.toString(),
             conflictCopyId: copyId,
             remoteDeviceName: record['deviceId']?.toString(),
+            hasRemoteCopy: hasRemoteCopy,
           ),
         );
         contexts[entryId] = _ConflictContext(
@@ -423,6 +427,7 @@ class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
           localNote: localNote,
           copyId: copyId,
           remoteContent: remoteContent,
+          hasRemoteCopy: hasRemoteCopy,
         );
       }
       if (!mounted) {
@@ -469,7 +474,7 @@ class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
 
   Future<void> _handleKeepRemote(String id) async {
     final ctx = _contexts[id];
-    if (ctx == null) {
+    if (ctx == null || !ctx.hasRemoteCopy) {
       return;
     }
     if (ctx.localNote != null) {

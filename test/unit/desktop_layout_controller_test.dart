@@ -178,6 +178,35 @@ void main() {
       await controller2.load();
       expect(controller2.viewMode, EditorViewMode.preview);
     });
+
+    test('旧版持久化 split 一次性迁移到 edit，此后显式切换 split 正常保留', () async {
+      final store = _FakeStore()
+        ..strings[DesktopLayoutController.keyEditorViewMode] = 'split';
+      final controller = DesktopLayoutController(store: store);
+      addTearDown(controller.dispose);
+      await controller.load();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.viewMode, EditorViewMode.edit);
+      expect(
+        store.bools[DesktopLayoutController.keyLivePreviewMigrated],
+        isTrue,
+      );
+      expect(
+        store.strings[DesktopLayoutController.keyEditorViewMode],
+        EditorViewMode.edit.persistenceName,
+      );
+      expect(store.bools[DesktopLayoutController.keyPreviewMode], isFalse);
+
+      // 此后用户在 v2.0 显式选择 split，新实例应保持 split。
+      controller.setViewMode(EditorViewMode.split);
+      await Future<void>.delayed(Duration.zero);
+
+      final restored = DesktopLayoutController(store: store);
+      addTearDown(restored.dispose);
+      await restored.load();
+      expect(restored.viewMode, EditorViewMode.split);
+    });
   });
 
   group('DesktopLayoutController 纸面皮肤', () {

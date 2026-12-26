@@ -90,6 +90,10 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 编辑器三态视图持久化键（`edit` / `split` / `preview`）。
   static const String keyEditorViewMode = 'desktop.layout.editorView';
 
+  /// v2.0 单画布 Live Preview 默认迁移标记（仅将旧版 `split` 一次性迁至 `edit`）。
+  static const String keyLivePreviewMigrated =
+      'desktop.layout.livePreviewV2Migrated';
+
   /// 浅色纸面皮肤持久化键（`cleanWhite` / `warmPaper`）。
   static const String keyPaperSkin = 'desktop.layout.paperSkin';
 
@@ -149,6 +153,7 @@ class DesktopLayoutController extends ChangeNotifier {
       final zen = await _store.readBool(keyZenMode);
       final storedViewName = await _store.readString(keyEditorViewMode);
       final legacyPreview = await _store.readBool(keyPreviewMode);
+      final migrated = await _store.readBool(keyLivePreviewMigrated) ?? false;
       final storedSkinName = await _store.readString(keyPaperSkin);
       if (nav != null) {
         _navWidth = _clamp(nav, minNavWidth, maxNavWidth);
@@ -164,7 +169,19 @@ class DesktopLayoutController extends ChangeNotifier {
       }
       final fromName = EditorViewModeX.fromPersistenceName(storedViewName);
       if (fromName != null) {
-        _viewMode = fromName;
+        if (!migrated && fromName == EditorViewMode.split) {
+          _viewMode = EditorViewMode.edit;
+          unawaited(_persistBool(keyLivePreviewMigrated, true));
+          unawaited(
+            _persistString(
+              keyEditorViewMode,
+              EditorViewMode.edit.persistenceName,
+            ),
+          );
+          unawaited(_persistBool(keyPreviewMode, false));
+        } else {
+          _viewMode = fromName;
+        }
       } else if (legacyPreview != null) {
         // 旧布尔键兼容回退：true → 纯阅读预览，false → 纯编辑。
         _viewMode =
@@ -210,6 +227,7 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 切换编辑器三态视图（纯编辑 / 分栏 / 纯阅读）。
   void setViewMode(EditorViewMode mode) {
     _viewMode = mode;
+    unawaited(_persistBool(keyLivePreviewMigrated, true));
     unawaited(_persistString(keyEditorViewMode, mode.persistenceName));
     // 同步旧布尔键：降级回旧版本时仍能识别「是否在预览」。
     unawaited(_persistBool(keyPreviewMode, mode == EditorViewMode.preview));

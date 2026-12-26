@@ -335,7 +335,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.embedded) _buildEmbeddedToolbar(showResult),
+            if (widget.embedded && showResult) _buildEmbeddedToolbar(),
             Expanded(
               child: AnimatedSwitcher(
                 duration: _switchDuration,
@@ -376,9 +376,8 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
     );
   }
 
-  /// 内嵌模式下的单行纸本工具行：历史入口 + 结果态返回视角列表，无返回箭头/汉堡菜单。
-  Widget _buildEmbeddedToolbar(bool showResult) {
-    final accent = DesktopTokens.accent(context);
+  /// 内嵌模式下的单行纸本工具行：仅在结果态提供返回视角列表操作。
+  Widget _buildEmbeddedToolbar() {
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -391,45 +390,12 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          if (showResult) ...[
-            DesktopPaperIconButton(
-              tooltip: '返回视角列表',
-              glyph: SettingsGlyph.chevronLeft,
-              size: 30,
-              iconSize: 16,
-              onTap: _backToPicker,
-            ),
-            const SizedBox(width: 6),
-          ],
-          Tooltip(
-            message: '历史记录',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(6),
-              hoverColor: DesktopTokens.hover(context),
-              onTap: _openHistory,
-              child: SizedBox(
-                height: 32,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SettingsIcon(
-                        SettingsGlyph.history,
-                        size: 15,
-                        color: accent,
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '历史',
-                        style: DesktopText.body(context)
-                            .copyWith(fontSize: 12.5, color: accent),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+          DesktopPaperIconButton(
+            tooltip: '返回视角列表',
+            glyph: SettingsGlyph.chevronLeft,
+            size: 30,
+            iconSize: 16,
+            onTap: _backToPicker,
           ),
         ],
       ),
@@ -661,32 +627,35 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
     final primaryText = widget.embedded
         ? DesktopTokens.inkPrimary(context)
         : theme.colorScheme.onSurface;
-    return SizedBox(
-      width: 88,
-      height: widget.embedded ? 46 : 52,
-      child: _rowCard(
-        onTap: _openHistory,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (widget.embedded)
-              SettingsIcon(
-                SettingsGlyph.history,
-                size: 16,
-                color: DesktopTokens.icon(context),
-              )
-            else
-              Icon(Icons.history_rounded, size: 16, color: muted),
-            const SizedBox(width: 6),
-            Text(
-              '历史',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: primaryText,
+    return Tooltip(
+      message: '历史记录',
+      child: SizedBox(
+        width: 88,
+        height: widget.embedded ? 46 : 52,
+        child: _rowCard(
+          onTap: _openHistory,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.embedded)
+                SettingsIcon(
+                  SettingsGlyph.history,
+                  size: 16,
+                  color: DesktopTokens.icon(context),
+                )
+              else
+                Icon(Icons.history_rounded, size: 16, color: muted),
+              const SizedBox(width: 6),
+              Text(
+                '历史',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: primaryText,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

@@ -443,50 +443,55 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
     if (collapsed) {
       final warning = DesktopTokens.warning(context);
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (webDavSyncing)
-              Center(
-                child: SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: Center(
-                    child: SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: accent,
+            SizedBox(
+              height: 32,
+              child: Center(
+                child: webDavSyncing
+                    ? SizedBox(
+                        width: 28,
+                        height: 28,
+                        child: Center(
+                          child: SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.6,
+                              color: accent,
+                            ),
+                          ),
+                        ),
+                      )
+                    : DesktopPaperIconButton(
+                        tooltip: enabled ? '立即同步（WebDAV）' : '配置 WebDAV 同步',
+                        glyph: SettingsGlyph.cloud,
+                        size: 28,
+                        color: enabled ? accent : DesktopTokens.icon(context),
+                        onTap: enabled && !webDavSyncing
+                            ? onSyncNow
+                            : onOpenWebDav,
                       ),
-                    ),
-                  ),
-                ),
-              )
-            else
-              Center(
-                child: DesktopPaperIconButton(
-                  tooltip: enabled ? '立即同步（WebDAV）' : '配置 WebDAV 同步',
-                  glyph: SettingsGlyph.cloud,
-                  size: 28,
-                  color: enabled ? accent : DesktopTokens.icon(context),
-                  onTap: enabled && !webDavSyncing ? onSyncNow : onOpenWebDav,
-                ),
               ),
+            ),
             if (conflictCount > 0)
-              Center(
-                child: Tooltip(
-                  message: '同步冲突 $conflictCount 项',
-                  child: InkWell(
-                    onTap: () =>
-                        onSelectView(DesktopWorkspaceView.syncConflict),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: SettingsIcon(
-                        SettingsGlyph.warning,
-                        size: 16,
-                        color: warning,
+              SizedBox(
+                height: 24,
+                child: Center(
+                  child: Tooltip(
+                    message: '同步冲突 $conflictCount 项',
+                    child: InkWell(
+                      onTap: () =>
+                          onSelectView(DesktopWorkspaceView.syncConflict),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: SettingsIcon(
+                          SettingsGlyph.warning,
+                          size: 16,
+                          color: warning,
+                        ),
                       ),
                     ),
                   ),
@@ -513,121 +518,133 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
         : '点击配置 WebDAV 同步';
     // 水平 padding 8 + 内部 left 15 = 23.0，与 _NavItem 图标左边缘完全对齐（18px 图标中心 32.0）。
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Tooltip(
-                  message: statusTooltip,
-                  waitDuration: const Duration(milliseconds: 450),
-                  child: MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: Material(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: onOpenWebDav,
-                        hoverColor: DesktopTokens.hover(context),
+          SizedBox(
+            height: 32,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Tooltip(
+                    message: statusTooltip,
+                    waitDuration: const Duration(milliseconds: 450),
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: Material(
+                        color: Colors.transparent,
                         borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(15, 6, 4, 6),
-                          child: Row(
-                            children: [
-                              SettingsIcon(
-                                SettingsGlyph.cloud,
-                                size: DesktopTokens.navIconSize,
-                                color: failed
-                                    ? danger
-                                    : enabled
-                                        ? accent
-                                        : DesktopTokens.icon(context),
-                              ),
-                              const SizedBox(width: DesktopTokens.navIconGap),
-                              Expanded(
-                                child: Text(
-                                  statusLabel,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    height: 1.2,
-                                    color: failed ? danger : colors.onSurface,
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: onOpenWebDav,
+                          hoverColor: DesktopTokens.hover(context),
+                          borderRadius: BorderRadius.circular(6),
+                          child: SizedBox(
+                            height: 32,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(15, 0, 4, 0),
+                              child: Row(
+                                children: [
+                                  SettingsIcon(
+                                    SettingsGlyph.cloud,
+                                    size: DesktopTokens.navIconSize,
+                                    color: failed
+                                        ? danger
+                                        : enabled
+                                            ? accent
+                                            : DesktopTokens.icon(context),
                                   ),
-                                ),
+                                  const SizedBox(
+                                    width: DesktopTokens.navIconGap,
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      statusLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.2,
+                                        color:
+                                            failed ? danger : colors.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              if (enabled && webDavSyncing)
-                Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 1.6,
-                      color: accent,
+                if (enabled && webDavSyncing)
+                  Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: accent,
+                      ),
                     ),
+                  )
+                else if (enabled)
+                  DesktopPaperIconButton(
+                    tooltip: '立即同步',
+                    glyph: SettingsGlyph.refresh,
+                    size: 26,
+                    iconSize: 15,
+                    onTap: onSyncNow,
                   ),
-                )
-              else if (enabled)
-                DesktopPaperIconButton(
-                  tooltip: '立即同步',
-                  glyph: SettingsGlyph.refresh,
-                  size: 26,
-                  iconSize: 15,
-                  onTap: onSyncNow,
-                ),
-            ],
+              ],
+            ),
           ),
           if (conflictCount > 0)
-            Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
-                hoverColor: DesktopTokens.hover(context),
+            SizedBox(
+              height: 24,
+              child: Material(
+                color: Colors.transparent,
                 borderRadius: BorderRadius.circular(6),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(15, 2, 4, 4),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: DesktopTokens.navIconSize,
-                        child: Center(
-                          child: SettingsIcon(
-                            SettingsGlyph.warning,
-                            size: 13,
-                            color: warning,
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onSelectView(DesktopWorkspaceView.syncConflict),
+                  hoverColor: DesktopTokens.hover(context),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(15, 0, 4, 0),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: DesktopTokens.navIconSize,
+                          child: Center(
+                            child: SettingsIcon(
+                              SettingsGlyph.warning,
+                              size: 13,
+                              color: warning,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: DesktopTokens.navIconGap),
-                      Expanded(
-                        child: Text(
-                          '同步冲突 $conflictCount 项',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesktopText.meta(context).copyWith(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: warning,
+                        const SizedBox(width: DesktopTokens.navIconGap),
+                        Expanded(
+                          child: Text(
+                            '同步冲突 $conflictCount 项',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DesktopText.meta(context).copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: warning,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

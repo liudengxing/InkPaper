@@ -738,8 +738,8 @@ void main() {
     expect(find.textContaining('纯阅读模式'), findsOneWidget);
     expect(tester.takeException(), isNull, reason: '纯阅读渲染不应抛错');
 
-    // 纯阅读态下输入框已卸载，经头部线框按钮切回纯编辑。
-    await tester.tap(find.byTooltip('切换到纯编辑 (Ctrl+E)'));
+    // 纯阅读态下输入框已卸载，经状态栏线框按钮切回纯编辑。
+    await tester.tap(find.byTooltip('纯编辑 (Ctrl+E)'));
     await tester.pumpAndSettle();
     expect(currentMode(), EditorViewMode.edit);
     expect(_editorField, findsOneWidget);

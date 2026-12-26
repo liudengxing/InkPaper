@@ -65,14 +65,8 @@ class DesktopBatchActionBar extends StatelessWidget {
         decoration: BoxDecoration(
           color: DesktopTokens.elevatedSurface(context),
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: DesktopTokens.hairline(context)),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.10),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
+          border: Border.all(color: DesktopTokens.noteCardBorder(context)),
+          boxShadow: DesktopTokens.elevatedShadow(context),
         ),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -174,34 +168,37 @@ class _BatchActionButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            hoverColor: DesktopTokens.hover(context),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          child: Material(
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  SettingsIcon(glyph, size: 16, color: color),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style:
-                        DesktopText.navItem(context, selected: false).copyWith(
-                      fontSize: 13,
-                      color:
-                          destructive ? DesktopTokens.danger(context) : color,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              hoverColor: DesktopTokens.hover(context),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    SettingsIcon(glyph, size: 16, color: color),
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: DesktopText.navItem(context, selected: false)
+                          .copyWith(
+                        fontSize: 13,
+                        color:
+                            destructive ? DesktopTokens.danger(context) : color,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

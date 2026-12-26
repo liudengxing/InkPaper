@@ -346,45 +346,51 @@ class _FilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
-    final borderColor = selected ? accent : DesktopTokens.hairline(context);
+    final borderColor = selected
+        ? DesktopTokens.selectedBorder(context)
+        : DesktopTokens.noteCardBorder(context);
     final textColor = selected
         ? accent
         : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        selected: selected,
-        child: Material(
-          color: selected
-              ? DesktopTokens.selectedWash(context)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            hoverColor: DesktopTokens.hover(context),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          selected: selected,
+          child: Material(
+            color: selected
+                ? DesktopTokens.selectedWash(context)
+                : DesktopTokens.noteCardSurface(context),
             borderRadius: BorderRadius.circular(6),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 28),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: borderColor),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  SettingsIcon(glyph, size: 15, color: textColor),
-                  const SizedBox(width: 6),
-                  Text(
-                    label,
-                    style: DesktopText.navItem(context, selected: selected)
-                        .copyWith(fontSize: 12.5, color: textColor),
-                  ),
-                ],
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              hoverColor: DesktopTokens.hover(context),
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 28),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: borderColor),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    SettingsIcon(glyph, size: 15, color: textColor),
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: DesktopText.navItem(context, selected: selected)
+                          .copyWith(fontSize: 12.5, color: textColor),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -495,51 +501,56 @@ class _TimeRangeChipState extends State<_TimeRangeChip> {
       child: Tooltip(
         message: '按时间范围筛选',
         waitDuration: const Duration(milliseconds: 450),
-        child: Semantics(
-          button: true,
-          label: '按时间范围筛选：$label',
-          selected: active,
-          child: Material(
-            color: active
-                ? DesktopTokens.selectedWash(context)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: _openMenu,
-              hoverColor: DesktopTokens.hover(context),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Semantics(
+            button: true,
+            label: '按时间范围筛选：$label',
+            selected: active,
+            child: Material(
+              color: active
+                  ? DesktopTokens.selectedWash(context)
+                  : DesktopTokens.noteCardSurface(context),
               borderRadius: BorderRadius.circular(6),
-              child: Container(
-                constraints: const BoxConstraints(minHeight: 28),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(
-                    color: active ? accent : DesktopTokens.hairline(context),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: _openMenu,
+                hoverColor: DesktopTokens.hover(context),
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: active
+                          ? DesktopTokens.selectedBorder(context)
+                          : DesktopTokens.noteCardBorder(context),
+                    ),
                   ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    SettingsIcon(
-                      SettingsGlyph.clock,
-                      size: 15,
-                      color: textColor,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      label,
-                      style: DesktopText.navItem(context, selected: active)
-                          .copyWith(fontSize: 12.5, color: textColor),
-                    ),
-                    const SizedBox(width: 2),
-                    SettingsIcon(
-                      SettingsGlyph.chevronDown,
-                      size: 13,
-                      color: textColor,
-                    ),
-                  ],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      SettingsIcon(
+                        SettingsGlyph.clock,
+                        size: 15,
+                        color: textColor,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        label,
+                        style: DesktopText.navItem(context, selected: active)
+                            .copyWith(fontSize: 12.5, color: textColor),
+                      ),
+                      const SizedBox(width: 2),
+                      SettingsIcon(
+                        SettingsGlyph.chevronDown,
+                        size: 13,
+                        color: textColor,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

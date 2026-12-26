@@ -117,6 +117,7 @@ enum SettingsGlyph {
   rotateCw,
   fitWindow,
   error,
+  share,
 }
 
 /// 24 × 24 网格上的路径数据。全部按「一笔画完」的方式拼接，`Path.parse` 直接吃。
@@ -453,6 +454,11 @@ const Map<SettingsGlyph, String> _glyphPaths = <SettingsGlyph, String>{
 
   // 圆圈感叹号：错误反馈。圆由 _glyphCircles 提供。
   SettingsGlyph.error: 'M12 7.6v5M12 16.2h.01',
+
+  // 分享 / 导出：向上箭头离开托盘。
+  SettingsGlyph.share:
+      'M4.6 13.8v5.2a1.2 1.2 0 001.2 1.2h12.4a1.2 1.2 0 001.2-1.2'
+          'v-5.2M12 14.2V4.2M8.4 7.8L12 4.2l3.6 3.6',
 };
 
 /// 圆形 / 圆点单独用 [Path.addOval] 画。

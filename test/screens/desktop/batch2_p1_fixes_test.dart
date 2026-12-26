@@ -446,8 +446,8 @@ void main() {
         expect(
           expected,
           brightness == Brightness.dark
-              ? const Color(0xFF1A1A1A)
-              : const Color(0xFFFAF9F7),
+              ? const Color(0xFF18181A)
+              : const Color(0xFFF6F7F8),
         );
 
         final barContext = tester.element(find.byType(DesktopTitleBar));

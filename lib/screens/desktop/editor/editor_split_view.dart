@@ -132,6 +132,20 @@ class _EditorSplitViewState extends State<EditorSplitView> {
   }
 
   @override
+  void didUpdateWidget(covariant EditorSplitView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _previewDebounceTimer?.cancel();
+      _previewText = widget.controller.text;
+    } else if (widget.controller.text != _previewText) {
+      _previewDebounceTimer?.cancel();
+      _previewText = widget.controller.text;
+    }
+  }
+
+  @override
   void dispose() {
     _previewDebounceTimer?.cancel();
     widget.controller.removeListener(_onControllerChanged);
@@ -143,9 +157,13 @@ class _EditorSplitViewState extends State<EditorSplitView> {
   }
 
   void _onControllerChanged() {
+    final nextText = widget.controller.text;
+    if (nextText == _previewText) {
+      return;
+    }
     _previewDebounceTimer?.cancel();
     _previewDebounceTimer = Timer(_previewDebounce, () {
-      if (mounted) {
+      if (mounted && widget.controller.text != _previewText) {
         setState(() => _previewText = widget.controller.text);
       }
     });
@@ -302,7 +320,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
       controller: _editorScroll,
       child: SingleChildScrollView(
         controller: _editorScroll,
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxContentWidth),
@@ -319,7 +337,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
       controller: _previewScroll,
       child: SingleChildScrollView(
         controller: _previewScroll,
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
+        padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxContentWidth),

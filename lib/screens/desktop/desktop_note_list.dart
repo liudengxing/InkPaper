@@ -11,11 +11,11 @@ import 'package:inkpaper/utils/todo_parser.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
-/// 中间列：搜索框 + 笔记列表。
+/// 中间列：搜索框 + 轻圆角笔记卡片列表。
 ///
-/// 视觉遵循纸本目录规范：纯色纸面、发丝线分隔、线框图标；列表项之间用一条
-/// 缩进发丝线分开，选中项只亮行首 2px 主色竖线并把标题换成强调色，不铺圆角
-/// 底色卡片。
+/// 视觉遵循素白工作台规范 v2.0：`listSurface` 底面、10px 圆角纯白卡片、
+/// `1px` `noteCardBorder` 细描边、卡片间距 `8px`；选中态使用 `selectedWash`
+/// 铺底 + `selectedBorder` 描边。
 class DesktopNoteList extends StatefulWidget {
   const DesktopNoteList({
     required this.title,
@@ -136,12 +136,11 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final hasBatch = widget.multiSelectIds.isNotEmpty &&
         widget.onBatchDelete != null &&
         widget.onClearMultiSelect != null;
     return ColoredBox(
-      color: scheme.surface,
+      color: DesktopTokens.listSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -149,7 +148,7 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           _buildSearchField(context),
           if (widget.onFilterChanged != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
               child: DesktopFilterBar(
                 filter: widget.filter,
                 onChanged: widget.onFilterChanged!,
@@ -187,86 +186,93 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
   }
 
   Widget _buildHeader(BuildContext context) {
-    final accent = DesktopTokens.accent(context);
     final count = widget.totalCount;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 6, 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Flexible(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DesktopText.title(context),
-                  ),
+      padding: const EdgeInsets.fromLTRB(12, 12, 10, 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompactHeader = constraints.maxWidth < 224;
+          return Row(
+            children: [
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DesktopText.title(context).copyWith(
+                          fontSize: 16.5,
+                        ),
+                      ),
+                    ),
+                    if (count != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        '$count 篇',
+                        style: DesktopText.rowMeta(context).copyWith(
+                          fontSize: 12,
+                          color: DesktopTokens.muted(context),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                if (count != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    '$count 篇',
-                    style: DesktopText.meta(context).copyWith(fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (!widget.isSearchMode)
-            DesktopPaperMenuButton<SortOrder>(
-              tooltip: '排序方式',
-              glyph: SettingsGlyph.sort,
-              size: 30,
-              iconSize: 17,
-              entries: [
-                const DesktopPaperMenuHeader<SortOrder>('排序方式'),
-                const DesktopPaperMenuDivider<SortOrder>(),
-                DesktopPaperMenuItem(
-                  value: SortOrder.updated,
-                  label: '最近编辑',
-                  glyph: SettingsGlyph.editNote,
-                  selected: widget.sortOrder == SortOrder.updated,
+              ),
+              if (!widget.isSearchMode)
+                DesktopPaperMenuButton<SortOrder>(
+                  tooltip: '排序方式',
+                  glyph: SettingsGlyph.sort,
+                  size: 28,
+                  iconSize: 16,
+                  entries: [
+                    const DesktopPaperMenuHeader<SortOrder>('排序方式'),
+                    const DesktopPaperMenuDivider<SortOrder>(),
+                    DesktopPaperMenuItem(
+                      value: SortOrder.updated,
+                      label: '最近编辑',
+                      glyph: SettingsGlyph.editNote,
+                      selected: widget.sortOrder == SortOrder.updated,
+                    ),
+                    DesktopPaperMenuItem(
+                      value: SortOrder.newest,
+                      label: '最新创建',
+                      glyph: SettingsGlyph.draft,
+                      selected: widget.sortOrder == SortOrder.newest,
+                    ),
+                    DesktopPaperMenuItem(
+                      value: SortOrder.oldest,
+                      label: '最早创建',
+                      glyph: SettingsGlyph.clock,
+                      selected: widget.sortOrder == SortOrder.oldest,
+                    ),
+                    DesktopPaperMenuItem(
+                      value: SortOrder.updatedOldest,
+                      label: '最久未编辑',
+                      glyph: SettingsGlyph.history,
+                      selected: widget.sortOrder == SortOrder.updatedOldest,
+                    ),
+                  ],
+                  onSelected: widget.onSortChanged,
                 ),
-                DesktopPaperMenuItem(
-                  value: SortOrder.newest,
-                  label: '最新创建',
-                  glyph: SettingsGlyph.draft,
-                  selected: widget.sortOrder == SortOrder.newest,
-                ),
-                DesktopPaperMenuItem(
-                  value: SortOrder.oldest,
-                  label: '最早创建',
-                  glyph: SettingsGlyph.clock,
-                  selected: widget.sortOrder == SortOrder.oldest,
-                ),
-                DesktopPaperMenuItem(
-                  value: SortOrder.updatedOldest,
-                  label: '最久未编辑',
-                  glyph: SettingsGlyph.history,
-                  selected: widget.sortOrder == SortOrder.updatedOldest,
-                ),
-              ],
-              onSelected: widget.onSortChanged,
-            ),
-          DesktopPaperIconButton(
-            tooltip: '刷新列表 (F5)',
-            glyph: SettingsGlyph.refresh,
-            size: 30,
-            iconSize: 17,
-            onTap: widget.loading ? null : widget.onRefresh,
-          ),
-          DesktopPaperIconButton(
-            tooltip: '新建笔记 (Ctrl+N)',
-            glyph: SettingsGlyph.plus,
-            size: 30,
-            color: accent,
-            onTap: widget.onNewNote,
-          ),
-        ],
+              DesktopPaperIconButton(
+                tooltip: '刷新列表 (F5)',
+                glyph: SettingsGlyph.refresh,
+                size: 28,
+                iconSize: 16,
+                onTap: widget.loading ? null : widget.onRefresh,
+              ),
+              const SizedBox(width: 4),
+              _NewNoteHeaderButton(
+                compact: isCompactHeader,
+                onTap: widget.onNewNote,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -274,10 +280,11 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
   Widget _buildSearchField(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final accent = DesktopTokens.accent(context);
+    final borderRadius = BorderRadius.circular(8);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       child: SizedBox(
-        height: 36,
+        height: 34,
         child: TextField(
           controller: widget.searchController,
           focusNode: widget.searchFocusNode,
@@ -291,46 +298,54 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           cursorColor: accent,
           decoration: InputDecoration(
             isDense: true,
+            filled: true,
+            fillColor: DesktopTokens.noteCardSurface(context),
+            hoverColor: Colors.transparent,
             hintText: '搜索笔记（Ctrl+F）',
-            hintStyle: DesktopText.meta(context).copyWith(fontSize: 13),
+            hintStyle: DesktopText.meta(context).copyWith(fontSize: 12.5),
             prefixIcon: Padding(
-              padding: const EdgeInsets.only(left: 2, right: 8),
+              padding: const EdgeInsets.only(left: 10, right: 6),
               child: SettingsIcon(
                 SettingsGlyph.search,
-                size: 16,
-                color: DesktopTokens.icon(context),
+                size: 15,
+                color: DesktopTokens.faint(context),
               ),
             ),
             prefixIconConstraints: const BoxConstraints(
-              minWidth: 26,
+              minWidth: 30,
               minHeight: 20,
             ),
             suffixIcon: widget.searchController.text.isEmpty
                 ? null
                 : Padding(
-                    padding: const EdgeInsets.only(right: 2),
+                    padding: const EdgeInsets.only(right: 4),
                     child: DesktopPaperIconButton(
                       tooltip: '清除搜索 (Esc)',
                       glyph: SettingsGlyph.close,
-                      size: 26,
+                      size: 24,
                       iconSize: 13,
                       onTap: widget.onClearSearch,
                     ),
                   ),
             suffixIconConstraints: const BoxConstraints(
               minWidth: 28,
-              minHeight: 26,
+              minHeight: 24,
             ),
-            contentPadding: const EdgeInsets.symmetric(vertical: 9),
-            border: const UnderlineInputBorder(
-              borderSide: BorderSide.none,
+            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+            border: OutlineInputBorder(
+              borderRadius: borderRadius,
+              borderSide: BorderSide(
+                color: DesktopTokens.noteCardBorder(context),
+              ),
             ),
-            enabledBorder: UnderlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: BorderSide(color: DesktopTokens.hairline(context)),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: borderRadius,
+              borderSide: BorderSide(
+                color: DesktopTokens.noteCardBorder(context),
+              ),
             ),
-            focusedBorder: UnderlineInputBorder(
-              borderRadius: BorderRadius.zero,
+            focusedBorder: OutlineInputBorder(
+              borderRadius: borderRadius,
               borderSide: BorderSide(color: accent, width: 1.2),
             ),
           ),
@@ -360,7 +375,7 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     final showFooter = widget.hasMore || widget.loading || widget.searching;
     return ListView.builder(
       controller: _scrollController,
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.all(10),
       itemCount: items.length + (showFooter ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= items.length) {
@@ -376,25 +391,93 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           );
         }
         final note = items[index];
-        return _NoteListTile(
-          key: ValueKey('desktop-note-tile-${note.id}'),
-          note: note,
-          selected: note.id == widget.selectedNoteId,
-          multiSelected: widget.multiSelectIds.contains(note.id),
-          searchQuery: widget.searchQuery,
-          onTap: () => widget.onSelect(note),
-          onCtrlTap: widget.onCtrlSelect == null
-              ? null
-              : () => widget.onCtrlSelect!(note),
-          onShiftTap: widget.onShiftSelect == null
-              ? null
-              : () => widget.onShiftSelect!(note),
-          onSecondaryTap: (position) => widget.onContextMenu(note, position),
-          onMiddleClick: widget.onOpenInNewTab == null
-              ? null
-              : () => widget.onOpenInNewTab!(note),
+        return Padding(
+          padding: EdgeInsets.only(bottom: index == items.length - 1 ? 0 : 8),
+          child: _NoteListTile(
+            key: ValueKey('desktop-note-tile-${note.id}'),
+            note: note,
+            selected: note.id == widget.selectedNoteId,
+            multiSelected: widget.multiSelectIds.contains(note.id),
+            searchQuery: widget.searchQuery,
+            onTap: () => widget.onSelect(note),
+            onCtrlTap: widget.onCtrlSelect == null
+                ? null
+                : () => widget.onCtrlSelect!(note),
+            onShiftTap: widget.onShiftSelect == null
+                ? null
+                : () => widget.onShiftSelect!(note),
+            onSecondaryTap: (position) => widget.onContextMenu(note, position),
+            onMiddleClick: widget.onOpenInNewTab == null
+                ? null
+                : () => widget.onOpenInNewTab!(note),
+          ),
         );
       },
+    );
+  }
+}
+
+/// 列表头部主行动按钮：「+ 新建笔记」实心青墨绿圆角按钮。
+class _NewNoteHeaderButton extends StatelessWidget {
+  const _NewNoteHeaderButton({
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = DesktopTokens.accent(context);
+    final onAccent = DesktopTokens.onAccent(context);
+    final borderRadius = BorderRadius.circular(8);
+    return Tooltip(
+      message: '新建笔记 (Ctrl+N)',
+      waitDuration: const Duration(milliseconds: 450),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Material(
+          color: accent,
+          borderRadius: borderRadius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: onAccent.withValues(alpha: 0.10),
+            focusColor: onAccent.withValues(alpha: 0.14),
+            borderRadius: borderRadius,
+            child: SizedBox(
+              height: 28,
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 9),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SettingsIcon(
+                      SettingsGlyph.plus,
+                      size: 14,
+                      color: onAccent,
+                    ),
+                    if (!compact) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '新建笔记',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          height: 1.2,
+                          color: onAccent,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -468,6 +551,20 @@ class _NoteListTileState extends State<_NoteListTile> {
     final completed = todos['completed'] ?? 0;
     final tags = note.tags;
 
+    final cardColor = highlighted
+        ? DesktopTokens.selectedWash(context)
+        : _hovered
+            ? Color.alphaBlend(
+                DesktopTokens.hover(context),
+                DesktopTokens.noteCardSurface(context),
+              )
+            : DesktopTokens.noteCardSurface(context);
+    final borderColor = highlighted
+        ? DesktopTokens.selectedBorder(context)
+        : _hovered
+            ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.16)
+            : DesktopTokens.noteCardBorder(context);
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -498,141 +595,117 @@ class _NoteListTileState extends State<_NoteListTile> {
             ? null
             : (_) => widget.onMiddleClick!(),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 90),
+          duration: const Duration(milliseconds: 100),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
-            color: highlighted
-                ? DesktopTokens.selectedWash(context)
-                : _hovered
-                    ? DesktopTokens.hover(context)
-                    : Colors.transparent,
-            border: Border(
-              bottom: BorderSide(
-                color: DesktopTokens.hairline(context),
-              ),
-            ),
+            color: cardColor,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor),
           ),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  width: 2,
-                  color: highlighted ? accent : Colors.transparent,
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 14, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            if (note.isPinned)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 5),
-                                child: SettingsIcon(
-                                  SettingsGlyph.pin,
-                                  size: 13,
-                                  color: accent,
-                                ),
-                              ),
-                            Expanded(
-                              child: Text.rich(
-                                TextSpan(
-                                  children: highlightSearchTerms(
-                                    title,
-                                    query,
-                                    baseStyle: titleStyle,
-                                    highlightStyle: titleStyle.copyWith(
-                                      color: accent,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              DesktopNoteText.formatTime(note.updatedAt),
-                              style: DesktopText.rowMeta(context),
-                            ),
-                          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (note.isPinned)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: SettingsIcon(
+                        SettingsGlyph.pin,
+                        size: 13,
+                        color: accent,
+                      ),
+                    ),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        children: highlightSearchTerms(
+                          title,
+                          query,
+                          baseStyle: titleStyle,
+                          highlightStyle: titleStyle.copyWith(
+                            color: accent,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        if (snippet.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 3),
-                            child: Text.rich(
-                              TextSpan(
-                                children: highlightSearchTerms(
-                                  snippet,
-                                  query,
-                                  baseStyle: snippetStyle,
-                                  highlightStyle: snippetStyle.copyWith(
-                                    color: accent,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        if (tags.isNotEmpty || hasTodo)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Row(
-                              children: [
-                                if (hasTodo)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 8),
-                                    child: _MiniBadge(
-                                      glyph: pending == 0
-                                          ? SettingsGlyph.checkCircle
-                                          : SettingsGlyph.checklist,
-                                      text: pending == 0
-                                          ? '待办完成 $completed/$completed'
-                                          : '$pending 项待办',
-                                      color: pending == 0
-                                          ? SettingsPalette.subtitle(context)
-                                          : accent,
-                                    ),
-                                  ),
-                                Expanded(
-                                  child: Wrap(
-                                    spacing: 6,
-                                    runSpacing: 2,
-                                    children: [
-                                      for (final tag in tags.take(3))
-                                        Text(
-                                          '#$tag',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: DesktopText.rowMeta(context)
-                                              .copyWith(
-                                            color: accent.withValues(
-                                              alpha: 0.9,
-                                            ),
-                                          ),
-                                        ),
-                                      if (tags.length > 3)
-                                        Text(
-                                          '+${tags.length - 3}',
-                                          style: DesktopText.rowMeta(context),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                ],
+              ),
+              if (snippet.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text.rich(
+                    TextSpan(
+                      children: highlightSearchTerms(
+                        snippet,
+                        query,
+                        baseStyle: snippetStyle,
+                        highlightStyle: snippetStyle.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ],
-            ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      DesktopNoteText.formatTime(note.updatedAt),
+                      style: DesktopText.rowMeta(context),
+                    ),
+                    if (hasTodo)
+                      _MiniBadge(
+                        glyph: pending == 0
+                            ? SettingsGlyph.checkCircle
+                            : SettingsGlyph.checklist,
+                        text: pending == 0
+                            ? '完成 $completed/$completed'
+                            : '$pending 待办',
+                        color: pending == 0
+                            ? SettingsPalette.subtitle(context)
+                            : accent,
+                      ),
+                    for (final tag in tags.take(2))
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: DesktopTokens.tagPillBg(context),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          '#$tag',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: DesktopText.rowMeta(context).copyWith(
+                            color: accent,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    if (tags.length > 2)
+                      Text(
+                        '+${tags.length - 2}',
+                        style: DesktopText.rowMeta(context),
+                      ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),

@@ -66,7 +66,7 @@ Finder _semantics(String label) => find.byWidgetPredicate(
 
 void main() {
   group('结构与渲染', () {
-    testWidgets('标题栏高 38px，包含品牌标识与命令框', (tester) async {
+    testWidgets('标题栏高 42px，包含品牌标识与命令框', (tester) async {
       await _pump(tester);
 
       final size = tester.getSize(find.byType(DesktopTitleBar));
@@ -76,7 +76,7 @@ void main() {
       expect(find.text('Ctrl K'), findsOneWidget);
     });
 
-    testWidgets('命令框宽在 160~380 之间、高 26 且相对整条标题栏居中', (tester) async {
+    testWidgets('命令框宽在 160~380 之间、高 28 且相对整条标题栏居中', (tester) async {
       await _pump(tester);
 
       final box = find.byWidgetPredicate(

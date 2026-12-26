@@ -14,8 +14,8 @@ enum DesktopSection { all, recent, pinned, todo, tag }
 
 /// 左侧导航栏：全部笔记 / 最近 / 置顶 / 待办 / 标签树 / 随机漫步 / 设置 / 同步状态。
 ///
-/// 视觉遵循纸本目录规范：纯色纸面、发丝分隔线、线框图标；选中项只把图标与
-/// 文字换成强调色并在行首亮一条 2px 主色竖线，不铺整行圆角底色。
+/// 视觉遵循素白工作台规范 v2.0：`navSurface` 底面、发丝分隔线、线框图标；
+/// 选中项使用 8px 圆角 `selectedWash` 铺底 + 左侧 2.5px 圆角强调色竖线。
 class DesktopNavPanel extends StatelessWidget {
   const DesktopNavPanel({
     required this.section,
@@ -78,15 +78,6 @@ class DesktopNavPanel extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (showBrand) _buildBrand(context) else const SizedBox(height: 10),
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              collapsed ? 12 : 16,
-              showBrand ? 4 : 0,
-              collapsed ? 12 : 16,
-              10,
-            ),
-            child: _NewNoteButton(onTap: onNewNote, collapsed: collapsed),
-          ),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -98,7 +89,7 @@ class DesktopNavPanel extends StatelessWidget {
                   selected: view == DesktopWorkspaceView.notes &&
                       section == DesktopSection.all,
                   trailing: totalNotes > 0 ? '$totalNotes' : null,
-                  tooltip: '全部笔记',
+                  tooltip: '全部笔记 (Ctrl+1)',
                   onTap: () => onSelectSection(DesktopSection.all),
                 ),
                 _NavItem(
@@ -107,7 +98,7 @@ class DesktopNavPanel extends StatelessWidget {
                   collapsed: collapsed,
                   selected: view == DesktopWorkspaceView.notes &&
                       section == DesktopSection.recent,
-                  tooltip: '最近笔记',
+                  tooltip: '最近笔记 (Ctrl+2)',
                   onTap: () => onSelectSection(DesktopSection.recent),
                 ),
                 _NavItem(
@@ -116,7 +107,7 @@ class DesktopNavPanel extends StatelessWidget {
                   collapsed: collapsed,
                   selected: view == DesktopWorkspaceView.notes &&
                       section == DesktopSection.pinned,
-                  tooltip: '置顶笔记',
+                  tooltip: '置顶笔记 (Ctrl+3)',
                   onTap: () => onSelectSection(DesktopSection.pinned),
                 ),
                 _NavItem(
@@ -124,7 +115,7 @@ class DesktopNavPanel extends StatelessWidget {
                   label: '待办事项',
                   collapsed: collapsed,
                   selected: view == DesktopWorkspaceView.todo,
-                  tooltip: '待办事项',
+                  tooltip: '待办事项 (Ctrl+4)',
                   onTap: () => onSelectView(DesktopWorkspaceView.todo),
                 ),
                 _NavItem(
@@ -269,79 +260,85 @@ class DesktopNavPanel extends StatelessWidget {
     final accent = DesktopTokens.accent(context);
     final iconColor = selected ? accent : DesktopTokens.icon(context);
 
-    final row = Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(6),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => onSelectTag(node.path),
-        onSecondaryTapDown: (details) {
-          onTagContextMenu(node.path, details.globalPosition);
-        },
-        hoverColor: DesktopTokens.hover(context),
-        focusColor: accent.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(6),
-        child: SizedBox(
-          height: 30,
-          child: Padding(
-            padding: EdgeInsets.only(left: 4.0 + 10.0 * depth, right: 8),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 2,
-                  height: 14,
-                  child: ColoredBox(
-                    color: selected ? accent : Colors.transparent,
-                  ),
-                ),
-                const SizedBox(width: 4),
-                SizedBox(
-                  width: 18,
-                  height: 24,
-                  child: hasChildren
-                      ? InkWell(
-                          customBorder: const CircleBorder(),
-                          onTap: () => onToggleTagExpanded(node.path),
-                          child: Center(
-                            child: SettingsIcon(
-                              expanded
-                                  ? SettingsGlyph.chevronDown
-                                  : SettingsGlyph.chevronRight,
-                              size: 13,
-                              color: DesktopTokens.faint(context),
-                            ),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
-                SettingsIcon(SettingsGlyph.tag, size: 14, color: iconColor),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    node.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: DesktopText.body(context).copyWith(
-                      fontSize: 13.5,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                      color: selected
-                          ? accent
-                          : Theme.of(context)
-                              .colorScheme
-                              .onSurface
-                              .withValues(alpha: 0.86),
+    final row = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: Material(
+        color:
+            selected ? DesktopTokens.selectedWash(context) : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => onSelectTag(node.path),
+          onSecondaryTapDown: (details) {
+            onTagContextMenu(node.path, details.globalPosition);
+          },
+          hoverColor: DesktopTokens.hover(context),
+          focusColor: accent.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(8),
+          child: SizedBox(
+            height: 32,
+            child: Padding(
+              padding: EdgeInsets.only(left: 4.0 + 10.0 * depth, right: 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 2.5,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: selected ? accent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                ),
-                Text(
-                  '${node.totalCount}',
-                  style: DesktopText.rowMeta(context).copyWith(
-                    color: selected
-                        ? accent.withValues(alpha: 0.85)
-                        : SettingsPalette.value(context),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 18,
+                    height: 24,
+                    child: hasChildren
+                        ? InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () => onToggleTagExpanded(node.path),
+                            child: Center(
+                              child: SettingsIcon(
+                                expanded
+                                    ? SettingsGlyph.chevronDown
+                                    : SettingsGlyph.chevronRight,
+                                size: 13,
+                                color: DesktopTokens.faint(context),
+                              ),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
                   ),
-                ),
-              ],
+                  SettingsIcon(SettingsGlyph.tag, size: 14, color: iconColor),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      node.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DesktopText.body(context).copyWith(
+                        fontSize: 13.5,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w400,
+                        color: selected
+                            ? accent
+                            : Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withValues(alpha: 0.86),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${node.totalCount}',
+                    style: DesktopText.rowMeta(context).copyWith(
+                      color: selected
+                          ? accent.withValues(alpha: 0.85)
+                          : SettingsPalette.value(context),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -551,84 +548,6 @@ class DesktopNavPanel extends StatelessWidget {
   }
 }
 
-class _NewNoteButton extends StatelessWidget {
-  const _NewNoteButton({required this.onTap, required this.collapsed});
-
-  final VoidCallback onTap;
-  final bool collapsed;
-
-  @override
-  Widget build(BuildContext context) {
-    final accent = DesktopTokens.accent(context);
-    final onAccent = DesktopTokens.onAccent(context);
-    final shape =
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(10));
-
-    final button = Material(
-      color: accent,
-      shape: shape,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        hoverColor: onAccent.withValues(alpha: 0.08),
-        focusColor: onAccent.withValues(alpha: 0.12),
-        child: SizedBox(
-          height: 40,
-          child: collapsed
-              ? Center(
-                  child: SettingsIcon(
-                    SettingsGlyph.plus,
-                    size: 18,
-                    color: onAccent,
-                  ),
-                )
-              : Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      SettingsIcon(
-                        SettingsGlyph.plus,
-                        size: 17,
-                        color: onAccent,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '新建笔记',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            height: 1.3,
-                            letterSpacing: 0.2,
-                            color: onAccent,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Ctrl+N',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w400,
-                          color: onAccent.withValues(alpha: 0.72),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-        ),
-      ),
-    );
-
-    if (collapsed) {
-      return Tooltip(message: '新建笔记 (Ctrl+N)', child: button);
-    }
-    return button;
-  }
-}
-
 class _NavItem extends StatelessWidget {
   const _NavItem({
     required this.glyph,
@@ -654,75 +573,87 @@ class _NavItem extends StatelessWidget {
     final isSelected = selected;
     final iconColor = isSelected ? accent : DesktopTokens.icon(context);
 
-    final content = Semantics(
-      button: true,
-      selected: isSelected,
-      label: label,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor: DesktopTokens.hover(context),
-          focusColor: accent.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(6),
-          child: SizedBox(
-            height: DesktopTokens.navItemHeight,
-            child: collapsed
-                ? Center(
-                    child: SettingsIcon(
-                      glyph,
-                      size: 19,
-                      color: iconColor,
-                    ),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.only(left: 4, right: 10),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 2,
-                          height: 16,
-                          child: ColoredBox(
-                            color: isSelected ? accent : Colors.transparent,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        SettingsIcon(
-                          glyph,
-                          size: DesktopTokens.navIconSize,
-                          color: iconColor,
-                        ),
-                        const SizedBox(width: DesktopTokens.navIconGap),
-                        Expanded(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: DesktopText.navItem(
-                              context,
-                              selected: isSelected,
+    final content = MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: label,
+        child: Material(
+          color: isSelected
+              ? DesktopTokens.selectedWash(context)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: DesktopTokens.hover(context),
+            focusColor: accent.withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: DesktopTokens.navItemHeight,
+              child: collapsed
+                  ? Center(
+                      child: SettingsIcon(
+                        glyph,
+                        size: 19,
+                        color: iconColor,
+                      ),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.only(left: 4, right: 10),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 2.5,
+                            margin: const EdgeInsets.symmetric(vertical: 7),
+                            decoration: BoxDecoration(
+                              color: isSelected ? accent : Colors.transparent,
+                              borderRadius: BorderRadius.circular(2),
                             ),
                           ),
-                        ),
-                        if (trailing != null)
-                          Text(
-                            trailing!,
-                            style: DesktopText.rowMeta(context).copyWith(
-                              color: isSelected
-                                  ? accent.withValues(alpha: 0.85)
-                                  : SettingsPalette.value(context),
+                          const SizedBox(width: 6),
+                          SettingsIcon(
+                            glyph,
+                            size: DesktopTokens.navIconSize,
+                            color: iconColor,
+                          ),
+                          const SizedBox(width: DesktopTokens.navIconGap),
+                          Expanded(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: DesktopText.navItem(
+                                context,
+                                selected: isSelected,
+                              ),
                             ),
                           ),
-                      ],
+                          if (trailing != null)
+                            Text(
+                              trailing!,
+                              style: DesktopText.rowMeta(context).copyWith(
+                                color: isSelected
+                                    ? accent.withValues(alpha: 0.85)
+                                    : SettingsPalette.value(context),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+            ),
           ),
         ),
       ),
     );
 
-    return collapsed ? Tooltip(message: tooltip, child: content) : content;
+    return collapsed
+        ? Tooltip(message: tooltip, child: content)
+        : Tooltip(
+            message: tooltip,
+            waitDuration: const Duration(milliseconds: 550),
+            child: content,
+          );
   }
 }

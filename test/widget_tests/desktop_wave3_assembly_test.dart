@@ -10,6 +10,7 @@ import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_shell.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
 import 'package:inkpaper/screens/desktop/views/desktop_embedded_workspace.dart';
@@ -168,7 +169,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DesktopTodoView), findsOneWidget);
     expect(find.text('买牛奶'), findsOneWidget);
-    expect(find.text('新建笔记'), findsOneWidget);
+    expect(find.byType(DesktopNavPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // 切到最近删除：右侧渲染回收站，左栏仍常驻（无全屏路由覆盖）。
@@ -176,7 +177,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(DesktopTrashView), findsOneWidget);
     expect(find.text('已删笔记'), findsOneWidget);
-    expect(find.text('新建笔记'), findsOneWidget);
+    expect(find.byType(DesktopNavPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // 待办中心 → 最近删除不会影响三栏笔记视图切换回来。
@@ -300,7 +301,7 @@ void main() {
     await tester.tap(find.text('同步冲突 1 项'));
     await tester.pumpAndSettle();
     expect(find.byType(DesktopSyncConflictView), findsOneWidget);
-    expect(find.text('新建笔记'), findsOneWidget);
+    expect(find.byType(DesktopNavPanel), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

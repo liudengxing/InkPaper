@@ -167,13 +167,13 @@ Future<T?> showDesktopPaperMenu<T>({
   return showMenu<T>(
     context: context,
     position: position,
-    color: colors.surface,
+    color: DesktopTokens.elevatedSurface(context),
     surfaceTintColor: Colors.transparent,
-    shadowColor: Colors.black.withValues(alpha: 0.10),
-    elevation: 4,
+    shadowColor: const Color(0x14000000),
+    elevation: 6,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: BorderSide(color: colors.onSurface.withValues(alpha: 0.10)),
+      borderRadius: BorderRadius.circular(10),
+      side: BorderSide(color: DesktopTokens.noteCardBorder(context)),
     ),
     constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
     items: [
@@ -220,23 +220,27 @@ class DesktopPaperIconButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
-      child: Semantics(
-        button: true,
-        label: semanticLabel ?? tooltip,
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            hoverColor: DesktopTokens.hover(context),
-            focusColor: accent.withValues(alpha: 0.10),
+      child: MouseRegion(
+        cursor:
+            onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+        child: Semantics(
+          button: true,
+          label: semanticLabel ?? tooltip,
+          child: Material(
+            color: Colors.transparent,
             borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: size,
-              height: size,
-              child: Center(
-                child: SettingsIcon(glyph, size: iconSize, color: resolved),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              hoverColor: DesktopTokens.hover(context),
+              focusColor: accent.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: size,
+                height: size,
+                child: Center(
+                  child: SettingsIcon(glyph, size: iconSize, color: resolved),
+                ),
               ),
             ),
           ),
@@ -343,28 +347,27 @@ class DesktopTagPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final shape = StadiumBorder(
-      side: BorderSide(color: colors.onSurface.withValues(alpha: 0.17)),
-    );
-    return Material(
-      color: Colors.transparent,
-      child: Ink(
-        decoration: ShapeDecoration(
-          shape: shape,
-          color: colors.onSurface.withValues(alpha: 0.028),
-        ),
+    final accent = DesktopTokens.accent(context);
+    final borderRadius = BorderRadius.circular(6);
+    return MouseRegion(
+      cursor:
+          onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
+      child: Material(
+        color: DesktopTokens.tagPillBg(context),
+        borderRadius: borderRadius,
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          customBorder: shape,
+          hoverColor: accent.withValues(alpha: 0.10),
+          borderRadius: borderRadius,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 28),
+            constraints: const BoxConstraints(minHeight: 24),
             child: Padding(
               padding: EdgeInsets.only(
-                left: 10,
-                right: onRemove == null ? 10 : 4,
-                top: 4,
-                bottom: 4,
+                left: 8,
+                right: onRemove == null ? 8 : 3,
+                top: 3,
+                bottom: 3,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -372,30 +375,35 @@ class DesktopTagPill extends StatelessWidget {
                   Text(
                     label,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: 12,
                       height: 1.3,
-                      color: colors.onSurface.withValues(alpha: 0.86),
+                      fontWeight: FontWeight.w500,
+                      color: accent,
                     ),
                   ),
                   if (onRemove != null)
-                    Semantics(
-                      button: true,
-                      label: '移除标签 $label',
-                      child: Material(
-                        color: Colors.transparent,
-                        shape: const CircleBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: onRemove,
-                          customBorder: const CircleBorder(),
-                          child: SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: Center(
-                              child: SettingsIcon(
-                                SettingsGlyph.close,
-                                size: 12,
-                                color: SettingsPalette.chevron(context),
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: Semantics(
+                        button: true,
+                        label: '移除标签 $label',
+                        child: Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(4),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: onRemove,
+                            hoverColor: accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(4),
+                            child: SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: Center(
+                                child: SettingsIcon(
+                                  SettingsGlyph.close,
+                                  size: 11,
+                                  color: accent.withValues(alpha: 0.72),
+                                ),
                               ),
                             ),
                           ),

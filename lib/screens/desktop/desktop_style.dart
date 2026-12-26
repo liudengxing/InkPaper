@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
-/// 桌面三栏壳的版式与配色，全部对齐「纸本目录」规范
-/// （`docs/开发维护/UI设计规范.md`）：纯色纸面、发丝线、线框图标，
-/// 强调色只给选中的导航项、主操作和焦点描边。
+/// 桌面三栏壳的版式与配色，对齐「素白工作台 · Clean Paper Desk」规范 v2.0
+/// （`docs/windows/WINDOWS_UI_AESTHETIC_SPEC.md`）：纯白书写面、中性浅灰分层、
+/// 轻圆角卡片、发丝线、线框图标，强调色只给选中的导航项、选中卡片、主操作、
+/// 标签胶囊和焦点描边。
 ///
 /// 页面里不要再写魔法数字或硬编码颜色；缺什么先加到这里或 `desktop_paper.dart`。
 class DesktopTokens {
@@ -25,12 +26,16 @@ class DesktopTokens {
   static const double navIconSize = 18;
   static const double navIconGap = 10;
 
-  /// 保留给外部引用；纸本不用可见圆角底色，这个半径只用于焦点/水波纹裁剪。
+  /// 通用圆角半径（4px 网格收敛：6/8/10/12）。
   static const double tileRadius = 8;
 
-  // ── 颜色（全部从主题与 SettingsPalette 取值，不硬编码） ───────────────────
-  static Color hairline(BuildContext context) =>
-      SettingsPalette.divider(context);
+  // ── 颜色（v2.0 素白默认 / 墨夜深色） ────────────────────────────────────
+  static Color hairline(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark
+        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09)
+        : const Color(0xFFE5E7EB);
+  }
 
   static Color accent(BuildContext context) => SettingsPalette.accent(context);
 
@@ -43,14 +48,19 @@ class DesktopTokens {
 
   static Color faint(BuildContext context) => SettingsPalette.chevron(context);
 
-  /// 危险动作（删除笔记 / 删除标签）：沿用 SettingsRow 的错误色。
+  /// 危险动作（删除笔记 / 删除标签）：陶土朱红。
   static Color danger(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     return dark ? const Color(0xFFE08A78) : const Color(0xFFB4533F);
   }
 
-  static Color hover(BuildContext context) =>
-      Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.035);
+  static Color hover(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Theme.of(context)
+        .colorScheme
+        .onSurface
+        .withValues(alpha: dark ? 0.06 : 0.04);
+  }
 
   /// 警示 / 同步冲突 / 未保存标点：浅色 #B87D28，深色 #E0B05C。
   static Color warning(BuildContext context) {
@@ -58,22 +68,72 @@ class DesktopTokens {
     return dark ? const Color(0xFFE0B05C) : const Color(0xFFB87D28);
   }
 
-  /// 浮层纸卡底色（右键菜单 / 命令面板 / 补全浮层 / 弹窗）：
-  /// 浅色 #FFFFFF，深色 #252525；使用方须配 1px 描边与轻投影。
-  static Color elevatedSurface(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF252525) : const Color(0xFFFFFFFF);
-  }
-
-  /// 导航栏与标题栏纸面底色：浅色 #FAF9F7，深色 #1A1A1A，
-  /// 与正文纸面 `scheme.surface` 形成克制的明暗微区分。
+  /// 导航栏与标题栏底面：浅色 #F6F7F8，深色 #18181A。
   static Color navSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF1A1A1A) : const Color(0xFFFAF9F7);
+    return dark ? const Color(0xFF18181A) : const Color(0xFFF6F7F8);
   }
 
-  static Color selectedWash(BuildContext context) =>
-      accent(context).withValues(alpha: 0.055);
+  /// 中栏笔记列表容器底面：浅色 #FAFAFA，深色 #1C1C1F。
+  static Color listSurface(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFF1C1C1F) : const Color(0xFFFAFAFA);
+  }
+
+  /// 中栏未选中笔记卡片底面：浅色 #FFFFFF，深色 #232326。
+  static Color noteCardSurface(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFF232326) : const Color(0xFFFFFFFF);
+  }
+
+  /// 中栏卡片 / 轻量输入框 / 浮层 1px 细描边：浅色 #E5E7EB，深色 onSurface 9%。
+  static Color noteCardBorder(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark
+        ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09)
+        : const Color(0xFFE5E7EB);
+  }
+
+  /// 右栏纯净书写纸面：浅色 #FFFFFF，深色 #1E1E21。
+  static Color paperSurface(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFF1E1E21) : const Color(0xFFFFFFFF);
+  }
+
+  /// 浮层纸卡底色（悬浮格式条 / 右键菜单 / 命令面板 / 补全浮层 / 弹窗）：
+  /// 浅色 #FFFFFF，深色 #252528；使用方须配 1px 描边与轻投影。
+  static Color elevatedSurface(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return dark ? const Color(0xFF252528) : const Color(0xFFFFFFFF);
+  }
+
+  /// 浮层极柔和扩散投影（blurRadius 18, offset (0, 6), alpha 0.08）。
+  static List<BoxShadow> elevatedShadow(BuildContext context) =>
+      const <BoxShadow>[
+        BoxShadow(
+          color: Color(0x14000000),
+          blurRadius: 18,
+          offset: Offset(0, 6),
+        ),
+      ];
+
+  /// 选中极浅底（导航项 / 选中笔记卡片）：浅色 accent 7%，深色 accent 11%。
+  static Color selectedWash(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return accent(context).withValues(alpha: dark ? 0.11 : 0.07);
+  }
+
+  /// 选中卡片细描边：浅色 accent 35%，深色 accent 40%。
+  static Color selectedBorder(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return accent(context).withValues(alpha: dark ? 0.40 : 0.35);
+  }
+
+  /// 标签胶囊底色：浅色 accent 8%，深色 accent 14%。
+  static Color tagPillBg(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return accent(context).withValues(alpha: dark ? 0.14 : 0.08);
+  }
 
   static BoxDecoration paneDivider(BuildContext context) => BoxDecoration(
         border: Border(
@@ -83,6 +143,21 @@ class DesktopTokens {
 
   static Widget hairlineDivider(BuildContext context) =>
       Container(height: hairlineWidth, color: hairline(context));
+}
+
+/// 预留「暖纸」皮肤色板（v2.0 规范）：暂不切换默认素白外观，供后续主题切换复用。
+class DesktopWarmPaperTokens {
+  const DesktopWarmPaperTokens._();
+
+  static const Color navSurface = Color(0xFFF7F6F3);
+  static const Color listSurface = Color(0xFFFBFBF9);
+  static const Color noteCardSurface = Color(0xFFFFFFFF);
+  static const Color noteCardBorder = Color(0xFFE8E6DF);
+  static const Color paperSurface = Color(0xFFFFFFFF);
+  static const Color hairline = Color(0xFFE8E6DF);
+  static const Color inkPrimary = Color(0xFF24221F);
+  static const Color inkSecondary = Color(0xFF63605A);
+  static const Color inkTertiary = Color(0xFF8F8B82);
 }
 
 /// 桌面壳的文字口径（与 SettingsPalette / SettingsMetrics 对齐）。
@@ -150,5 +225,6 @@ class DesktopText {
         fontSize: 11.5,
         height: 1.3,
         color: SettingsPalette.value(context),
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
       );
 }

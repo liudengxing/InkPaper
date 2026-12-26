@@ -14,8 +14,8 @@
 // 经 [onDoubleTapTitle] 上交。组件不直接持有 windowManager 引用，Widget 测试
 // 在没有平台通道的环境下也能完整驱动。
 //
-// 视觉口径（对齐 WINDOWS_UI_AESTHETIC_SPEC 4.1）：高 38px，底部 1px 发丝线；
-// 中央命令触发框 260~360 × 26；右侧三个窗口按钮 44 × 38。
+// 视觉口径（对齐 WINDOWS_UI_AESTHETIC_SPEC v2.0 §4.1）：高 42px，底部 1px 发丝线；
+// 中央命令触发框 160~380 × 28，8px 圆角；右侧三个窗口按钮 44 × 42。
 // ============================================================================
 
 import 'dart:async';
@@ -25,10 +25,10 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
-/// 标题栏高度（纸本顶栏 38px）。
-const double kDesktopTitleBarHeight = 38;
+/// 标题栏高度（素白工作台顶栏 42px）。
+const double kDesktopTitleBarHeight = 42;
 
-/// 右侧窗口按钮宽度（Windows 11 节奏，44 × 38）。
+/// 右侧窗口按钮宽度（Windows 11 节奏，44 × 42）。
 const double kDesktopCaptionButtonWidth = 44;
 
 /// 中央命令触发框宽度下限 / 上限。
@@ -36,7 +36,7 @@ const double kDesktopCommandBoxMinWidth = 160;
 const double kDesktopCommandBoxMaxWidth = 380;
 
 /// 中央命令触发框高度。
-const double kDesktopCommandBoxHeight = 26;
+const double kDesktopCommandBoxHeight = 28;
 
 /// 顶栏同步微状态。
 enum DesktopTitleSyncState {
@@ -433,18 +433,19 @@ class _KeyCap extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: DesktopTokens.hairline(context)),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: DesktopTokens.noteCardBorder(context)),
         color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.03),
       ),
       child: Text(
         label,
         style: TextStyle(
           fontSize: 11,
-          height: 1.3,
+          height: 1.2,
           fontFamily: 'Consolas',
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
           color: DesktopTokens.muted(context),
         ),
       ),
@@ -649,6 +650,9 @@ class _HoverSurfaceState extends State<_HoverSurface> {
 
   @override
   Widget build(BuildContext context) {
+    final baseColor = DesktopTokens.noteCardSurface(context);
+    final bgColor =
+        _hovered ? Color.alphaBlend(widget.hoverColor, baseColor) : baseColor;
     return Semantics(
       label: widget.semantics,
       button: true,
@@ -659,12 +663,13 @@ class _HoverSurfaceState extends State<_HoverSurface> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: DecoratedBox(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 100),
             decoration: BoxDecoration(
-              color: _hovered ? widget.hoverColor : Colors.transparent,
+              color: bgColor,
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: DesktopTokens.hairline(context),
+                color: DesktopTokens.noteCardBorder(context),
               ),
             ),
             child: widget.child,

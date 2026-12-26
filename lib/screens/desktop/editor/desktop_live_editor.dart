@@ -23,6 +23,7 @@ import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_typography.dart';
 import 'package:inkpaper/screens/desktop/editor/live_markdown_blocks.dart';
 import 'package:inkpaper/screens/desktop/editor/live_markdown_controller.dart';
+import 'package:inkpaper/screens/desktop/editor/markdown_line_ops.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/markdown_fence.dart';
@@ -1695,6 +1696,106 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
     );
   }
 
+  TextSelection _currentGlobalSelection() {
+    final hostLen = widget.controller.text.length;
+    final target = _activeTarget;
+    switch (target.kind) {
+      case _EditableKind.text:
+        if (target.index >= 0 && target.index < _segments.length) {
+          final entry = _segments[target.index];
+          if (entry.focusNode.hasFocus &&
+              entry.blockIndex >= 0 &&
+              entry.blockIndex < _blocks.length) {
+            final block = _blocks[entry.blockIndex];
+            final localSel = entry.controller.selection;
+            if (block is LiveTextBlock && localSel.isValid) {
+              return TextSelection(
+                baseOffset:
+                    (block.start + localSel.baseOffset).clamp(0, hostLen),
+                extentOffset:
+                    (block.start + localSel.extentOffset).clamp(0, hostLen),
+              );
+            }
+          }
+        }
+      case _EditableKind.code:
+        if (target.index >= 0 && target.index < _codeEntries.length) {
+          final entry = _codeEntries[target.index];
+          if (entry.focusNode.hasFocus &&
+              entry.blockIndex >= 0 &&
+              entry.blockIndex < _blocks.length) {
+            final block = _blocks[entry.blockIndex];
+            final localSel = entry.controller.selection;
+            if (block is LiveCodeBlock && localSel.isValid) {
+              return TextSelection(
+                baseOffset:
+                    (block.bodyStart + localSel.baseOffset).clamp(0, hostLen),
+                extentOffset:
+                    (block.bodyStart + localSel.extentOffset).clamp(0, hostLen),
+              );
+            }
+          }
+        }
+      case _EditableKind.todo:
+        if (target.index >= 0 && target.index < _todoEntries.length) {
+          final entry = _todoEntries[target.index];
+          if (entry.focusNode.hasFocus &&
+              entry.blockIndex >= 0 &&
+              entry.blockIndex < _blocks.length) {
+            final block = _blocks[entry.blockIndex];
+            final localSel = entry.controller.selection;
+            if (block is LiveTodoBlock && localSel.isValid) {
+              return TextSelection(
+                baseOffset:
+                    (block.textStart + localSel.baseOffset).clamp(0, hostLen),
+                extentOffset:
+                    (block.textStart + localSel.extentOffset).clamp(0, hostLen),
+              );
+            }
+          }
+        }
+    }
+    return widget.controller.selection;
+  }
+
+  KeyEventResult _handleOuterKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    if (!keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.arrowUp &&
+        key != LogicalKeyboardKey.arrowDown) {
+      return KeyEventResult.ignored;
+    }
+    final up = key == LogicalKeyboardKey.arrowUp;
+    final fullText = widget.controller.text;
+    final selection = _currentGlobalSelection();
+    final result = moveLines(fullText, selection, up: up);
+    if (result == null) {
+      return KeyEventResult.handled;
+    }
+    widget.controller.value = TextEditingValue(
+      text: result.text,
+      selection: result.selection,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _editingImageBlockIndex != null ||
+          _selectedImageBlockIndex != null ||
+          _selectedRuleBlockIndex != null) {
+        return;
+      }
+      _focusNodeForTarget(_activeTarget)?.requestFocus();
+    });
+    return KeyEventResult.handled;
+  }
+
   void _focusTrailingSegment() {
     _clearBlockSelection();
     final target = _fallbackActiveTarget();
@@ -1775,22 +1876,27 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
     );
 
     return Focus(
-      focusNode: _hostFocusNode,
+      canRequestFocus: false,
       skipTraversal: true,
-      child: Scrollbar(
-        controller: widget.scrollController,
-        child: SingleChildScrollView(
+      onKeyEvent: _handleOuterKeyEvent,
+      child: Focus(
+        focusNode: _hostFocusNode,
+        skipTraversal: true,
+        child: Scrollbar(
           controller: widget.scrollController,
-          padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: DesktopLiveEditor._maxContentWidth,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: children,
+          child: SingleChildScrollView(
+            controller: widget.scrollController,
+            padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: DesktopLiveEditor._maxContentWidth,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: children,
+                ),
               ),
             ),
           ),

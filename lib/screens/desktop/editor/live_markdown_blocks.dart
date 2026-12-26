@@ -444,6 +444,40 @@ String joinLiveMarkdownBlocks(List<LiveMarkdownBlock> blocks) {
   return parts.join('\n');
 }
 
+/// 将块列表中 [oldIndex] 处的块移动到 [newIndex] 并无损还原为 Markdown。
+///
+/// 约定：
+/// - 末尾 `LiveTextBlock.isSynthetic == true` 的虚拟空块不参与重排；
+/// - 下标越界或重排后顺序不变时，直接返回原 `joinLiveMarkdownBlocks(blocks)`；
+/// - 采用 `removeAt(oldIndex)` + `insert(targetIndex)`，当 `oldIndex < newIndex` 时
+///   插入下标自动修正为 `newIndex - 1`。
+String reorderLiveMarkdownBlocks(
+  List<LiveMarkdownBlock> blocks,
+  int oldIndex,
+  int newIndex,
+) {
+  final realBlocks = <LiveMarkdownBlock>[
+    for (final block in blocks)
+      if (!(block is LiveTextBlock && block.isSynthetic)) block,
+  ];
+  if (oldIndex < 0 ||
+      oldIndex >= realBlocks.length ||
+      newIndex < 0 ||
+      newIndex > realBlocks.length) {
+    return joinLiveMarkdownBlocks(blocks);
+  }
+  final targetIndex = oldIndex < newIndex ? newIndex - 1 : newIndex;
+  if (targetIndex < 0 ||
+      targetIndex >= realBlocks.length ||
+      targetIndex == oldIndex) {
+    return joinLiveMarkdownBlocks(blocks);
+  }
+  final reordered = List<LiveMarkdownBlock>.from(realBlocks);
+  final moved = reordered.removeAt(oldIndex);
+  reordered.insert(targetIndex, moved);
+  return joinLiveMarkdownBlocks(reordered);
+}
+
 /// 基于当前块列表重新计算每个块的精确 `[start, end]` 与行号。
 List<LiveMarkdownBlock> reindexLiveMarkdownBlocks(
   List<LiveMarkdownBlock> blocks,

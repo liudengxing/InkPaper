@@ -29,8 +29,9 @@ class WebDavV2Assets {
   static const _remoteScheme = 'inkpaper-asset://';
   static const _unavailable = 'inkpaper-asset-unavailable:';
   static const _maxBytes = 64 * 1024 * 1024;
+  static const _maxCachedDigests = 4096;
   static const _markdownPathPrefix =
-      r'(?:file:|inkpaper-asset://|(?:images|assets|\.\.?)[/\\]|[/\\]|[a-zA-Z]:[/\\])';
+      r'(?:file:|inkpaper-asset://|(?:\.[/\\])?(?:images|assets|attachments|webdav_images)[/\\]|[a-zA-Z]:[/\\])';
   static final _references = RegExp(
     '\\]\\([ \\t]*(?:<($_markdownPathPrefix[^>\\r\\n]*)>|'
     '($_markdownPathPrefix'
@@ -39,12 +40,16 @@ class WebDavV2Assets {
     r'''(?<![\w/=:?&%#.-])((?:file://|inkpaper-asset://)[^\s)<>"']*)''',
     caseSensitive: false,
   );
-  static const _attachmentFolders = ['images', 'attachments', 'assets'];
+  static const _attachmentFolders = [
+    'images',
+    'attachments',
+    'assets',
+    'webdav_images',
+  ];
   static final _relativeAttachment = RegExp(
-    r'^(?:\.[/\\])?(?:images|assets)[/\\]',
+    r'^(?:\.[/\\])?(?:images|assets|attachments|webdav_images)[/\\]',
     caseSensitive: false,
   );
-  static final _relativeTraversal = RegExp(r'^\.\.?[/\\]');
   static final _upDirectory = RegExp(r'(^|[/\\])\.\.(?:[/\\]|$)');
   static final _assetName = RegExp(r'^([a-f0-9]{64})(\.[a-z0-9]{1,12})$');
   static final _extension = RegExp(r'^\.[a-z0-9]{1,12}$');
@@ -52,14 +57,50 @@ class WebDavV2Assets {
 
   final WebDavV2Transport _transport;
   final Future<Directory> Function() _dataDirectory;
+  final Set<String> _verifiedDigests = <String>{};
 
-  /// Uploads readable app attachments before returning their remote references.
-  Future<String> encode(String content) {
-    final uploads = <String>{};
-    return _rewrite(content, (reference) => _encodePath(reference, uploads));
+  void _rememberVerifiedDigest(String digest) {
+    _verifiedDigests
+      ..remove(digest)
+      ..add(digest);
+    while (_verifiedDigests.length > _maxCachedDigests) {
+      _verifiedDigests.remove(_verifiedDigests.first);
+    }
   }
 
-  Future<String> encodePath(String path) => _encodePath(path, <String>{});
+  /// Uploads readable app attachments before returning their remote references.
+  Future<String> encode(
+    String content, {
+    void Function(String reference, WebDavV2AssetException error)? onError,
+  }) {
+    final uploads = <String>{};
+    return _rewrite(content, (reference) async {
+      try {
+        return await _encodePath(reference, uploads);
+      } on WebDavV2AssetException catch (error) {
+        if (onError == null) {
+          rethrow;
+        }
+        onError(reference, error);
+        return reference;
+      }
+    });
+  }
+
+  Future<String> encodePath(
+    String path, {
+    void Function(String reference, WebDavV2AssetException error)? onError,
+  }) async {
+    try {
+      return await _encodePath(path, <String>{});
+    } on WebDavV2AssetException catch (error) {
+      if (onError == null) {
+        rethrow;
+      }
+      onError(path, error);
+      return path;
+    }
+  }
 
   Future<String> _encodePath(String reference, Set<String> uploads) async {
     if (!_isLocalReference(reference)) {
@@ -77,12 +118,15 @@ class WebDavV2Assets {
       throw const WebDavV2AssetException(WebDavV2AssetFailure.unavailable);
     }
     final digest = sha256.convert(bytes).toString();
-    if (uploads.add(digest)) {
+    if (!_verifiedDigests.contains(digest) && uploads.add(digest)) {
       final path = 'assets/$digest';
       final response = await _transport.put(path, bytes, ifNoneMatch: '*');
       if (response.statusCode == HttpStatus.preconditionFailed) {
-        await _download(digest);
-      } else if (response.statusCode < 200 || response.statusCode >= 300) {
+        // Content-addressed key matches the SHA-256 we just computed locally.
+        _rememberVerifiedDigest(digest);
+      } else if (response.statusCode >= 200 && response.statusCode < 300) {
+        _rememberVerifiedDigest(digest);
+      } else {
         _unexpected(response.statusCode);
       }
     }
@@ -125,9 +169,15 @@ class WebDavV2Assets {
       try {
         final file = File(p.join(staging.path, 'asset'));
         await file.writeAsBytes(bytes, flush: true);
-        await file.rename(local.path);
+        await _renameWithRetry(file, local.path);
       } finally {
-        await staging.delete(recursive: true);
+        try {
+          if (await staging.exists()) {
+            await staging.delete(recursive: true);
+          }
+        } on FileSystemException {
+          // Best-effort cleanup; Windows antivirus/indexers can briefly hold handles.
+        }
       }
     }
     return toLocalFileUri(local.path);
@@ -158,10 +208,8 @@ class WebDavV2Assets {
       return _upDirectory.hasMatch(reference.split(RegExp('[?#]')).first);
     }
     return reference.toLowerCase().startsWith('file:') ||
-        _relativeAttachment.hasMatch(reference) ||
-        _relativeTraversal.hasMatch(reference) ||
-        p.posix.isAbsolute(reference) ||
-        p.windows.isAbsolute(reference);
+        _windowsDrive.hasMatch(reference) ||
+        _relativeAttachment.hasMatch(reference);
   }
 
   Future<File> _localAttachment(String reference) async {
@@ -257,7 +305,23 @@ class WebDavV2Assets {
         sha256.convert(response.body).toString() != digest) {
       throw const WebDavV2Exception(WebDavV2Failure.corruptData);
     }
+    _rememberVerifiedDigest(digest);
     return response.body;
+  }
+
+  static Future<void> _renameWithRetry(File source, String destination) async {
+    const maxAttempts = 4;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        await source.rename(destination);
+        return;
+      } on FileSystemException {
+        if (attempt == maxAttempts - 1) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 25 * (attempt + 1)));
+      }
+    }
   }
 
   static Never _unexpected(int status) => throw WebDavV2Exception(

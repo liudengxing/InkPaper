@@ -8,6 +8,7 @@ import 'package:inkpaper/services/sync/webdav_v2_assets.dart';
 import 'package:inkpaper/services/sync/webdav_v2_queue.dart';
 import 'package:inkpaper/services/sync/webdav_v2_session.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart' show SyncStats;
+import 'package:inkpaper/utils/logger.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Bridges the revision protocol and the application's SQLite notes table.
@@ -227,18 +228,33 @@ class WebDavV2Notes {
       if (fingerprints.containsKey(id) && fingerprints[id] == fingerprint) {
         continue;
       }
-      edits[id] = _Snapshot(
-        fingerprint: fingerprint,
-        deleted: note.isDeleted,
-        body: await _assets.encode(note.content),
-        fields: {
-          ..._fields(note),
-          'resourceList': await _rewriteResources(
-            note.resourceList,
-            _assets.encodePath,
-          ),
-        },
-      );
+      void warnAsset(String reference, WebDavV2AssetException error) {
+        Log.custom('WebDavV2').warning(
+          'Skipping asset "$reference" for note $id: ${error.failure.name}',
+        );
+      }
+
+      if (note.isDeleted) {
+        edits[id] = _Snapshot(
+          fingerprint: fingerprint,
+          deleted: true,
+          body: note.content,
+          fields: _fields(note),
+        );
+      } else {
+        edits[id] = _Snapshot(
+          fingerprint: fingerprint,
+          deleted: false,
+          body: await _assets.encode(note.content, onError: warnAsset),
+          fields: {
+            ..._fields(note),
+            'resourceList': await _rewriteResources(
+              note.resourceList,
+              (path) => _assets.encodePath(path, onError: warnAsset),
+            ),
+          },
+        );
+      }
     }
 
     if (edits.isEmpty) {
@@ -286,7 +302,7 @@ class WebDavV2Notes {
       final current = result.revisions[conflict.noteId]?.revisionId;
       final copies = <Note>[];
       for (final side in [conflict.first, conflict.second]) {
-        if (side.revisionId == current) {
+        if (side.revisionId == current || side.deleted) {
           continue;
         }
         final key = (conflict.noteId, side.revisionId);
@@ -298,6 +314,9 @@ class WebDavV2Notes {
           localVersion: localBranches[key],
         );
         copies.add(copy);
+      }
+      if (copies.isEmpty) {
+        continue;
       }
       await db.transaction((txn) async {
         for (final copy in copies) {

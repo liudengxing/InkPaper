@@ -43,11 +43,12 @@ class WebDavV2Client {
     WebDavV2HttpTransport? owned;
     try {
       final client = transport ?? (owned = WebDavV2HttpTransport(config));
+      final canonicalServerUrl = _canonicalServerUrl(config.serverUrl);
       final scope = sha256
           .convert(
             utf8.encode(
               jsonEncode([
-                config.serverUrl.trim(),
+                canonicalServerUrl,
                 config.username,
                 config.fullSyncPath,
               ]),
@@ -118,12 +119,26 @@ class WebDavV2Client {
         await database.transaction((txn) async {
           await txn.update('webdav_v2_binding', {'active': 0});
           if (binding == null) {
-            await txn.insert('webdav_v2_binding', {
-              'scope': scope,
-              'library': remote.libraryId,
-              'device': device,
-              'active': 1,
-            });
+            final existingLibrary = await txn.query(
+              'webdav_v2_binding',
+              where: 'library = ?',
+              whereArgs: [remote.libraryId],
+            );
+            if (existingLibrary.isNotEmpty) {
+              await txn.update(
+                'webdav_v2_binding',
+                {'scope': scope, 'device': device, 'active': 1},
+                where: 'library = ?',
+                whereArgs: [remote.libraryId],
+              );
+            } else {
+              await txn.insert('webdav_v2_binding', {
+                'scope': scope,
+                'library': remote.libraryId,
+                'device': device,
+                'active': 1,
+              });
+            }
           } else {
             await txn.update(
               'webdav_v2_binding',
@@ -144,5 +159,25 @@ class WebDavV2Client {
       owned?.close();
       _active.remove(database.path);
     }
+  }
+
+  static String _canonicalServerUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null || parsed.scheme.isEmpty || parsed.host.isEmpty) {
+      return trimmed.replaceFirst(RegExp(r'/+$'), '');
+    }
+    final scheme = parsed.scheme.toLowerCase();
+    final host = parsed.host.toLowerCase();
+    final isDefaultPort = (scheme == 'http' && parsed.port == 80) ||
+        (scheme == 'https' && parsed.port == 443);
+    final path = parsed.path.replaceFirst(RegExp(r'/+$'), '');
+    final normalized = Uri(
+      scheme: scheme,
+      host: host,
+      port: parsed.hasPort && !isDefaultPort ? parsed.port : null,
+      path: path,
+    );
+    return normalized.toString().replaceFirst(RegExp(r'/+$'), '');
   }
 }

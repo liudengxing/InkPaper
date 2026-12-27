@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/sync/webdav_v2.dart';
-import 'package:inkpaper/services/sync/webdav_v2_assets.dart';
 import 'package:inkpaper/services/sync/webdav_v2_notes.dart';
 import 'package:inkpaper/services/sync/webdav_v2_queue.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -219,18 +218,48 @@ void main() {
     expect((await _readNote(desktop)).content, '仍应存在');
   });
 
-  test('an unavailable asset leaves the local note and remote state intact',
+  test('an unavailable asset keeps the original ref without aborting sync',
       () async {
     final phone = await _openDb();
     final remote = await _openRemote();
     const content = '![仅本地](file://relative.png)';
     await DatabaseService.upsertNote(phone, _note(content));
-    final writes = remote.writes;
-    await expectLater(
-      _sync(phone, remote, 'phone').run(),
-      throwsA(isA<WebDavV2AssetException>()),
-    );
+    final stats = await _sync(phone, remote, 'phone').run();
+    expect(stats.uploaded, 1);
     expect((await _readNote(phone)).content, content);
-    expect(remote.writes, writes);
+  });
+
+  test('deleted note skips asset encode and deleted conflict side skips copy',
+      () async {
+    final phone = await _openDb();
+    final desktop = await _openDb();
+    final remote = await _openRemote();
+    await DatabaseService.upsertNote(phone, _note('初稿'));
+    await _sync(phone, remote, 'phone').run();
+    await _sync(desktop, remote, 'desktop').run();
+
+    // Phone updates content with a missing asset ref while desktop deletes.
+    await DatabaseService.upsertNote(
+      phone,
+      _note('保留内容 ![missing](file://missing.png)'),
+    );
+    await DatabaseService().softDeleteNote(_id, executor: desktop);
+    await _sync(desktop, remote, 'desktop').run();
+
+    final stats = await _sync(phone, remote, 'phone').run();
+    expect(stats.uploaded, 1);
+    // Deleted conflict side must not create a conflict copy in active notes.
+    final active = await phone.query(DatabaseService.viewActiveNotes);
+    expect(active, hasLength(1));
+    expect(
+      (await _readNote(phone)).content,
+      '保留内容 ![missing](file://missing.png)',
+    );
+
+    // Deleting a note containing an unavailable asset ref succeeds cleanly.
+    await DatabaseService().softDeleteNote(_id, executor: phone);
+    await _sync(phone, remote, 'phone').run();
+    await _sync(desktop, remote, 'desktop').run();
+    expect((await _readNote(desktop)).isDeleted, isTrue);
   });
 }

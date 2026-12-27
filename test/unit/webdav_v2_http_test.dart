@@ -299,6 +299,74 @@ void main() {
       HttpStatus.notFound,
     );
   });
+
+  test('creates missing parent collection from fullSyncPath on MKCOL 409',
+      () async {
+    server.requireParentForMkcol = true;
+    final create = await transport.put(
+      'manifest.json',
+      <int>[1, 2, 3],
+      ifNoneMatch: '*',
+    );
+    expect(create.statusCode, HttpStatus.created);
+    expect(server.collections, contains('/dav/库/Ink Paper/'));
+    expect(server.collections, contains(_namespace));
+  });
+
+  test('supports bounded gzip decoding and rejects zip bombs', () async {
+    transport.close();
+    transport =
+        _transportFor(server, manifestMaxBytes: 32, revisionMaxBytes: 32);
+    final small = utf8.encode('hello gzip world');
+    server.overrideGet = (path, response) async {
+      response.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+      final payload =
+          path.endsWith('manifest.json') ? small : List<int>.filled(100, 65);
+      final encoded = gzip.encode(payload);
+      response.contentLength = encoded.length;
+      response.add(encoded);
+    };
+
+    final ok = await transport.get('manifest.json');
+    expect(ok.statusCode, HttpStatus.ok);
+    expect(ok.body, small);
+
+    await expectLater(
+      transport.get('notes/n/r.json'),
+      throwsA(
+        isA<WebDavV2HttpException>().having(
+          (error) => error.failure,
+          'failure',
+          WebDavV2HttpFailure.responseTooLarge,
+        ),
+      ),
+    );
+  });
+
+  test(
+      'namespaceIsEmpty handles responsedescription, whitespace, http/https, and bad XML',
+      () async {
+    const nsPath = _namespace;
+    server.overridePropfind = (response) async {
+      response.statusCode = HttpStatus.multiStatus;
+      response.add(
+        utf8.encode('''
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:href>  https://127.0.0.1:${server.port}$nsPath  </d:href>
+  </d:response>
+  <d:responsedescription>OK</d:responsedescription>
+</d:multistatus>'''),
+      );
+    };
+    expect(await transport.namespaceIsEmpty(), isTrue);
+
+    server.overridePropfind = (response) async {
+      response.statusCode = HttpStatus.multiStatus;
+      response.add(utf8.encode('<broken xml'));
+    };
+    expect(await transport.namespaceIsEmpty(), isFalse);
+  });
 }
 
 WebDavV2HttpTransport _transportFor(
@@ -343,11 +411,15 @@ class _LoopbackWebDav {
   bool ignoreIfNoneMatch = false;
   bool mutateOnStaleWrite = false;
   bool allowConcurrentWrites = false;
+  bool requireParentForMkcol = false;
   Future<void> Function(String, HttpResponse)? overrideGet;
+  Future<void> Function(HttpResponse)? overridePropfind;
   String? redirectPath;
   String? redirectTarget;
   final _race = Completer<void>();
   var _racingWrites = 0;
+
+  int get port => _server.port;
 
   String get url => 'http://127.0.0.1:${_server.port}';
 
@@ -375,7 +447,22 @@ class _LoopbackWebDav {
     } else {
       final current = files[path];
       switch (method) {
+        case 'PROPFIND':
+          final override = overridePropfind;
+          if (override != null) {
+            await override(response);
+            await response.close();
+            return;
+          }
+          response.statusCode = HttpStatus.notFound;
         case 'MKCOL':
+          if (requireParentForMkcol && path == _namespace) {
+            const parent = '/dav/库/Ink Paper/';
+            if (!collections.contains(parent)) {
+              response.statusCode = HttpStatus.conflict;
+              break;
+            }
+          }
           response.statusCode = collections.add(path)
               ? HttpStatus.created
               : HttpStatus.methodNotAllowed;

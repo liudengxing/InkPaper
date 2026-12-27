@@ -61,6 +61,7 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
     int manifestMaxBytes = 16 * 1024 * 1024,
     int revisionMaxBytes = 16 * 1024 * 1024,
   })  : _namespace = _namespaceUri(config),
+        _endpointPathLength = _endpointSegmentCount(config),
         _authorization =
             'Basic ${base64Encode(utf8.encode('${config.username}:${config.password}'))}',
         _requestTimeout = requestTimeout,
@@ -77,6 +78,7 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
   static final _unsafePathCharacters = RegExp(r'[/\\\x00-\x1f\x7f]');
 
   final Uri _namespace;
+  final int _endpointPathLength;
   final String _authorization;
   final Duration _requestTimeout;
   final int _manifestMaxBytes;
@@ -93,37 +95,48 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
     if (reply.statusCode != 207) {
       return false;
     }
-    final root = XmlDocument.parse(utf8.decode(reply.body)).rootElement;
-    if (root.name.local != 'multistatus') {
+    try {
+      final root = XmlDocument.parse(utf8.decode(reply.body)).rootElement;
+      if (root.name.local != 'multistatus') {
+        return false;
+      }
+      final baseUri = _namespace.replace(path: '${_namespace.path}/');
+      final base = _namespace.pathSegments.where((s) => s.isNotEmpty).toList();
+      var sawSelf = false;
+      for (final child in root.childElements) {
+        if (child.name.local == 'responsedescription') {
+          continue;
+        }
+        if (child.name.local != 'response') {
+          return false;
+        }
+        final hrefs = child.childElements.where((e) => e.name.local == 'href');
+        if (hrefs.length != 1) {
+          return false;
+        }
+        final href = hrefs.single.innerText.trim();
+        if (href.isEmpty) {
+          return false;
+        }
+        final location = baseUri.resolve(href);
+        final parts = location.pathSegments.where((s) => s.isNotEmpty).toList();
+        if (!_sameNamespaceHost(location, _namespace) ||
+            parts.length < base.length ||
+            !List.generate(base.length, (i) => parts[i] == base[i])
+                .every((e) => e)) {
+          return false;
+        }
+        if (parts.length == base.length) {
+          sawSelf = true;
+        } else if (parts.length != base.length + 1 ||
+            parts.last != _probeDirectory) {
+          return false;
+        }
+      }
+      return sawSelf;
+    } on Object {
       return false;
     }
-    var sawSelf = false;
-    for (final child in root.childElements) {
-      if (child.name.local != 'response') {
-        return false;
-      }
-      final href = child.childElements
-          .where((e) => e.name.local == 'href')
-          .single
-          .innerText;
-      final location =
-          _namespace.replace(path: '${_namespace.path}/').resolve(href);
-      final parts = location.pathSegments.where((s) => s.isNotEmpty).toList();
-      final base = _namespace.pathSegments.where((s) => s.isNotEmpty).toList();
-      if (location.origin != _namespace.origin ||
-          parts.length < base.length ||
-          !List.generate(base.length, (i) => parts[i] == base[i])
-              .every((e) => e)) {
-        return false;
-      }
-      if (parts.length == base.length) {
-        sawSelf = true;
-      } else if (parts.length != base.length + 1 ||
-          parts.last != _probeDirectory) {
-        return false;
-      }
-    }
-    return sawSelf;
   }
 
   void close() => _client.close(force: true);
@@ -305,6 +318,12 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
     return response;
   }
 
+  static bool _isCollectionPresentStatus(int status) =>
+      status == HttpStatus.ok ||
+      status == HttpStatus.created ||
+      status == HttpStatus.noContent ||
+      status == HttpStatus.methodNotAllowed;
+
   Future<void> _ensureCollections(List<String> resource) async {
     for (var length = 0; length < resource.length; length++) {
       final segments = resource.take(length).toList();
@@ -312,14 +331,40 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
       if (_knownCollections.contains(collection)) {
         continue;
       }
-      final response = await _request('MKCOL', <String>[...segments, '']);
+      var response = await _request('MKCOL', <String>[...segments, '']);
+      if (length == 0 && response.statusCode == HttpStatus.conflict) {
+        // Parent collections from fullSyncPath above sync-v2/ may not exist.
+        await _ensureNamespaceParents();
+        response = await _request('MKCOL', <String>[...segments, '']);
+      }
       // RFC 4918 also uses 405 when the collection URL already exists.
-      if (response.statusCode != HttpStatus.created &&
-          response.statusCode != HttpStatus.methodNotAllowed) {
+      if (!_isCollectionPresentStatus(response.statusCode)) {
         _knownCollections.clear();
         throw WebDavV2HttpException('MKCOL', statusCode: response.statusCode);
       }
       _knownCollections.add(collection);
+    }
+  }
+
+  Future<void> _ensureNamespaceParents() async {
+    final parentSegments =
+        _namespace.pathSegments.where((segment) => segment.isNotEmpty).toList();
+    if (parentSegments.length <= _endpointPathLength + 1) {
+      return;
+    }
+    // Remove 'sync-v2' itself; create missing fullSyncPath ancestors in order.
+    final ancestors = parentSegments.sublist(0, parentSegments.length - 1);
+    for (var length = _endpointPathLength + 1;
+        length <= ancestors.length;
+        length++) {
+      final uri = _namespace.replace(
+        pathSegments: <String>[...ancestors.take(length), ''],
+      );
+      final response = await _requestUri('MKCOL', uri, const <String>['']);
+      if (!_isCollectionPresentStatus(response.statusCode)) {
+        _knownCollections.clear();
+        throw WebDavV2HttpException('MKCOL', statusCode: response.statusCode);
+      }
     }
   }
 
@@ -329,10 +374,28 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
     List<int>? body,
     String? ifMatch,
     String? ifNoneMatch,
-  }) async {
+  }) {
     final uri = _namespace.replace(
       pathSegments: <String>[..._namespace.pathSegments, ...segments],
     );
+    return _requestUri(
+      method,
+      uri,
+      segments,
+      body: body,
+      ifMatch: ifMatch,
+      ifNoneMatch: ifNoneMatch,
+    );
+  }
+
+  Future<WebDavV2Response> _requestUri(
+    String method,
+    Uri uri,
+    List<String> segments, {
+    List<int>? body,
+    String? ifMatch,
+    String? ifNoneMatch,
+  }) async {
     final elapsed = Stopwatch()..start();
     Duration remaining() => _requestTimeout - elapsed.elapsed;
     var abandoned = false;
@@ -392,21 +455,40 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
       final acceptsBody =
           (method == 'GET' || method == 'PROPFIND') && _isSuccessful(status);
       final limit = _objectLimit(segments);
-      if (acceptsBody && response.contentLength > limit) {
-        await response.listen(null).cancel();
-        throw _oversize(method, status);
-      }
+      final compressedLimit = limit + 1024;
       final encodings = response.headers[HttpHeaders.contentEncodingHeader];
-      if (acceptsBody &&
-          encodings != null &&
-          (encodings.length != 1 ||
-              encodings.single.toLowerCase() != 'identity')) {
+      final encoding = encodings == null
+          ? 'identity'
+          : encodings.length == 1
+              ? encodings.single.trim().toLowerCase()
+              : '';
+      final isGzip = encoding == 'gzip';
+      if (acceptsBody && encoding != 'identity' && !isGzip) {
         await response.listen(null).cancel();
         throw WebDavV2HttpException(method, statusCode: status);
       }
+      final wireLimit = isGzip ? compressedLimit : limit;
+      if (acceptsBody && response.contentLength > wireLimit) {
+        await response.listen(null).cancel();
+        throw _oversize(method, status);
+      }
 
       final builder = acceptsBody ? BytesBuilder(copy: false) : null;
-      final stream = StreamIterator<List<int>>(response);
+      var compressedRead = 0;
+      final Stream<List<int>> bodyStream;
+      if (acceptsBody && isGzip) {
+        final guarded = response.map((chunk) {
+          compressedRead += chunk.length;
+          if (compressedRead > compressedLimit) {
+            throw _oversize(method, status);
+          }
+          return chunk;
+        });
+        bodyStream = gzip.decoder.bind(guarded);
+      } else {
+        bodyStream = response;
+      }
+      final stream = StreamIterator<List<int>>(bodyStream);
       try {
         while (await stream.moveNext().timeout(remaining())) {
           if (elapsed.elapsed >= _requestTimeout) {
@@ -420,6 +502,8 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
             builder.add(chunk);
           }
         }
+      } on FormatException {
+        throw WebDavV2HttpException(method, statusCode: status);
       } finally {
         await stream.cancel();
       }
@@ -459,6 +543,39 @@ class WebDavV2HttpTransport implements WebDavV2Transport {
         statusCode: status,
         failure: WebDavV2HttpFailure.responseTooLarge,
       );
+
+  static int _endpointSegmentCount(WebDavConfig config) {
+    final endpoint = Uri.tryParse(config.serverUrl.trim());
+    if (endpoint == null) {
+      return 0;
+    }
+    return endpoint.pathSegments.where((segment) => segment.isNotEmpty).length;
+  }
+
+  static bool _sameNamespaceHost(Uri location, Uri namespace) {
+    final locScheme = location.scheme.toLowerCase();
+    final nsScheme = namespace.scheme.toLowerCase();
+    if (location.host.toLowerCase() != namespace.host.toLowerCase()) {
+      return false;
+    }
+    if (locScheme == nsScheme) {
+      return _effectivePort(location) == _effectivePort(namespace);
+    }
+    final bothHttp = (locScheme == 'http' || locScheme == 'https') &&
+        (nsScheme == 'http' || nsScheme == 'https');
+    if (!bothHttp) {
+      return false;
+    }
+    final locIsDefault = _effectivePort(location) == _defaultPort(locScheme);
+    final nsIsDefault = _effectivePort(namespace) == _defaultPort(nsScheme);
+    return (locIsDefault && nsIsDefault) ||
+        _effectivePort(location) == _effectivePort(namespace);
+  }
+
+  static int _defaultPort(String scheme) => scheme == 'https' ? 443 : 80;
+
+  static int _effectivePort(Uri uri) =>
+      uri.hasPort ? uri.port : _defaultPort(uri.scheme.toLowerCase());
 
   static Uri _namespaceUri(WebDavConfig config) {
     final rawUrl = config.serverUrl.trim();

@@ -283,4 +283,48 @@ void main() {
     expect(caught, isNull);
     expect(h.scheduler.status, SchedulerStatus.error);
   });
+
+  test('退避延迟在 failures>=51/65 时不溢出为负数，始终夹取到 maxDelay', () async {
+    final h = _Harness(failUntil: 100);
+    h.scheduler.start();
+
+    for (var i = 0; i < 65; i += 1) {
+      if (i == 0) {
+        h.scheduler.manualSync();
+      } else {
+        h.latestTimer.fire();
+      }
+      await h.pump();
+      expect(h.scheduler.failureCount, i + 1);
+      final delay = h.latestTimer.delay;
+      expect(delay.isNegative, isFalse, reason: 'failure ${i + 1}');
+      expect(
+        delay,
+        lessThanOrEqualTo(const Duration(minutes: 5)),
+        reason: 'failure ${i + 1}',
+      );
+      if (i + 1 >= 6) {
+        expect(delay, const Duration(minutes: 5), reason: 'failure ${i + 1}');
+      }
+    }
+  });
+
+  test('manualSync 开始执行时取消尚未触发的防抖定时器', () async {
+    final h = _Harness();
+    h.scheduler.start();
+
+    h.scheduler.markLocalChange();
+    final debounce = h.latestTimer;
+    expect(debounce.isActive, isTrue);
+
+    h.scheduler.manualSync();
+    await h.pump();
+    expect(debounce.isActive, isFalse);
+    expect(h.recorder.calls, <SyncTrigger>[SyncTrigger.manual]);
+
+    debounce.fire();
+    h.completeLatest();
+    await h.pump();
+    expect(h.recorder.calls, <SyncTrigger>[SyncTrigger.manual]);
+  });
 }

@@ -18,6 +18,7 @@ import 'package:inkpaper/utils/media_paths.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/note_dedupe.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 /// 同步状态
@@ -390,6 +391,8 @@ class WebDavSyncEngine {
   /// 同步消息
   String get syncMessage => _syncMessage;
 
+  static final RegExp _safeRecordingId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+
   /// 初始化同步环境
   Future<void> initialize() async {
     try {
@@ -445,7 +448,10 @@ class WebDavSyncEngine {
               .map((json) => Note.fromJson(json as Map<String, dynamic>))
               .toList();
         }
-      } on Object {
+      } on WebDavException catch (error) {
+        if (error.statusCode != HttpStatus.notFound) {
+          rethrow;
+        }
         // 远程文件不存在，首次同步
       }
 
@@ -752,8 +758,8 @@ class WebDavSyncEngine {
       return const [];
     }
     final recordingsPath = '${config.fullSyncPath}recordings/';
-    final appDir = await getApplicationDocumentsDirectory();
-    final recordingsDir = Directory('${appDir.path}/recordings');
+    final appDir = await getAppDataDirectory();
+    final recordingsDir = Directory(p.join(appDir.path, 'recordings'));
     final recordingIds = {for (final n in notes) n.id};
     final all = await NoteRecordingRepository().listAll();
     final records = <_WebDavRecordingRecord>[];
@@ -761,12 +767,12 @@ class WebDavSyncEngine {
     var skipped = 0;
 
     for (final rec in all) {
-      if (!recordingIds.contains(rec.noteId)) {
+      if (!recordingIds.contains(rec.noteId) ||
+          !_safeRecordingId.hasMatch(rec.recordingId)) {
         continue; // 已删除的笔记录音不进新备份（方案 6.3）
       }
-      final fileName = rec.relativePath.split('/').last;
-      final file =
-          File('${recordingsDir.path}${Platform.pathSeparator}$fileName');
+      final fileName = p.basename(rec.relativePath);
+      final file = File(p.join(recordingsDir.path, fileName));
       if (!await file.exists()) {
         continue;
       }
@@ -836,8 +842,8 @@ class WebDavSyncEngine {
     if (manifest.isEmpty) {
       return 0;
     }
-    final appDir = await getApplicationDocumentsDirectory();
-    final recordingsDir = Directory('${appDir.path}/recordings');
+    final appDir = await getAppDataDirectory();
+    final recordingsDir = Directory(p.join(appDir.path, 'recordings'));
     if (!await recordingsDir.exists()) {
       await recordingsDir.create(recursive: true);
     }
@@ -845,12 +851,12 @@ class WebDavSyncEngine {
     var restored = 0;
     for (var i = 0; i < manifest.length; i++) {
       final rec = manifest[i];
-      if (!rec.isValid) {
+      if (!rec.isValid || !_safeRecordingId.hasMatch(rec.recordingId)) {
         continue;
       }
       try {
         final target = File(
-          '${recordingsDir.path}${Platform.pathSeparator}${rec.recordingId}.wav',
+          p.join(recordingsDir.path, '${rec.recordingId}.wav'),
         );
         await _webdavService.downloadFileToPath(rec.webdavPath, target.path);
         if (rec.sha256.isNotEmpty) {
@@ -1044,14 +1050,12 @@ class WebDavSyncEngine {
   /// 本机已有的副本（不触发网络）。
   Future<File?> _existingLocalMediaFile(String path) async {
     if (path.toLowerCase().startsWith('file:')) {
-      final file = File(localPathFromFileUri(path));
-      return await file.exists() ? file : null;
+      return _confinedAppDataFile(localPathFromFileUri(path));
     }
 
     if (_isAppRelativeImagePath(path)) {
       final appDir = await getAppDataDirectory();
-      final file = File('${appDir.path}/$path');
-      return await file.exists() ? file : null;
+      return _confinedAppDataFile(p.join(appDir.path, path));
     }
 
     // 服务端附件先查本地离线副本（数据维护里缓存过、或上次恢复落地过）。
@@ -1067,6 +1071,25 @@ class WebDavSyncEngine {
     }
 
     return null;
+  }
+
+  Future<File?> _confinedAppDataFile(String candidatePath) async {
+    try {
+      final file = File(candidatePath);
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        return null;
+      }
+      final appDir = await getAppDataDirectory();
+      final resolvedRoot = await appDir.resolveSymbolicLinks();
+      final resolvedPath = await file.resolveSymbolicLinks();
+      if (!p.isWithin(resolvedRoot, resolvedPath)) {
+        return null;
+      }
+      return File(resolvedPath);
+    } on FileSystemException {
+      return null;
+    }
   }
 
   /// 流式计算文件的 sha1，用于内容寻址命名。
@@ -1250,7 +1273,7 @@ class WebDavSyncEngine {
         if (await dir.exists()) {
           await for (final entity in dir.list()) {
             if (entity is File) {
-              final fileName = entity.path.split('/').last;
+              final fileName = p.basename(entity.path);
               index.putIfAbsent(fileName, () => entity.path);
               // 缓存文件是 `memos_<原名>_<8位hash>.<ext>`，还要用归一化名建一份索引，
               // 否则远端 `image_123.jpg` 永远匹配不到本地 `memos_image_123_ab12cd34.jpg`。

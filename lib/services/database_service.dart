@@ -10,6 +10,7 @@ import 'package:inkpaper/platform/database_platform.dart';
 import 'package:inkpaper/utils/note_sorting_helper.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 /// 解析备份 JSON 的 `notes` 数组（`ARCH-LAYER-002 / A-07`）。
 ///
@@ -701,27 +702,144 @@ class DatabaseService {
     return result.isNotEmpty ? (result.first['count'] as int? ?? 0) : 0;
   }
 
+  Future<void> _enqueueV2TombstonesForPurge(
+    DatabaseExecutor executor,
+    List<String> noteIds,
+  ) async {
+    if (noteIds.isEmpty) {
+      return;
+    }
+    final tables = await executor.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ("
+      "'webdav_v2_binding', 'webdav_v2_baselines', 'webdav_v2_edits')",
+    );
+    if (tables.length < 3) {
+      return;
+    }
+    final bindings = await executor.query(
+      'webdav_v2_binding',
+      columns: ['library'],
+      where: 'active = 1',
+    );
+    if (bindings.isEmpty) {
+      return;
+    }
+    const uuid = Uuid();
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    const chunkSize = 400;
+    for (final binding in bindings) {
+      final libraryId = binding['library'] as String?;
+      if (libraryId == null || libraryId.isEmpty) {
+        continue;
+      }
+      for (var i = 0; i < noteIds.length; i += chunkSize) {
+        final end =
+            (i + chunkSize < noteIds.length) ? i + chunkSize : noteIds.length;
+        final chunk = noteIds.sublist(i, end);
+        final placeholders = List.filled(chunk.length, '?').join(',');
+        final baselines = await executor.query(
+          'webdav_v2_baselines',
+          columns: ['note_id', 'revision_id', 'revision'],
+          where: 'library_id = ? AND note_id IN ($placeholders)',
+          whereArgs: [libraryId, ...chunk],
+        );
+        for (final row in baselines) {
+          final rawRevision = row['revision'];
+          if (rawRevision is! String) {
+            continue;
+          }
+          final Object? decoded;
+          try {
+            decoded = jsonDecode(rawRevision);
+          } on Object {
+            continue;
+          }
+          if (decoded is! Map) {
+            continue;
+          }
+          if (decoded['deleted'] == true) {
+            continue;
+          }
+          final noteId = row['note_id']! as String;
+          final baseRevisionId = row['revision_id'] as String?;
+          final rawFields = decoded['fields'];
+          final fields = rawFields is Map
+              ? Map<String, Object?>.from(rawFields)
+              : <String, Object?>{};
+          fields['rowStatus'] = 'DELETED';
+          fields['deletedAt'] = nowIso;
+          await executor.insert(
+            'webdav_v2_edits',
+            {
+              'library_id': libraryId,
+              'note_id': noteId,
+              'operation_id': uuid.v4(),
+              'base_revision_id': baseRevisionId,
+              'body': '',
+              'deleted': 1,
+              'fields': jsonEncode(fields),
+              'in_flight': 0,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+    }
+  }
+
   /// 彻底删除一条已软删的笔记（不可恢复）。
   Future<void> purgeDeletedNote(
     String id, {
     DatabaseExecutor? executor,
   }) async {
     final db = executor ?? await database;
-    await db.delete(
-      'notes',
-      where: "id = ? AND IFNULL(rowStatus, 'NORMAL') = 'DELETED'",
-      whereArgs: [id],
-    );
+    Future<void> run(DatabaseExecutor txn) async {
+      final rows = await txn.query(
+        'notes',
+        columns: ['id'],
+        where: "id = ? AND IFNULL(rowStatus, 'NORMAL') = 'DELETED'",
+        whereArgs: [id],
+      );
+      if (rows.isEmpty) {
+        return;
+      }
+      await _enqueueV2TombstonesForPurge(txn, [id]);
+      await txn.delete(
+        'notes',
+        where: "id = ? AND IFNULL(rowStatus, 'NORMAL') = 'DELETED'",
+        whereArgs: [id],
+      );
+    }
+
+    if (db is Database) {
+      await db.transaction(run);
+    } else {
+      await run(db);
+    }
     _bumpNotesRevision();
   }
 
   /// 清空「最近删除」，返回被彻底删除的条数。
   Future<int> purgeAllDeletedNotes({DatabaseExecutor? executor}) async {
     final db = executor ?? await database;
-    final removed = await db.delete(
-      'notes',
-      where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED'",
-    );
+    Future<int> run(DatabaseExecutor txn) async {
+      final rows = await txn.query(
+        'notes',
+        columns: ['id'],
+        where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED'",
+      );
+      final ids = rows.map((row) => row['id']! as String).toList();
+      if (ids.isEmpty) {
+        return 0;
+      }
+      await _enqueueV2TombstonesForPurge(txn, ids);
+      return txn.delete(
+        'notes',
+        where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED'",
+      );
+    }
+
+    final removed = db is Database ? await db.transaction(run) : await run(db);
     if (removed > 0) {
       _bumpNotesRevision();
     }
@@ -876,12 +994,28 @@ class DatabaseService {
   }) async {
     final db = executor ?? await database;
     final threshold = DateTime.now().subtract(age).toIso8601String();
-    return db.delete(
-      'notes',
-      where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED' "
-          'AND IFNULL(deleted_at, ?) < ?',
-      whereArgs: [threshold, threshold],
-    );
+    Future<int> run(DatabaseExecutor txn) async {
+      final rows = await txn.query(
+        'notes',
+        columns: ['id'],
+        where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED' "
+            'AND IFNULL(deleted_at, ?) < ?',
+        whereArgs: [threshold, threshold],
+      );
+      final ids = rows.map((row) => row['id']! as String).toList();
+      if (ids.isEmpty) {
+        return 0;
+      }
+      await _enqueueV2TombstonesForPurge(txn, ids);
+      return txn.delete(
+        'notes',
+        where: "IFNULL(rowStatus, 'NORMAL') = 'DELETED' "
+            'AND IFNULL(deleted_at, ?) < ?',
+        whereArgs: [threshold, threshold],
+      );
+    }
+
+    return db is Database ? await db.transaction(run) : await run(db);
   }
 
   /// 软删超过 [age] 的笔记 id（到期清理前用来先找出要连带清理的录音）。

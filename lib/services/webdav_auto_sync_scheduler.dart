@@ -363,6 +363,7 @@ class WebDavAutoSyncScheduler {
       return;
     }
 
+    _cancelTimers();
     _syncing = true;
     _notify();
 
@@ -397,16 +398,19 @@ class WebDavAutoSyncScheduler {
   }
 
   Duration _backoffDelayFor(int failures) {
-    if (failures <= 0) {
-      return _backoffBaseDelay;
-    }
-    final factor = 1 << (failures - 1); // 2^(n-1)
-    var ms = _backoffBaseDelay.inMilliseconds * factor;
     final maxMs = _backoffMaxDelay.inMilliseconds;
-    if (ms > maxMs) {
-      ms = maxMs;
+    var ms = _backoffBaseDelay.inMilliseconds;
+    if (ms >= maxMs || failures <= 1) {
+      return Duration(milliseconds: ms > maxMs ? maxMs : ms);
     }
-    return Duration(milliseconds: ms);
+    for (var i = 1; i < failures && ms < maxMs; i += 1) {
+      if (ms > maxMs ~/ 2) {
+        ms = maxMs;
+        break;
+      }
+      ms *= 2;
+    }
+    return Duration(milliseconds: ms > maxMs ? maxMs : ms);
   }
 
   void _scheduleBackoff() {

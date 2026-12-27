@@ -122,11 +122,14 @@ void main() {
     expect(transport.puts, 0);
   });
 
-  test('translates local relative media but preserves server references',
+  test(
+      'translates local relative media but preserves server and web references',
       () async {
     await writeAttachment(first, 'images', 'imported.jpg', [7]);
     final digest = sha256.convert([7]);
-    const server = '![server](/o/r/id) [legacy](attachments/report.pdf)';
+    const server = '![server](/o/r/id) [legacy](attachments/report.pdf) '
+        '[docs](/docs/api) ![](//cdn.example.com/a.png) '
+        '[next](./part2.md) [parent](../index.md)';
     const image = '![legacy local](images/imported.jpg)';
     expect(
       await sender.encode('$image $server'),
@@ -134,13 +137,10 @@ void main() {
     );
     expect(
       await receiver.decode(
-        '$image ![absolute](/tmp/private.jpg) '
-        '![windows](C:/private.jpg) ![traversal](../private.jpg) $server',
+        '$image ![windows](C:/private.jpg) $server',
       ),
       '![legacy local](inkpaper-asset-unavailable:) '
-      '![absolute](inkpaper-asset-unavailable:) '
-      '![windows](inkpaper-asset-unavailable:) '
-      '![traversal](inkpaper-asset-unavailable:) $server',
+      '![windows](inkpaper-asset-unavailable:) $server',
     );
   });
 
@@ -198,20 +198,32 @@ void main() {
     expect(transport.gets, 1);
   });
 
-  test('validates existing remote content before accepting a duplicate',
+  test(
+      'accepts 412 for content-addressed duplicate without re-downloading and caches digest',
       () async {
     final file = await writeAttachment(first, 'attachments', 'report.pdf', [1]);
     final digest = sha256.convert([1]);
-    transport.objects['assets/$digest'] = [2];
-    await expectLater(
-      sender.encodePath('file://${file.path}'),
-      throwsA(
-        isA<WebDavV2Exception>().having(
-          (error) => error.failure,
-          'failure',
-          WebDavV2Failure.corruptData,
-        ),
-      ),
+    transport.objects['assets/$digest'] = [1];
+    final ref = await sender.encodePath('file://${file.path}');
+    expect(ref, 'inkpaper-asset://$digest.pdf');
+    expect(transport.puts, 1);
+    expect(transport.gets, 0);
+
+    // Subsequent encode hits in-memory verified digest cache.
+    expect(
+      await sender.encodePath('file://${file.path}'),
+      'inkpaper-asset://$digest.pdf',
+    );
+    expect(transport.puts, 1);
+    expect(transport.gets, 0);
+  });
+
+  test('supports webdav_images/ relative attachment directory', () async {
+    await writeAttachment(first, 'webdav_images', 'legacy.png', [9, 8]);
+    final digest = sha256.convert([9, 8]);
+    expect(
+      await sender.encodePath('webdav_images/legacy.png'),
+      'inkpaper-asset://$digest.png',
     );
   });
 }

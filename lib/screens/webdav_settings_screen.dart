@@ -730,12 +730,14 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         ? (theme.brightness == Brightness.dark
             ? const Color(0xFFE08A78)
             : const Color(0xFFB4533F))
-        : (result.errors > 0
+        : ((result.rateLimited || result.errors > 0)
             ? const Color(0xFFB07A2A)
             : (theme.brightness == Brightness.dark
                 ? const Color(0xFF4FB394)
                 : AppTheme.primaryColor));
-    final statusText = failed ? '失败' : (result.errors > 0 ? '部分完成' : '成功');
+    final statusText = failed
+        ? '失败'
+        : (result.rateLimited ? '限流暂停' : (result.errors > 0 ? '部分完成' : '成功'));
     final title =
         result.isSync ? '上次双向同步' : (result.isBackup ? '上次备份' : '上次恢复');
 
@@ -1274,7 +1276,14 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
           '删除 ${stats.deleted}，冲突 ${stats.conflicts}'
           '${stats.errors > 0 ? '，错误 ${stats.errors}' : ''}'
           '$detail';
-      if (stats.errors > 0) {
+      if (stats.rateLimited) {
+        SnackBarUtils.showWarning(
+          context,
+          'WebDAV 已触发限流并安全暂停：已保存上传 ${stats.uploaded}，下载 ${stats.downloaded}，冷却后可继续续传',
+          duration: const Duration(seconds: 8),
+          maxLines: 5,
+        );
+      } else if (stats.errors > 0) {
         SnackBarUtils.showWarning(
           context,
           summary,

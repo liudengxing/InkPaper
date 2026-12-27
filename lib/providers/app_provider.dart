@@ -3159,7 +3159,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         WebDavTransferResult(
           isBackup: true,
           operation: 'sync',
-          success: stats.errors == 0 || hasProgress,
+          success: stats.errors == 0 || hasProgress || stats.rateLimited,
+          rateLimited: stats.rateLimited,
           finishedAt: DateTime.now(),
           notes: stats.uploaded,
           downloaded: stats.downloaded,
@@ -3181,8 +3182,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 重复追加一次。注意 notifyListeners 可能干扰正在创建笔记的流程。
       await refreshLoadedNotesWindow();
 
-      // 单条失败时保留上次完整成功时间，仍将统计交给界面展示。
-      if (stats.errors > 0) {
+      // 单条失败或限流暂停时保留上次完整成功时间，仍将统计交给界面展示。
+      if (stats.errors > 0 || stats.rateLimited) {
         return stats;
       }
 

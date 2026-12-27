@@ -15,6 +15,15 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 import 'package:webdav_client/webdav_client.dart' as webdav;
 
+/// WebDAV 服务触发 HTTP 503/429 限流时对外展示的暂停提示。
+const String kWebDavRateLimitPausedMessage =
+    'WebDAV 服务达到请求限流上限，已安全保存当前进度，冷却后可继续断点续传';
+
+bool _isRateLimitError(Object error) =>
+    error is WebDavException &&
+    (error.statusCode == HttpStatus.serviceUnavailable ||
+        error.statusCode == HttpStatus.tooManyRequests);
+
 /// 远端同步协议版本高于当前应用时抛出（不可静默降级，避免写坏远端数据）。
 class WebDavSyncProtocolException implements Exception {
   const WebDavSyncProtocolException(this.message);
@@ -437,13 +446,19 @@ typedef _RemoteManifest = ({
 });
 
 class _PendingNoteWrites {
-  _PendingNoteWrites(this.directory, _RemoteManifest manifest)
-      : manifestDigest = _syncFileDigest(manifest.raw!),
+  _PendingNoteWrites(
+    this.directory,
+    _RemoteManifest manifest, {
+    this.lowRequestMode = false,
+    this.knownRemoteNoteFiles,
+  })  : manifestDigest = _syncFileDigest(manifest.raw!),
         previousNotes = manifest.rawNotes;
 
   final Directory directory;
   final String manifestDigest;
   final Map<String, dynamic> previousNotes;
+  final bool lowRequestMode;
+  final Set<String>? knownRemoteNoteFiles;
   final _completed = <String, ({File file, String bodyDigest})>{};
   bool writeInFlight = false;
 
@@ -458,7 +473,12 @@ class _PendingNoteWrites {
     required String? previousBody,
   }) async {
     final path = '$notesDirectory$id.json';
-    if (await _downloadIfPresent(service, path) != previousBody) {
+    final skipPreUploadCheck = lowRequestMode &&
+        previousBody == null &&
+        knownRemoteNoteFiles != null &&
+        !knownRemoteNoteFiles!.contains('$id.json');
+    if (!skipPreUploadCheck &&
+        await _downloadIfPresent(service, path) != previousBody) {
       throw StateError('远端正文已变化，请重试：$id');
     }
     await directory.create(recursive: true);
@@ -503,11 +523,17 @@ class _PendingNoteWrites {
       // 超时、连接异常和服务端错误可能发生在远端实际落盘之后。
       rethrow;
     }
+    if (knownRemoteNoteFiles != null) {
+      knownRemoteNoteFiles!.add('$id.json');
+    }
     _completed[id] = (file: file, bodyDigest: bodyDigest);
     writeInFlight = false;
   }
 
   Future<void> verifyBodies(WebDavService service, String syncRoot) async {
+    if (lowRequestMode) {
+      return;
+    }
     for (final MapEntry(key: id, value: intent) in _completed.entries) {
       final raw =
           await _downloadIfPresent(service, '${syncRoot}notes/$id.json');
@@ -542,16 +568,24 @@ class WebDavFolderSyncEngine {
     String? stateFilePath,
     String? deviceName,
     DateTime Function()? clock,
-    int checkpointBatchSize = 40,
-    Duration requestPacingDelay = const Duration(milliseconds: 120),
+    int? checkpointBatchSize,
+    Duration? requestPacingDelay,
     Future<void> Function(Duration)? sleep,
-  })  : assert(checkpointBatchSize >= 1, 'checkpointBatchSize must be >= 1'),
+    bool? lowRequestMode,
+    int snapshotThreshold = 20,
+  })  : assert(
+          checkpointBatchSize == null || checkpointBatchSize >= 1,
+          'checkpointBatchSize must be >= 1',
+        ),
+        assert(snapshotThreshold >= 1, 'snapshotThreshold must be >= 1'),
         _stateFilePathOverride = stateFilePath,
         _deviceNameOverride = deviceName,
         _clock = clock ?? DateTime.now,
-        _checkpointBatchSize = checkpointBatchSize,
-        _requestPacingDelay = requestPacingDelay,
-        _sleep = sleep ?? Future<void>.delayed;
+        _checkpointBatchSizeOverride = checkpointBatchSize,
+        _requestPacingDelayOverride = requestPacingDelay,
+        _sleep = sleep ?? Future<void>.delayed,
+        _lowRequestModeOverride = lowRequestMode,
+        _snapshotThreshold = snapshotThreshold;
 
   static const int protocolVersion = 1;
   static const int _maxConflictLog = 30;
@@ -591,9 +625,11 @@ class WebDavFolderSyncEngine {
   final String? _stateFilePathOverride;
   final String? _deviceNameOverride;
   final DateTime Function() _clock;
-  final int _checkpointBatchSize;
-  final Duration _requestPacingDelay;
+  final int? _checkpointBatchSizeOverride;
+  final Duration? _requestPacingDelayOverride;
   final Future<void> Function(Duration) _sleep;
+  final bool? _lowRequestModeOverride;
+  final int _snapshotThreshold;
   bool _running = false;
 
   Future<SyncStats> sync({
@@ -783,16 +819,35 @@ class WebDavFolderSyncEngine {
       await _writeManifest(syncRoot, emptyManifest, previous: null);
       manifest = _decodeManifest(emptyManifest);
     }
-    final recovered = await _recoverPendingWrites(
+    final useLowRequestMode = _lowRequestModeOverride ??
+        config.serverUrl.toLowerCase().contains('jianguoyun.com');
+    final effectiveBatchSize =
+        _checkpointBatchSizeOverride ?? (useLowRequestMode ? 30 : 40);
+    final effectivePacingDelay = _requestPacingDelayOverride ??
+        (useLowRequestMode
+            ? const Duration(milliseconds: 250)
+            : const Duration(milliseconds: 120));
+
+    final recovery = await _recoverPendingWrites(
       pendingDirectory,
       syncRoot,
       manifest,
       state,
       now,
+      requestPacingDelay: effectivePacingDelay,
+      sleep: _sleep,
       onProgress: onProgress,
     );
-    if (recovered != null) {
-      manifest = _decodeManifest(recovered);
+    if (recovery.committed != null) {
+      manifest = _decodeManifest(recovery.committed!);
+    }
+    if (recovery.rateLimited) {
+      return SyncStats(
+        uploaded: recovery.recoveredCount,
+        rateLimited: true,
+        errors: 1,
+        errorSamples: const <String>[kWebDavRateLimitPausedMessage],
+      );
     }
     // 正文意图绑定到设备 ID，首次同步也要在写正文之前保存该 ID。
     if (!hadStateFile || state.lastSyncAt == null) {
@@ -822,6 +877,17 @@ class WebDavFolderSyncEngine {
       Log.custom('WebDavSync').warning('列出远端资源失败: $error');
     }
 
+    Set<String>? knownRemoteNoteFiles;
+    if (useLowRequestMode) {
+      try {
+        final noteFiles = await _service.listFiles('${syncRoot}notes/');
+        knownRemoteNoteFiles =
+            noteFiles.map((f) => f.name).whereType<String>().toSet();
+      } on Object catch (error) {
+        Log.custom('WebDavSync').warning('列出远端笔记目录失败: $error');
+      }
+    }
+
     final session = _SyncSession(
       service: _service,
       database: _database,
@@ -834,7 +900,12 @@ class WebDavFolderSyncEngine {
       devices: devices,
       local: local,
       remoteAssets: remoteAssets,
-      pendingWrites: _PendingNoteWrites(pendingDirectory, manifest),
+      pendingWrites: _PendingNoteWrites(
+        pendingDirectory,
+        manifest,
+        lowRequestMode: useLowRequestMode,
+        knownRemoteNoteFiles: knownRemoteNoteFiles,
+      ),
     );
 
     final ids = <String>{
@@ -877,7 +948,12 @@ class WebDavFolderSyncEngine {
       persistedBaselines = Map<String, SyncBase>.of(state.notes);
       session.downloadedBaselines.clear();
       await session.pendingWrites.clearCompleted();
-      session.pendingWrites = _PendingNoteWrites(pendingDirectory, manifest);
+      session.pendingWrites = _PendingNoteWrites(
+        pendingDirectory,
+        manifest,
+        lowRequestMode: useLowRequestMode,
+        knownRemoteNoteFiles: knownRemoteNoteFiles,
+      );
       session.committedUploaded = session.uploaded;
       session.committedDeleted = session.deleted;
       session.committedConflicts = session.conflicts;
@@ -885,13 +961,224 @@ class WebDavFolderSyncEngine {
 
     try {
       final total = ids.length;
+
+      // 批量下载前预加载全量快照（gzip），把 N 次 GET 合并成 1 次。
+      final remoteNeedsDownload = ids.where((id) {
+        final remote = remoteEntries[id];
+        return remote != null &&
+            !remote.deleted &&
+            remote.hash != state.notes[id]?.remoteHash &&
+            local[id]?.hash != remote.hash;
+      }).length;
+      if (remoteNeedsDownload >= _snapshotThreshold) {
+        onProgress?.call(
+          WebDavSyncProgress(
+            processed: 0,
+            total: remoteNeedsDownload,
+            uploaded: session.uploaded,
+            downloaded: session.downloaded,
+            stage: '正在下载全量快照...',
+          ),
+        );
+        try {
+          await session.ensureRemoteSnapshotLoaded();
+        } on Object catch (error) {
+          if (_isRateLimitError(error)) {
+            log.error(kWebDavRateLimitPausedMessage);
+            return session.stats(committed: false, rateLimited: true);
+          }
+          rethrow;
+        }
+      }
+
+      // 批量新增上传：合并打包到 sync/snapshot.json.gz，避免首传逐条 PUT 触发限流。
+      final bulkNewUploadIds = ids
+          .where(
+            (id) =>
+                local[id] != null &&
+                !local[id]!.deleted &&
+                remoteEntries[id] == null &&
+                !session.touchedIds.contains(id),
+          )
+          .toList();
+      if (bulkNewUploadIds.length >= _snapshotThreshold) {
+        onProgress?.call(
+          WebDavSyncProgress(
+            processed: 0,
+            total: bulkNewUploadIds.length,
+            uploaded: session.uploaded,
+            downloaded: session.downloaded,
+            stage: '正在打包全量快照...',
+          ),
+        );
+        if (remoteEntries.isNotEmpty) {
+          try {
+            await session.ensureRemoteSnapshotLoaded();
+          } on Object catch (error) {
+            if (_isRateLimitError(error)) {
+              log.error(kWebDavRateLimitPausedMessage);
+              return session.stats(committed: false, rateLimited: true);
+            }
+            rethrow;
+          }
+        }
+        final newRecords = <String, SyncNoteFile>{};
+        final newEntries = <String, RemoteNoteEntry>{};
+        for (var i = 0; i < bulkNewUploadIds.length; i++) {
+          final id = bulkNewUploadIds[i];
+          if (!_isPathSegment(id)) {
+            throw FormatException('本地笔记 ID 无效：$id');
+          }
+          final snap = local[id]!;
+          final note = snap.note;
+          final List<SyncAssetRef> assets;
+          try {
+            assets = await session._collectUploadAssets(
+              note.content,
+              requireAssets: false,
+            );
+          } on Object catch (error) {
+            if (_isRateLimitError(error)) {
+              log.error(kWebDavRateLimitPausedMessage);
+              return session.stats(committed: false, rateLimited: true);
+            }
+            rethrow;
+          }
+          newRecords[id] = SyncNoteFile(
+            id: id,
+            content: note.content,
+            createdAt: note.createdAt,
+            updatedAt: note.updatedAt,
+            tags: note.tags,
+            isPinned: note.isPinned,
+            reminderTime: note.reminderTime,
+            deleted: false,
+            deletedAt: null,
+            hash: snap.hash,
+            deviceId: state.deviceId,
+            rev: 1,
+            assets: assets,
+          );
+          newEntries[id] = RemoteNoteEntry(
+            hash: snap.hash,
+            updatedAt: note.updatedAt,
+            deleted: false,
+            deviceId: state.deviceId,
+            rev: 1,
+          );
+          final done = i + 1;
+          if (done == 1 || done == bulkNewUploadIds.length || done % 50 == 0) {
+            onProgress?.call(
+              WebDavSyncProgress(
+                processed: done,
+                total: bulkNewUploadIds.length,
+                uploaded: session.uploaded,
+                downloaded: session.downloaded,
+                stage: '正在准备全量快照',
+              ),
+            );
+          }
+        }
+        final existingSnapshot = session.remoteSnapshot ??
+            const <String, ({String raw, SyncNoteFile record})>{};
+        final mergedSnapshotNotes = <String, dynamic>{
+          for (final e in existingSnapshot.entries)
+            e.key: jsonDecode(e.value.raw),
+          for (final e in newRecords.entries) e.key: e.value.toJson(),
+        };
+        final gzBytes = gzip.encode(
+          utf8.encode(
+            jsonEncode(<String, dynamic>{
+              'protocol': protocolVersion,
+              'updatedAt': now.toUtc().toIso8601String(),
+              'notes': mergedSnapshotNotes,
+            }),
+          ),
+        );
+        onProgress?.call(
+          WebDavSyncProgress(
+            processed: bulkNewUploadIds.length,
+            total: bulkNewUploadIds.length,
+            uploaded: session.uploaded,
+            downloaded: session.downloaded,
+            stage: '正在上传全量快照...',
+          ),
+        );
+        try {
+          await _service.uploadBinaryFile(
+            '${syncRoot}snapshot.json.gz',
+            gzBytes,
+          );
+        } on Object catch (error) {
+          if (_isRateLimitError(error)) {
+            log.error(kWebDavRateLimitPausedMessage);
+            return session.stats(committed: false, rateLimited: true);
+          }
+          rethrow;
+        }
+        final updatedSnapshot =
+            Map<String, ({String raw, SyncNoteFile record})>.from(
+          existingSnapshot,
+        );
+        for (final id in bulkNewUploadIds) {
+          final record = newRecords[id]!;
+          final entry = newEntries[id]!;
+          final snap = local[id]!;
+          session.manifestNotes[id] = entry;
+          state.notes[id] = SyncBase(
+            baseHash: snap.hash,
+            remoteHash: snap.hash,
+            syncedAt: now,
+          );
+          session.touchedIds.add(id);
+          session.uploaded++;
+          updatedSnapshot[id] = (
+            raw: jsonEncode(record.toJson()),
+            record: record,
+          );
+        }
+        session.remoteSnapshot = updatedSnapshot;
+        session.remoteSnapshotLoaded = true;
+        final bulkManifestJson = _encodeManifest(
+          session.manifestNotes,
+          devices,
+          state.deviceId,
+          now,
+          previous: manifest,
+        );
+        try {
+          await _writeManifest(
+            syncRoot,
+            bulkManifestJson,
+            previous: manifest.raw,
+          );
+        } on Object catch (error) {
+          if (_isRateLimitError(error)) {
+            log.error(kWebDavRateLimitPausedMessage);
+            return session.stats(committed: false, rateLimited: true);
+          }
+          rethrow;
+        }
+        manifest = _decodeManifest(bulkManifestJson);
+        state.lastSyncAt = persistedLastSyncAt;
+        await _saveState(state);
+        persistedBaselines = Map<String, SyncBase>.of(state.notes);
+        session.pendingWrites = _PendingNoteWrites(
+          pendingDirectory,
+          manifest,
+          lowRequestMode: useLowRequestMode,
+          knownRemoteNoteFiles: knownRemoteNoteFiles,
+        );
+        session.committedUploaded = session.uploaded;
+      }
+
       var processed = 0;
       onProgress?.call(
         WebDavSyncProgress(
           processed: 0,
           total: total,
-          uploaded: 0,
-          downloaded: 0,
+          uploaded: session.uploaded,
+          downloaded: session.downloaded,
           stage: '正在扫描笔记...',
         ),
       );
@@ -902,6 +1189,10 @@ class WebDavFolderSyncEngine {
         try {
           await session.processNote(id);
         } on Object catch (error) {
+          if (_isRateLimitError(error)) {
+            log.error(kWebDavRateLimitPausedMessage);
+            return session.stats(committed: false, rateLimited: true);
+          }
           log.error('笔记 $id 同步失败：$error');
           if (session.pendingWrites.writeInFlight) {
             // PUT 报错时远端可能已经落盘，保留原清单供下次核验。
@@ -926,11 +1217,19 @@ class WebDavFolderSyncEngine {
             ),
           );
         }
-        if (session.pendingWrites.completedCount >= _checkpointBatchSize) {
-          await commitCheckpoint(processed, total);
+        if (session.pendingWrites.completedCount >= effectiveBatchSize) {
+          try {
+            await commitCheckpoint(processed, total);
+          } on Object catch (error) {
+            if (_isRateLimitError(error)) {
+              log.error(kWebDavRateLimitPausedMessage);
+              return session.stats(committed: false, rateLimited: true);
+            }
+            rethrow;
+          }
         }
-        if (_requestPacingDelay > Duration.zero && didChange) {
-          await _sleep(_requestPacingDelay);
+        if (effectivePacingDelay > Duration.zero && didChange) {
+          await _sleep(effectivePacingDelay);
         }
       }
 
@@ -1140,16 +1439,19 @@ class WebDavFolderSyncEngine {
     await _service.uploadFile(path, raw);
   }
 
-  Future<String?> _recoverPendingWrites(
+  Future<({String? committed, int recoveredCount, bool rateLimited})>
+      _recoverPendingWrites(
     Directory directory,
     String syncRoot,
     _RemoteManifest manifest,
     LocalSyncState state,
     DateTime now, {
+    required Duration requestPacingDelay,
+    required Future<void> Function(Duration) sleep,
     void Function(WebDavSyncProgress progress)? onProgress,
   }) async {
     if (!await directory.exists()) {
-      return null;
+      return (committed: null, recoveredCount: 0, rateLimited: false);
     }
     final pendingFiles = <File>[];
     await for (final entity in directory.list(followLinks: false)) {
@@ -1159,20 +1461,22 @@ class WebDavFolderSyncEngine {
     }
     pendingFiles.sort((a, b) => a.path.compareTo(b.path));
     if (pendingFiles.isEmpty) {
-      return null;
+      return (committed: null, recoveredCount: 0, rateLimited: false);
     }
     final manifestDigest = _syncFileDigest(manifest.raw!);
     final recovered = Map<String, RemoteNoteEntry>.of(manifest.notes);
     final synced = <String, RemoteNoteEntry>{};
     final completed = <File>[];
     var needsCommit = false;
+    var rateLimited = false;
+    var recoveredCount = 0;
     for (var idx = 0; idx < pendingFiles.length; idx++) {
       final file = pendingFiles[idx];
       onProgress?.call(
         WebDavSyncProgress(
           processed: idx + 1,
           total: pendingFiles.length,
-          uploaded: 0,
+          uploaded: recoveredCount,
           downloaded: 0,
           stage: '正在恢复上次未完成条目',
         ),
@@ -1199,8 +1503,16 @@ class WebDavFolderSyncEngine {
       if (entry.deviceId != state.deviceId || entry.deleted) {
         throw StateError('本地 WebDAV 写入意图设备不匹配：$id');
       }
-      final raw =
-          await _downloadIfPresent(_service, '${syncRoot}notes/$id.json');
+      final String? raw;
+      try {
+        raw = await _downloadIfPresent(_service, '${syncRoot}notes/$id.json');
+      } on Object catch (error) {
+        if (_isRateLimitError(error)) {
+          rateLimited = true;
+          break;
+        }
+        rethrow;
+      }
       final digest = raw == null ? null : _syncFileDigest(raw);
       final alreadyCommitted = jsonEncode(manifest.notes[id]?.toJson()) ==
           jsonEncode(entry.toJson());
@@ -1217,6 +1529,7 @@ class WebDavFolderSyncEngine {
           needsCommit = true;
         }
         synced[id] = entry;
+        recoveredCount++;
       } else if (digest == intent['previousBody']) {
         // 中断的 PUT 未覆盖远端，清理过期意图。
       } else if (!alreadyCommitted &&
@@ -1228,14 +1541,17 @@ class WebDavFolderSyncEngine {
         throw StateError('远端正文已变化，无法恢复笔记写入：$id');
       }
       completed.add(file);
+      if (requestPacingDelay > Duration.zero && idx + 1 < pendingFiles.length) {
+        await sleep(requestPacingDelay);
+      }
     }
-    final String? committed;
+    String? committed;
     if (needsCommit) {
       onProgress?.call(
         WebDavSyncProgress(
-          processed: pendingFiles.length,
+          processed: completed.length,
           total: pendingFiles.length,
-          uploaded: 0,
+          uploaded: recoveredCount,
           downloaded: 0,
           stage: '正在提交已恢复进度...',
         ),
@@ -1247,9 +1563,14 @@ class WebDavFolderSyncEngine {
         now,
         previous: manifest,
       );
-      await _writeManifest(syncRoot, committed, previous: manifest.raw);
-    } else {
-      committed = null;
+      try {
+        await _writeManifest(syncRoot, committed, previous: manifest.raw);
+      } on Object catch (error) {
+        if (_isRateLimitError(error)) {
+          return (committed: null, recoveredCount: 0, rateLimited: true);
+        }
+        rethrow;
+      }
     }
     if (synced.isNotEmpty) {
       for (final MapEntry(key: id, value: entry) in synced.entries) {
@@ -1264,7 +1585,11 @@ class WebDavFolderSyncEngine {
     for (final file in completed) {
       await file.delete();
     }
-    return committed;
+    return (
+      committed: committed,
+      recoveredCount: recoveredCount,
+      rateLimited: rateLimited,
+    );
   }
 
   bool _matchesCommittedManifestEntry(
@@ -1356,6 +1681,8 @@ class _SyncSession {
   final Set<String> touchedIds = <String>{};
   final Map<String, SyncBase> downloadedBaselines = <String, SyncBase>{};
   final List<Map<String, dynamic>> newConflicts = <Map<String, dynamic>>[];
+  Map<String, ({String raw, SyncNoteFile record})>? remoteSnapshot;
+  bool remoteSnapshotLoaded = false;
 
   int uploaded = 0;
   int downloaded = 0;
@@ -1368,7 +1695,8 @@ class _SyncSession {
   int assetsSkipped = 0;
   int assetsUnavailable = 0;
 
-  SyncStats stats({required bool committed}) => SyncStats(
+  SyncStats stats({required bool committed, bool rateLimited = false}) =>
+      SyncStats(
         uploaded: committed ? uploaded : committedUploaded,
         downloaded: downloaded,
         deleted: committed ? deleted : committedDeleted,
@@ -1378,7 +1706,60 @@ class _SyncSession {
         resourceUploaded: assetsUploaded,
         resourceSkipped: assetsSkipped,
         resourcesUnavailable: assetsUnavailable,
+        rateLimited: rateLimited,
       );
+
+  Future<Map<String, ({String raw, SyncNoteFile record})>>
+      ensureRemoteSnapshotLoaded() async {
+    if (remoteSnapshotLoaded && remoteSnapshot != null) {
+      return remoteSnapshot!;
+    }
+    final loaded = <String, ({String raw, SyncNoteFile record})>{};
+    try {
+      final bytes =
+          await service.downloadBinaryFile('${syncRoot}snapshot.json.gz');
+      final rawBytes = isGzipPayload(bytes) ? gzip.decode(bytes) : bytes;
+      final decoded = jsonDecode(utf8.decode(rawBytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('无效的远端全量快照');
+      }
+      final protocol = decoded['protocol'];
+      if (protocol is int &&
+          protocol > WebDavFolderSyncEngine.protocolVersion) {
+        throw WebDavSyncProtocolException(
+          '远端快照协议版本 $protocol 高于当前应用支持的 '
+          '${WebDavFolderSyncEngine.protocolVersion}，请先升级应用',
+        );
+      }
+      if (protocol is! int ||
+          protocol != WebDavFolderSyncEngine.protocolVersion) {
+        throw WebDavSyncProtocolException('无效的远端快照协议版本：$protocol');
+      }
+      final rawNotes = decoded['notes'];
+      if (rawNotes is! Map<String, dynamic>) {
+        throw const FormatException('远端全量快照缺少有效的 notes 映射');
+      }
+      for (final MapEntry(key: id, value: value) in rawNotes.entries) {
+        if (!_isPathSegment(id) || value is! Map<String, dynamic>) {
+          continue;
+        }
+        final noteRaw = jsonEncode(value);
+        try {
+          final record = _decodeRecord(id, noteRaw);
+          loaded[id] = (raw: noteRaw, record: record);
+        } on Object catch (error) {
+          log.error('快照中的笔记 $id 校验失败：$error');
+        }
+      }
+    } on WebDavException catch (error) {
+      if (error.statusCode != HttpStatus.notFound) {
+        rethrow;
+      }
+    }
+    remoteSnapshot = loaded;
+    remoteSnapshotLoaded = true;
+    return loaded;
+  }
 
   String get _notesDir => '${syncRoot}notes/';
   String get _trashDir => '${syncRoot}trash/';
@@ -1605,7 +1986,8 @@ class _SyncSession {
       id,
       jsonEncode(record.toJson()),
       entry,
-      previousBody: previous?.raw,
+      previousBody:
+          (previous?.fromIndividualFile ?? false) ? previous!.raw : null,
     );
     manifestNotes[id] = entry;
     state.notes[id] = SyncBase(
@@ -1677,7 +2059,7 @@ class _SyncSession {
         result.add(SyncAssetRef(ref: ref, name: name, size: size));
       } on Object catch (error) {
         assetsUnavailable++;
-        if (requireAssets) {
+        if (requireAssets || _isRateLimitError(error)) {
           rethrow;
         }
         log.error('附件上传失败 $ref：$error');
@@ -1698,12 +2080,50 @@ class _SyncSession {
 
   // ── 下载 ────────────────────────────────────────────────────────────────
 
-  Future<({String raw, SyncNoteFile record})> _downloadRecord(
+  static bool _matchesExpected(
+    SyncNoteFile record,
+    RemoteNoteEntry? expected,
+  ) =>
+      expected == null ||
+      (record.hash == expected.hash &&
+          record.rev == expected.rev &&
+          record.deviceId == expected.deviceId &&
+          record.updatedAt.isAtSameMomentAs(expected.updatedAt));
+
+  Future<({String raw, SyncNoteFile record, bool fromIndividualFile})>
+      _downloadRecord(
     String id, {
     RemoteNoteEntry? expected,
   }) async {
-    final raw = await service.downloadFile('$_notesDir$id.json');
-    return (raw: raw, record: _decodeRecord(id, raw, expected: expected));
+    final cached = remoteSnapshot?[id];
+    if (cached != null && _matchesExpected(cached.record, expected)) {
+      return (
+        raw: cached.raw,
+        record: cached.record,
+        fromIndividualFile: false,
+      );
+    }
+    try {
+      final raw = await service.downloadFile('$_notesDir$id.json');
+      return (
+        raw: raw,
+        record: _decodeRecord(id, raw, expected: expected),
+        fromIndividualFile: true,
+      );
+    } on WebDavException catch (error) {
+      if (error.statusCode == HttpStatus.notFound && !remoteSnapshotLoaded) {
+        final snapshot = await ensureRemoteSnapshotLoaded();
+        final entry = snapshot[id];
+        if (entry != null && _matchesExpected(entry.record, expected)) {
+          return (
+            raw: entry.raw,
+            record: entry.record,
+            fromIndividualFile: false,
+          );
+        }
+      }
+      rethrow;
+    }
   }
 
   static SyncNoteFile _decodeRecord(
@@ -1762,11 +2182,12 @@ class _SyncSession {
     return record;
   }
 
-  Future<({String raw, SyncNoteFile record})?> _archiveActiveVersion(
+  Future<({String raw, SyncNoteFile record, bool fromIndividualFile})?>
+      _archiveActiveVersion(
     String id, {
     RemoteNoteEntry? expected,
   }) async {
-    final ({String raw, SyncNoteFile record}) previous;
+    final ({String raw, SyncNoteFile record, bool fromIndividualFile}) previous;
     try {
       previous = await _downloadRecord(id, expected: expected);
     } on WebDavException catch (error) {

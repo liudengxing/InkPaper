@@ -303,6 +303,7 @@ void main() {
         errors: 1,
         errorSamples: const <String>['note-1 failed'],
         message: 'note-1 failed',
+        rateLimited: true,
       );
 
       final decoded = WebDavTransferResult.fromJson(original.toJson());
@@ -316,6 +317,7 @@ void main() {
       expect(decoded.errors, 1);
       expect(decoded.errorSamples, const <String>['note-1 failed']);
       expect(decoded.message, 'note-1 failed');
+      expect(decoded.rateLimited, isTrue);
     });
 
     test('falls back to backup/restore for legacy json without operation', () {

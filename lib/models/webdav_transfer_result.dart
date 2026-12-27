@@ -20,6 +20,7 @@ class WebDavTransferResult {
     this.message = '',
     this.videos = 0,
     this.videosDeferred = 0,
+    this.rateLimited = false,
   }) : operation = operation ?? (isBackup ? 'backup' : 'restore');
 
   factory WebDavTransferResult.fromJson(Map<String, dynamic> json) {
@@ -51,6 +52,7 @@ class WebDavTransferResult {
       message: json['message']?.toString() ?? '',
       videos: (json['videos'] as num?)?.toInt() ?? 0,
       videosDeferred: (json['videosDeferred'] as num?)?.toInt() ?? 0,
+      rateLimited: json['rateLimited'] as bool? ?? false,
     );
   }
 
@@ -107,6 +109,9 @@ class WebDavTransferResult {
   /// 恢复时用户选择跳过、本次未恢复的视频数。
   final int videosDeferred;
 
+  /// 是否因 WebDAV 服务限流（HTTP 503/429）而安全暂停。
+  final bool rateLimited;
+
   Map<String, dynamic> toJson() => {
         'isBackup': isBackup,
         'operation': operation,
@@ -124,5 +129,6 @@ class WebDavTransferResult {
         'message': message,
         'videos': videos,
         'videosDeferred': videosDeferred,
+        'rateLimited': rateLimited,
       };
 }

@@ -46,6 +46,8 @@ class _FakeWebDavService implements WebDavService {
   final Map<String, List<int>> files = <String, List<int>>{};
   final Set<String> directories = <String>{};
   final List<String> uploads = <String>[];
+  final List<String> downloads = <String>[];
+  final List<String> binaryDownloads = <String>[];
   final List<String> deletions = <String>[];
 
   /// 设置后，下一次 uploadFile 会抛异常（模拟网络中断）。
@@ -108,6 +110,7 @@ class _FakeWebDavService implements WebDavService {
 
   @override
   Future<String> downloadFile(String remotePath) async {
+    downloads.add(remotePath);
     final hook = beforeDownload;
     if (hook != null) {
       await hook(remotePath);
@@ -121,6 +124,7 @@ class _FakeWebDavService implements WebDavService {
 
   @override
   Future<List<int>> downloadBinaryFile(String remotePath) async {
+    binaryDownloads.add(remotePath);
     final bytes = files[remotePath];
     if (bytes == null) {
       throw WebDavException('download', remotePath, 'missing', statusCode: 404);
@@ -1212,5 +1216,202 @@ void main() {
       recoveryEvents.any((e) => e.total > 0 && e.processed == e.total),
       isTrue,
     );
+  });
+
+  test('批量快照上传下载往返：A→B 全量走 snapshot.json.gz，后续 B 单条编辑可回传 A', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 4; i++) {
+      await db.saveNote(makeNote('note-$i', '快照笔记 $i'));
+    }
+
+    dav.uploads.clear();
+    final upA = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      snapshotThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(upA.errors, 0);
+    expect(upA.uploaded, 4);
+    expect(dav.uploads, contains('/InkPaper/sync/snapshot.json.gz'));
+    expect(
+      dav.uploads.where((path) => path.startsWith('/InkPaper/sync/notes/')),
+      isEmpty,
+    );
+
+    useMachine(rootB, dbB);
+    dav.downloads.clear();
+    dav.binaryDownloads.clear();
+    final downB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 20, 10, 2),
+      snapshotThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(downB.errors, 0);
+    expect(downB.downloaded, 4);
+    expect(dav.binaryDownloads, contains('/InkPaper/sync/snapshot.json.gz'));
+    expect(
+      dav.downloads.where((path) => path.startsWith('/InkPaper/sync/notes/')),
+      isEmpty,
+    );
+    final notesB = await activeNotes();
+    expect(notesB.keys.toSet(), {'note-1', 'note-2', 'note-3', 'note-4'});
+    for (var i = 1; i <= 4; i++) {
+      expect(notesB['note-$i']!.content, '快照笔记 $i');
+    }
+
+    // B 增量修改 note-1（来自快照，远端无单条 note-1.json）。
+    await editSharedNote('B 修改后的快照笔记 1', 12);
+    dav.uploads.clear();
+    final editB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 20, 10, 3),
+      snapshotThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(editB.errors, 0);
+    expect(editB.uploaded, 1);
+    expect(dav.uploads, contains('/InkPaper/sync/notes/note-1.json'));
+
+    // A 拉取 B 的增量修改。
+    useMachine(rootA, dbA);
+    final pullA = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 4),
+      snapshotThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(pullA.errors, 0);
+    expect(pullA.downloaded, 1);
+    expect((await activeNotes())['note-1']!.content, 'B 修改后的快照笔记 1');
+  });
+
+  test('lowRequestMode 与坚果云自动检测：单条新增上传不探测远端 notes/*.json', () async {
+    for (final caseEntry in <({String name, String url, bool? override})>[
+      (name: 'explicit', url: 'https://dav.example.com', override: true),
+      (
+        name: 'jianguoyun',
+        url: 'https://dav.jianguoyun.com/dav/',
+        override: null,
+      ),
+    ]) {
+      final localDav = _FakeWebDavService(
+        WebDavConfig(
+          serverUrl: caseEntry.url,
+          username: 'u',
+          password: 'p',
+        ),
+      );
+      final localRoot =
+          Directory.systemTemp.createTempSync('inkpaper_low_${caseEntry.name}');
+      final localDb = await _openMemoryDb();
+      try {
+        PathProviderPlatform.instance = _FakePathProvider(localRoot.path);
+        DatabaseService.debugOverrideDatabase(localDb);
+        await DatabaseService().saveNote(makeNote('solo-1', '单条新笔记'));
+
+        final stats = await WebDavFolderSyncEngine(
+          localDav,
+          DatabaseService(),
+          stateFilePath: p.join(localRoot.path, 'sync_state.json'),
+          deviceName: 'PC-A',
+          clock: () => DateTime(2026, 12, 20, 10, 1),
+          lowRequestMode: caseEntry.override,
+          requestPacingDelay: Duration.zero,
+        ).sync();
+
+        expect(stats.errors, 0, reason: caseEntry.name);
+        expect(stats.uploaded, 1, reason: caseEntry.name);
+        expect(
+          localDav.downloads
+              .where((path) => path.startsWith('/InkPaper/sync/notes/')),
+          isEmpty,
+          reason: caseEntry.name,
+        );
+      } finally {
+        await localDb.close();
+        if (localRoot.existsSync()) {
+          localRoot.deleteSync(recursive: true);
+        }
+      }
+    }
+  });
+
+  test('上传期间遇到 HTTP 503 限流立即安全暂停并保留已提交进度', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 5; i++) {
+      await db.saveNote(makeNote('note-$i', '限流内容 $i'));
+    }
+    final attemptedPaths = <String>[];
+    dav.beforeUpload = (path) {
+      attemptedPaths.add(path);
+      if (path == '/InkPaper/sync/notes/note-4.json') {
+        throw WebDavException('upload', path, 'rate limit', statusCode: 503);
+      }
+    };
+
+    final stats = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      checkpointBatchSize: 2,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(stats.rateLimited, isTrue);
+    expect(stats.uploaded, 2);
+    expect(
+      attemptedPaths,
+      isNot(contains('/InkPaper/sync/notes/note-5.json')),
+    );
+  });
+
+  test('恢复未完成写入意图期间遇到 HTTP 503 限流返回 rateLimited 且不抛异常', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    await editSharedNote('待恢复遇到限流', 11);
+    dav.delayPut = notePath;
+    expect((await runA(3)).errors, greaterThan(0));
+    dav.files[notePath] = utf8.encode(dav.delayedBody!);
+
+    dav.beforeDownload = (path) async {
+      if (path == notePath) {
+        throw WebDavException('download', path, 'rate limit', statusCode: 503);
+      }
+    };
+
+    final stats = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 4),
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(stats.rateLimited, isTrue);
+    expect(stats.errors, 1);
+    expect(stats.errorSamples, contains(kWebDavRateLimitPausedMessage));
   });
 }

@@ -50,6 +50,7 @@ class SyncStats {
     this.recordingUploaded = 0,
     this.recordingSkipped = 0,
     this.recordingRestored = 0,
+    this.rateLimited = false,
   });
   final int uploaded; // 上传数量
   final int resourceUploaded; // 图片等资源上传数量
@@ -86,6 +87,9 @@ class SyncStats {
   /// 前若干条失败明细（资源路径 + 原因），用于在界面直接展示定位。
   final List<String> errorSamples;
 
+  /// 是否因 WebDAV 服务限流（HTTP 503/429）而安全暂停。
+  final bool rateLimited;
+
   SyncStats copyWith({
     int? uploaded,
     int? resourceUploaded,
@@ -104,6 +108,7 @@ class SyncStats {
     int? recordingUploaded,
     int? recordingSkipped,
     int? recordingRestored,
+    bool? rateLimited,
   }) =>
       SyncStats(
         uploaded: uploaded ?? this.uploaded,
@@ -123,6 +128,7 @@ class SyncStats {
         recordingUploaded: recordingUploaded ?? this.recordingUploaded,
         recordingSkipped: recordingSkipped ?? this.recordingSkipped,
         recordingRestored: recordingRestored ?? this.recordingRestored,
+        rateLimited: rateLimited ?? this.rateLimited,
       );
 
   @override

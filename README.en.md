@@ -2,7 +2,13 @@
 
 InkPaper is a local-first note-taking app for **Android and Windows desktop**, storing notes in plain Markdown. Notes live on your device so you can write offline. If you used Memos before, "Import from Memos" under Backup & Import reads your old notes into the app once; attachments downloaded during that import stay available offline, while ordinary external links in note content still need a network connection. The app supports Live Preview Markdown rendering, dynamic image grids, tags, reminders, search, WebDAV bidirectional sync alongside manual backups, import/export, system sharing, widgets, and optional AI-assisted writing.
 
-[Latest release](https://github.com/liudengxing/InkPaper/releases/latest) · [Landing page](https://liudengxing.github.io/InkPaper/) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.md)
+<p>
+  <a href="https://github.com/liudengxing/InkPaper/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-download-dark.svg"><img alt="Latest Release" src="marketing/readme-buttons/en-download-light.svg" height="28"></picture></a>&nbsp;
+  <a href="https://liudengxing.github.io/InkPaper/#features"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-demo-dark.svg"><img alt="Live Demo" src="marketing/readme-buttons/en-demo-light.svg" height="28"></picture></a>&nbsp;
+  <a href="https://liudengxing.github.io/InkPaper/"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-landing-dark.svg"><img alt="Landing Page" src="marketing/readme-buttons/en-landing-light.svg" height="28"></picture></a>&nbsp;
+  <a href="https://github.com/liudengxing/InkPaper/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-issues-dark.svg"><img alt="Issues" src="marketing/readme-buttons/en-issues-light.svg" height="28"></picture></a>&nbsp;
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/lang-zh-dark.svg"><img alt="中文" src="marketing/readme-buttons/lang-zh-light.svg" height="28"></picture></a>
+</p>
 
 ## Current Version
 

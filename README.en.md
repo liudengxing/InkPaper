@@ -2,7 +2,7 @@
 
 InkPaper is a local-first note-taking app for **Android and Windows desktop**, storing notes in plain Markdown. Notes live on your device so you can write offline. If you used Memos before, "Import from Memos" under Backup & Import reads your old notes into the app once; attachments downloaded during that import stay available offline, while ordinary external links in note content still need a network connection. The app supports Live Preview Markdown rendering, dynamic image grids, tags, reminders, search, WebDAV bidirectional sync alongside manual backups, import/export, system sharing, widgets, and optional AI-assisted writing.
 
-[Latest release](https://gitee.com/liudengxing233/ink-paper/releases/latest) · [Landing page](https://liudengxing.github.io/InkPaper/) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.md)
+[Latest release](https://github.com/liudengxing/InkPaper/releases/latest) · [Landing page](https://liudengxing.github.io/InkPaper/) · [GitHub repo](https://github.com/liudengxing/InkPaper) · [Issues](https://github.com/liudengxing/InkPaper/issues) · [中文](README.md)
 
 ## Current Version
 

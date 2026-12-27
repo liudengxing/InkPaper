@@ -409,7 +409,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 rateLimitResumeAt: provider.webDavRateLimitResumeAt,
               ),
             SettingsSection(
-              title: l10n?.timedBackupSettings ?? '定时备份',
+              title: l10n?.timedBackupSettings ?? '定时同步',
               children: [
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _serverUrlController,
@@ -454,8 +454,8 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 ),
                 SettingsSwitchRow(
                   glyph: SettingsGlyph.clock,
-                  title: l10n?.enableTimedBackup ?? '启用自动备份',
-                  subtitle: l10n?.autoBackupToWebdav ?? '按所选时机自动备份到 WebDAV',
+                  title: l10n?.enableTimedBackup ?? '启用自动同步',
+                  subtitle: l10n?.autoBackupToWebdav ?? '按所选时机自动执行双向同步',
                   value: _autoBackup,
                   onChanged: (value) {
                     setState(() => _autoBackup = value);
@@ -1481,10 +1481,12 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                       ),
                       _buildFAQItem(
                         context,
-                        question: '⏰ 定时备份如何工作？',
-                        answer: '启用定时备份后，应用会在指定时机自动备份笔记：\n'
-                            '• 每次启动：每次打开应用时自动备份\n'
-                            '• 15/30/60分钟：后台定期自动备份\n\n建议选择"每次启动"，既保证数据安全又节省流量。',
+                        question: '⏰ 定时同步如何工作？',
+                        answer:
+                            '启用自动同步后，应用会在 Android 和 Windows 上按所选时机自动执行双向同步：\n'
+                            '• 每次启动：每次打开应用时自动执行双向同步\n'
+                            '• 15/30/60分钟：后台定期自动执行双向同步\n\n'
+                            '「立即备份 / 从 WebDAV 恢复」仍为手动单向全量备份通道，不会受定时同步设置影响。建议选择"每次启动"，既保证数据同步又节省流量。',
                       ),
                       _buildFAQItem(
                         context,

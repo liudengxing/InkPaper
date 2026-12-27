@@ -1497,7 +1497,7 @@ class AppLocalizationsSimple {
   String get restoreFromWebdav =>
       locale.languageCode == 'zh' ? '从 WebDAV 恢复' : 'Restore from WebDAV';
   String get timedBackupSettings =>
-      locale.languageCode == 'zh' ? '定时备份设置' : 'Timed Backup Settings';
+      locale.languageCode == 'zh' ? '定时同步' : 'Scheduled Sync';
   String get backupImageAttachments => locale.languageCode == 'zh'
       ? '备份图片与视频附件'
       : 'Back Up Image and Video Attachments';
@@ -1516,10 +1516,10 @@ class AppLocalizationsSimple {
       _t('webdavRecordingsRestored', fallback: '恢复录音：{count} 个')
           .replaceAll('{count}', count.toString());
   String get enableTimedBackup =>
-      locale.languageCode == 'zh' ? '启用定时备份' : 'Enable Timed Backup';
+      locale.languageCode == 'zh' ? '启用自动同步' : 'Enable Auto Sync';
   String get autoBackupToWebdav => locale.languageCode == 'zh'
-      ? '自动备份笔记到 WebDAV'
-      : 'Auto backup notes to WebDAV';
+      ? '按所选时机自动执行双向同步'
+      : 'Automatically run two-way sync on the selected schedule';
   String get backupTiming =>
       locale.languageCode == 'zh' ? '备份时机' : 'Backup Timing';
   String get everyStartup =>

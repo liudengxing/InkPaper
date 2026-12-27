@@ -169,7 +169,7 @@ Future<T?> showDesktopPaperMenu<T>({
     position: position,
     color: DesktopTokens.elevatedSurface(context),
     surfaceTintColor: Colors.transparent,
-    shadowColor: const Color(0x14000000),
+    shadowColor: Theme.of(context).colorScheme.shadow.withValues(alpha: 0.08),
     elevation: 6,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(10),

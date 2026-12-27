@@ -15,6 +15,7 @@ import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
 import 'package:inkpaper/services/sync/webdav_v2_client.dart';
+import 'package:inkpaper/services/webdav_folder_sync.dart';
 import 'package:inkpaper/services/webdav_sync_engine.dart';
 import 'package:provider/provider.dart';
 
@@ -32,6 +33,7 @@ class _SetupFakeProvider extends AppProvider {
   Future<SyncStats?> syncWithWebDav({
     WebDavConfig? candidate,
     Future<bool> Function()? confirmV2Setup,
+    void Function(WebDavSyncProgress progress)? onProgress,
   }) async {
     syncCalls++;
     if (throwSetup) {

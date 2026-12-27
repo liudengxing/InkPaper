@@ -3113,6 +3113,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<SyncStats?> syncWithWebDav({
     WebDavConfig? candidate,
     Future<bool> Function()? confirmV2Setup,
+    void Function(WebDavSyncProgress progress)? onProgress,
   }) async {
     final config = candidate ?? _webDavStore.config;
     if (!config.enabled || !config.isValid) {
@@ -3149,7 +3150,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           _webDavStore.service!,
           _databaseService,
         );
-        stats = await engine.sync();
+        stats = await engine.sync(onProgress: onProgress);
       }
 
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）

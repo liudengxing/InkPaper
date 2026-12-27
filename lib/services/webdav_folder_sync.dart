@@ -25,6 +25,23 @@ class WebDavSyncProtocolException implements Exception {
   String toString() => message;
 }
 
+/// WebDAV 文件级同步的实时进度快照。
+class WebDavSyncProgress {
+  const WebDavSyncProgress({
+    required this.processed,
+    required this.total,
+    required this.uploaded,
+    required this.downloaded,
+    required this.stage,
+  });
+
+  final int processed;
+  final int total;
+  final int uploaded;
+  final int downloaded;
+  final String stage;
+}
+
 /// 笔记内容指纹：只包含「内容 + 置顶 + 标签 + 提醒」，不含时间戳。
 ///
 /// 两台设备只要内容语义一致就得到同一个指纹，用来做三方合并的「基线」对比。
@@ -430,6 +447,8 @@ class _PendingNoteWrites {
   final _completed = <String, ({File file, String bodyDigest})>{};
   bool writeInFlight = false;
 
+  int get completedCount => _completed.length;
+
   Future<void> upload(
     WebDavService service,
     String notesDirectory,
@@ -523,9 +542,16 @@ class WebDavFolderSyncEngine {
     String? stateFilePath,
     String? deviceName,
     DateTime Function()? clock,
-  })  : _stateFilePathOverride = stateFilePath,
+    int checkpointBatchSize = 40,
+    Duration requestPacingDelay = const Duration(milliseconds: 120),
+    Future<void> Function(Duration)? sleep,
+  })  : assert(checkpointBatchSize >= 1, 'checkpointBatchSize must be >= 1'),
+        _stateFilePathOverride = stateFilePath,
         _deviceNameOverride = deviceName,
-        _clock = clock ?? DateTime.now;
+        _clock = clock ?? DateTime.now,
+        _checkpointBatchSize = checkpointBatchSize,
+        _requestPacingDelay = requestPacingDelay,
+        _sleep = sleep ?? Future<void>.delayed;
 
   static const int protocolVersion = 1;
   static const int _maxConflictLog = 30;
@@ -565,15 +591,20 @@ class WebDavFolderSyncEngine {
   final String? _stateFilePathOverride;
   final String? _deviceNameOverride;
   final DateTime Function() _clock;
+  final int _checkpointBatchSize;
+  final Duration _requestPacingDelay;
+  final Future<void> Function(Duration) _sleep;
   bool _running = false;
 
-  Future<SyncStats> sync() async {
+  Future<SyncStats> sync({
+    void Function(WebDavSyncProgress progress)? onProgress,
+  }) async {
     if (_running) {
       throw StateError('WebDAV 同步正在进行中，请稍后再试');
     }
     _running = true;
     try {
-      return await _run();
+      return await _run(onProgress: onProgress);
     } finally {
       _running = false;
     }
@@ -694,7 +725,9 @@ class WebDavFolderSyncEngine {
     }
   }
 
-  Future<SyncStats> _run() async {
+  Future<SyncStats> _run({
+    void Function(WebDavSyncProgress progress)? onProgress,
+  }) async {
     final config = _service.config;
     if (config == null || !config.isValid) {
       throw Exception('WebDAV 配置未设置');
@@ -704,7 +737,7 @@ class WebDavFolderSyncEngine {
     final statePath = await _stateFilePath();
     final hadStateFile = await File(statePath).exists();
     final state = await readState();
-    final isFirstSyncForDevice = state.lastSyncAt == null;
+    final needsInitialBackup = state.lastSyncAt == null && state.notes.isEmpty;
 
     final baseDir = config.fullSyncPath.endsWith('/')
         ? config.fullSyncPath
@@ -725,7 +758,7 @@ class WebDavFolderSyncEngine {
     );
 
     // 备份失败时中止，避免在无法恢复本地数据的情况下开始首次同步。
-    if (isFirstSyncForDevice) {
+    if (needsInitialBackup) {
       await _backupLocalBeforeFirstSync(now);
     }
 
@@ -801,11 +834,61 @@ class WebDavFolderSyncEngine {
     }.toList()
       ..sort();
 
-    final persistedBaselines = Map<String, SyncBase>.of(state.notes);
+    var persistedBaselines = Map<String, SyncBase>.of(state.notes);
     final persistedLastSyncAt = state.lastSyncAt;
     var stateCommitted = false;
+
+    Future<void> commitCheckpoint(int processed, int total) async {
+      onProgress?.call(
+        WebDavSyncProgress(
+          processed: processed,
+          total: total,
+          uploaded: session.uploaded,
+          downloaded: session.downloaded,
+          stage: '保存同步进度...',
+        ),
+      );
+      await session.pendingWrites.verifyBodies(_service, syncRoot);
+      final checkpointManifestJson = _encodeManifest(
+        session.manifestNotes,
+        devices,
+        state.deviceId,
+        now,
+        previous: manifest,
+      );
+      await _writeManifest(
+        syncRoot,
+        checkpointManifestJson,
+        previous: manifest.raw,
+      );
+      manifest = _decodeManifest(checkpointManifestJson);
+      state.lastSyncAt = persistedLastSyncAt;
+      await _saveState(state);
+      persistedBaselines = Map<String, SyncBase>.of(state.notes);
+      session.downloadedBaselines.clear();
+      await session.pendingWrites.clearCompleted();
+      session.pendingWrites = _PendingNoteWrites(pendingDirectory, manifest);
+      session.committedUploaded = session.uploaded;
+      session.committedDeleted = session.deleted;
+      session.committedConflicts = session.conflicts;
+    }
+
     try {
+      final total = ids.length;
+      var processed = 0;
+      onProgress?.call(
+        WebDavSyncProgress(
+          processed: 0,
+          total: total,
+          uploaded: 0,
+          downloaded: 0,
+          stage: '正在扫描笔记...',
+        ),
+      );
       for (final id in ids) {
+        final prevUploaded = session.uploaded;
+        final prevDownloaded = session.downloaded;
+        final prevDeleted = session.deleted;
         try {
           await session.processNote(id);
         } on Object catch (error) {
@@ -814,6 +897,30 @@ class WebDavFolderSyncEngine {
             // PUT 报错时远端可能已经落盘，保留原清单供下次核验。
             return session.stats(committed: false);
           }
+        }
+        processed++;
+        final transferred = session.uploaded > prevUploaded ||
+            session.downloaded > prevDownloaded;
+        final didChange = transferred || session.deleted > prevDeleted;
+        if (transferred ||
+            processed == 1 ||
+            processed == total ||
+            processed % 25 == 0) {
+          onProgress?.call(
+            WebDavSyncProgress(
+              processed: processed,
+              total: total,
+              uploaded: session.uploaded,
+              downloaded: session.downloaded,
+              stage: '正在同步笔记...',
+            ),
+          );
+        }
+        if (session.pendingWrites.completedCount >= _checkpointBatchSize) {
+          await commitCheckpoint(processed, total);
+        }
+        if (_requestPacingDelay > Duration.zero && didChange) {
+          await _sleep(_requestPacingDelay);
         }
       }
 
@@ -1199,7 +1306,7 @@ class _SyncSession {
   final Map<String, dynamic> devices;
   final Map<String, _LocalSnapshot> local;
   final Set<String> remoteAssets;
-  final _PendingNoteWrites pendingWrites;
+  _PendingNoteWrites pendingWrites;
   final Set<String> touchedIds = <String>{};
   final Map<String, SyncBase> downloadedBaselines = <String, SyncBase>{};
   final List<Map<String, dynamic>> newConflicts = <Map<String, dynamic>>[];
@@ -1208,15 +1315,18 @@ class _SyncSession {
   int downloaded = 0;
   int deleted = 0;
   int conflicts = 0;
+  int committedUploaded = 0;
+  int committedDeleted = 0;
+  int committedConflicts = 0;
   int assetsUploaded = 0;
   int assetsSkipped = 0;
   int assetsUnavailable = 0;
 
   SyncStats stats({required bool committed}) => SyncStats(
-        uploaded: committed ? uploaded : 0,
+        uploaded: committed ? uploaded : committedUploaded,
         downloaded: downloaded,
-        deleted: committed ? deleted : 0,
-        conflicts: committed ? conflicts : 0,
+        deleted: committed ? deleted : committedDeleted,
+        conflicts: committed ? conflicts : committedConflicts,
         errors: log.errors,
         errorSamples: List<String>.unmodifiable(log.errorSamples),
         resourceUploaded: assetsUploaded,

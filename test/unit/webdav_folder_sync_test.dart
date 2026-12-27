@@ -1032,4 +1032,163 @@ void main() {
     expect(dav.directories, isEmpty);
     expect((await activeNotes())['note-1']!.content, '未备份的笔记');
   });
+
+  test('分批检查点：checkpointBatchSize=2 且第 4 条上传超时时保留前 2 条已提交进度', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 5; i++) {
+      await db.saveNote(makeNote('note-$i', '内容 $i'));
+    }
+    dav.delayPut = '/InkPaper/sync/notes/note-4.json';
+    final statePath = p.join(rootA.path, 'sync_state.json');
+    final engine = WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: statePath,
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      checkpointBatchSize: 2,
+      requestPacingDelay: Duration.zero,
+    );
+
+    final stats = await engine.sync();
+
+    expect(stats.uploaded, 2);
+    expect(stats.errors, greaterThan(0));
+
+    final manifestNotes = manifest()['notes'] as Map<String, dynamic>;
+    expect(manifestNotes.keys.toSet(), {'note-1', 'note-2'});
+
+    final savedState = stateFor(rootA);
+    expect(savedState['lastSyncAt'], isNull);
+    final stateNotes = savedState['notes'] as Map<String, dynamic>;
+    expect(stateNotes.keys.toSet(), {'note-1', 'note-2'});
+
+    final pendingRoot = Directory('$statePath.pending');
+    final pendingFiles = pendingRoot
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.json'))
+        .toList();
+    final pendingIds = pendingFiles
+        .map(
+          (f) => (jsonDecode(f.readAsStringSync())
+              as Map<String, dynamic>)['id'] as String,
+        )
+        .toSet();
+    expect(pendingIds, {'note-3', 'note-4'});
+  });
+
+  test('断点续传首次同步（lastSyncAt 为空但已有基线）不重复生成全量备份', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    final statePath = p.join(rootA.path, 'sync_state.json');
+    final stateJson = stateFor(rootA);
+    stateJson['lastSyncAt'] = null;
+    expect((stateJson['notes'] as Map).isNotEmpty, isTrue);
+    File(statePath).writeAsStringSync(jsonEncode(stateJson));
+
+    final backupDir = Directory(p.join(rootA.path, 'sync', 'backups'));
+    final beforeBackups = backupDir.existsSync()
+        ? backupDir
+            .listSync()
+            .whereType<File>()
+            .map((f) => p.basename(f.path))
+            .toSet()
+        : <String>{};
+
+    final stats = await engineFor(rootA, 'PC-A', 5).sync();
+    expect(stats.errors, 0);
+
+    final afterBackups = backupDir.existsSync()
+        ? backupDir
+            .listSync()
+            .whereType<File>()
+            .map((f) => p.basename(f.path))
+            .toSet()
+        : <String>{};
+    expect(afterBackups, beforeBackups);
+  });
+
+  test('onProgress 回调单调递增且最终计数与 SyncStats 一致', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 4; i++) {
+      await db.saveNote(makeNote('up-$i', '上传 $i'));
+    }
+    final eventsA = <WebDavSyncProgress>[];
+    final statsA = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      requestPacingDelay: Duration.zero,
+    ).sync(onProgress: eventsA.add);
+
+    expect(eventsA, isNotEmpty);
+    expect(eventsA.first.processed, 0);
+    expect(eventsA.last.processed, eventsA.last.total);
+    expect(eventsA.last.total, 4);
+    expect(eventsA.last.uploaded, statsA.uploaded);
+    expect(eventsA.last.downloaded, statsA.downloaded);
+    for (var i = 1; i < eventsA.length; i++) {
+      expect(
+        eventsA[i].processed,
+        greaterThanOrEqualTo(eventsA[i - 1].processed),
+      );
+    }
+
+    useMachine(rootB, dbB);
+    final eventsB = <WebDavSyncProgress>[];
+    final statsB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 20, 10, 2),
+      requestPacingDelay: Duration.zero,
+    ).sync(onProgress: eventsB.add);
+
+    expect(eventsB, isNotEmpty);
+    expect(eventsB.first.processed, 0);
+    expect(eventsB.last.processed, 4);
+    expect(eventsB.last.uploaded, statsB.uploaded);
+    expect(eventsB.last.downloaded, statsB.downloaded);
+    for (var i = 1; i < eventsB.length; i++) {
+      expect(
+        eventsB[i].processed,
+        greaterThanOrEqualTo(eventsB[i - 1].processed),
+      );
+    }
+  });
+
+  test('请求节流仅对发生变更的笔记调用 sleep，无变化笔记零延迟', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 3; i++) {
+      await db.saveNote(makeNote('pace-$i', '节流 $i'));
+    }
+    final delays = <Duration>[];
+    final engine = WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      sleep: (d) async => delays.add(d),
+    );
+
+    final firstStats = await engine.sync();
+    expect(firstStats.uploaded, 3);
+    expect(delays, hasLength(3));
+    expect(delays, everyElement(const Duration(milliseconds: 120)));
+
+    delays.clear();
+    final secondStats = await engine.sync();
+    expect(secondStats.uploaded, 0);
+    expect(secondStats.downloaded, 0);
+    expect(secondStats.deleted, 0);
+    expect(delays, isEmpty);
+  });
 }

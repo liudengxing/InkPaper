@@ -42,6 +42,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
   bool _isBackingUp = false;
   bool _isRestoring = false;
   bool _isSyncing = false;
+  WebDavSyncProgress? _syncProgress;
   List<String> _lastSyncErrors = const <String>[];
 
   @override
@@ -312,7 +313,11 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 SettingsRow(
                   glyph: SettingsGlyph.refresh,
                   title: '双向同步',
-                  subtitle: '与其它设备（Android / Windows）交换新增、修改与删除；两边同时修改会保留两个版本',
+                  subtitle: (_isSyncing && _syncProgress != null)
+                      ? (_syncProgress!.total > 0
+                          ? '${_syncProgress!.stage} ${_syncProgress!.processed} / ${_syncProgress!.total}（已上传 ${_syncProgress!.uploaded}，已下载 ${_syncProgress!.downloaded}）'
+                          : _syncProgress!.stage)
+                      : '与其它设备（Android / Windows）交换新增、修改与删除；两边同时修改会保留两个版本',
                   onTap:
                       (_isSyncing || _isBackingUp || _isRestoring || !_enabled)
                           ? null
@@ -1148,7 +1153,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
 
     WebDavFolderSyncEngine.clearMissingAssetCooldown();
     var v2SetupCancelled = false;
-    setState(() => _isSyncing = true);
+    setState(() {
+      _isSyncing = true;
+      _syncProgress = null;
+    });
     try {
       final stats = await appProvider.syncWithWebDav(
         candidate: config,
@@ -1158,6 +1166,11 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
             v2SetupCancelled = true;
           }
           return ok;
+        },
+        onProgress: (progress) {
+          if (mounted) {
+            setState(() => _syncProgress = progress);
+          }
         },
       );
       if (!mounted) {
@@ -1206,7 +1219,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       }
     } finally {
       if (mounted) {
-        setState(() => _isSyncing = false);
+        setState(() {
+          _isSyncing = false;
+          _syncProgress = null;
+        });
       }
     }
   }

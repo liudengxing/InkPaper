@@ -105,9 +105,9 @@ Duration? _parseRetryAfter(Object cause, Duration maxDelay) {
 /// 其余情况按指数退避（`initialDelay * 2^(attempt-1)`）等待。
 Future<T> runWebDavWithRetry<T>(
   Future<T> Function() action, {
-  int maxAttempts = 4,
-  Duration initialDelay = const Duration(milliseconds: 600),
-  Duration maxDelay = const Duration(seconds: 8),
+  int maxAttempts = 5,
+  Duration initialDelay = const Duration(seconds: 1),
+  Duration maxDelay = const Duration(seconds: 16),
   Future<void> Function(Duration)? sleep,
 }) async {
   assert(maxAttempts >= 1, 'maxAttempts must be at least 1');

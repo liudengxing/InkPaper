@@ -155,8 +155,8 @@ void main() {
       expect(
         delays,
         const <Duration>[
-          Duration(milliseconds: 600),
-          Duration(milliseconds: 1200),
+          Duration(seconds: 1),
+          Duration(seconds: 2),
         ],
       );
     });
@@ -182,8 +182,8 @@ void main() {
       expect(
         delays,
         const <Duration>[
-          Duration(milliseconds: 600),
-          Duration(milliseconds: 1200),
+          Duration(seconds: 1),
+          Duration(seconds: 2),
         ],
       );
     });
@@ -231,8 +231,8 @@ void main() {
         delays,
         const <Duration>[
           Duration(seconds: 3),
-          Duration(seconds: 8),
-          Duration(milliseconds: 2400),
+          Duration(seconds: 16),
+          Duration(seconds: 4),
         ],
       );
     });
@@ -273,13 +273,14 @@ void main() {
         throwsA(isA<WebDavException>()),
       );
 
-      expect(attempts, 4);
+      expect(attempts, 5);
       expect(
         delays,
         const <Duration>[
-          Duration(milliseconds: 600),
-          Duration(milliseconds: 1200),
-          Duration(milliseconds: 2400),
+          Duration(seconds: 1),
+          Duration(seconds: 2),
+          Duration(seconds: 4),
+          Duration(seconds: 8),
         ],
       );
     });

@@ -119,4 +119,115 @@ void main() {
       expect(find.byType(NoteVideoCard), findsNothing);
     });
   });
+
+  group('NoteCard 动态图片网格', () {
+    Future<List<Rect>> pumpImagesAndMeasureTiles(
+      WidgetTester tester,
+      int count,
+    ) async {
+      final resources = List.generate(
+        count,
+        (i) => <String, dynamic>{
+          'uid': 'img-$i',
+          'type': 'image/png',
+          'filename': 'img_$i.png',
+        },
+      );
+      final note = _note(content: '测试图片', resources: resources);
+
+      await tester.pumpWidget(
+        _wrap(
+          NoteCard(
+            note: note,
+            onEdit: () {},
+            onDelete: () {},
+            onPin: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final tileFinder = find.byWidgetPredicate(
+        (w) => w is ClipRRect && w.borderRadius == BorderRadius.circular(8),
+      );
+      final rects = <Rect>[];
+      for (var i = 0; i < count; i++) {
+        final topLeft = tester.getTopLeft(tileFinder.at(i));
+        final size = tester.getSize(tileFinder.at(i));
+        rects.add(topLeft & size);
+      }
+      return rects;
+    }
+
+    List<List<Rect>> groupByRow(List<Rect> rects) {
+      final rows = <List<Rect>>[];
+      for (final rect in rects) {
+        final existing = rows.where((r) => (r.first.top - rect.top).abs() < 1);
+        if (existing.isEmpty) {
+          rows.add([rect]);
+        } else {
+          existing.first.add(rect);
+        }
+      }
+      return rows;
+    }
+
+    testWidgets('2 张图渲染 1x2 方形网格且宽度大于三列宽度', (tester) async {
+      final rects = await pumpImagesAndMeasureTiles(tester, 2);
+      final rows = groupByRow(rects);
+
+      expect(rects.length, 2);
+      expect(rows.length, 1);
+      expect(rows[0].length, 2);
+
+      // 卡片外宽 390，左右 margin 各 12，padding 各 16，border 0.5*2 → availableWidth 约 333
+      const expectedThreeColWidth = (333.0 - 6.0 * 2) / 3;
+      for (final rect in rects) {
+        expect(rect.width, closeTo(rect.height, 0.5));
+        expect(rect.width, greaterThan(expectedThreeColWidth));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('3 张图渲染 1x3 方形网格', (tester) async {
+      final rects = await pumpImagesAndMeasureTiles(tester, 3);
+      final rows = groupByRow(rects);
+
+      expect(rects.length, 3);
+      expect(rows.length, 1);
+      expect(rows[0].length, 3);
+      for (final rect in rects) {
+        expect(rect.width, closeTo(rect.height, 0.5));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('4 张图渲染 2x2 方形网格', (tester) async {
+      final rects = await pumpImagesAndMeasureTiles(tester, 4);
+      final rows = groupByRow(rects);
+
+      expect(rects.length, 4);
+      expect(rows.length, 2);
+      expect(rows[0].length, 2);
+      expect(rows[1].length, 2);
+      for (final rect in rects) {
+        expect(rect.width, closeTo(rect.height, 0.5));
+      }
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('5 张图渲染 2 行（首行 3 张、次行 2 张）', (tester) async {
+      final rects = await pumpImagesAndMeasureTiles(tester, 5);
+      final rows = groupByRow(rects);
+
+      expect(rects.length, 5);
+      expect(rows.length, 2);
+      expect(rows[0].length, 3);
+      expect(rows[1].length, 2);
+      for (final rect in rects) {
+        expect(rect.width, closeTo(rect.height, 0.5));
+      }
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

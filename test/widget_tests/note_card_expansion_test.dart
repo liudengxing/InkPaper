@@ -52,9 +52,13 @@ void main() {
           of: find.byType(NotePreviewText),
           matching: find.byType(RichText),
         );
-        final grid = find.byWidgetPredicate(
-          (widget) => widget is Wrap && widget.runSpacing == 6,
-        );
+        final grid = find
+            .byWidgetPredicate(
+              (widget) =>
+                  widget is ClipRRect &&
+                  widget.borderRadius == BorderRadius.circular(8),
+            )
+            .first;
         expect(tester.widget<RichText>(body).text.toPlainText(), '正文');
         expect(
           tester.getTopLeft(grid).dy - tester.getBottomLeft(body).dy,

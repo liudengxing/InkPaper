@@ -175,15 +175,18 @@ class _NoteCardState extends State<NoteCard>
               AppTextStyles.bodyLarge(context, height: 1.6).fontSize ?? 15,
             );
 
-        // 计算图片网格尺寸
+        // 计算图片网格尺寸（对齐详情页 NoteImageGrid 微信朋友圈式动态列数）
         const spacing = 6.0;
-        final imageWidth = (availableWidth - spacing * 2) / 3;
         final imageCount = imagePaths.length > 9 ? 9 : imagePaths.length;
-        final rowsNeeded = ((imageCount - 1) ~/ 3 + 1).clamp(0, 3);
-        final gridHeight = rowsNeeded * imageWidth + (rowsNeeded - 1) * spacing;
+        final columns = NoteImageGrid.columnsForCount(imageCount);
+        final imageWidth = columns == 1
+            ? (availableWidth * 0.65).clamp(0.0, 220.0)
+            : (availableWidth - spacing * (columns - 1)) / columns;
+        final rowsNeeded =
+            imageCount == 0 ? 0 : ((imageCount - 1) ~/ columns + 1);
 
         // 解码尺寸按格子实际像素宽度定，不要固定 720：
-        // 三列网格每格约 110dp，固定 720 宽会多解出 4 倍以上的像素，
+        // 动态网格每格宽度随列数变化，固定 720 宽会多解出大量多余像素，
         // 十几张图就能把 ImageCache 顶满并触发反复回收。
         final decodeWidth =
             (imageWidth * MediaQuery.devicePixelRatioOf(context)).round();
@@ -294,61 +297,77 @@ class _NoteCardState extends State<NoteCard>
             else if (imagePaths.isNotEmpty)
               Padding(
                 padding: EdgeInsets.only(top: hasTextContent ? 10.0 : 0),
-                child: SizedBox(
-                  width: availableWidth,
-                  height: gridHeight,
-                  child: Wrap(
-                    spacing: spacing,
-                    runSpacing: spacing,
-                    children: List.generate(imageCount, (index) {
-                      final imageItem = SizedBox(
-                        width: imageWidth,
-                        height: imageWidth,
-                        child: _buildUniformImageItem(
-                          imagePaths[index],
-                          imagePaths: imagePaths,
-                          index: index,
-                          decodeWidth: decodeWidth,
-                        ),
-                      );
-
-                      if (index != 8 || imagePaths.length <= 9) {
-                        return imageItem;
-                      }
-
-                      return SizedBox(
-                        width: imageWidth,
-                        height: imageWidth,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            imageItem,
-                            Material(
-                              color: Colors.transparent,
-                              child: InkWell(
-                                onTap: () => _showAllImages(imagePaths),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.6),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    '+${imagePaths.length - 8}',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.bold,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (var row = 0; row < rowsNeeded; row++) ...[
+                      if (row > 0) const SizedBox(height: spacing),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var col = 0; col < columns; col++)
+                            if (row * columns + col < imageCount) ...[
+                              if (col > 0) const SizedBox(width: spacing),
+                              Builder(
+                                builder: (context) {
+                                  final index = row * columns + col;
+                                  final imageItem = SizedBox(
+                                    width: imageWidth,
+                                    height: imageWidth,
+                                    child: _buildUniformImageItem(
+                                      imagePaths[index],
+                                      imagePaths: imagePaths,
+                                      index: index,
+                                      decodeWidth: decodeWidth,
                                     ),
-                                  ),
-                                ),
+                                  );
+
+                                  if (index != 8 || imagePaths.length <= 9) {
+                                    return imageItem;
+                                  }
+
+                                  return SizedBox(
+                                    width: imageWidth,
+                                    height: imageWidth,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        imageItem,
+                                        Material(
+                                          color: Colors.transparent,
+                                          child: InkWell(
+                                            onTap: () =>
+                                                _showAllImages(imagePaths),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: Colors.black
+                                                    .withValues(alpha: 0.6),
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                '+${imagePaths.length - 8}',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                  ),
+                            ],
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
               ),
             if (!widget.isExample)

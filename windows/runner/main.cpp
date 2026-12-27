@@ -13,7 +13,7 @@ constexpr const wchar_t kInkPaperWindowClassName[] =
 // WP-03: Single-instance mutex name. A second launch detects the mutex,
 // brings the existing window to the foreground and exits immediately.
 constexpr const wchar_t kSingleInstanceMutexName[] =
-    L"Global\\InkPaper_SingleInstance_Mutex";
+    L"Local\\InkPaper_SingleInstance_Mutex";
 
 // Window title: InkPaper (Chinese subtitle via \u escapes to stay ASCII-only).
 // Used both when creating the window and when locating the existing window
@@ -34,8 +34,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   HANDLE single_instance_mutex =
       ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutexName);
   const DWORD mutex_error = ::GetLastError();
-  if (single_instance_mutex != nullptr &&
-      mutex_error == ERROR_ALREADY_EXISTS) {
+  if (mutex_error == ERROR_ALREADY_EXISTS ||
+      mutex_error == ERROR_ACCESS_DENIED) {
     // Another instance owns the mutex: locate its top-level window by class
     // name, restore and foreground it, then leave without creating a second
     // window or starting the Flutter engine. If the window cannot be found
@@ -43,7 +43,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     HWND existing_window =
         ::FindWindowW(kInkPaperWindowClassName, kInkPaperWindowTitle);
     if (existing_window != nullptr) {
-      ::ShowWindow(existing_window, SW_RESTORE);
+      ::ShowWindow(existing_window,
+                   ::IsIconic(existing_window) ? SW_RESTORE : SW_SHOW);
       ::SetForegroundWindow(existing_window);
     }
     if (single_instance_mutex != nullptr) {
@@ -61,9 +62,17 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  bool start_hidden = false;
+  for (const auto& arg : command_line_arguments) {
+    if (arg == "--minimized") {
+      start_hidden = true;
+      break;
+    }
+  }
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, start_hidden);
   Win32Window::Point origin(40, 40);
   // Default window size for the three-pane desktop layout (1360x860).
   Win32Window::Size size(1360, 860);

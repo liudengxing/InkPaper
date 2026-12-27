@@ -45,6 +45,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $script:StartedAt = Get-Date
 
 function Resolve-ProjectRoot {
@@ -169,16 +170,11 @@ try {
 
         # ---- 3. flutter analyze ----------------------------------------------
         if (-not $SkipAnalyze) {
-            $analyze = Invoke-FlutterStep -Label 'flutter analyze' -Arguments @('analyze')
-            $errorLines = @($analyze.Lines | Where-Object { $_ -match '^\s*error\s+[•-]\s' })
-            $warningLines = @($analyze.Lines | Where-Object { $_ -match '^\s*warning\s+[•-]\s' })
-            Write-Host "[build_release] analyze 汇总：error=$($errorLines.Count)，warning=$($warningLines.Count)，退出码=$($analyze.ExitCode)"
-            Add-LogLine "[build_release] analyze 汇总：error=$($errorLines.Count)，warning=$($warningLines.Count)，退出码=$($analyze.ExitCode)"
-            if ($errorLines.Count -gt 0) {
-                throw "flutter analyze 存在 $($errorLines.Count) 个 error，构建中止。"
-            }
+            $analyze = Invoke-FlutterStep -Label 'flutter analyze' -Arguments @('analyze', '--no-fatal-infos', '--no-fatal-warnings')
+            Write-Host "[build_release] analyze 退出码=$($analyze.ExitCode)"
+            Add-LogLine "[build_release] analyze 退出码=$($analyze.ExitCode)"
             if ($analyze.ExitCode -ne 0) {
-                Write-Host '[build_release] analyze 非 0 退出仅来自既有 info/warning，按门禁（0 error）放行。' -ForegroundColor DarkYellow
+                throw "flutter analyze 失败（exit $($analyze.ExitCode)），构建中止。"
             }
         }
         else {

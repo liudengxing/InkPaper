@@ -75,16 +75,15 @@ jobs:
         run: pwsh -NoProfile -File scripts/windows/setup_symlinks.ps1
 
       # 门禁口径与 scripts/windows/build_release.ps1 一致：只卡 error，
-      # 既有 warning / info 不阻塞（基线 101 issues = 0 error + 1 预存 warning）。
+      # 既有 warning / info 不阻塞。
       - name: Analyze (0 error gate)
         shell: pwsh
         run: |
-          $output = flutter analyze 2>&1 | Out-String
-          Write-Host $output
-          $errorCount = ([regex]::Matches($output, '(?m)^\s*error\s+[•-]')).Count
-          if ($errorCount -gt 0) {
-            Write-Host "::error::flutter analyze 存在 $errorCount 个 error。"
-            exit 1
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::flutter analyze 存在 error（exit $LASTEXITCODE）。"
+            exit $LASTEXITCODE
           }
 
       # 单测 + Widget 测试（含已修复的 home_shortcut_pills_test.dart）。
@@ -128,28 +127,38 @@ jobs:
         shell: pwsh
         run: flutter build windows --release
 
-      # 解析打包版本号：手动输入 > tag > pubspec.yaml。
+      # 解析打包版本号：手动输入 > tag > pubspec.yaml；tag 构建强制校验与 pubspec 一致。
       - name: Resolve release version
         id: version
         shell: pwsh
         run: |
+          $pubspecLine = Select-String -Path pubspec.yaml -Pattern '^version:\s*(.+?)\s*$' |
+            Select-Object -First 1
+          if ($null -eq $pubspecLine) {
+            Write-Host "::error::pubspec.yaml 中未找到 version 字段。"
+            exit 1
+          }
+          $pubspecVersion = ($pubspecLine.Matches[0].Groups[1].Value.Trim() -Split '\+')[0]
           $inputVersion = '${{ github.event.inputs.version }}'
           if (-not [string]::IsNullOrWhiteSpace($inputVersion)) {
-            $version = $inputVersion
+            $version = $inputVersion.Trim()
           } elseif ('${{ github.ref_name }}' -like 'v*') {
-            $version = '${{ github.ref_name }}'.TrimStart('v')
+            $version = '${{ github.ref_name }}'.Substring(1)
+            if ($version -ne $pubspecVersion) {
+              Write-Host "::error::Tag version $version does not match pubspec.yaml version $pubspecVersion."
+              exit 1
+            }
           } else {
-            $version = ((Select-String -Path pubspec.yaml -Pattern '^version:' |
-              Select-Object -First 1).Line -Split '[:+]')[1].Trim()
+            $version = $pubspecVersion
           }
           Write-Host "Release version: $version"
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      # 仅 tag 触发时打包：Inno Setup `.exe` 安装器 + 便携 `.zip` + SHA256SUMS.txt。
+      # tag 或手动 workflow_dispatch 触发时打包：Inno Setup `.exe` 安装器 + 便携 `.zip` + SHA256SUMS.txt。
       # 调用 scripts/windows/package_installer.ps1：-Version <version>（去 v 前缀）、
       # -OutputDir dist（安装器 / 便携包 / 校验和落点目录）。
       - name: Package installer, portable zip and checksums
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/package_installer.ps1 -Version "${{ steps.version.outputs.version }}" -OutputDir dist
 
@@ -161,7 +170,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload installer artifact
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
         with:
           name: windows-installer
@@ -196,14 +205,40 @@ jobs:
       #   InkPaper-Setup-<version>.exe
       #   InkPaper-Portable-<version>.zip
       #   SHA256SUMS.txt
+      # 避免与 release.yml 并发覆盖 Release 正文：已存在则仅 `gh release upload --clobber`；
+      # 不存在时创建并在竞态冲突时回退到 upload。
       - name: Publish release assets
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: InkPaper ${{ github.ref_name }}
-          files: |
-            dist/InkPaper-Setup-*.exe
-            dist/InkPaper-Portable-*.zip
-            dist/SHA256SUMS.txt
-          draft: false
-          prerelease: false
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $files = @(Get-ChildItem -Path dist -File | Where-Object {
+            $_.Name -like 'InkPaper-Setup-*.exe' -or
+            $_.Name -like 'InkPaper-Portable-*.zip' -or
+            $_.Name -eq 'SHA256SUMS.txt'
+          } | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) {
+            Write-Host '::error::No release assets found in dist/.'
+            exit 1
+          }
+          $maxAttempts = 3
+          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            gh release view $tag *> $null
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "Release $tag exists; uploading assets without modifying body."
+              gh release upload $tag @files --clobber
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+            } else {
+              Write-Host "Release $tag not found yet; creating with Windows assets."
+              gh release create $tag @files --title "InkPaper $tag" --notes ""
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+              Write-Host "Release create conflicted or failed; retrying upload without modifying body."
+              gh release upload $tag @files --clobber
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+            }
+            Write-Host "Attempt $attempt failed; retrying in 10s..."
+            Start-Sleep -Seconds 10
+          }
+          Write-Host "::error::Failed to publish Windows release assets for $tag."
+          exit 1

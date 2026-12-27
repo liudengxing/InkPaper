@@ -105,12 +105,12 @@ function Resolve-Version {
         throw 'pubspec.yaml 中未找到 version: 字段。'
     }
     $raw = $line.Matches[0].Groups[1].Value.Trim()
-    # 形如 1.1.159+10262：去掉 +build 后缀，仅保留 x.y.z。
-    $raw = $raw.Split('+')[0]
-    if ($raw -notmatch '^\d+\.\d+\.\d+') {
+    # 形如 1.1.159+10262 或 1.1.159-beta.1+10262：去掉 +build 后缀，保留预发布后缀。
+    $raw = $raw.Split('+')[0].Trim()
+    if ($raw -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') {
         throw "pubspec.yaml 版本号无法识别：$raw"
     }
-    return $Matches[0]
+    return $raw
 }
 
 function Find-Iscc {
@@ -143,10 +143,11 @@ function Find-Iscc {
 
 function Invoke-Iscc {
     param([string]$Iscc, [string]$IssFile, [string]$AppVersion, [string]$OutDir)
+    $trimmedOutDir = $OutDir.TrimEnd('\', '/')
     $arguments = @(
         '/Q',
         "/DMyAppVersion=$AppVersion",
-        "/DMyOutputDir=$OutDir",
+        "/DMyOutputDir=$trimmedOutDir",
         $IssFile
     )
     Write-Host "==> ISCC 编译安装包" -ForegroundColor Cyan
@@ -174,12 +175,12 @@ try {
     $pubspec = Join-Path $root 'pubspec.yaml'
     $version = Resolve-Version -Explicit $Version -PubspecPath $pubspec
 
-    $releaseDir = Join-Path $root 'build\windows\x64\runner\Release'
+    $releaseDir = Join-Path $root "build\windows\x64\runner\$Configuration"
     if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-        $outDir = Join-Path $root 'build\windows\installer'
+        $outDir = (Join-Path $root 'build\windows\installer').TrimEnd('\', '/')
     }
     else {
-        $outDir = [System.IO.Path]::GetFullPath($OutputDir)
+        $outDir = [System.IO.Path]::GetFullPath($OutputDir).TrimEnd('\', '/')
     }
 
     Write-Host 'InkPaper Windows 安装包打包' -ForegroundColor Cyan

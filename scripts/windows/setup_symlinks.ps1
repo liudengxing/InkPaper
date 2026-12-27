@@ -83,8 +83,8 @@ function Remove-LinkOnly {
         return
     }
     catch {
-        # 退回 cmd rmdir：对 Junction 同样只移除链接。
-        & cmd.exe /c rmdir "$LinkPath" | Out-Null
+        # 退回 cmd rmdir：对 Junction 同样只移除链接。/d /s 保证带空格路径的引号不被误剥离。
+        & cmd.exe /d /s /c "rmdir `"$LinkPath`"" | Out-Null
         if (Test-Path -LiteralPath $LinkPath) {
             throw "无法移除失效链接：$LinkPath"
         }
@@ -97,7 +97,7 @@ function New-JunctionLink {
         New-Item -ItemType Junction -Path $LinkPath -Target $TargetPath | Out-Null
     }
     catch {
-        & cmd.exe /c mklink /J "$LinkPath" "$TargetPath" | Out-Null
+        & cmd.exe /d /s /c "mklink /J `"$LinkPath`" `"$TargetPath`"" | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "创建 Junction 失败：$LinkPath -> $TargetPath（$($_.Exception.Message)）"
         }

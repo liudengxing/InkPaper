@@ -249,10 +249,19 @@ class DesktopTitleBar extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SettingsIcon(
-                SettingsGlyph.draft,
-                size: 16,
-                color: DesktopTokens.accent(context),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: Image.asset(
+                  'assets/images/logo.png',
+                  width: 18,
+                  height: 18,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => SettingsIcon(
+                    SettingsGlyph.draft,
+                    size: 16,
+                    color: DesktopTokens.accent(context),
+                  ),
+                ),
               ),
               const SizedBox(width: 6),
               Text(

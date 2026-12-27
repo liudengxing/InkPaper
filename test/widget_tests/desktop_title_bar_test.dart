@@ -82,6 +82,20 @@ void main() {
       expect(find.text('Ctrl K'), findsOneWidget);
     });
 
+    testWidgets('品牌区域渲染 InkPaper logo 图片', (tester) async {
+      await _pump(tester);
+
+      final logoImage = find.byWidgetPredicate((widget) {
+        if (widget is! Image) {
+          return false;
+        }
+        final provider = widget.image;
+        return provider is AssetImage &&
+            provider.assetName == 'assets/images/logo.png';
+      });
+      expect(logoImage, findsOneWidget);
+    });
+
     testWidgets('命令框宽在 160~380 之间、高 28 且相对整条标题栏居中', (tester) async {
       await _pump(tester);
 

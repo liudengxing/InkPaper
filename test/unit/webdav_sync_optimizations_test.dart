@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/screens/note_edit_history_screen.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/webdav_folder_sync.dart';
@@ -283,6 +284,63 @@ void main() {
           Duration(seconds: 8),
         ],
       );
+    });
+  });
+
+  group('WebDavTransferResult', () {
+    test('roundtrips sync operation fields through json', () {
+      final finishedAt = DateTime.utc(2026, 12, 27, 5, 30);
+      final original = WebDavTransferResult(
+        isBackup: true,
+        operation: 'sync',
+        success: true,
+        finishedAt: finishedAt,
+        notes: 3,
+        downloaded: 2,
+        deleted: 1,
+        conflicts: 1,
+        resources: 4,
+        errors: 1,
+        errorSamples: const <String>['note-1 failed'],
+        message: 'note-1 failed',
+      );
+
+      final decoded = WebDavTransferResult.fromJson(original.toJson());
+      expect(decoded.isSync, isTrue);
+      expect(decoded.operation, 'sync');
+      expect(decoded.notes, 3);
+      expect(decoded.downloaded, 2);
+      expect(decoded.deleted, 1);
+      expect(decoded.conflicts, 1);
+      expect(decoded.resources, 4);
+      expect(decoded.errors, 1);
+      expect(decoded.errorSamples, const <String>['note-1 failed']);
+      expect(decoded.message, 'note-1 failed');
+    });
+
+    test('falls back to backup/restore for legacy json without operation', () {
+      final backupJson = <String, dynamic>{
+        'isBackup': true,
+        'success': true,
+        'finishedAt': '2026-12-27T05:30:00.000Z',
+        'notes': 2,
+      };
+      final backup = WebDavTransferResult.fromJson(backupJson);
+      expect(backup.operation, 'backup');
+      expect(backup.isSync, isFalse);
+      expect(backup.downloaded, 0);
+      expect(backup.deleted, 0);
+      expect(backup.conflicts, 0);
+
+      final restoreJson = <String, dynamic>{
+        'isBackup': false,
+        'success': true,
+        'finishedAt': '2026-12-27T05:30:00.000Z',
+        'notes': 5,
+      };
+      final restore = WebDavTransferResult.fromJson(restoreJson);
+      expect(restore.operation, 'restore');
+      expect(restore.isSync, isFalse);
     });
   });
 }

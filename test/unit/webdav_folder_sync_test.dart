@@ -1191,4 +1191,26 @@ void main() {
     expect(secondStats.deleted, 0);
     expect(delays, isEmpty);
   });
+
+  test('恢复未完成写入意图期间触发 onProgress 并达到 total', () async {
+    await seedSharedNote();
+    useMachine(rootA, dbA);
+    await editSharedNote('待恢复内容', 11);
+    dav.delayPut = notePath;
+    expect((await runA(3)).errors, greaterThan(0));
+    dav.files[notePath] = utf8.encode(dav.delayedBody!);
+
+    final events = <WebDavSyncProgress>[];
+    final stats = await engineFor(rootA, 'PC-A', 4).sync(
+      onProgress: events.add,
+    );
+    expect(stats.errors, 0);
+
+    final recoveryEvents = events.where((e) => e.stage.contains('恢复')).toList();
+    expect(recoveryEvents, isNotEmpty);
+    expect(
+      recoveryEvents.any((e) => e.total > 0 && e.processed == e.total),
+      isTrue,
+    );
+  });
 }

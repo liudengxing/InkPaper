@@ -7,7 +7,11 @@ class WebDavTransferResult {
     required this.isBackup,
     required this.success,
     required this.finishedAt,
+    String? operation,
     this.notes = 0,
+    this.downloaded = 0,
+    this.deleted = 0,
+    this.conflicts = 0,
     this.resources = 0,
     this.resourcesSkipped = 0,
     this.resourcesUnavailable = 0,
@@ -16,17 +20,25 @@ class WebDavTransferResult {
     this.message = '',
     this.videos = 0,
     this.videosDeferred = 0,
-  });
+  }) : operation = operation ?? (isBackup ? 'backup' : 'restore');
 
   factory WebDavTransferResult.fromJson(Map<String, dynamic> json) {
+    final isBackup = json['isBackup'] as bool? ?? true;
+    final rawOp = json['operation']?.toString();
     final time = json['finishedAt']?.toString();
     return WebDavTransferResult(
-      isBackup: json['isBackup'] as bool? ?? true,
+      isBackup: isBackup,
+      operation: (rawOp == null || rawOp.isEmpty)
+          ? (isBackup ? 'backup' : 'restore')
+          : rawOp,
       success: json['success'] as bool? ?? false,
       finishedAt: time == null
           ? DateTime.now()
           : DateTime.tryParse(time) ?? DateTime.now(),
       notes: (json['notes'] as num?)?.toInt() ?? 0,
+      downloaded: (json['downloaded'] as num?)?.toInt() ?? 0,
+      deleted: (json['deleted'] as num?)?.toInt() ?? 0,
+      conflicts: (json['conflicts'] as num?)?.toInt() ?? 0,
       resources: (json['resources'] as num?)?.toInt() ?? 0,
       resourcesSkipped: (json['resourcesSkipped'] as num?)?.toInt() ?? 0,
       resourcesUnavailable:
@@ -45,14 +57,29 @@ class WebDavTransferResult {
   /// true 表示备份，false 表示恢复。
   final bool isBackup;
 
+  /// 操作类型：`'backup'`、`'restore'` 或 `'sync'`。
+  final String operation;
+
+  /// 是否为双向同步结果。
+  bool get isSync => operation == 'sync';
+
   /// 本次操作是否成功。
   final bool success;
 
   /// 完成时间。
   final DateTime finishedAt;
 
-  /// 涉及笔记数（备份=上传，恢复=已恢复）。
+  /// 涉及笔记数（备份=上传，恢复=已恢复，同步=上传）。
   final int notes;
+
+  /// 同步下载的笔记数。
+  final int downloaded;
+
+  /// 同步删除的笔记数。
+  final int deleted;
+
+  /// 同步冲突的笔记数。
+  final int conflicts;
 
   /// 涉及图片资源数（备份=本次新上传，恢复=落地的图片）。
   final int resources;
@@ -82,9 +109,13 @@ class WebDavTransferResult {
 
   Map<String, dynamic> toJson() => {
         'isBackup': isBackup,
+        'operation': operation,
         'success': success,
         'finishedAt': finishedAt.toIso8601String(),
         'notes': notes,
+        'downloaded': downloaded,
+        'deleted': deleted,
+        'conflicts': conflicts,
         'resources': resources,
         'resourcesSkipped': resourcesSkipped,
         'resourcesUnavailable': resourcesUnavailable,

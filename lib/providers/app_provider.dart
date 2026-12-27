@@ -3153,6 +3153,29 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         stats = await engine.sync(onProgress: onProgress);
       }
 
+      final hasProgress =
+          stats.uploaded > 0 || stats.downloaded > 0 || stats.deleted > 0;
+      await _persistWebDavResult(
+        WebDavTransferResult(
+          isBackup: true,
+          operation: 'sync',
+          success: stats.errors == 0 || hasProgress,
+          finishedAt: DateTime.now(),
+          notes: stats.uploaded,
+          downloaded: stats.downloaded,
+          deleted: stats.deleted,
+          conflicts: stats.conflicts,
+          resources: stats.resourceUploaded,
+          resourcesSkipped: stats.resourceSkipped,
+          resourcesUnavailable: stats.resourcesUnavailable,
+          errors: stats.errors,
+          errorSamples: stats.errorSamples,
+          message: stats.errors > 0 && stats.errorSamples.isNotEmpty
+              ? stats.errorSamples.first
+              : '',
+        ),
+      );
+
       // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
       // 只刷新已浏览的窗口：整库回填会把分页状态归零，滑到底按第 1 页
       // 重复追加一次。注意 notifyListeners 可能干扰正在创建笔记的流程。
@@ -3170,6 +3193,19 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await updateWebDavConfig(updatedConfig, skipInitialize: true);
 
       return stats;
+    } on Object catch (e) {
+      await _persistWebDavResult(
+        WebDavTransferResult(
+          isBackup: true,
+          operation: 'sync',
+          success: false,
+          finishedAt: DateTime.now(),
+          errors: 1,
+          errorSamples: <String>[e.toString()],
+          message: e.toString(),
+        ),
+      );
+      rethrow;
     } finally {
       _webDavTransferActive = false;
     }

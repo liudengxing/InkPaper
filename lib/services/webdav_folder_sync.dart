@@ -732,6 +732,15 @@ class WebDavFolderSyncEngine {
     if (config == null || !config.isValid) {
       throw Exception('WebDAV 配置未设置');
     }
+    onProgress?.call(
+      const WebDavSyncProgress(
+        processed: 0,
+        total: 0,
+        uploaded: 0,
+        downloaded: 0,
+        stage: '正在读取远端同步清单...',
+      ),
+    );
     final now = _clock();
     final log = _SyncRunLog();
     final statePath = await _stateFilePath();
@@ -780,6 +789,7 @@ class WebDavFolderSyncEngine {
       manifest,
       state,
       now,
+      onProgress: onProgress,
     );
     if (recovered != null) {
       manifest = _decodeManifest(recovered);
@@ -942,6 +952,15 @@ class WebDavFolderSyncEngine {
       }
 
       // 7. 写设备信息 + manifest（提交点：所有笔记文件先落盘，manifest 最后写）。
+      onProgress?.call(
+        WebDavSyncProgress(
+          processed: total,
+          total: total,
+          uploaded: session.uploaded,
+          downloaded: session.downloaded,
+          stage: '正在写入同步清单...',
+        ),
+      );
       final nowIso = now.toUtc().toIso8601String();
       devices[state.deviceId] = <String, dynamic>{
         'name': state.deviceName,
@@ -1126,9 +1145,20 @@ class WebDavFolderSyncEngine {
     String syncRoot,
     _RemoteManifest manifest,
     LocalSyncState state,
-    DateTime now,
-  ) async {
+    DateTime now, {
+    void Function(WebDavSyncProgress progress)? onProgress,
+  }) async {
     if (!await directory.exists()) {
+      return null;
+    }
+    final pendingFiles = <File>[];
+    await for (final entity in directory.list(followLinks: false)) {
+      if (entity is File && entity.path.endsWith('.json')) {
+        pendingFiles.add(entity);
+      }
+    }
+    pendingFiles.sort((a, b) => a.path.compareTo(b.path));
+    if (pendingFiles.isEmpty) {
       return null;
     }
     final manifestDigest = _syncFileDigest(manifest.raw!);
@@ -1136,10 +1166,17 @@ class WebDavFolderSyncEngine {
     final synced = <String, RemoteNoteEntry>{};
     final completed = <File>[];
     var needsCommit = false;
-    await for (final file in directory.list(followLinks: false)) {
-      if (file is! File || !file.path.endsWith('.json')) {
-        continue;
-      }
+    for (var idx = 0; idx < pendingFiles.length; idx++) {
+      final file = pendingFiles[idx];
+      onProgress?.call(
+        WebDavSyncProgress(
+          processed: idx + 1,
+          total: pendingFiles.length,
+          uploaded: 0,
+          downloaded: 0,
+          stage: '正在恢复上次未完成条目',
+        ),
+      );
       final intent = jsonDecode(await file.readAsString());
       if (intent is! Map<String, dynamic> ||
           intent['id'] is! String ||
@@ -1194,6 +1231,15 @@ class WebDavFolderSyncEngine {
     }
     final String? committed;
     if (needsCommit) {
+      onProgress?.call(
+        WebDavSyncProgress(
+          processed: pendingFiles.length,
+          total: pendingFiles.length,
+          uploaded: 0,
+          downloaded: 0,
+          stage: '正在提交已恢复进度...',
+        ),
+      );
       committed = _encodeManifest(
         recovered,
         manifest.devices,

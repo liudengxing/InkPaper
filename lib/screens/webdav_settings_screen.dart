@@ -331,6 +331,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                           color: SettingsPalette.chevron(context),
                         ),
                 ),
+                if (_isSyncing) _buildSyncProgressPanel(),
                 if (_lastSyncErrors.isNotEmpty) _buildSyncErrorsPanel(),
                 SettingsRow(
                   glyph: SettingsGlyph.trash,
@@ -569,6 +570,71 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     );
   }
 
+  Widget _buildSyncProgressPanel() {
+    final theme = Theme.of(context);
+    final progress = _syncProgress;
+    final hasDeterminate = progress != null && progress.total > 0;
+    final stageText = progress == null
+        ? '正在连接 WebDAV...'
+        : (hasDeterminate
+            ? '${progress.stage} ${progress.processed} / ${progress.total}'
+            : progress.stage);
+    final ratio = hasDeterminate
+        ? (progress.processed / progress.total).clamp(0.0, 1.0)
+        : null;
+    final showCounts =
+        progress != null && (progress.uploaded > 0 || progress.downloaded > 0);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  stageText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: SettingsPalette.subtitle(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (showCounts) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '已上传 ${progress.uploaded} · 已下载 ${progress.downloaded}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: SettingsPalette.value(context),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 4,
+              backgroundColor:
+                  theme.colorScheme.onSurface.withValues(alpha: 0.08),
+              valueColor: AlwaysStoppedAnimation<Color>(
+                theme.colorScheme.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildSyncErrorsPanel() {
     final theme = Theme.of(context);
     final dangerColor = SettingsPalette.danger(context);
@@ -670,27 +736,42 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 ? const Color(0xFF4FB394)
                 : AppTheme.primaryColor));
     final statusText = failed ? '失败' : (result.errors > 0 ? '部分完成' : '成功');
-    final title = result.isBackup ? '上次备份' : '上次恢复';
+    final title =
+        result.isSync ? '上次双向同步' : (result.isBackup ? '上次备份' : '上次恢复');
 
-    final imagePart = result.isBackup
-        ? (result.resources > result.videos
-            ? result.resources - result.videos
-            : 0)
-        : result.resources;
-    final detail = StringBuffer()
-      ..write('${result.isBackup ? '笔记' : '恢复'} ${result.notes}')
-      ..write(' · ${result.isBackup ? '图片新增' : '附件'} $imagePart');
-    if (result.videos > 0) {
-      detail.write(' · 视频${result.isBackup ? '新增' : ''} ${result.videos}');
-    }
-    if (result.videosDeferred > 0) {
-      detail.write(' · 视频未恢复 ${result.videosDeferred}');
-    }
-    if (result.resourcesSkipped > 0) {
-      detail.write(' · 已存在 ${result.resourcesSkipped}');
-    }
-    if (result.resourcesUnavailable > 0) {
-      detail.write(' · 未缓存 ${result.resourcesUnavailable}');
+    final detail = StringBuffer();
+    if (result.isSync) {
+      detail.write('上传 ${result.notes} · 下载 ${result.downloaded}');
+      if (result.deleted > 0) {
+        detail.write(' · 删除 ${result.deleted}');
+      }
+      if (result.conflicts > 0) {
+        detail.write(' · 冲突 ${result.conflicts}');
+      }
+      if (result.resources > 0) {
+        detail.write(' · 附件 ${result.resources}');
+      }
+    } else {
+      final imagePart = result.isBackup
+          ? (result.resources > result.videos
+              ? result.resources - result.videos
+              : 0)
+          : result.resources;
+      detail
+        ..write('${result.isBackup ? '笔记' : '恢复'} ${result.notes}')
+        ..write(' · ${result.isBackup ? '图片新增' : '附件'} $imagePart');
+      if (result.videos > 0) {
+        detail.write(' · 视频${result.isBackup ? '新增' : ''} ${result.videos}');
+      }
+      if (result.videosDeferred > 0) {
+        detail.write(' · 视频未恢复 ${result.videosDeferred}');
+      }
+      if (result.resourcesSkipped > 0) {
+        detail.write(' · 已存在 ${result.resourcesSkipped}');
+      }
+      if (result.resourcesUnavailable > 0) {
+        detail.write(' · 未缓存 ${result.resourcesUnavailable}');
+      }
     }
     if (result.errors > 0) {
       detail.write(' · 错误 ${result.errors}');
@@ -788,10 +869,9 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                         ...result.errorSamples.take(3).map(
                               (sample) => Padding(
                                 padding: const EdgeInsets.only(bottom: 2),
-                                child: Text(
+                                child: SelectableText(
                                   '· $sample',
                                   maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     height: 1.5,
@@ -1210,6 +1290,9 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       }
     } on Object catch (e) {
       if (mounted) {
+        setState(() {
+          _lastSyncErrors = <String>[e.toString()];
+        });
         SnackBarUtils.showError(
           context,
           '同步失败: $e',

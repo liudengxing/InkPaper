@@ -116,6 +116,41 @@ void main() {
       expect(closed, isTrue);
     });
 
+    testWidgets('选区变化但文本未变时，下一个 / 上一个不会跳回 1/N', (tester) async {
+      final controller = TextEditingController(text: 'foo foo foo');
+      await tester.pumpWidget(
+        _wrap(
+          EditorFindReplaceBar(
+            controller: controller,
+            onCurrentMatch: (range) {
+              if (range != null) {
+                controller.selection = TextSelection(
+                  baseOffset: range.start,
+                  extentOffset: range.end,
+                );
+              }
+            },
+          ),
+        ),
+      );
+
+      await tester.enterText(find.byKey(_findField), 'foo');
+      await tester.pump();
+      expect(find.text('1/3'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('下一个 (Ctrl+G)'));
+      await tester.pump();
+      expect(find.text('2/3'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('下一个 (Ctrl+G)'));
+      await tester.pump();
+      expect(find.text('3/3'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('上一个 (Ctrl+Shift+G)'));
+      await tester.pump();
+      expect(find.text('2/3'), findsOneWidget);
+    });
+
     testWidgets('空搜索词显示 0/0 不崩溃', (tester) async {
       final controller = TextEditingController(text: '任意正文');
       await tester

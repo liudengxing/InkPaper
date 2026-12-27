@@ -39,8 +39,10 @@ class DesktopWorkspaceController extends ChangeNotifier {
   String? _activeTag;
   String? _selectedNoteId;
   Note? _cachedSelectedNote;
+  final Map<String, Note> _tabNotes = <String, Note>{};
   bool _creatingDraft = false;
   String? _draftSeed;
+  int _draftRevision = 0;
   final Set<String> _multiSelectIds = <String>{};
   bool _settingsOpen = false;
   String _settingsLocation = '/preferences';
@@ -80,6 +82,9 @@ class DesktopWorkspaceController extends ChangeNotifier {
   /// 草稿预填的种子正文（快捷方式带入的标签前缀等）。
   String? get draftSeed => _draftSeed;
 
+  /// 草稿会话版本号：每次 [startNewNote] 递增，用于连续新建草稿时重置编辑器。
+  int get draftRevision => _draftRevision;
+
   /// 多选集合占位（WP-09 批量操作接入；当前为空）。
   Set<String> get multiSelectIds => Set<String>.unmodifiable(_multiSelectIds);
 
@@ -114,6 +119,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _view = DesktopWorkspaceView.notes;
     _selectedNoteId = note.id;
     _cachedSelectedNote = note;
+    _tabNotes[note.id] = note;
     if (!_openTabs.contains(note.id)) {
       _openTabs.add(note.id);
     }
@@ -130,7 +136,10 @@ class DesktopWorkspaceController extends ChangeNotifier {
     }
     _selectedNoteId = noteId;
     if (note != null && note.id == noteId) {
+      _tabNotes[noteId] = note;
       _cachedSelectedNote = note;
+    } else {
+      _cachedSelectedNote = _tabNotes[noteId];
     }
     notifyListeners();
   }
@@ -143,6 +152,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     }
     final wasActive = _selectedNoteId == noteId;
     _openTabs.removeAt(index);
+    _tabNotes.remove(noteId);
     if (wasActive) {
       if (_openTabs.isEmpty) {
         _selectedNoteId = null;
@@ -150,8 +160,9 @@ class DesktopWorkspaceController extends ChangeNotifier {
       } else {
         final nextIndex =
             index < _openTabs.length ? index : _openTabs.length - 1;
-        _selectedNoteId = _openTabs[nextIndex];
-        _cachedSelectedNote = null;
+        final nextId = _openTabs[nextIndex];
+        _selectedNoteId = nextId;
+        _cachedSelectedNote = _tabNotes[nextId];
       }
     }
     notifyListeners();
@@ -165,9 +176,10 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _openTabs
       ..clear()
       ..add(keepId);
+    _tabNotes.removeWhere((id, _) => id != keepId);
     if (_selectedNoteId != keepId) {
       _selectedNoteId = keepId;
-      _cachedSelectedNote = null;
+      _cachedSelectedNote = _tabNotes[keepId];
     }
     notifyListeners();
   }
@@ -178,6 +190,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
       return;
     }
     _openTabs.clear();
+    _tabNotes.clear();
     _selectedNoteId = null;
     _cachedSelectedNote = null;
     notifyListeners();
@@ -187,6 +200,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
   void startNewNote({String? seed}) {
     _creatingDraft = true;
     _draftSeed = seed ?? '';
+    _draftRevision++;
     _selectedNoteId = null;
     _cachedSelectedNote = null;
     _view = DesktopWorkspaceView.notes;
@@ -206,6 +220,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _draftSeed = null;
     _selectedNoteId = note.id;
     _cachedSelectedNote = note;
+    _tabNotes[note.id] = note;
     _view = DesktopWorkspaceView.notes;
     if (!_openTabs.contains(note.id)) {
       _openTabs.add(note.id);
@@ -215,27 +230,58 @@ class DesktopWorkspaceController extends ChangeNotifier {
 
   /// 笔记被删除后：从标签页移除；若删的是当前选中项，清空或切到相邻标签。
   void onNoteDeleted(Note note) {
-    final index = _openTabs.indexOf(note.id);
-    if (index >= 0) {
-      _openTabs.removeAt(index);
+    removeDeletedTabs(<String>{note.id});
+  }
+
+  /// 批量移除已删除笔记对应的标签页；若当前选中项被移除，自动切到相邻存活标签或清空。
+  void removeDeletedTabs(Set<String> ids) {
+    if (ids.isEmpty) {
+      return;
     }
-    if (_selectedNoteId == note.id) {
+    var changed = false;
+    var removedActiveIndex = -1;
+    final selectedId = _selectedNoteId;
+    if (selectedId != null && ids.contains(selectedId)) {
+      removedActiveIndex = _openTabs.indexOf(selectedId);
+    }
+    final beforeLen = _openTabs.length;
+    _openTabs.removeWhere(ids.contains);
+    if (_openTabs.length != beforeLen) {
+      changed = true;
+    }
+    for (final id in ids) {
+      if (_tabNotes.remove(id) != null) {
+        changed = true;
+      }
+    }
+    if (selectedId != null && ids.contains(selectedId)) {
+      changed = true;
       if (_openTabs.isEmpty) {
         _selectedNoteId = null;
         _cachedSelectedNote = null;
       } else {
-        final nextIndex = index >= 0 && index < _openTabs.length
-            ? index
-            : _openTabs.length - 1;
-        _selectedNoteId = _openTabs[nextIndex];
-        _cachedSelectedNote = null;
+        final nextIndex =
+            removedActiveIndex >= 0 && removedActiveIndex < _openTabs.length
+                ? removedActiveIndex
+                : _openTabs.length - 1;
+        final nextId = _openTabs[nextIndex];
+        _selectedNoteId = nextId;
+        _cachedSelectedNote = _tabNotes[nextId];
       }
     }
-    notifyListeners();
+    if (changed) {
+      notifyListeners();
+    }
   }
+
+  /// 按 id 取回已打开标签页缓存的笔记快照（用于不在当前分页内的较旧笔记）。
+  Note? cachedNoteFor(String id) => _tabNotes[id];
 
   /// 清空选中态（provider 中找不到对应笔记时的兜底）。
   void clearSelection() {
+    if (_selectedNoteId != null) {
+      _tabNotes.remove(_selectedNoteId);
+    }
     _selectedNoteId = null;
     _cachedSelectedNote = null;
     notifyListeners();
@@ -246,6 +292,21 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _settingsLocation = location;
     _settingsOpen = true;
     notifyListeners();
+  }
+
+  Future<void> Function()? _flushEditor;
+
+  /// 注册当前编辑器的落盘回调（供批量操作在写库前刷新未保存正文）。
+  void setFlushEditorCallback(Future<void> Function()? callback) {
+    _flushEditor = callback;
+  }
+
+  /// 调用已注册的编辑器落盘回调（未注册时为无操作）。
+  Future<void> flushEditor() async {
+    final cb = _flushEditor;
+    if (cb != null) {
+      await cb();
+    }
   }
 
   /// 退出设置工作区，回到三栏笔记壳。

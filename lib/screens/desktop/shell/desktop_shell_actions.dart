@@ -34,6 +34,7 @@ class DesktopShellActions {
     required this.onSelectNote,
     required this.onNoteDeleted,
     required this.onOpenRoute,
+    this.onOpenWebDavSettings,
     this.onOpenInNewTab,
   });
 
@@ -47,8 +48,20 @@ class DesktopShellActions {
   final Future<void> Function(Note note) onNoteDeleted;
   final void Function(String routeName) onOpenRoute;
 
+  /// 在桌面设置工作区内打开 WebDAV 设置（避免 push 路由遮盖自定义标题栏）。
+  final VoidCallback? onOpenWebDavSettings;
+
   /// 右键「在新标签页打开」；为空时不展示该菜单项。
   final Future<void> Function(Note note)? onOpenInNewTab;
+
+  void _openWebDavSettings() {
+    final openSettings = onOpenWebDavSettings;
+    if (openSettings != null) {
+      openSettings();
+    } else {
+      onOpenRoute('webdavSettings');
+    }
+  }
 
   DesktopSearchFetcher get _fetcher => provider.searchNotesPage;
 
@@ -85,7 +98,7 @@ class DesktopShellActions {
   /// WebDAV 立即同步；[setSyncing] 回传同步中态给壳层刷新导航按钮。
   Future<void> syncNow({required ValueChanged<bool> setSyncing}) async {
     if (!provider.webDavConfig.enabled || !provider.webDavConfig.isValid) {
-      onOpenRoute('webdavSettings');
+      _openWebDavSettings();
       return;
     }
     await flushEditor();
@@ -114,7 +127,7 @@ class DesktopShellActions {
     } on WebDavV2SetupRequired catch (error) {
       if (context.mounted) {
         SnackBarUtils.showWarning(context, error.message);
-        onOpenRoute('webdavSettings');
+        _openWebDavSettings();
       }
     } on Object catch (error) {
       Log.custom('DesktopShell').warning('WebDAV 同步失败: $error');

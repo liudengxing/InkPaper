@@ -26,6 +26,13 @@ class DesktopSearchController extends ChangeNotifier {
 
   Timer? _debounce;
   int _searchSeq = 0;
+  bool _disposed = false;
+
+  void _safeNotify() {
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
 
   String _query = '';
   List<Note> _results = const [];
@@ -61,7 +68,7 @@ class DesktopSearchController extends ChangeNotifier {
     _debounce?.cancel();
     if (query.isEmpty) {
       _clearResults();
-      notifyListeners();
+      _safeNotify();
       return;
     }
     if (query != _query) {
@@ -72,7 +79,7 @@ class DesktopSearchController extends ChangeNotifier {
       _loading = true;
       // 关键词一变立即通知：防抖窗口内 UI 先反映新关键词与 loading 态，
       // 结果仍保留旧值，直到 Timer 触发 runSearch 后再更新。
-      notifyListeners();
+      _safeNotify();
     }
     _debounce = Timer(
       debounceDuration,
@@ -85,7 +92,7 @@ class DesktopSearchController extends ChangeNotifier {
     _debounce?.cancel();
     _searchSeq++;
     _clearResults();
-    notifyListeners();
+    _safeNotify();
   }
 
   /// 执行一次查询；[reset] 为 true 时替换结果，否则追加续页。
@@ -94,20 +101,20 @@ class DesktopSearchController extends ChangeNotifier {
     required DesktopSearchFetcher fetcher,
   }) async {
     final query = _query.trim();
-    if (query.isEmpty) {
+    if (query.isEmpty || _disposed) {
       return;
     }
     final seq = ++_searchSeq;
     _loading = true;
-    notifyListeners();
+    _safeNotify();
     try {
       final page = await fetcher(
         query,
         afterCreatedAt: reset ? null : _nextCreatedAt,
         afterId: reset ? null : _nextId,
       );
-      if (seq != _searchSeq) {
-        // 迟到的旧查询结果：已被更新的关键词取代，丢弃。
+      if (_disposed || seq != _searchSeq) {
+        // 迟到的旧查询结果或已销毁：已被更新的关键词取代，丢弃。
         return;
       }
       _results = reset ? page.notes : [..._results, ...page.notes];
@@ -116,11 +123,13 @@ class DesktopSearchController extends ChangeNotifier {
       _nextId = page.nextId;
       _loading = false;
     } on Object {
-      if (seq == _searchSeq) {
+      if (!_disposed && seq == _searchSeq) {
         _loading = false;
       }
     }
-    notifyListeners();
+    if (!_disposed && seq == _searchSeq) {
+      _safeNotify();
+    }
   }
 
   /// 滚动到底加载下一页（搜索态且仍有更多、不在加载中才触发）。
@@ -142,6 +151,8 @@ class DesktopSearchController extends ChangeNotifier {
   /// 取消挂起的防抖定时器；由视图壳在 dispose 时调用。
   @override
   void dispose() {
+    _disposed = true;
+    _searchSeq++;
     _debounce?.cancel();
     super.dispose();
   }

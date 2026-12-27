@@ -122,6 +122,10 @@ class _DesktopTrashViewState extends State<DesktopTrashView> {
     });
   }
 
+  void _clearSelection() {
+    setState(_selected.clear);
+  }
+
   void _toggleOne(String id) {
     setState(() {
       if (_selected.contains(id)) {
@@ -178,6 +182,7 @@ class _DesktopTrashViewState extends State<DesktopTrashView> {
           allSelected: _allSelected,
           selectionCount: _selected.length,
           onToggleAll: widget.items.isEmpty ? null : _toggleAll,
+          onClearSelection: _selected.isEmpty ? null : _clearSelection,
           onRestoreMany: widget.items.isEmpty ? null : _restoreMany,
           onPurgeMany: widget.items.isEmpty ? null : _confirmPurgeMany,
           onEmptyTrash: widget.items.isEmpty ? null : _confirmEmptyTrash,
@@ -239,6 +244,7 @@ class _TrashHeader extends StatelessWidget {
     required this.allSelected,
     required this.selectionCount,
     required this.onToggleAll,
+    required this.onClearSelection,
     required this.onRestoreMany,
     required this.onPurgeMany,
     required this.onEmptyTrash,
@@ -249,6 +255,7 @@ class _TrashHeader extends StatelessWidget {
   final bool allSelected;
   final int selectionCount;
   final VoidCallback? onToggleAll;
+  final VoidCallback? onClearSelection;
   final VoidCallback? onRestoreMany;
   final VoidCallback? onPurgeMany;
   final VoidCallback? onEmptyTrash;
@@ -318,7 +325,7 @@ class _TrashHeader extends StatelessWidget {
                       onTap: onPurgeMany,
                     ),
                     TextButton(
-                      onPressed: onToggleAll,
+                      onPressed: onClearSelection,
                       style: TextButton.styleFrom(
                         foregroundColor: DesktopTokens.muted(context),
                         padding: const EdgeInsets.symmetric(horizontal: 8),

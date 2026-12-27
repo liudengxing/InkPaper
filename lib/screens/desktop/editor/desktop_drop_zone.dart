@@ -80,28 +80,39 @@ class _DesktopDropZoneState extends State<DesktopDropZone> {
       if (item.path.isEmpty) {
         continue;
       }
-      // 拖入的是目录则不参与文件导入。
-      if (await FileSystemEntity.isDirectory(item.path)) {
-        continue;
+      try {
+        // 拖入的是目录则不参与文件导入。
+        if (await FileSystemEntity.isDirectory(item.path)) {
+          continue;
+        }
+        final name = item.name.isEmpty ? p.basename(item.path) : item.name;
+        sources.add(MediaSourceFile(path: item.path, name: name));
+      } on Object {
+        // 忽略无权限、已移动或被占用的文件，避免抛出未捕获异步异常。
       }
-      final name = item.name.isEmpty ? p.basename(item.path) : item.name;
-      sources.add(MediaSourceFile(path: item.path, name: name));
     }
     if (sources.isEmpty) {
       return;
     }
 
-    final imagesDir =
-        await (widget.callbacks.imagesDirResolver ?? getAppImagesDirectory)();
-    final attachmentsDir = await (widget.callbacks.attachmentsDirResolver ??
-        defaultAttachmentsDirectory)();
+    final Directory imagesDir;
+    final Directory attachmentsDir;
+    final MediaImportPlan plan;
+    try {
+      imagesDir =
+          await (widget.callbacks.imagesDirResolver ?? getAppImagesDirectory)();
+      attachmentsDir = await (widget.callbacks.attachmentsDirResolver ??
+          defaultAttachmentsDirectory)();
 
-    final plan = await planImport(
-      sources: sources,
-      imagesDir: imagesDir,
-      attachmentsDir: attachmentsDir,
-      io: widget.callbacks.io ?? const FileSystemMediaImportIO(),
-    );
+      plan = await planImport(
+        sources: sources,
+        imagesDir: imagesDir,
+        attachmentsDir: attachmentsDir,
+        io: widget.callbacks.io ?? const FileSystemMediaImportIO(),
+      );
+    } on Object {
+      return;
+    }
     if (!mounted) {
       return;
     }

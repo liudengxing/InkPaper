@@ -36,6 +36,7 @@ class SyncConflictEntry {
     this.reason,
     this.conflictCopyId,
     this.remoteDeviceName,
+    this.hasRemoteCopy = true,
   });
 
   /// 本地笔记 ID（冲突日志里的 `noteId`）。
@@ -70,6 +71,9 @@ class SyncConflictEntry {
 
   /// 远端设备名（用于面板副标题）。
   final String? remoteDeviceName;
+
+  /// 远端冲突副本是否存在（为 false 时禁用「保留远端」，避免空正文覆盖本地）。
+  final bool hasRemoteCopy;
 }
 
 /// Diff 行类型：未变 / 远端新增 / 本机删除 / 双方修改。
@@ -265,12 +269,26 @@ class _DesktopSyncConflictViewState extends State<DesktopSyncConflictView> {
   @override
   void didUpdateWidget(DesktopSyncConflictView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final oldSelectedId = _selectedId;
     final ids = widget.entries.map((e) => e.id).toSet();
     if (_selectedId == null || !ids.contains(_selectedId)) {
       _selectedId = widget.entries.isEmpty ? null : widget.entries.first.id;
     }
     final entry = _activeEntry;
-    if (entry != null && _mergedController.text != entry.localContent) {
+    if (entry == null) {
+      return;
+    }
+    SyncConflictEntry? oldEntry;
+    for (final candidate in oldWidget.entries) {
+      if (candidate.id == entry.id) {
+        oldEntry = candidate;
+        break;
+      }
+    }
+    final selectionChanged = oldSelectedId != _selectedId;
+    final localChanged =
+        oldEntry != null && oldEntry.localContent != entry.localContent;
+    if (selectionChanged || localChanged) {
       _mergedController.text = entry.localContent;
     }
   }
@@ -654,7 +672,7 @@ class _ConflictDetail extends StatelessWidget {
           const SizedBox(height: 12),
           _DecisionBar(
             onKeepLocal: onKeepLocal,
-            onKeepRemote: onKeepRemote,
+            onKeepRemote: entry.hasRemoteCopy ? onKeepRemote : null,
             onMergeAndSave: onMergeAndSave,
             onKeepBoth: onKeepBoth,
           ),
@@ -1031,7 +1049,7 @@ class _DecisionBar extends StatelessWidget {
   });
 
   final VoidCallback onKeepLocal;
-  final VoidCallback onKeepRemote;
+  final VoidCallback? onKeepRemote;
   final VoidCallback onMergeAndSave;
   final VoidCallback onKeepBoth;
 
@@ -1049,7 +1067,7 @@ class _DecisionBar extends StatelessWidget {
         ),
         _DecisionButton(
           label: '保留远端',
-          tooltip: '用远端版本覆盖本机笔记',
+          tooltip: onKeepRemote == null ? '远端冲突副本不存在或已删除' : '用远端版本覆盖本机笔记',
           onTap: onKeepRemote,
         ),
         _DecisionButton(
@@ -1077,21 +1095,25 @@ class _DecisionButton extends StatelessWidget {
 
   final String label;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool primary;
 
   @override
   Widget build(BuildContext context) {
+    final enabled = onTap != null;
     final accent = DesktopTokens.accent(context);
-    final foreground = primary ? DesktopTokens.onAccent(context) : accent;
+    final foreground = !enabled
+        ? DesktopTokens.faint(context)
+        : (primary ? DesktopTokens.onAccent(context) : accent);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
       child: Semantics(
         button: true,
+        enabled: enabled,
         label: tooltip,
         child: Material(
-          color: primary ? accent : Colors.transparent,
+          color: primary && enabled ? accent : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

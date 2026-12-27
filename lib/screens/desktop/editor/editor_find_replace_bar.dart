@@ -199,6 +199,7 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
   late final FocusNode _barFocus;
   late FindReplaceEngine _engine;
   late bool _showReplace;
+  late String _lastText;
 
   @override
   void initState() {
@@ -207,7 +208,8 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
     _replaceController = TextEditingController();
     _barFocus = FocusNode();
     _showReplace = widget.initiallyShowReplace;
-    _engine = FindReplaceEngine(text: widget.controller.text, pattern: '');
+    _lastText = widget.controller.text;
+    _engine = FindReplaceEngine(text: _lastText, pattern: '');
     widget.controller.addListener(_onTextChanged);
     _searchController.addListener(_onSearchChanged);
   }
@@ -222,7 +224,14 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
     super.dispose();
   }
 
-  void _onTextChanged() => _rebuild();
+  void _onTextChanged() {
+    final text = widget.controller.text;
+    if (text == _lastText) {
+      return;
+    }
+    _lastText = text;
+    _rebuild();
+  }
 
   void _onSearchChanged() => _rebuild();
 
@@ -230,9 +239,10 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
     if (!mounted) {
       return;
     }
+    _lastText = widget.controller.text;
     setState(() {
       _engine = FindReplaceEngine(
-        text: widget.controller.text,
+        text: _lastText,
         pattern: _searchController.text,
         caseSensitive: widget.caseSensitive,
       );

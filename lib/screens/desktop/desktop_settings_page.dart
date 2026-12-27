@@ -46,6 +46,22 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
         GlobalKey<NavigatorState>(debugLabel: 'desktop-settings-pane');
   }
 
+  @override
+  void didUpdateWidget(covariant DesktopSettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialLocation != widget.initialLocation) {
+      final next = widget.initialLocation.trim().isEmpty
+          ? '/preferences'
+          : widget.initialLocation;
+      if (next != _selectedLocation) {
+        _selectedLocation = next;
+        _paneNavKey = GlobalKey<NavigatorState>(
+          debugLabel: 'desktop-settings-pane',
+        );
+      }
+    }
+  }
+
   void _selectLocation(String location) {
     final canPop = _paneNavKey.currentState?.canPop() ?? false;
     if (location == _selectedLocation && !canPop) {

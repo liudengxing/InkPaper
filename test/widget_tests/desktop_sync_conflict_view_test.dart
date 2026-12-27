@@ -16,18 +16,24 @@ class _Recorder {
   String? mergeText;
 }
 
-SyncConflictEntry _entry({String id = 'n1', String title = '会议纪要'}) {
+SyncConflictEntry _entry({
+  String id = 'n1',
+  String title = '会议纪要',
+  bool hasRemoteCopy = true,
+  String remoteDeviceName = 'Android 手机',
+}) {
   return SyncConflictEntry(
     id: id,
     title: title,
     localContent: '标题\n本地一行\n本地二行',
-    remoteContent: '标题\n远端一行\n远端二行',
+    remoteContent: hasRemoteCopy ? '标题\n远端一行\n远端二行' : '',
     localTags: const ['工作'],
-    remoteTags: const ['项目'],
+    remoteTags: hasRemoteCopy ? const ['项目'] : const [],
     localUpdatedAt: DateTime(2026, 1, 1, 9),
-    remoteUpdatedAt: DateTime(2026, 1, 1, 8, 30),
+    remoteUpdatedAt: hasRemoteCopy ? DateTime(2026, 1, 1, 8, 30) : null,
     reason: '两台设备同时修改了这篇笔记',
-    remoteDeviceName: 'Android 手机',
+    remoteDeviceName: remoteDeviceName,
+    hasRemoteCopy: hasRemoteCopy,
   );
 }
 
@@ -116,6 +122,29 @@ void main() {
     await tester.tap(find.text('保留本地'));
 
     expect(recorder.keepLocal, 'n2');
+  });
+
+  testWidgets('hasRemoteCopy 为 false 时禁用保留远端按钮', (tester) async {
+    final recorder = await _pump(
+      tester,
+      entries: [_entry(hasRemoteCopy: false)],
+    );
+
+    await tester.tap(find.text('保留远端'));
+    await tester.pump();
+    expect(recorder.keepRemote, isNull);
+  });
+
+  testWidgets('父级重建但 localContent 未变时不覆盖用户正在编辑的合并文本', (tester) async {
+    await _pump(tester, entries: [_entry()]);
+    await tester.enterText(find.byType(TextField), '用户合并草稿');
+    await tester.pump();
+
+    await _pump(tester, entries: [_entry(remoteDeviceName: '新设备名')]);
+    await tester.pump();
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller?.text, '用户合并草稿');
   });
 
   testWidgets('空态：展示「暂无同步冲突」提示', (tester) async {

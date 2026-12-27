@@ -185,6 +185,21 @@ void main() {
     expect(find.text('季度复盘'), findsNothing);
   });
 
+  testWidgets('单选后点击取消选择清空选中，而非全选', (tester) async {
+    await _pump(tester);
+
+    await tester.tap(find.text('季度复盘'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选 1 条'), findsOneWidget);
+
+    await tester.tap(find.text('取消选择'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('已选 1 条'), findsNothing);
+    expect(find.text('已选 3 条'), findsNothing);
+    expect(find.text('批量恢复'), findsNothing);
+  });
+
   testWidgets('600 与 360 窄宽下无溢出且无异常', (tester) async {
     for (final width in <double>[600, 360]) {
       await _pump(tester, width: width);

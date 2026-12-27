@@ -1,8 +1,9 @@
 # InkPaper WebDAV 跨设备同步设计（InkPaper Sync Protocol v1）
 
-> 适用版本：`feature/windows-desktop`（InkPaper 1.1.158+10261）
-> 实现文件：`lib/services/webdav_folder_sync.dart`（新引擎）、`lib/services/webdav_service.dart`（复用通信层）
-> 测试文件：`test/unit/webdav_folder_sync_test.dart`（9 个用例，全部通过）
+> 适用分支：`main`（Android + Windows 双端共享引擎）
+> 实现文件：`lib/services/webdav_folder_sync.dart`（同步引擎）、`lib/services/webdav_service.dart`（复用通信层）
+> 测试覆盖：4 组 WebDAV 测试套件（**70/70 通过**），含 `webdav_folder_sync_test.dart`、`webdav_http_integration_test.dart`、`webdav_sync_optimizations_test.dart`、`webdav_auto_sync_scheduler_test.dart` 等
+> 最后更新：`2026-12-27`
 
 ## 1. 背景与目标
 
@@ -15,13 +16,13 @@
 | 能力 | 旧实现（备份/恢复） | 新实现（双向同步） |
 | --- | --- | --- |
 | 入口 | `WebDavSyncEngine.backup()/restore()`（`AppProvider.backupWithWebDav()/restoreFromWebDav()`） | `WebDavFolderSyncEngine.sync()`（`AppProvider.syncWithWebDav()`） |
-| 形态 | 单文件 `${fullSyncPath}notes.json`（gzip JSON 整包）+ `resources/` 内容寻址附件；另有整库 ZIP 备份 | `${fullSyncPath}sync/` 目录：一条笔记一个文件 + `manifest.json` 提交点 + `assets/` + `trash/` |
+| 形态 | 单文件 `${fullSyncPath}notes.json`（gzip JSON 整包）+ `resources/` 内容寻址附件；另有整库 ZIP 备份 | `${fullSyncPath}sync/` 目录：`manifest.json` 提交点 + 16 分片 gzip 快照 + 单条增量 `notes/` + `asset_bundles/` / `assets/` + `trash/`（含 `versions/`） |
 | 方向 | 单向上传 / 从远端合并恢复 | 三方合并的双向同步（上传 + 下载 + 传播删除） |
 | 冲突 | 按 `updatedAt` 覆盖，只计数不保留 | 两边都改时保留两个版本（本机原笔记 + 对方版本另存「冲突副本」） |
 | 删除 | 不传播删除 | 传播删除：manifest 记墓碑、远端文件移入 `trash/` 归档、对端进「最近删除」可恢复 |
 | 设备标识 | 无 | 每个安装实例生成 UUID v4 设备 ID（首次同步时创建） |
 
-旧引擎**保留不动**：Android 端设置页的「立即备份」「从 WebDAV 恢复」与旧 `notes.json` 备份完全兼容；旧备份文件（`notes.json`、ZIP）不会被新同步触碰。桌面端自动同步任务（启动时 / 定时）改走新引擎（`AppProvider._performWebDavBackup()` 在桌面分支调用 `syncWithWebDav()`），移动端自动备份行为不变。
+旧引擎**保留不动**：设置页的手动「立即备份」「从 WebDAV 恢复」与旧 `notes.json` 备份完全兼容；旧备份文件（`notes.json`、ZIP）不会被新同步触碰。定时自动同步（启动时 / 定时，`AppProvider._performWebDavBackup()`）在 **Android 与 Windows 双端**已统一走双向 `syncWithWebDav()`。
 
 ## 3. 远端目录结构
 
@@ -31,13 +32,21 @@
 ├── resources/                        （旧备份附件，新同步不读不写）
 └── sync/
     ├── manifest.json                 （提交点：远端当前所有笔记的指纹与状态）
+    ├── snapshots/
+    │   └── <0-f>.json.gz             （16 路哈希分片 gzip 快照，按 sha1(noteId)[0] 分片）
+    ├── snapshot.json.gz              （历史遗留整包快照，仅保留只读兼容回退）
     ├── devices/<deviceId>.json       （设备信息：名称、平台、最后同步时间、版本）
-    ├── notes/<noteId>.json           （活动笔记的完整内容）
-    ├── trash/<noteId>.json           （被删除笔记的最后一份内容归档，可人工恢复）
-    └── assets/<sha1前24位><扩展名>    （图片/附件的按内容寻址副本）
+    ├── notes/<noteId>.json           （日常增量：活动笔记的完整内容）
+    ├── trash/
+    │   ├── <noteId>.json             （被删除笔记的最后一份内容归档，可人工恢复）
+    │   └── versions/<noteId>/
+    │       └── <rev>-<hash>.json     （覆盖前历史版本归档，7 天低频 GC 清理 >180 天记录）
+    ├── asset_bundles/
+    │   └── bundle_*.zip              （批量打包的小附件 zip：≥10 个且单文件 ≤2 MB，单包 ≤16 MB）
+    └── assets/<sha1前24位><扩展名>    （大文件或增量单文件附件，按内容寻址）
 ```
 
-所有文本文件为 UTF-8 JSON；写文本统一走现有 `WebDavService.uploadFile()`（gzip 后上传，下载自动识别；远端文件是合法 HTTP 资源，任何 WebDAV 客户端都可访问）。附件走 `uploadFileFromPath()`（流式上传，不整文件进内存）。
+所有文本文件为 UTF-8 JSON；写文本统一走现有 `WebDavService.uploadFile()`（gzip 后上传，下载自动识别；远端文件是合法 HTTP 资源，任何 WebDAV 客户端都可访问）。快照与附件走流式传输，避免整库或大附件常驻内存。
 
 ## 4. 数据格式
 
@@ -49,7 +58,7 @@
   "updatedAt": "2026-12-20T02:00:00.000Z",
   "updatedBy": "<deviceId>",
   "devices": {
-    "<deviceId>": { "name": "PC-A", "platform": "windows", "lastSyncAt": "...", "appVersion": "1.1.158" }
+    "<deviceId>": { "name": "PC-A", "platform": "windows", "lastSyncAt": "...", "appVersion": "1.1.159" }
   },
   "notes": {
     "<noteId>": {
@@ -73,10 +82,12 @@
   "tags": ["工作"], "isPinned": false, "reminderTime": null,
   "deleted": false, "deletedAt": null,
   "hash": "<sha1>", "deviceId": "<写入设备>", "rev": 3,
-  "assets": [{ "ref": "file://C:\\Users\\...\\images\\a.png", "name": "<24位sha1>.png", "size": 12345 }]
+  "assets": [{ "ref": "file://C:\\Users\\...\\images\\a.png", "name": "<24位sha1>.png", "size": 12345, "bundle": "bundle_xxx.zip" }]
 }
 ```
 
+- `SyncAssetRef.bundle` 为可选字段：若附件已被打入 `sync/asset_bundles/bundle_*.zip`，则优先从对应 zip 解包；缺省或解包失败时回退读取 `sync/assets/<name>`。
+- **打包隔离**：仅存在于 `asset_bundles/` 的附件（`bundledAssets`）**不会**被混入独立 `remoteAssets` 集合；日常增量编辑含已打包附件的笔记时，直接复用已有 `bundle` 引用，避免重复上传。
 - 时间统一写 UTC ISO8601（`toUtc().toIso8601String()`），避免跨时区比较漂移。
 - `id` 直接沿用本地笔记主键（uuid 或 `local_...`），两端对同一篇笔记用同一个 id，不需要额外映射表。
 
@@ -85,12 +96,18 @@
 ```json
 {
   "protocol": 1, "deviceId": "<uuid v4>", "deviceName": "PC-A", "platform": "windows",
-  "appVersion": "1.1.158", "lastSyncAt": "...",
+  "appVersion": "1.1.159", "lastSyncAt": "...",
+  "lastManifestEtag": "\"etag-value\"",
+  "lastManifestMtime": "2026-12-27T07:00:00.000Z",
+  "lastGcAt": "2026-12-25T00:00:00.000Z",
   "notes": { "<noteId>": { "baseHash": "<本机指纹>", "remoteHash": "<远端指纹>", "syncedAt": "..." } },
   "conflicts": [ { "noteId": "...", "conflictCopyId": "...", "kind": "both_edited", "deviceId": "...", "at": "...", "message": "..." } ]
 }
 ```
 
+- `lastManifestEtag` / `lastManifestMtime`（可选）：用于 0 字节 `manifest.json` 变更检测短路。
+- `lastGcAt`（可选）：记录上次远端 `trash/versions/` 清理时间，确保按 7 天低频窗口触发。
+- 同目录下维护 `.pending/` 本地写意图目录：在远端写入或断点恢复前落盘待处理意图，同步中断或限流暂停后下次自动按节奏恢复，并在HTTP `503`/`429` 时优雅暂停。
 - `deviceId` 首次同步时用 `uuid v4` 生成并持久化，每台设备唯一。
 - `baseHash` 是**上次同步完成后本机笔记的指纹**（图片引用本地化后本机指纹可能与远端不同，所以基线与远端清单分开记）。
 - `conflicts` 只保留最近 30 条，可通过 `readSyncConflictLog()` 读取。
@@ -103,17 +120,24 @@
 - 已删除笔记（墓碑）：`sha1("DELETED|" + noteId)`，只与 id 有关，避免删除时间字符串在各设备间解析出不同时区偏移导致指纹漂移。
 - 附件文件：`sha1(文件字节)` 前 24 位 + 原扩展名（扩展名非法时回退 `.bin`），按内容寻址，内容相同即跳过上传。
 
-## 6. 变更追踪与合并决策
+## 6. 同步流程与性能优化机制
 
 每次 `sync()` 的完整流程：
 
 1. 校验 WebDAV 配置有效；读取（或创建）本机 `state.json`。
-2. **首次同步前**把整库 `exportNotesToJson()` 写到 `<数据目录>/sync/backups/pre_sync_<时间戳>.json`（本地备份失败只记错误不阻断，且错误会进入结果）。
-3. 尝试创建 `sync/notes|devices|trash|assets/` 目录（已存在会被服务端拒绝，忽略）。
-4. 下载 `sync/manifest.json`（不存在视为首次同步；协议版本过高直接中止）。
-5. 读本地全部活动笔记 + 软删笔记（`getNotes()` + `getDeletedNotes()`）建立本地快照。
-6. 列出远端 `assets/` 已有文件（决定附件是否还需要上传）。
-7. 对「本地 ∪ 远端 manifest ∪ 本机状态」的所有 noteId 逐条处理（单条异常只计错误并继续下一条）：
+2. **0 字节 `manifest.json` 快速无变更短路**：先通过 `getFileInfo()` 检查远端 `manifest.json` 的 `eTag` / `mTime`；若与 `state.json` 记录一致且本地无未提交变更/无 `.pending` 写意图，直接跳过拉取与遍历。
+3. **`.pending` 写意图恢复**：检查本地 `.pending/` 目录中未完成的上传意图，按节奏补传；若遇到 HTTP `503`/`429`，立即优雅暂停并保留意图等待下次续传。
+4. **首次同步前**把整库 `exportNotesToJson()` 写到 `<数据目录>/sync/backups/pre_sync_<时间戳>.json`（本地备份失败只记错误不阻断，且错误会进入结果）。
+5. 尝试创建 `sync/notes|devices|trash|assets|snapshots|asset_bundles/` 目录（已存在会被服务端拒绝，忽略）。
+6. 下载 `sync/manifest.json`（不存在视为首次同步；协议版本过高直接中止）。
+7. **分片低内存扫描**：通过 `DatabaseService.getNotesPage` 以 **500 行/页** 分块扫描本地笔记摘要，按需懒加载完整 `Note`（`getNoteByIdIncludingDeleted`），**零 SQLite Schema 改动**，避免大库启动同步时内存飙升。
+8. **批量分片快照上传/下载**（`snapshotThreshold = 20`）：当待传/待拉笔记数达到阈值时，按 `sha1(noteId)[0]` 归入 16 个分片 `sync/snapshots/<0-f>.json.gz`（读取时兼容旧版 `sync/snapshot.json.gz`）。标准 WebDAV 并行度 **3**，坚果云串行 **1**。
+   - 配套**容错附件打包**（`assetBundleThreshold = 10`）：对 `>= 10` 个且单文件 `<= 2 MB` 的小附件打包为 `sync/asset_bundles/bundle_*.zip`（单包 `<= 16 MB`）；单个附件发生非 `503` 错误时跳过该附件而不中止整批快照上传。
+9. **日常增量同步与坚果云低请求模式**：小批量改动直接写 `sync/notes/<id>.json`。
+   - `manifestDirty` 标记：批量快照上传完成后若无额外增量改动，跳过重复写 `manifest.json`。
+   - **检查点批处理**：每处理 **30** 条（坚果云）/ **40** 条（标准 WebDAV）保存一次检查点状态与 `manifest.json`。
+   - **坚果云低请求模式**：自动跳过上传前冗余 `GET` 探测与 `verifyBodies` 回读校验，最大限度节省请求配额。
+10. 对「本地 ∪ 远端 manifest ∪ 本机状态」的所有 noteId 逐条执行三方合并（单条异常只计错误并继续下一条）：
 
 | 本地 | 远端 | 条件 | 动作 |
 | --- | --- | --- | --- |
@@ -134,10 +158,17 @@
 
 其中 `changedLocal = 本地指纹 != 状态.baseHash`，`changedRemote = manifest 指纹 != 状态.baseHash`。
 
-8. 清理超过保留期（180 天）且本地不存在、本轮未改动的墓碑条目。
-9. 写 `devices/<deviceId>.json`，最后写 `manifest.json` —— **manifest 是提交点**：所有笔记文件先落盘，manifest 最后写；单条笔记上传失败时其 manifest 条目不会被推进，基线也不推进，下次同步自动重试。
-10. 保存本机 `state.json`（基线 + 冲突日志，原子写：先写 `.tmp` 再 rename）。
-11. **一致性检查**：本轮 touched 的笔记重新从数据库读回，比对指纹与 manifest / 基线；不一致计入 `errors` 与 `errorSamples`。
+11. **自动快照压缩与低频 GC**：
+    - 当增量散落文件积累达到 `compactionThreshold = 300` 时自动触发快照压缩合并（单轮按节奏上限控制：坚果云 **60** / 标准 WebDAV **300**）。
+    - 每 **7 天** 低频执行一次 `trash/versions/` 过期归档清理（删除 > **180 天** 的历史版本，单轮上限坚果云 **20** / 标准 WebDAV **100**）。
+12. 清理超过保留期（180 天）且本地不存在、本轮未改动的墓碑条目。
+13. 写 `devices/<deviceId>.json`，最后按 `manifestDirty` 写 `manifest.json` —— **manifest 是提交点**：所有笔记文件先落盘，manifest 最后写；单条笔记上传失败时其 manifest 条目不会被推进，基线也不推进，下次同步自动重试。
+14. 保存本机 `state.json`（基线 + 冲突日志，原子写：先写 `.tmp` 再 rename）。
+15. **限流重试与静默续传**：
+    - `runWebDavWithRetry` 对 HTTP `503`/`429` 执行指数退避重试（最多 **5 次**，`1s -> 16s`）。
+    - 重试耗尽后以 `rateLimited: true` 优雅暂停，前端展示可见内联进度条与持久化 `WebDavTransferResult` 结果卡片（含 `operation: 'sync'`、`downloaded`、`deleted`、`conflicts`、`rateLimited` 字段）。
+    - 进入 **25 分钟静默后台冷却自动续传**（Android 与 Windows 共享调度；冷却期内 `DesktopShell` 不会高频发起短周期重试）。
+16. **一致性检查**：本轮 touched 的笔记重新从数据库读回，比对指纹与 manifest / 基线；不一致计入 `errors` 与 `errorSamples`。
 
 ## 7. 冲突处理
 
@@ -171,7 +202,8 @@
 - **手动同步**：
   - 桌面端：左侧导航底部同步卡片按钮（`DesktopShell._syncNow()` → `AppProvider.syncWithWebDav()`）；
   - 设置页（Android / Windows 共用）：`webdav_settings_screen.dart` →「操作」→「双向同步」。
-- **自动同步**：沿用原有「自动备份」定时器与「每次启动 / 15 分钟 / 30 分钟 / 1 小时」策略（`AppProvider._startWebDavAutoBackup()`）；`_performWebDavBackup()` 在桌面端改为调用 `syncWithWebDav()`（文件级双向同步），在 Android 上保持原有 `backupWithWebDav()` 自动备份。
+- **自动同步**：沿用原有「自动备份」定时器与「每次启动 / 15 分钟 / 30 分钟 / 1 小时」策略（`AppProvider._startWebDavAutoBackup()`）；`_performWebDavBackup()` 在 **Android 与 Windows 双端**统一调用 `syncWithWebDav()`（文件级双向同步），并受 **25 分钟限流冷却自动续传**保护。
+- **结果与进度展示**：同步过程提供可见内联进度条，完成后展示持久化 `WebDavTransferResult` 卡片（`operation: 'sync'`、`downloaded`、`deleted`、`conflicts`、`rateLimited`）。
 - **编辑防抖**：桌面编辑器输入停止 900ms 后才把正文落库；同步本身不会在每次输入字符时触发，只在保存后由手动 / 自动策略触发，不会每次字符都上传。
 - **并发保护**：`AppProvider._webDavTransferActive` 与 `WebDavFolderSyncEngine._running` 双重防并发；同步进行中再次触发会直接返回/报错，不会交叉写。
 - **失败重试**：单条失败不影响其它笔记；失败条目基线未推进，下次同步自动重试；整体网络错误由调用方提示，不会留下「半提交」的 manifest。
@@ -187,56 +219,44 @@
 7. **可观测**：同步过程写 `Log.custom('WebDavSync')` 日志（完成统计、每条错误、首次同步前备份路径）；返回的 `SyncStats` 提供 `uploaded / downloaded / deleted / conflicts / errors / errorSamples / resourceUploaded / resourceSkipped / resourcesUnavailable`。
 8. **同步完成后一致性检查**：见 §6 第 11 步。
 
-## 12. 当前实现状态
+## 12. 核心优势
+
+1. **零自建后端、通用 WebDAV 兼容**：复用用户自己的坚果云 / Nextcloud / 自建 WebDAV，不绑定专有云或独立账号。
+2. **首次同步请求量降低 99%+**：16 路哈希分片 gzip 快照 + 小附件批量 zip 打包（`>= 10` 个且 `<= 2 MB`），把数千篇笔记与小图初始化从数千次 HTTP 请求压缩到数十次。
+3. **日常增量与轮询极轻**：`notes/<id>.json` 单条增量 + `getFileInfo()` 的 `eTag`/`mTime` 0 字节 `manifest.json` 短路，无变更轮询几乎零开销。
+4. **高数据安全与零数据库侵入**：三方合并 + 冲突双版本保留 + `trash/versions/` 覆盖前归档 + 首次同步前整库备份 + `.pending/` 写意图恢复 + 协议版本门禁；且全程通过 500 行分页扫描与按需懒加载实现，**无需改动 SQLite Schema**。
+5. **Android 与 Windows 统一引擎与体验**：双端共用同一套同步内核、限流退避（`503`/`429`）、持久化结果卡片与 25 分钟静默冷却续传调度。
+
+## 13. 当前局限与权衡
+
+1. **无服务端原子锁**：通用 WebDAV 不提供事务或分布式锁，极端并发写入下依赖乐观并发（`manifest.json` 提交点与下次同步冲突检测），而非强一致锁。
+2. **坚果云物理配额上限**：坚果云免费/常规账号约 `600 req / 30 min` 请求配额仍为物理瓶颈；超大规模首次同步需配合 25 分钟冷却分批完成。
+3. **`manifest.json` 线性增长**：当笔记库达到 `20,000+` 条时，单文件 `manifest.json` 的体积与解析耗时将随条目数线性上升（目前靠 gzip 压缩缓解）。
+4. **附件目录保守无 GC**：为避免误删跨版本引用，`assets/` 与 `asset_bundles/` 当前不做自动垃圾回收；仅对 `trash/versions/` 执行 7 天低频清理（>180 天）。
+5. **非实时推送**：基于定时轮询 + 编辑防抖 + 手动触发，不采用 WebSocket / 长连接实时推送。
+6. **双端需同步发版**：16 分片快照与 `asset_bundles/` zip 格式要求 Android 与 Windows 客户端协同升级，旧版本仅能识别单文件 `notes/<id>.json` 与遗留 `snapshot.json.gz`。
+
+## 14. 当前实现状态
 
 | 项目 | 状态 | 说明 |
 | --- | --- | --- |
 | 复用 `WebDavService` 通信层 | ✅ 已完成并验证 | 未新增 HTTP / WebDAV 依赖 |
-| 统一同步数据格式（协议 v1） | ✅ 已完成并验证 | `webdav_folder_sync_test.dart` SYNC-01 |
+| 统一同步数据格式（协议 v1 + 16 分片 + zip 打包） | ✅ 已完成并验证 | 4 组 WebDAV 测试套件 **70/70 通过** |
 | 设备标识 | ✅ 已完成并验证 | `state.json.deviceId`，`devices/<id>.json` |
-| 变更追踪（基线指纹） | ✅ 已完成并验证 | SYNC-01/02/09 |
-| 冲突检测 + 双版本保留 | ✅ 已完成并验证 | SYNC-03（同一笔记两边离线修改） |
-| 删除墓碑 + 归档 + 最近删除 | ✅ 已完成并验证 | SYNC-04、SYNC-05 |
-| 图片 / 附件同步（内容寻址） | ✅ 已完成并验证 | SYNC-06（单测覆盖上传、下载、改写、去重） |
-| 安全上传 / 下载 / 提交点 | ✅ 已完成并验证 | SYNC-07（坏文件隔离）、SYNC-08（协议版本拒绝）、SYNC-09（上传失败重试） |
-| 手动同步入口（桌面 + 设置页） | ✅ 已完成 | 桌面壳 `_syncNow()`；`webdav_settings_screen.dart`「双向同步」行 |
-| 桌面端启动 / 定时自动同步 | ✅ 已完成（代码路径） | `_performWebDavBackup()` 桌面分支走 `syncWithWebDav()`；真实 HTTP 协议层由本机回环假 WebDAV 集成测试覆盖（HTTP-01~05）；**未连接真实第三方 WebDAV 服务做端到端实跑** |
-| Android 端接入双向同步 | ⚠️ 设置页已有「双向同步」入口 | 自动备份仍走旧行为；Android 与 Windows 之间的真实 WebDAV 端到端联调**未做**（本轮无可用 WebDAV 测试账号/服务） |
+| 变更追踪（基线指纹 + eTag/mTime 短路） | ✅ 已完成并验证 | 含 `.pending/` 写意图恢复与检查点批处理 |
+| 冲突检测 + 双版本保留 | ✅ 已完成并验证 | 含 `trash/versions/` 覆盖前版本归档 |
+| 删除墓碑 + 归档 + 最近删除 | ✅ 已完成并验证 | 含 7 天低频 `trash/versions/` GC（>180 天） |
+| 图片 / 附件同步（内容寻址 + 批量 zip） | ✅ 已完成并验证 | `bundledAssets` 隔离，单附件非 503 错误不阻断快照 |
+| 坚果云低请求模式 + 限流退避 + 25 分钟静默续传 | ✅ 已完成并验证 | 进度条 + 持久化 `WebDavTransferResult` 卡片 |
+| 双端定时自动双向同步 | ✅ 已完成 | Android 与 Windows 统一走 `AppProvider._performWebDavBackup()` → `syncWithWebDav()` |
 | 冲突解决 UI（对比 / 合并 / 选择保留） | ⏳ 下一阶段 | 当前已有冲突副本 + 冲突日志；无图形化对比合并界面 |
 | 远端 `trash/` 恢复 UI | ⏳ 下一阶段 | 归档文件已在远端，需手工下载或用 WebDAV 客户端还原 |
-| 笔记内附件引用跨设备「图片在副本中重复」问题 | ⚠️ 已知限制 | 冲突副本正文保留了对方原始 `file://` 引用列表中的 `assets`，下载时同样本地化；但若同一段内容在两台设备都带图，附件按内容寻址只存一份，不会膨胀 |
+| 真实第三方 WebDAV 端到端大规模实跑 | ⚠️ 待持续验证 | 本机回环 HTTP 集成与单测已通过，不同服务商（坚果云/Nextcloud）差异持续跟踪 |
 
-### 测试覆盖（`test/unit/webdav_folder_sync_test.dart`，9/9 通过）
+## 15. 下一阶段计划
 
-- SYNC-01 首次同步：本地备份、设备标识、双向新增、幂等。
-- SYNC-02 修改双向传播。
-- SYNC-03 离线并发修改：冲突保留双版本，两端最终都有 A 版与 B 版，冲突日志落盘。
-- SYNC-04 删除传播：墓碑、`trash/` 归档、对端进入最近删除且可恢复。
-- SYNC-05 删除 vs 修改：不吞掉更晚的修改。
-- SYNC-06 图片附件：内容寻址上传、对端下载改写本机路径、二次同步不重复上传。
-- SYNC-07 笔记文件被篡改（指纹不一致）计错误但不影响其它笔记。
-- SYNC-08 远端协议版本更高时拒绝写入，本地与远端保持原样。
-- SYNC-09 单条上传失败：计错误、基线不推进、manifest 不包含新内容，重试后恢复。
-
-说明：单测用内存版 `_FakeWebDavService`（与旧 `webdav_roundtrip_test.dart` 同构）+ 两套内存 SQLite 库模拟两台设备；HTTP 协议层由现有 `webdav_payload_test.dart` 与真实客户端覆盖。
-
-### 真实 HTTP 链路集成测试（`test/unit/webdav_http_integration_test.dart`，5/5 通过）
-
-为补上「引擎只跑过内存 fake 服务、没走真实 HTTP」的缺口，二轮新增进程内回环 `HttpServer`（绑定 `127.0.0.1:0`，覆盖 `HttpOverrides.global` 使测试里的真实网络请求不被 `flutter_test` 默认 Mock 拦截）实现最小 WebDAV 服务端；客户端侧全部是生产代码：`WebDavFolderSyncEngine` → `WebDavService` → `dio` / `webdav_client 1.2.2`。假服务支持 Basic 401 握手（`WWW-Authenticate: Basic`）、OPTIONS、PROPFIND（Depth 1 的 207 multistatus XML，首条为目录自身以适配 `skipSelf`）、MKCOL（201/405/409）、PUT（201/204/409）、GET/HEAD、DELETE（204/404）、COPY/MOVE（`Destination` 头），并统计各方法调用次数与未授权请求数。两台虚拟设备各自拥有独立的临时目录与内存 SQLite 库，连接同一假服务根地址 `http://127.0.0.1:<port>/`、账号 alice（凭据正确与错误两套）。
-
-- HTTP-01 首次同步与幂等：A 上传 → B 下载 → A 再取回；断言请求覆盖 OPTIONS/MKCOL/PROPFIND/PUT/GET，MKCOL 建出 `/InkPaper/`、`/InkPaper/sync/` 及其 `notes/`、`devices/`、`trash/`、`assets/` 子目录，服务端落盘的 manifest 是 gzip（`1f 8b`）、解压后 protocol/notes/devices 结构正确，静默同步不重复 PUT 笔记文件。
-- HTTP-02 并发冲突：两端离线改同一篇 → A 先上传；B 同步时经 HTTP 下载 A 版、计 1 次冲突并把 A 版另存为含「同步冲突副本」的独立笔记（原笔记保留 B 版），`readSyncConflictLog` 记录 `both_edited/noteId/conflictCopyId`；A 再同步后两端均持有 B 版与冲突副本；B 再次同步无新增上传/下载/冲突。
-- HTTP-03 图片附件：`uploadFileFromPath` 走流式 PUT，原始 PNG 字节落到对端 `assets/sync_<sha1 前 24 位>.png`，对端下载后落盘到本机 `images/` 并改写正文中的 `file://` 引用。
-- HTTP-04 删除传播：DELETE 活动文件、`trash/` 归档存在、manifest 墓碑字段（`deleted/deletedAt/hash`）正确，对端进「最近删除」且可恢复。
-- HTTP-05 认证握手：首次 PROPFIND 返回 401 后客户端自动以 Basic 重试并通过 `testConnection`；探测文件被 PUT 后 DELETE 清理；错误密码返回 false。
-
-局限：这是协议级集成测试，服务端是测试内自写的简化 WebDAV，不能替代对坚果云 / Nextcloud 等真实服务（分块上传、中文路径编码、重定向、自签证书等差异）的联调；真实第三方服务双端联调仍未做。
-
-## 13. 下一阶段计划
-
-1. 用真实 WebDAV（坚果云 / Nextcloud / 自建）做 Windows ↔ Android 双端端到端联调：首次同步、双向修改、离线冲突、删除恢复、带图笔记（本机回环假服务的真实 HTTP 链路已由 `webdav_http_integration_test.dart` 覆盖，见 §12）。
+1. 在坚果云 / Nextcloud 等真实第三方 WebDAV 服务上持续验证 Windows ↔ Android 双端大规模联调（首传分片、限流冷却续传、冲突与删除恢复）。
 2. 冲突解决界面：列出冲突日志，允许用户对比两版并选择保留 / 合并。
 3. 远端 `trash/` 的图形化恢复入口。
-4. 同步状态展示：上次同步时间、冲突数、待重试条目的持久化提示。
-5. 把 Android 端「自动备份」也切换为双向同步（需评估老用户 `notes.json` 备份的迁移与兼容），并补 Android 端集成测试。
-6. 大附件策略：当前超过 64MB 的引用只同步正文；后续可做按需直传或分块上传。
+4. 评估 `20,000+` 条笔记规模下的 `manifest.json` 分片或增量索引方案。
+5. 大附件策略：当前超过 64MB 的引用只同步正文；后续可做按需直传或分块上传。

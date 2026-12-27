@@ -52,7 +52,6 @@ See the [Chinese README](README.md#开发) for setup and release commands, and t
 
 ## Documentation
 
-- [Documentation Index (Chinese)](docs/文档导航.md)
 - [WebDAV Bidirectional Sync Design (Chinese)](docs/sync/WEBDAV_SYNC_DESIGN.md)
 - [English changelog](CHANGELOG.en.md)
 - [Store compliance checklist](.github/STORE_COMPLIANCE.md)

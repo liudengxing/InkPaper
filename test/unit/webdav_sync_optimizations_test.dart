@@ -3,8 +3,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/screens/note_edit_history_screen.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/webdav_folder_sync.dart';
+import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _FakeResponse {
+  const _FakeResponse(this.statusCode, {this.headers});
+
+  final int statusCode;
+  final Object? headers;
+}
+
+class _FakeDioException implements Exception {
+  const _FakeDioException(this.statusCode, {this.headers});
+
+  final int statusCode;
+  final Object? headers;
+
+  _FakeResponse get response => _FakeResponse(statusCode, headers: headers);
+}
 
 Future<Database> _openInMemoryDb() async {
   sqfliteFfiInit();
@@ -113,6 +130,158 @@ void main() {
 
       final textWidget = tester.widget<Text>(find.text(message));
       expect(textWidget.maxLines, 5);
+    });
+  });
+
+  group('runWebDavWithRetry', () {
+    test('retries HTTP 503 with exponential backoff and succeeds on attempt 3',
+        () async {
+      final delays = <Duration>[];
+      var attempts = 0;
+
+      final result = await runWebDavWithRetry<String>(
+        () async {
+          attempts++;
+          if (attempts < 3) {
+            throw const _FakeDioException(503);
+          }
+          return 'ok';
+        },
+        sleep: (delay) async => delays.add(delay),
+      );
+
+      expect(result, 'ok');
+      expect(attempts, 3);
+      expect(
+        delays,
+        const <Duration>[
+          Duration(milliseconds: 600),
+          Duration(milliseconds: 1200),
+        ],
+      );
+    });
+
+    test('retries HTTP 429 with exponential backoff and succeeds on attempt 3',
+        () async {
+      final delays = <Duration>[];
+      var attempts = 0;
+
+      final result = await runWebDavWithRetry<String>(
+        () async {
+          attempts++;
+          if (attempts < 3) {
+            throw const _FakeDioException(429);
+          }
+          return 'ok';
+        },
+        sleep: (delay) async => delays.add(delay),
+      );
+
+      expect(result, 'ok');
+      expect(attempts, 3);
+      expect(
+        delays,
+        const <Duration>[
+          Duration(milliseconds: 600),
+          Duration(milliseconds: 1200),
+        ],
+      );
+    });
+
+    test('respects numeric Retry-After header seconds clamped to maxDelay',
+        () async {
+      final delays = <Duration>[];
+      var attempts = 0;
+
+      final result = await runWebDavWithRetry<String>(
+        () async {
+          attempts++;
+          if (attempts == 1) {
+            throw const _FakeDioException(
+              503,
+              headers: <String, List<String>>{
+                'Retry-After': <String>['3'],
+              },
+            );
+          }
+          if (attempts == 2) {
+            throw const _FakeDioException(
+              503,
+              headers: <String, String>{
+                'retry-after': '20',
+              },
+            );
+          }
+          if (attempts == 3) {
+            throw const _FakeDioException(
+              503,
+              headers: <String, String>{
+                'retry-after': 'invalid-date',
+              },
+            );
+          }
+          return 'ok';
+        },
+        sleep: (delay) async => delays.add(delay),
+      );
+
+      expect(result, 'ok');
+      expect(attempts, 4);
+      expect(
+        delays,
+        const <Duration>[
+          Duration(seconds: 3),
+          Duration(seconds: 8),
+          Duration(milliseconds: 2400),
+        ],
+      );
+    });
+
+    test('does not retry HTTP 404 or HTTP 401', () async {
+      for (final status in const <int>[404, 401]) {
+        final delays = <Duration>[];
+        var attempts = 0;
+
+        await expectLater(
+          runWebDavWithRetry<void>(
+            () async {
+              attempts++;
+              throw _FakeDioException(status);
+            },
+            sleep: (delay) async => delays.add(delay),
+          ),
+          throwsA(isA<_FakeDioException>()),
+        );
+
+        expect(attempts, 1);
+        expect(delays, isEmpty);
+      }
+    });
+
+    test('rethrows after exhausting maxAttempts', () async {
+      final delays = <Duration>[];
+      var attempts = 0;
+
+      await expectLater(
+        runWebDavWithRetry<void>(
+          () async {
+            attempts++;
+            throw WebDavException('上传', '/note.json', '503', statusCode: 503);
+          },
+          sleep: (delay) async => delays.add(delay),
+        ),
+        throwsA(isA<WebDavException>()),
+      );
+
+      expect(attempts, 4);
+      expect(
+        delays,
+        const <Duration>[
+          Duration(milliseconds: 600),
+          Duration(milliseconds: 1200),
+          Duration(milliseconds: 2400),
+        ],
+      );
     });
   });
 }

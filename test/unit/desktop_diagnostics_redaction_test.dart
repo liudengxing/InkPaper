@@ -108,5 +108,48 @@ void main() {
       expect(output, isNot(contains('张三')));
       expect(output, isNot(contains('abc')));
     });
+
+    test('多种 Authorization 方案与 URL userinfo 均脱敏', () {
+      const basic = 'Authorization: Basic dXNlcjpwYXNz';
+      expect(
+        DesktopDiagnosticsService.redactSensitiveText(basic),
+        'Authorization: Basic <redacted>',
+      );
+      const raw = 'Authorization: rawsecretvalue';
+      expect(
+        DesktopDiagnosticsService.redactSensitiveText(raw),
+        'Authorization: <redacted>',
+      );
+      const url = 'https://alice:s3cr3t@dav.example.com/inkpaper/';
+      expect(
+        DesktopDiagnosticsService.redactSensitiveText(url),
+        'https://<redacted>@dav.example.com/inkpaper/',
+      );
+    });
+
+    test('前后缀敏感键名与花括号/圆括号分隔符均脱敏且不误伤 author', () {
+      const json = '{"aiApiKey": "k1", "iflytekApiKey": "k2", '
+          '"webdavPassword": "p1", "notionToken": "t1", '
+          '"wereadCookie": "c1", "author": "alice"}';
+      final out = DesktopDiagnosticsService.redactSensitiveText(json);
+      expect(out, contains('"aiApiKey": "<redacted>"'));
+      expect(out, contains('"iflytekApiKey": "<redacted>"'));
+      expect(out, contains('"webdavPassword": "<redacted>"'));
+      expect(out, contains('"notionToken": "<redacted>"'));
+      expect(out, contains('"wereadCookie": "<redacted>"'));
+      expect(out, contains('"author": "alice"'));
+
+      const kv = '{token: abc123} (password: hunter2)';
+      expect(
+        DesktopDiagnosticsService.redactSensitiveText(kv),
+        '{token: <redacted>} (password: <redacted>)',
+      );
+    });
+
+    test('裸令牌格式兜底脱敏', () {
+      const input = 'sk-1234567890abcdef1234 ntn_abc123def secret_xyz789';
+      final out = DesktopDiagnosticsService.redactSensitiveText(input);
+      expect(out, '<redacted> <redacted> <redacted>');
+    });
   });
 }

@@ -95,6 +95,9 @@ abstract class DesktopTrayAdapter {
 
   Future<void> destroy();
 
+  /// 弹出右键上下文菜单（Windows 上 `tray_manager` 需主动触发）。
+  Future<void> popUpContextMenu();
+
   void addListener(DesktopTrayListener listener);
 
   void removeListener(DesktopTrayListener listener);
@@ -241,11 +244,11 @@ class DesktopTrayService {
       const DesktopTrayMenuItem(
         action: DesktopTrayAction.quickCapture,
         label: '快速速记',
+        separatorAfter: true,
       ),
       const DesktopTrayMenuItem(
         action: DesktopTrayAction.exit,
         label: '退出',
-        separatorAfter: true,
       ),
     ]);
   }
@@ -287,7 +290,9 @@ class _ServiceTrayListener implements DesktopTrayListener {
   }
 
   @override
-  void onTraySecondaryAction() {}
+  void onTraySecondaryAction() {
+    unawaited(_service._adapter.popUpContextMenu());
+  }
 
   @override
   void onTrayMenuItem(DesktopTrayAction action) {
@@ -303,22 +308,30 @@ class TrayManagerDesktopTrayAdapter implements DesktopTrayAdapter {
 
   final List<DesktopTrayListener> _listeners = <DesktopTrayListener>[];
   _TrayListenerDelegate? _delegate;
+  bool _hasTrayIcon = false;
+  String? _lastIconPath;
+  String? _lastToolTip;
+  List<DesktopTrayMenuItem>? _lastMenuItems;
 
   @override
   Future<void> ensureInitialized() async {}
 
   @override
   Future<void> setIcon(String assetPath) async {
+    _lastIconPath = assetPath;
     await trayManager.setIcon(assetPath);
+    _hasTrayIcon = true;
   }
 
   @override
   Future<void> setToolTip(String text) async {
+    _lastToolTip = text;
     await trayManager.setToolTip(text);
   }
 
   @override
   Future<void> setContextMenu(List<DesktopTrayMenuItem> items) async {
+    _lastMenuItems = List<DesktopTrayMenuItem>.of(items);
     final menuItems = <MenuItem>[];
     for (final item in items) {
       menuItems.add(
@@ -326,7 +339,7 @@ class TrayManagerDesktopTrayAdapter implements DesktopTrayAdapter {
           key: item.action.name,
           label: item.label,
           onClick: (MenuItem menuItem) {
-            for (final listener in _listeners) {
+            for (final listener in List<DesktopTrayListener>.of(_listeners)) {
               listener.onTrayMenuItem(item.action);
             }
           },
@@ -340,14 +353,38 @@ class TrayManagerDesktopTrayAdapter implements DesktopTrayAdapter {
   }
 
   @override
-  Future<void> show() async {}
+  Future<void> show() async {
+    if (_hasTrayIcon || _lastIconPath == null) {
+      return;
+    }
+    await trayManager.setIcon(_lastIconPath!);
+    _hasTrayIcon = true;
+    if (_lastToolTip != null) {
+      await trayManager.setToolTip(_lastToolTip!);
+    }
+    if (_lastMenuItems != null) {
+      await setContextMenu(_lastMenuItems!);
+    }
+  }
 
   @override
-  Future<void> hide() async {}
+  Future<void> hide() async {
+    if (!_hasTrayIcon) {
+      return;
+    }
+    await trayManager.destroy();
+    _hasTrayIcon = false;
+  }
 
   @override
   Future<void> destroy() async {
     await trayManager.destroy();
+    _hasTrayIcon = false;
+  }
+
+  @override
+  Future<void> popUpContextMenu() async {
+    await trayManager.popUpContextMenu();
   }
 
   @override
@@ -359,7 +396,15 @@ class TrayManagerDesktopTrayAdapter implements DesktopTrayAdapter {
   @override
   void removeListener(DesktopTrayListener listener) {
     _listeners.remove(listener);
-    _ensureDelegate();
+    if (_listeners.isEmpty) {
+      final delegate = _delegate;
+      if (delegate != null) {
+        trayManager.removeListener(delegate);
+        _delegate = null;
+      }
+    } else {
+      _ensureDelegate();
+    }
   }
 
   void _ensureDelegate() {
@@ -382,16 +427,18 @@ class _TrayListenerDelegate with TrayListener {
     _listeners = listeners;
   }
 
+  // tray_manager 0.5.3 Windows 插件在 WM_LBUTTONUP / WM_RBUTTONUP 上分别派发
+  // onTrayIconMouseDown / onTrayIconRightMouseDown。
   @override
-  void onTrayIconMouseUp() {
-    for (final listener in _listeners) {
+  void onTrayIconMouseDown() {
+    for (final listener in List<DesktopTrayListener>.of(_listeners)) {
       listener.onTrayPrimaryAction();
     }
   }
 
   @override
-  void onTrayIconRightMouseUp() {
-    for (final listener in _listeners) {
+  void onTrayIconRightMouseDown() {
+    for (final listener in List<DesktopTrayListener>.of(_listeners)) {
       listener.onTraySecondaryAction();
     }
   }

@@ -66,21 +66,20 @@ String normalizeFileUri(String osPath) {
 
 /// 把正文里的 `file://...` 引用还原为本地路径（兼容旧 `file://C:\...` 与标准 URI）。
 String localPathFromFileRef(String ref) {
-  var path = ref.trim();
-  if (path.endsWith(')')) {
-    path = path.substring(0, path.length - 1);
-  }
-  return localPathFromFileUri(path);
+  return localPathFromFileUri(ref.trim());
 }
+
+String _escapeMarkdownLabel(String label) =>
+    label.replaceAll('[', r'\[').replaceAll(']', r'\]');
 
 /// 生成 Markdown 图片语法 `![alt](file://...)`。
 String buildImageMarkdown(String osPath, {String alt = '图片'}) {
-  return '![$alt](${normalizeFileUri(osPath)})';
+  return '![${_escapeMarkdownLabel(alt)}](${normalizeFileUri(osPath)})';
 }
 
 /// 生成 Markdown 附件语法 `[📎 文件名](file://...)`。
 String buildAttachmentMarkdown(String displayName, String osPath) {
-  return '[📎 $displayName](${normalizeFileUri(osPath)})';
+  return '[📎 ${_escapeMarkdownLabel(displayName)}](${normalizeFileUri(osPath)})';
 }
 
 // ── 可注入适配器 ────────────────────────────────────────────────────────────
@@ -171,8 +170,10 @@ class DesktopClipboardService {
   }
 
   /// 把图片字节复制到系统剪贴板（灯箱「复制图片」使用）。
-  Future<void> copyImageToClipboard(Uint8List bytes) =>
-      _adapter.writeImageBytes(bytes);
+  Future<void> copyImageToClipboard(Uint8List bytes) async {
+    _cachedImage = null;
+    await _adapter.writeImageBytes(bytes);
+  }
 }
 
 // ── 路径规则说明 ─────────────────────────────────────────────────────────────

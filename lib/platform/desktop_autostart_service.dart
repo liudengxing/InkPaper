@@ -193,8 +193,8 @@ class DesktopAutostartService {
       _status = DesktopAutostartStatus.disabled;
       return;
     }
-    await _ensureSetup();
-    if (_status == DesktopAutostartStatus.failed) {
+    final setupOk = await _ensureSetup();
+    if (!setupOk) {
       return;
     }
     await _applyEnabled(value);
@@ -214,13 +214,13 @@ class DesktopAutostartService {
     if (!_preferenceEnabled) {
       return;
     }
-    _initialized = true;
     try {
       await _adapter.setup(
         appName: _appName,
         appPath: _resolveAppPath(),
         args: _resolveArgs(),
       );
+      _initialized = true;
       _lastError = null;
     } on Object catch (error) {
       _status = DesktopAutostartStatus.failed;
@@ -238,14 +238,20 @@ class DesktopAutostartService {
 
   // ── 内部 ──────────────────────────────────────────────────────────────────
 
-  String _resolveAppPath() => _appPath ?? Platform.resolvedExecutable;
+  String _resolveAppPath() {
+    final path = _appPath ?? Platform.resolvedExecutable;
+    if (path.contains(' ') && !(path.startsWith('"') && path.endsWith('"'))) {
+      return '"$path"';
+    }
+    return path;
+  }
 
   List<String> _resolveArgs() =>
       _silentStart ? const <String>['--minimized'] : const <String>[];
 
-  Future<void> _ensureSetup() async {
+  Future<bool> _ensureSetup() async {
     if (_initialized) {
-      return;
+      return true;
     }
     try {
       await _adapter.setup(
@@ -255,9 +261,11 @@ class DesktopAutostartService {
       );
       _initialized = true;
       _lastError = null;
+      return true;
     } on Object catch (error) {
       _status = DesktopAutostartStatus.failed;
       _lastError = error.toString();
+      return false;
     }
   }
 

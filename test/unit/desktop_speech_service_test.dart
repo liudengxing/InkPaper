@@ -422,6 +422,46 @@ void main() {
       expect(service.lastError, contains('asr broken'));
       expect(recorder.stopCalls, greaterThanOrEqualTo(1));
     });
+
+    test('采集流意外 onDone → error 状态并释放会话与录音器', () async {
+      final recorder = FakeRecorderAdapter();
+      final session = FakeAsrSession();
+      final engine = FakeEngineAdapter(session: session);
+      final service = _buildService(recorder: recorder, engine: engine);
+
+      await service.start();
+      await recorder.controller!.close();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(service.state, DesktopSpeechState.error);
+      expect(
+        service.availability,
+        DesktopSpeechAvailability.microphoneUnavailable,
+      );
+      expect(service.lastError, contains('意外结束'));
+      expect(session.disposed, isTrue);
+      expect(recorder.stopCalls, greaterThanOrEqualTo(1));
+    });
+
+    test('prepare 期间 cancel → 晚返回的会话立即释放且不开麦', () async {
+      final gate = Completer<DesktopAsrSession?>();
+      final session = FakeAsrSession();
+      final recorder = FakeRecorderAdapter();
+      final engine = _DelayedEngineAdapter(gate.future);
+      final service = _buildService(recorder: recorder, engine: engine);
+
+      final startFuture = service.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(service.state, DesktopSpeechState.preparing);
+
+      final cancelFuture = service.cancel();
+      gate.complete(session);
+      await Future.wait(<Future<Object?>>[startFuture, cancelFuture]);
+
+      expect(service.state, DesktopSpeechState.idle);
+      expect(session.disposed, isTrue);
+      expect(recorder.controller, isNull);
+    });
   });
 
   group('资源释放', () {
@@ -442,4 +482,13 @@ void main() {
       expect(resolver.disposeCalls, 1);
     });
   });
+}
+
+class _DelayedEngineAdapter extends FakeEngineAdapter {
+  _DelayedEngineAdapter(this._future);
+
+  final Future<DesktopAsrSession?> _future;
+
+  @override
+  Future<DesktopAsrSession?> prepare() => _future;
 }

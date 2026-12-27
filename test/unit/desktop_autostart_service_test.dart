@@ -18,6 +18,7 @@ class FakeAutostartAdapter implements DesktopAutostartAdapter {
   bool failDisable = false;
 
   List<List<String>> setupArgs = <List<String>>[];
+  List<String> setupPaths = <String>[];
 
   @override
   Future<void> setup({
@@ -26,6 +27,7 @@ class FakeAutostartAdapter implements DesktopAutostartAdapter {
     List<String> args = const <String>[],
   }) async {
     calls.add('setup');
+    setupPaths.add(appPath);
     setupArgs.add(List<String>.of(args));
     if (failSetup) {
       throw StateError('setup failed');
@@ -209,6 +211,54 @@ void main() {
 
       expect(service.status, DesktopAutostartStatus.failed);
       expect(service.lastError, contains('setup failed'));
+    });
+
+    test('enable 曾失败后再次 setEnabled 不会卡死在 failed', () async {
+      final adapter = FakeAutostartAdapter()..failEnable = true;
+      final service = _buildService(adapter: adapter);
+      await service.ensureInitialized();
+
+      await service.setEnabled(true);
+      expect(service.status, DesktopAutostartStatus.failed);
+
+      adapter.failEnable = false;
+      await service.setEnabled(true);
+      expect(service.status, DesktopAutostartStatus.active);
+      expect(service.lastError, isNull);
+    });
+
+    test('setSilentStart 中 setup 失败后未标记已初始化，恢复后可重试成功', () async {
+      final adapter = FakeAutostartAdapter();
+      final service = _buildService(adapter: adapter);
+      await service.ensureInitialized();
+      await service.setEnabled(true);
+      expect(service.status, DesktopAutostartStatus.active);
+
+      adapter.failSetup = true;
+      await service.setSilentStart(true);
+      expect(service.status, DesktopAutostartStatus.failed);
+
+      adapter.failSetup = false;
+      await service.setEnabled(true);
+      expect(service.status, DesktopAutostartStatus.active);
+      expect(adapter.setupArgs.last, <String>['--minimized']);
+    });
+
+    test('包含空格的 appPath 会自动包裹双引号', () async {
+      final adapter = FakeAutostartAdapter();
+      final service = DesktopAutostartService(
+        adapter: adapter,
+        store: FakeAutostartStore(),
+        isWindows: true,
+        appPath: r'C:\Program Files\InkPaper\inkpaper.exe',
+      );
+
+      await service.ensureInitialized();
+
+      expect(
+        adapter.setupPaths.single,
+        r'"C:\Program Files\InkPaper\inkpaper.exe"',
+      );
     });
   });
 

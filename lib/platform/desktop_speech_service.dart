@@ -267,7 +267,7 @@ class LocalVoiceDesktopSpeechEngineAdapter
     if (engine == null) {
       return null;
     }
-    return _LocalAsrSessionAdapter(engine.beginSession());
+    return _LocalAsrSessionAdapter(engine, engine.beginSession());
   }
 
   @override
@@ -278,9 +278,13 @@ class LocalVoiceDesktopSpeechEngineAdapter
 
 /// 把既有 [LocalSpeechEngineSession] 适配到 [DesktopAsrSession]。
 class _LocalAsrSessionAdapter implements DesktopAsrSession {
-  _LocalAsrSessionAdapter(this._session);
+  _LocalAsrSessionAdapter(this._engine, this._session) {
+    speechEngineSessionStarted(_engine);
+  }
 
+  final LocalSpeechEngine _engine;
   final LocalSpeechEngineSession _session;
+  bool _disposed = false;
 
   @override
   void acceptPcm16(Uint8List data) => _session.acceptPcm16(data);
@@ -298,7 +302,17 @@ class _LocalAsrSessionAdapter implements DesktopAsrSession {
   String takeFinal() => _session.takeFinalAndReset();
 
   @override
-  void dispose() => _session.free();
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    try {
+      _session.free();
+    } finally {
+      speechEngineSessionReleased(_engine);
+    }
+  }
 }
 
 /// 既有 `VoiceModelStore` / `VoiceVadStore` 模型就绪检查适配器。
@@ -327,6 +341,16 @@ class VoiceModelStoreDesktopResolverAdapter
       if (await _isReady(descriptor)) {
         return true;
       }
+    }
+    try {
+      final installed = await _store.installedModels();
+      for (final descriptor in installed) {
+        if (await _isReady(descriptor)) {
+          return true;
+        }
+      }
+    } on Object {
+      return false;
     }
     return false;
   }
@@ -406,6 +430,21 @@ class DesktopSpeechService {
   StreamSubscription<Uint8List>? _audioSub;
   DesktopAsrSession? _asrSession;
   bool _initialized = false;
+  int _sessionGeneration = 0;
+  Future<void>? _pendingAbort;
+  Future<void> _opTail = Future<void>.value();
+
+  Future<T> _runSerialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _opTail = _opTail.then((_) async {
+      try {
+        completer.complete(await action());
+      } on Object catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
 
   /// 模型不可用时，引导用户去「设置 → 语音输入 → 语音模型」下载的回调。
   /// 由主控装配时注入；空实现表示无跳转入口。
@@ -533,59 +572,132 @@ class DesktopSpeechService {
       return _availability;
     }
 
-    final availability = await checkAvailability();
-    if (availability != DesktopSpeechAvailability.available) {
-      return _fail('当前环境不可用：${availability.name}', availability);
-    }
-
+    final gen = ++_sessionGeneration;
     _setState(DesktopSpeechState.preparing);
-    _partialText = '';
-    _finalText = '';
 
-    DesktopAsrSession? session;
-    try {
-      _engineAdapter ??= LocalVoiceDesktopSpeechEngineAdapter();
-      session = await _engineAdapter!.prepare();
-    } on Object catch (e) {
-      return _fail('ASR 引擎加载失败：$e', DesktopSpeechAvailability.modelMissing);
-    }
-    if (session == null) {
-      return _fail('未检测到已安装的语音模型', DesktopSpeechAvailability.modelMissing);
-    }
+    return _runSerialized<DesktopSpeechAvailability>(() async {
+      if (gen != _sessionGeneration) {
+        return _availability;
+      }
+      final pendingAbort = _pendingAbort;
+      if (pendingAbort != null) {
+        await pendingAbort;
+        if (gen != _sessionGeneration) {
+          return _availability;
+        }
+      }
 
-    Stream<Uint8List>? stream;
-    try {
-      stream = await _recorder.start();
-    } on Object catch (e) {
-      session.dispose();
-      return _fail(
-        '麦克风启动失败：$e',
-        DesktopSpeechAvailability.microphoneUnavailable,
+      final availability = await checkAvailability();
+      if (gen != _sessionGeneration) {
+        return _availability;
+      }
+      if (availability != DesktopSpeechAvailability.available) {
+        return _fail(
+          '当前环境不可用：${availability.name}',
+          availability,
+          expectedGeneration: gen,
+        );
+      }
+
+      _partialText = '';
+      _finalText = '';
+
+      DesktopAsrSession? session;
+      try {
+        _engineAdapter ??= LocalVoiceDesktopSpeechEngineAdapter();
+        session = await _engineAdapter!.prepare();
+      } on Object catch (e) {
+        if (gen != _sessionGeneration) {
+          return _availability;
+        }
+        return _fail(
+          'ASR 引擎加载失败：$e',
+          DesktopSpeechAvailability.modelMissing,
+          expectedGeneration: gen,
+        );
+      }
+      if (gen != _sessionGeneration) {
+        session?.dispose();
+        return _availability;
+      }
+      if (session == null) {
+        return _fail(
+          '未检测到已安装的语音模型',
+          DesktopSpeechAvailability.modelMissing,
+          expectedGeneration: gen,
+        );
+      }
+
+      Stream<Uint8List>? stream;
+      try {
+        stream = await _recorder.start();
+      } on Object catch (e) {
+        session.dispose();
+        if (gen != _sessionGeneration) {
+          return _availability;
+        }
+        return _fail(
+          '麦克风启动失败：$e',
+          DesktopSpeechAvailability.microphoneUnavailable,
+          expectedGeneration: gen,
+        );
+      }
+      if (gen != _sessionGeneration) {
+        session.dispose();
+        if (stream != null) {
+          try {
+            await stream
+                .listen(null)
+                .cancel()
+                .timeout(const Duration(seconds: 2));
+          } on Object {
+            // 忽略过期采集流释放异常。
+          }
+          await _recorder.stop();
+        }
+        return _availability;
+      }
+      if (stream == null) {
+        session.dispose();
+        return _fail(
+          '麦克风不可用或权限被拒绝',
+          DesktopSpeechAvailability.microphoneUnavailable,
+          expectedGeneration: gen,
+        );
+      }
+
+      _asrSession = session;
+      _clock
+        ..reset()
+        ..start();
+      _setState(DesktopSpeechState.recording);
+
+      _audioSub = stream.listen(
+        (chunk) => _onAudioChunk(chunk, gen),
+        onError: (Object e) {
+          if (gen != _sessionGeneration) {
+            return;
+          }
+          _fail(
+            '音频采集失败：$e',
+            DesktopSpeechAvailability.microphoneUnavailable,
+            expectedGeneration: gen,
+          );
+        },
+        onDone: () {
+          if (gen != _sessionGeneration ||
+              _state != DesktopSpeechState.recording) {
+            return;
+          }
+          _fail(
+            '音频采集流意外结束',
+            DesktopSpeechAvailability.microphoneUnavailable,
+            expectedGeneration: gen,
+          );
+        },
       );
-    }
-    if (stream == null) {
-      session.dispose();
-      return _fail(
-        '麦克风不可用或权限被拒绝',
-        DesktopSpeechAvailability.microphoneUnavailable,
-      );
-    }
-
-    _asrSession = session;
-    _clock
-      ..reset()
-      ..start();
-    _setState(DesktopSpeechState.recording);
-
-    _audioSub = stream.listen(
-      _onAudioChunk,
-      onError: (Object e) => _fail(
-        '音频采集失败：$e',
-        DesktopSpeechAvailability.microphoneUnavailable,
-      ),
-      onDone: () {},
-    );
-    return DesktopSpeechAvailability.available;
+      return DesktopSpeechAvailability.available;
+    });
   }
 
   /// 停止采集并收尾：刷出最后一段，返回定稿全文。
@@ -594,42 +706,57 @@ class DesktopSpeechService {
         _state != DesktopSpeechState.transcribing) {
       return _finalText;
     }
+    final gen = ++_sessionGeneration;
     _setState(DesktopSpeechState.transcribing);
 
-    final session = _asrSession;
-    try {
-      session?.finishInput();
-      final tail = session?.takeFinal() ?? '';
-      if (tail.trim().isNotEmpty) {
-        _finalText = _appendSegment(_finalText, tail);
+    return _runSerialized<String>(() async {
+      final session = _asrSession;
+      _asrSession = null;
+      try {
+        session?.finishInput();
+        final tail = session?.takeFinal() ?? '';
+        if (tail.trim().isNotEmpty) {
+          _finalText = _appendSegment(_finalText, tail);
+        }
+      } on Object catch (e) {
+        _lastError = '收尾识别失败：$e';
       }
-    } on Object catch (e) {
-      _lastError = '收尾识别失败：$e';
-    }
-    session?.dispose();
-    _asrSession = null;
+      session?.dispose();
 
-    await _stopRecorder();
-    _clock.stop();
-    _partialText = '';
-    _setState(DesktopSpeechState.completed);
-    if (!_finalController.isClosed) {
-      _finalController.add(_finalText);
-    }
-    _notifyListeners();
-    return _finalText;
+      await _stopRecorder();
+      _clock.stop();
+      _partialText = '';
+      if (gen == _sessionGeneration) {
+        _setState(DesktopSpeechState.completed);
+        if (!_finalController.isClosed) {
+          _finalController.add(_finalText);
+        }
+        _notifyListeners();
+      }
+      return _finalText;
+    });
   }
 
   /// 取消本次会话：丢弃全部文本，释放麦克风，回到 idle。
   Future<void> cancel() async {
-    await _stopRecorder();
-    _asrSession?.dispose();
-    _asrSession = null;
-    _clock.stop();
+    final gen = ++_sessionGeneration;
     _finalText = '';
     _partialText = '';
     _setState(DesktopSpeechState.idle);
-    _notifyListeners();
+
+    await _runSerialized<void>(() async {
+      final pendingAbort = _pendingAbort;
+      if (pendingAbort != null) {
+        await pendingAbort;
+      }
+      await _abort();
+      if (gen == _sessionGeneration) {
+        _finalText = '';
+        _partialText = '';
+        _setState(DesktopSpeechState.idle);
+        _notifyListeners();
+      }
+    });
   }
 
   /// 引导用户前往模型设置（仅在模型缺失时有意义；回调由主控注入）。
@@ -637,22 +764,31 @@ class DesktopSpeechService {
 
   /// 释放服务：停止采集、关闭流、释放引擎与录音器。
   Future<void> dispose() async {
-    await _stopRecorder();
-    _asrSession?.dispose();
-    _asrSession = null;
-    await _engineAdapter?.dispose();
-    _engineAdapter = null;
-    await _modelResolver.dispose();
-    await _recorder.dispose();
-    await _partialController.close();
-    await _finalController.close();
-    await _levelController.close();
-    _listeners.clear();
+    _sessionGeneration++;
+    await _runSerialized<void>(() async {
+      final pendingAbort = _pendingAbort;
+      if (pendingAbort != null) {
+        await pendingAbort;
+      }
+      await _abort();
+      await _engineAdapter?.dispose();
+      _engineAdapter = null;
+      await _modelResolver.dispose();
+      await _recorder.dispose();
+      await _partialController.close();
+      await _finalController.close();
+      await _levelController.close();
+      _listeners.clear();
+    });
   }
 
   // ── 内部 ────────────────────────────────────────────────────────────────
 
-  void _onAudioChunk(Uint8List data) {
+  void _onAudioChunk(Uint8List data, int generation) {
+    if (generation != _sessionGeneration ||
+        _state != DesktopSpeechState.recording) {
+      return;
+    }
     final session = _asrSession;
     if (session == null || data.isEmpty) {
       return;
@@ -685,7 +821,11 @@ class DesktopSpeechService {
         _notifyListeners();
       }
     } on Object catch (e) {
-      _fail('识别失败：$e', DesktopSpeechAvailability.modelMissing);
+      _fail(
+        '识别失败：$e',
+        DesktopSpeechAvailability.modelMissing,
+        expectedGeneration: generation,
+      );
     }
   }
 
@@ -708,21 +848,42 @@ class DesktopSpeechService {
 
   DesktopSpeechAvailability _fail(
     String message,
-    DesktopSpeechAvailability availability,
-  ) {
+    DesktopSpeechAvailability availability, {
+    int? expectedGeneration,
+  }) {
+    if (expectedGeneration != null &&
+        expectedGeneration != _sessionGeneration) {
+      return _availability;
+    }
+    _sessionGeneration++;
     _lastError = message;
     _availability = availability;
-    unawaited(_abort());
     _setState(DesktopSpeechState.error);
+    _scheduleAbort();
     _notifyListeners();
     return availability;
   }
 
+  void _scheduleAbort() {
+    final previous = _pendingAbort;
+    late final Future<void> current;
+    current = (previous ?? Future<void>.value())
+        .then((_) => _abort(), onError: (_) => _abort())
+        .whenComplete(() {
+      if (identical(_pendingAbort, current)) {
+        _pendingAbort = null;
+      }
+    });
+    _pendingAbort = current;
+    unawaited(current);
+  }
+
   /// 失败 / 收尾时释放采集通道与会话资源（不改动定稿文本之外的状态）。
   Future<void> _abort() async {
-    await _stopRecorder();
-    _asrSession?.dispose();
+    final session = _asrSession;
     _asrSession = null;
+    await _stopRecorder();
+    session?.dispose();
     _clock.stop();
   }
 

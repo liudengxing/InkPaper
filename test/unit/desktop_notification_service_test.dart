@@ -132,7 +132,7 @@ void main() {
       expect(tappedReminderId, 'reminder-42');
     });
 
-    test('两条通知重复点击不串号', () async {
+    test('两条通知点击互不串号，且点击后移除绑定不重复触发', () async {
       final adapter = FakeNotificationAdapter();
       final service = _buildService(adapter: adapter);
       final taps = <List<String?>>[];
@@ -152,8 +152,19 @@ void main() {
       expect(taps, <List<String?>>[
         <String?>['note-2', null],
         <String?>['note-1', null],
-        <String?>['note-1', null],
       ]);
+      expect(service.activeNotificationCount, 0);
+    });
+
+    test('通知 onClose 回调移除绑定表记录', () async {
+      final adapter = FakeNotificationAdapter();
+      final service = _buildService(adapter: adapter);
+
+      await service.show(title: '待关闭', noteId: 'note-close');
+      expect(service.activeNotificationCount, 1);
+
+      adapter.shown.single.onClose?.call();
+      expect(service.activeNotificationCount, 0);
     });
 
     test('无点击回调时点击安全忽略', () async {

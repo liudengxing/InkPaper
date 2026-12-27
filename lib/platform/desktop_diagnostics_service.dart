@@ -168,19 +168,38 @@ class IoDiagnosticsAdapter implements DiagnosticsAdapter {
     return env;
   }
 
+  /// 错误日志读取上限（字节）：仅读末尾 2 MB，防止超大日志导致 OOM。
+  static const int maxErrorLogBytes = 2 * 1024 * 1024;
+
   @override
   Future<String?> readErrorLog() async {
     final root = await getAppDataDirectory();
     for (final relative in errorLogCandidates) {
       final file = File(p.join(root.path, relative));
       if (await file.exists()) {
-        final text = await file.readAsString();
+        final text = await _readTailUtf8(file, maxErrorLogBytes);
         if (text.trim().isNotEmpty) {
           return text;
         }
       }
     }
     return null;
+  }
+
+  static Future<String> _readTailUtf8(File file, int maxBytes) async {
+    final length = await file.length();
+    if (length <= maxBytes) {
+      return file.readAsString();
+    }
+    final raf = await file.open();
+    try {
+      await raf.setPosition(length - maxBytes);
+      final bytes = await raf.read(maxBytes);
+      final tail = utf8.decode(bytes, allowMalformed: true);
+      return '[... 日志过大，已截断仅保留末尾 2 MB ...]\n$tail';
+    } finally {
+      await raf.close();
+    }
   }
 
   @override
@@ -278,30 +297,51 @@ class DesktopDiagnosticsService {
     return output;
   }
 
-  /// 敏感键名（小写匹配）。覆盖 JSON、键值对、URL query 三种常见形态。
+  /// 敏感键名核心片段（避免误伤 `author` 等普通字段，对 `auth` 加负向前瞻）。
+  static const String _secretKeyBase =
+      '(?:token|access[_-]?token|refresh[_-]?token|password|passwd|secret|'
+      'api[_-]?key|apikey|authorization|cookie|session|credential|'
+      'access[_-]?key|secret[_-]?key|api[_-]?secret|app[_-]?secret|'
+      'app[_-]?key|private[_-]?key|client[_-]?secret|'
+      'auth(?![a-z])|authentication)';
+
+  /// 键值对形态专用核心片段（不含 authorization，后者由请求头规则保留方案名处理）。
+  static const String _secretKeyValueBase =
+      '(?:token|access[_-]?token|refresh[_-]?token|password|passwd|secret|'
+      'api[_-]?key|apikey|cookie|session|credential|'
+      'access[_-]?key|secret[_-]?key|api[_-]?secret|app[_-]?secret|'
+      'app[_-]?key|private[_-]?key|client[_-]?secret|'
+      'auth(?![a-z])|authentication)';
+
+  /// 敏感键名（小写匹配）。覆盖带前/后缀的 JSON、键值对、URL query 形态。
   static final RegExp _secretKeyRegExp = RegExp(
-    '(token|access[_-]?token|refresh[_-]?token|password|passwd|secret|'
-    'api[_-]?key|apikey|authorization|cookie|session|auth|credential|'
-    'access[_-]?key|secret[_-]?key)',
+    '[A-Za-z0-9_-]*$_secretKeyBase[A-Za-z0-9_-]*',
     caseSensitive: false,
   );
 
-  /// 键值对形态专用键名（不含 authorization，后者由 Bearer 头规则单独处理）。
+  /// 键值对形态专用键名（不含 authorization，后者由请求头规则单独处理）。
   static final RegExp _secretKeyValueRegExp = RegExp(
-    '(token|access[_-]?token|refresh[_-]?token|password|passwd|secret|'
-    'api[_-]?key|apikey|cookie|session|auth|credential|'
-    'access[_-]?key|secret[_-]?key)',
+    '[A-Za-z0-9_-]*$_secretKeyValueBase[A-Za-z0-9_-]*',
     caseSensitive: false,
   );
 
-  /// 脱敏整段文本：路径用户段 → Bearer 头 → 用户名环境变量 → 凭证键值 → JSON。
+  /// 脱敏整段文本：路径用户段 → URL userinfo → Authorization 头 → 用户名环境变量
+  /// → JSON → 键值对 → 常见令牌格式兜底。
   static String redactSensitiveText(String input) {
     var output = sanitizePath(input);
 
-    // Authorization: Bearer xxxx（只抹凭证，保留方案名）。先于键值对规则处理，
-    // 避免 authorization 被当成普通键名吃掉 Bearer 方案名。
+    // URL userinfo：scheme://user:pass@host → scheme://<redacted>@host。
     output = output.replaceAllMapped(
-      RegExp(r'(Authorization\s*:\s*Bearer\s+)\S+', caseSensitive: false),
+      RegExp(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@?#]+@'),
+      (match) => '${match.group(1)}<redacted>@',
+    );
+
+    // Authorization: <Scheme> <credential>（或无 scheme），保留方案名并抹掉凭证。
+    output = output.replaceAllMapped(
+      RegExp(
+        r'(Authorization\s*:\s*(?:[A-Za-z]+\s+)?)\S+',
+        caseSensitive: false,
+      ),
       (match) => '${match.group(1)}<redacted>',
     );
 
@@ -311,7 +351,7 @@ class DesktopDiagnosticsService {
       (match) => '${match.group(1)}=<redacted>',
     );
 
-    // JSON 形态："apiKey": "xxxx"。
+    // JSON 形态："aiApiKey": "xxxx" / "webdavPassword": "xxxx"。
     output = output.replaceAllMapped(
       RegExp(
         '("(?:${_secretKeyRegExp.pattern})"\\s*:\\s*)"[^"]*"',
@@ -320,16 +360,23 @@ class DesktopDiagnosticsService {
       (match) => '${match.group(1)}"<redacted>"',
     );
 
-    // 键值对形态：token=xxxx / password: xxxx（含 URL query 内的键值）。
+    // 键值对形态：token=xxxx / {token: xxxx} / (password: xxxx) / URL query。
     output = output.replaceAllMapped(
       RegExp(
-        '((?:^|[\\s,&?])(?:${_secretKeyValueRegExp.pattern})\\s*[:=]\\s*)'
-        r'[^\s,&}]+',
+        '((?:^|[\\s,&?{(;\\[])(?:${_secretKeyValueRegExp.pattern})\\s*[:=]\\s*)'
+        r'[^\s,&});\]]+',
         multiLine: true,
         caseSensitive: false,
       ),
       (match) => '${match.group(1)}<redacted>',
     );
+
+    // 常见裸令牌格式兜底（无键名上下文时仍脱敏）。
+    output =
+        output.replaceAll(RegExp(r'\bsk-[A-Za-z0-9_-]{16,}'), '<redacted>');
+    output = output.replaceAll(RegExp(r'\bntn_[A-Za-z0-9_-]+'), '<redacted>');
+    output =
+        output.replaceAll(RegExp(r'\bsecret_[A-Za-z0-9_-]+'), '<redacted>');
 
     return output;
   }

@@ -67,9 +67,10 @@ void main() {
       expect(normalizeFileUri(''), '');
     });
 
-    test('localPathFromFileRef：兼容新旧 file:// 与末尾 Markdown 括号', () {
+    test('localPathFromFileRef：兼容新旧 file:// 且不误截路径末尾括号', () {
       expect(localPathFromFileRef(r'file://C:\Data\a.png'), r'C:\Data\a.png');
-      expect(localPathFromFileRef('file:///x/y.png)'), '/x/y.png');
+      expect(localPathFromFileRef('file:///x/y(1).png'), '/x/y(1).png');
+      expect(localPathFromFileRef('file:///x/y.png)'), '/x/y.png)');
       expect(
         localPathFromFileRef('file:///C:/Data/%E5%9B%BE%20a.png'),
         r'C:\Data\图 a.png',
@@ -77,18 +78,18 @@ void main() {
       expect(localPathFromFileRef('/raw/path.png'), '/raw/path.png');
     });
 
-    test('buildImageMarkdown / buildAttachmentMarkdown 语法', () {
+    test('buildImageMarkdown / buildAttachmentMarkdown 语法与方括号转义', () {
       expect(
         buildImageMarkdown(r'C:\Data\a.png'),
         '![图片](file:///C:/Data/a.png)',
       );
       expect(
-        buildImageMarkdown(r'C:\Data\a.png', alt: '截图'),
-        '![截图](file:///C:/Data/a.png)',
+        buildImageMarkdown(r'C:\Data\a.png', alt: '截图[1]'),
+        r'![截图\[1\]](file:///C:/Data/a.png)',
       );
       expect(
-        buildAttachmentMarkdown('报告.pdf', r'D:\Data\报告.pdf'),
-        '[📎 报告.pdf](file:///D:/Data/%E6%8A%A5%E5%91%8A.pdf)',
+        buildAttachmentMarkdown('报告[最终].pdf', r'D:\Data\报告.pdf'),
+        r'[📎 报告\[最终\].pdf](file:///D:/Data/%E6%8A%A5%E5%91%8A.pdf)',
       );
     });
   });
@@ -177,11 +178,17 @@ void main() {
       expect(fake.readCount, 2, reason: '落盘后缓存清空，下次粘贴重新读取');
     });
 
-    test('复制图片走适配器 writeImage', () async {
+    test('复制图片走适配器 writeImage 并清空读取缓存', () async {
       final fake = _FakeAdapter(Uint8List.fromList([1, 2]));
       final service = DesktopClipboardService(adapter: fake);
+      await service.hasImage();
+      expect(fake.readCount, 1);
+
       await service.copyImageToClipboard(Uint8List.fromList([9, 9]));
       expect(fake.writeCount, 1);
+
+      await service.hasImage();
+      expect(fake.readCount, 2);
     });
   });
 }

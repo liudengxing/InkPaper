@@ -56,6 +56,11 @@ class FakeTrayAdapter implements DesktopTrayAdapter {
   }
 
   @override
+  Future<void> popUpContextMenu() async {
+    calls.add('popUpContextMenu');
+  }
+
+  @override
   void addListener(DesktopTrayListener listener) {
     listeners.add(listener);
   }
@@ -94,6 +99,18 @@ void main() {
       expect(adapter.calls, contains('show'));
       expect(adapter.listeners.length, 1);
       expect(adapter.menu.length, 4);
+      expect(
+        adapter.menu
+            .firstWhere((item) => item.action == DesktopTrayAction.quickCapture)
+            .separatorAfter,
+        isTrue,
+      );
+      expect(
+        adapter.menu
+            .firstWhere((item) => item.action == DesktopTrayAction.exit)
+            .separatorAfter,
+        isFalse,
+      );
     });
 
     test('重复 ensureInitialized 幂等，适配器只执行一轮', () async {
@@ -156,6 +173,17 @@ void main() {
       adapter.listeners.first.onTrayPrimaryAction();
 
       expect(showCalls, 1);
+    });
+
+    test('右键单击托盘弹出上下文菜单', () async {
+      final adapter = FakeTrayAdapter();
+      final service = _buildService(adapter: adapter);
+      await service.ensureInitialized();
+
+      adapter.listeners.first.onTraySecondaryAction();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(adapter.calls, contains('popUpContextMenu'));
     });
 
     test('回调为空时路由不崩溃', () async {

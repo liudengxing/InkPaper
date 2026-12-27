@@ -37,6 +37,103 @@ import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/app_info_service.dart';
 import 'package:inkpaper/utils/logger.dart';
+import 'package:path/path.dart' as p;
+
+/// 允许的桌面端安装包下载域名（含子域名）。
+const List<String> kAllowedDesktopUpdateHosts = <String>[
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+  'gitee.com',
+];
+
+final RegExp _safeInstallerFileNamePattern = RegExp(
+  r'^[A-Za-z0-9._-]+\.exe$',
+  caseSensitive: false,
+);
+
+final RegExp _preferredInstallerAssetPattern = RegExp(
+  r'^InkPaper-Setup-.*\.exe$',
+  caseSensitive: false,
+);
+
+final RegExp _sha256LinePattern = RegExp(r'^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$');
+
+/// 校验更新下载 / 校验和 URL 是否使用 HTTPS 且属于允许域名白名单。
+void validateDesktopUpdateUrl(Uri url) {
+  if (url.scheme.toLowerCase() != 'https') {
+    throw const DesktopUpdateException('更新地址协议不安全（仅支持 HTTPS）');
+  }
+  var host = url.host.trim().toLowerCase();
+  while (host.endsWith('.')) {
+    host = host.substring(0, host.length - 1);
+  }
+  if (host.isEmpty) {
+    throw const DesktopUpdateException('更新地址缺少域名');
+  }
+  final allowed = kAllowedDesktopUpdateHosts.any(
+    (domain) => host == domain || host.endsWith('.$domain'),
+  );
+  if (!allowed) {
+    throw DesktopUpdateException('更新地址域名不在允许列表中：$host');
+  }
+}
+
+/// 清理并校验安装包文件名，防止路径穿越与非法扩展名。
+String sanitizeInstallerFileName(String rawName) {
+  final normalized = rawName.replaceAll(r'\', '/').trim();
+  final base = p.posix.basename(normalized);
+  if (base.isEmpty ||
+      base.startsWith('.') ||
+      base.contains('..') && base == '..' ||
+      !_safeInstallerFileNamePattern.hasMatch(base)) {
+    throw DesktopUpdateException('安装包文件名不合法：$rawName');
+  }
+  return base;
+}
+
+/// 解析 `SHA256SUMS.txt` 内容，按 basename（忽略大小写）匹配 [assetFileName]。
+String? parseSha256SumsForAsset(String content, String assetFileName) {
+  final target = p.posix.basename(assetFileName.replaceAll(r'\', '/').trim());
+  if (target.isEmpty) {
+    return null;
+  }
+  final targetLower = target.toLowerCase();
+  for (final rawLine in content.split(RegExp(r'\r?\n'))) {
+    final line = rawLine.trim();
+    if (line.isEmpty) {
+      continue;
+    }
+    final match = _sha256LinePattern.firstMatch(line);
+    if (match == null) {
+      continue;
+    }
+    final entryHash = match.group(1)!.toLowerCase();
+    final entryName =
+        p.posix.basename(match.group(2)!.replaceAll(r'\', '/').trim());
+    if (entryName.toLowerCase() == targetLower) {
+      return entryHash;
+    }
+  }
+  return null;
+}
+
+String? _normalizeSha256Checksum(Object? raw) {
+  if (raw is! String) {
+    return null;
+  }
+  var value = raw.trim();
+  if (value.isEmpty) {
+    return null;
+  }
+  if (value.toLowerCase().startsWith('sha256:')) {
+    value = value.substring('sha256:'.length).trim();
+  }
+  if (value.isEmpty) {
+    return null;
+  }
+  return value.toLowerCase();
+}
 
 /// 更新生命周期 / 可用状态。
 enum DesktopUpdateStatus {
@@ -86,6 +183,7 @@ class DesktopUpdateInfo {
     this.publishedAt,
     this.sizeBytes,
     this.checksumSha256,
+    this.checksumFileUrl,
     this.sourceId = '',
   });
 
@@ -115,6 +213,9 @@ class DesktopUpdateInfo {
 
   /// 期望的 SHA256（小写 hex；未提供时为 null）。
   final String? checksumSha256;
+
+  /// 同级 `SHA256SUMS.txt` 资产直链（找不到时为 null）。
+  final Uri? checksumFileUrl;
 
   /// 命中哪个数据源（`gitee` / `github`）。
   final String sourceId;
@@ -176,15 +277,19 @@ abstract class DesktopUpdateHttpClient {
   /// 拉取 latest Release JSON，返回解码后的 Map。
   Future<Map<String, dynamic>> fetchLatestRelease(String apiUrl);
 
+  /// 拉取文本资产（如 `SHA256SUMS.txt`）。
+  Future<String> fetchText(Uri url);
+
   /// 把安装包下载到 [directory] 下的 [fileName]，返回本地路径与字节数。
   Future<DownloadedInstaller> downloadInstaller({
     required Uri url,
     required Directory directory,
     required String fileName,
+    int? expectedBytes,
     void Function(int received, int? total)? onProgress,
   });
 
-  /// 关闭底层连接（取消下载时调用）。
+  /// 关闭底层连接（取消进行中的请求时调用）。
   void close();
 }
 
@@ -300,9 +405,9 @@ _SemVer _parseSemVer(String raw) {
     value = value.substring(1);
   }
   final core = value.split('+')[0];
-  final dashSplit = core.split('-');
-  final main = dashSplit[0];
-  final prerelease = dashSplit.length > 1 ? dashSplit[1] : '';
+  final dashIndex = core.indexOf('-');
+  final main = dashIndex >= 0 ? core.substring(0, dashIndex) : core;
+  final prerelease = dashIndex >= 0 ? core.substring(dashIndex + 1) : '';
   final segments = main
       .split('.')
       .map((part) => int.tryParse(part.trim()) ?? 0)
@@ -329,10 +434,9 @@ DesktopUpdateInfo parseDesktopRelease(
     throw const DesktopUpdateException('返回数据缺少版本号');
   }
 
-  Uri? downloadUrl;
-  String? assetName;
-  int? sizeBytes;
-  String? checksum;
+  Map<dynamic, dynamic>? preferredAsset;
+  Map<dynamic, dynamic>? fallbackAsset;
+  Uri? checksumFileUrl;
   final assets = json['assets'];
   if (assets is List) {
     for (final asset in assets) {
@@ -344,21 +448,40 @@ DesktopUpdateInfo parseDesktopRelease(
       if (name is! String || url is! String) {
         continue;
       }
-      if (!name.toLowerCase().endsWith('.exe')) {
+      final baseName = p.posix.basename(name.replaceAll(r'\', '/').trim());
+      if (checksumFileUrl == null &&
+          baseName.toLowerCase() == 'sha256sums.txt') {
+        checksumFileUrl = Uri.tryParse(url);
         continue;
       }
-      downloadUrl = Uri.tryParse(url);
-      assetName = name;
-      final size = asset['size'];
-      if (size is int) {
-        sizeBytes = size;
+      if (!baseName.toLowerCase().endsWith('.exe')) {
+        continue;
       }
-      final rawChecksum = asset['sha256'] ?? asset['checksum'];
-      if (rawChecksum is String && rawChecksum.isNotEmpty) {
-        checksum = rawChecksum.toLowerCase();
+      if (_preferredInstallerAssetPattern.hasMatch(baseName)) {
+        preferredAsset ??= asset;
+      } else {
+        fallbackAsset ??= asset;
       }
-      break;
     }
+  }
+
+  final selectedAsset = preferredAsset ?? fallbackAsset;
+  Uri? downloadUrl;
+  String? assetName;
+  int? sizeBytes;
+  String? checksum;
+  if (selectedAsset != null) {
+    downloadUrl = Uri.tryParse(selectedAsset['browser_download_url'] as String);
+    assetName = selectedAsset['name'] as String;
+    final size = selectedAsset['size'];
+    if (size is int) {
+      sizeBytes = size;
+    }
+    checksum = _normalizeSha256Checksum(
+      selectedAsset['sha256'] ??
+          selectedAsset['checksum'] ??
+          selectedAsset['digest'],
+    );
   }
 
   final publishedRaw = (json['published_at'] as String?) ??
@@ -375,6 +498,7 @@ DesktopUpdateInfo parseDesktopRelease(
     publishedAt: DateTime.tryParse(publishedRaw),
     sizeBytes: sizeBytes,
     checksumSha256: checksum,
+    checksumFileUrl: checksumFileUrl,
     sourceId: sourceId,
   );
 }
@@ -397,7 +521,7 @@ class DesktopUpdateService {
         _process =
             processAdapter ?? const LocalDesktopUpdateProcessAdapter().launch,
         _platformEnabled = isWindows ?? PlatformCapabilities.isWindows,
-        _currentVersion = currentVersion ?? AppInfoService.version,
+        _currentVersionOverride = currentVersion,
         _apiUrls = apiUrls ??
             const [
               AppConfig.giteeLatestReleaseApi,
@@ -413,7 +537,7 @@ class DesktopUpdateService {
   final DesktopUpdateFileAdapter _files;
   final DesktopUpdateProcessLauncher _process;
   final bool _platformEnabled;
-  final String _currentVersion;
+  final String? _currentVersionOverride;
   final List<String> _apiUrls;
 
   DesktopUpdateStatus _status = DesktopUpdateStatus.idle;
@@ -474,7 +598,9 @@ class DesktopUpdateService {
     _lastError = null;
     _setStatus(DesktopUpdateStatus.checking);
 
+    final currentVersion = _currentVersionOverride ?? AppInfoService.version;
     Object? lastError;
+    DesktopUpdateInfo? missingInstallerInfo;
     for (final apiUrl in _apiUrls) {
       if (_cancelled) {
         _setStatus(DesktopUpdateStatus.cancelled);
@@ -486,11 +612,32 @@ class DesktopUpdateService {
       }
       try {
         final json = await _http.fetchLatestRelease(apiUrl);
+        if (_cancelled) {
+          _setStatus(DesktopUpdateStatus.cancelled);
+          return const DesktopUpdateCheckResult(
+            ok: false,
+            cancelled: true,
+            error: '已取消检查更新',
+          );
+        }
         final info = parseDesktopRelease(
           json,
-          currentVersion: _currentVersion,
+          currentVersion: currentVersion,
           sourceId: _sourceIdFor(apiUrl),
         );
+        if (info.hasUpdate && info.downloadUrl == null) {
+          missingInstallerInfo ??= info;
+          lastError = const DesktopUpdateException('未找到 Windows 安装包（.exe）');
+          _log.warning(
+            'Desktop update source missing Windows installer asset',
+            data: {
+              'url': apiUrl,
+              'source': info.sourceId,
+              'latest': info.latestVersion,
+            },
+          );
+          continue;
+        }
         _latestInfo = info;
         _setStatus(
           info.hasUpdate
@@ -516,10 +663,24 @@ class DesktopUpdateService {
       }
     }
 
+    if (_cancelled) {
+      _setStatus(DesktopUpdateStatus.cancelled);
+      return const DesktopUpdateCheckResult(
+        ok: false,
+        cancelled: true,
+        error: '已取消检查更新',
+      );
+    }
+
+    _latestInfo = missingInstallerInfo ?? _latestInfo;
     _setStatus(DesktopUpdateStatus.error);
     _lastError = _readableError(lastError, '检查更新失败，请稍后重试');
     _notify();
-    return DesktopUpdateCheckResult(ok: false, error: _lastError);
+    return DesktopUpdateCheckResult(
+      ok: false,
+      info: missingInstallerInfo,
+      error: _lastError,
+    );
   }
 
   /// 下载 [info] 对应的安装包并完成 SHA256 校验。
@@ -543,6 +704,24 @@ class DesktopUpdateService {
       _lastError = '更新包地址缺失';
       return DesktopUpdateDownloadResult(ok: false, error: _lastError);
     }
+
+    final String fileName;
+    try {
+      validateDesktopUpdateUrl(url);
+      fileName = sanitizeInstallerFileName(
+        info.assetName ?? 'InkPaper-Setup-${info.latestVersion}.exe',
+      );
+    } on DesktopUpdateException catch (e) {
+      _setStatus(DesktopUpdateStatus.error);
+      _lastError = e.message;
+      return DesktopUpdateDownloadResult(ok: false, error: _lastError);
+    }
+
+    _cancelled = false;
+    _lastError = null;
+    _setStatus(DesktopUpdateStatus.downloading);
+
+    final directory = await _files.resolveDownloadDir();
     if (_cancelled) {
       _setStatus(DesktopUpdateStatus.cancelled);
       return const DesktopUpdateDownloadResult(
@@ -552,19 +731,13 @@ class DesktopUpdateService {
       );
     }
 
-    _lastError = null;
-    _setStatus(DesktopUpdateStatus.downloading);
-
-    final directory = await _files.resolveDownloadDir();
-    final fileName =
-        info.assetName ?? 'InkPaper-Setup-${info.latestVersion}.exe';
-
     DownloadedInstaller downloaded;
     try {
       downloaded = await _http.downloadInstaller(
         url: url,
         directory: directory,
         fileName: fileName,
+        expectedBytes: info.sizeBytes,
         onProgress: (received, total) {
           if (!_cancelled) {
             onProgress?.call(received, total);
@@ -596,7 +769,46 @@ class DesktopUpdateService {
     }
 
     _setStatus(DesktopUpdateStatus.verifying);
-    final expected = info.checksumSha256;
+    var expected = _normalizeSha256Checksum(info.checksumSha256);
+    if ((expected == null || expected.isEmpty) &&
+        info.checksumFileUrl != null) {
+      final checksumUrl = info.checksumFileUrl!;
+      try {
+        validateDesktopUpdateUrl(checksumUrl);
+      } on DesktopUpdateException catch (e) {
+        await _files.deleteQuietly(downloaded.path);
+        _setStatus(DesktopUpdateStatus.error);
+        _lastError = e.message;
+        return DesktopUpdateDownloadResult(ok: false, error: _lastError);
+      }
+      try {
+        final checksumText = await _http.fetchText(checksumUrl);
+        if (_cancelled) {
+          await _files.deleteQuietly(downloaded.path);
+          _setStatus(DesktopUpdateStatus.cancelled);
+          return const DesktopUpdateDownloadResult(
+            ok: false,
+            cancelled: true,
+            error: '已取消下载',
+          );
+        }
+        expected = parseSha256SumsForAsset(checksumText, fileName);
+      } on Object catch (e) {
+        if (_cancelled) {
+          await _files.deleteQuietly(downloaded.path);
+          _setStatus(DesktopUpdateStatus.cancelled);
+          return const DesktopUpdateDownloadResult(
+            ok: false,
+            cancelled: true,
+            error: '已取消下载',
+          );
+        }
+        _log.warning(
+          'Failed to fetch desktop checksum file',
+          data: {'url': '$checksumUrl', 'error': '$e'},
+        );
+      }
+    }
     var verified = false;
     if (expected == null || expected.isEmpty) {
       // 远端未提供校验和：跳过哈希校验，不阻塞更新流程。
@@ -706,16 +918,19 @@ class DesktopUpdateService {
 ///
 /// 仅本类直接引用 `http`；服务层与测试侧不依赖该包。
 class HttpDesktopUpdateAdapter implements DesktopUpdateHttpClient {
-  HttpDesktopUpdateAdapter({http.Client? client})
-      : _client = client ?? http.Client();
+  HttpDesktopUpdateAdapter({http.Client Function()? clientFactory})
+      : _clientFactory = clientFactory ?? http.Client.new;
 
-  final http.Client _client;
+  final http.Client Function() _clientFactory;
+  final Set<http.Client> _activeClients = <http.Client>{};
 
   @override
   Future<Map<String, dynamic>> fetchLatestRelease(String apiUrl) async {
+    final client = _clientFactory();
+    _activeClients.add(client);
     http.Response response;
     try {
-      response = await _client.get(
+      response = await client.get(
         Uri.parse(apiUrl),
         headers: {
           'Accept': 'application/json',
@@ -726,6 +941,9 @@ class HttpDesktopUpdateAdapter implements DesktopUpdateHttpClient {
       throw DesktopUpdateException('请求超时，请稍后重试', cause: e);
     } on Object catch (e) {
       throw DesktopUpdateException('网络请求失败，请检查网络后重试', cause: e);
+    } finally {
+      _activeClients.remove(client);
+      client.close();
     }
 
     if (response.statusCode == 403 || response.statusCode == 429) {
@@ -751,65 +969,130 @@ class HttpDesktopUpdateAdapter implements DesktopUpdateHttpClient {
   }
 
   @override
+  Future<String> fetchText(Uri url) async {
+    validateDesktopUpdateUrl(url);
+    final client = _clientFactory();
+    _activeClients.add(client);
+    http.Response response;
+    try {
+      response = await client.get(
+        url,
+        headers: {
+          'User-Agent': AppInfoService.userAgent,
+        },
+      ).timeout(AppConfig.updateCheckTimeout);
+    } on TimeoutException catch (e) {
+      throw DesktopUpdateException('校验文件请求超时', cause: e);
+    } on Object catch (e) {
+      throw DesktopUpdateException('校验文件请求失败', cause: e);
+    } finally {
+      _activeClients.remove(client);
+      client.close();
+    }
+
+    if (response.statusCode != 200) {
+      throw DesktopUpdateException('校验文件下载失败（HTTP ${response.statusCode}）');
+    }
+    return utf8.decode(response.bodyBytes);
+  }
+
+  @override
   Future<DownloadedInstaller> downloadInstaller({
     required Uri url,
     required Directory directory,
     required String fileName,
+    int? expectedBytes,
     void Function(int received, int? total)? onProgress,
   }) async {
-    final request = http.Request('GET', url)
-      ..headers['User-Agent'] = AppInfoService.userAgent;
+    validateDesktopUpdateUrl(url);
+    final safeName = sanitizeInstallerFileName(fileName);
 
-    http.StreamedResponse response;
-    try {
-      response =
-          await _client.send(request).timeout(AppConfig.updateDownloadTimeout);
-    } on TimeoutException catch (e) {
-      throw DesktopUpdateException('连接下载服务器超时，请稍后重试', cause: e);
-    } on Object catch (e) {
-      throw DesktopUpdateException('下载失败，请检查网络后重试', cause: e);
-    }
-
-    if (response.statusCode != 200) {
-      await response.stream.drain<void>();
-      throw DesktopUpdateException('下载失败（HTTP ${response.statusCode}）');
-    }
-
-    final target = File('${directory.path}${Platform.pathSeparator}$fileName');
+    final client = _clientFactory();
+    _activeClients.add(client);
+    final target = File('${directory.path}${Platform.pathSeparator}$safeName');
     final partial = File('${target.path}.part');
-    if (await partial.exists()) {
-      await partial.delete();
-    }
-
-    final sink = partial.openWrite();
-    var received = 0;
     try {
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        onProgress?.call(received, response.contentLength);
-      }
-      await sink.flush();
-      await sink.close();
-    } on Object {
+      final request = http.Request('GET', url)
+        ..headers['User-Agent'] = AppInfoService.userAgent;
+
+      http.StreamedResponse response;
       try {
+        response =
+            await client.send(request).timeout(AppConfig.updateDownloadTimeout);
+      } on TimeoutException catch (e) {
+        throw DesktopUpdateException('连接下载服务器超时，请稍后重试', cause: e);
+      } on Object catch (e) {
+        throw DesktopUpdateException('下载失败，请检查网络后重试', cause: e);
+      }
+
+      if (response.statusCode != 200) {
+        await response.stream.drain<void>();
+        throw DesktopUpdateException('下载失败（HTTP ${response.statusCode}）');
+      }
+
+      if (await partial.exists()) {
+        await partial.delete();
+      }
+
+      final responseLength = response.contentLength;
+      final expectedLength = (responseLength != null && responseLength > 0)
+          ? responseLength
+          : (expectedBytes != null && expectedBytes > 0 ? expectedBytes : null);
+
+      final sink = partial.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          received += chunk.length;
+          onProgress?.call(received, expectedLength ?? responseLength);
+        }
+        await sink.flush();
         await sink.close();
       } on Object {
-        // sink 已失效，关闭失败不影响后续清理。
+        try {
+          await sink.close();
+        } on Object {
+          // sink 已失效，关闭失败不影响后续清理。
+        }
+        rethrow;
+      }
+
+      if (received <= 0) {
+        throw const DesktopUpdateException('下载的安装包为空，请重试');
+      }
+      if (expectedLength != null && received != expectedLength) {
+        throw DesktopUpdateException(
+          '安装包下载不完整（已接收 $received / $expectedLength 字节），请重试',
+        );
+      }
+
+      if (await target.exists()) {
+        await target.delete();
+      }
+      await partial.rename(target.path);
+      return DownloadedInstaller(path: target.path, bytes: received);
+    } on Object {
+      try {
+        if (await partial.exists()) {
+          await partial.delete();
+        }
+      } on Object {
+        // 半成品清理失败不覆盖原始错误。
       }
       rethrow;
+    } finally {
+      _activeClients.remove(client);
+      client.close();
     }
-
-    if (await target.exists()) {
-      await target.delete();
-    }
-    await partial.rename(target.path);
-    return DownloadedInstaller(path: target.path, bytes: received);
   }
 
   @override
   void close() {
-    _client.close();
+    for (final client in List<http.Client>.of(_activeClients)) {
+      client.close();
+    }
+    _activeClients.clear();
   }
 }
 

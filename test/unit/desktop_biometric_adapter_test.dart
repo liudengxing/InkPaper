@@ -115,13 +115,13 @@ void main() {
       expect(adapter.lastError, isNull);
     });
 
-    test('挑战失败 → failed', () async {
+    test('Windows 上平台返回 false → cancelled（避免取消 3 次被误判失败隐藏入口）', () async {
       final platform = FakeBiometricPlatform()..authResult = false;
       final adapter = _buildAdapter(platform: platform);
 
       expect(
         await adapter.authenticate(reason: '解锁小纸'),
-        DesktopBiometricResult.failed,
+        DesktopBiometricResult.cancelled,
       );
     });
 

@@ -127,9 +127,11 @@ class DesktopBiometricAdapter {
     try {
       final ok = await _platform.authenticate(reason: reason);
       _lastError = null;
+      // local_auth_windows 2.0.2 在用户取消 Windows Hello 时返回 false 而不抛异常，
+      // 映射为 cancelled 以免连续取消 3 次后触发失败锁定/隐藏入口。
       return ok
           ? DesktopBiometricResult.success
-          : DesktopBiometricResult.failed;
+          : DesktopBiometricResult.cancelled;
     } on LocalAuthException catch (error) {
       return _mapLocalAuthException(error);
     } on PlatformException catch (error) {

@@ -50,6 +50,7 @@ class DesktopNotificationDescriptor {
     required this.title,
     this.body,
     this.onClick,
+    this.onClose,
   });
 
   /// 通知唯一标识（服务侧生成，关闭 / 去重使用）。
@@ -63,6 +64,9 @@ class DesktopNotificationDescriptor {
 
   /// 点击通知时触发的回调（适配器不感知业务参数）。
   final VoidCallback? onClick;
+
+  /// 通知关闭时触发的回调（用于清理服务侧绑定表）。
+  final VoidCallback? onClose;
 }
 
 /// 通知能力适配器抽象接口。
@@ -193,6 +197,7 @@ class DesktopNotificationService {
               kDesktopNotificationMaxBodyLength,
             ),
       onClick: () => _handleTap(identifier),
+      onClose: () => _bindings.remove(identifier),
     );
 
     try {
@@ -255,7 +260,7 @@ class DesktopNotificationService {
   }
 
   void _handleTap(String identifier) {
-    final binding = _bindings[identifier];
+    final binding = _bindings.remove(identifier);
     if (binding == null) {
       return;
     }
@@ -305,7 +310,15 @@ class LocalNotifierDesktopNotificationAdapter
       identifier: descriptor.identifier,
       title: descriptor.title,
       body: descriptor.body,
-    )..onClick = descriptor.onClick;
+    )
+      ..onClick = () {
+        _notifications.remove(descriptor.identifier);
+        descriptor.onClick?.call();
+      }
+      ..onClose = (LocalNotificationCloseReason _) {
+        _notifications.remove(descriptor.identifier);
+        descriptor.onClose?.call();
+      };
     _notifications[descriptor.identifier] = notification;
     await notification.show();
   }

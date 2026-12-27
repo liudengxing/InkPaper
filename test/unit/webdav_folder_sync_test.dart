@@ -49,6 +49,8 @@ class _FakeWebDavService implements WebDavService {
   final List<String> downloads = <String>[];
   final List<String> binaryDownloads = <String>[];
   final List<String> deletions = <String>[];
+  final Map<String, ({String? eTag, DateTime? mTime})> fileMeta =
+      <String, ({String? eTag, DateTime? mTime})>{};
 
   /// 设置后，下一次 uploadFile 会抛异常（模拟网络中断）。
   bool failNextUpload = false;
@@ -56,7 +58,9 @@ class _FakeWebDavService implements WebDavService {
   String? delayedBody;
 
   void Function(String path)? beforeUpload;
+  void Function(String path)? beforeUploadFileFromPath;
   Future<void> Function(String path)? beforeDownload;
+  void Function(String path)? beforeDelete;
 
   @override
   WebDavConfig? get config => _config;
@@ -104,6 +108,7 @@ class _FakeWebDavService implements WebDavService {
 
   @override
   Future<void> uploadFileFromPath(String remotePath, String localPath) async {
+    beforeUploadFileFromPath?.call(remotePath);
     files[remotePath] = await File(localPath).readAsBytes();
     uploads.add(remotePath);
   }
@@ -145,6 +150,7 @@ class _FakeWebDavService implements WebDavService {
 
   @override
   Future<void> deleteFile(String remotePath) async {
+    beforeDelete?.call(remotePath);
     deletions.add(remotePath);
     files.remove(remotePath);
   }
@@ -152,10 +158,15 @@ class _FakeWebDavService implements WebDavService {
   @override
   Future<List<webdav.File>> listFiles(String path) async {
     final prefix = path.endsWith('/') ? path : '$path/';
-    return files.keys
-        .where((key) => key.startsWith(prefix))
-        .map((key) => webdav.File(name: p.basename(key), path: key))
-        .toList();
+    return files.keys.where((key) => key.startsWith(prefix)).map((key) {
+      final meta = fileMeta[key];
+      return webdav.File(
+        name: p.basename(key),
+        path: key,
+        eTag: meta?.eTag,
+        mTime: meta?.mTime,
+      );
+    }).toList();
   }
 
   @override
@@ -163,7 +174,13 @@ class _FakeWebDavService implements WebDavService {
     if (!files.containsKey(path)) {
       return null;
     }
-    return webdav.File(name: p.basename(path), path: path);
+    final meta = fileMeta[path];
+    return webdav.File(
+      name: p.basename(path),
+      path: path,
+      eTag: meta?.eTag,
+      mTime: meta?.mTime,
+    );
   }
 
   @override
@@ -1646,5 +1663,331 @@ void main() {
     expect(stats.rateLimited, isTrue);
     expect(stats.errors, 1);
     expect(stats.errorSamples, contains(kWebDavRateLimitPausedMessage));
+  });
+
+  test('Fix 1: 批量打包的附件被同轮增量笔记复用时保留 bundle 且不单独上传', () async {
+    // 先在远端建立一条已同步的笔记，使下一轮对它的修改走增量 _collectUploadAssets。
+    await seedSharedNote();
+
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    final imagesDir = Directory(p.join(rootA.path, 'images'));
+    await imagesDir.create(recursive: true);
+
+    final sharedImg = File(p.join(imagesDir.path, 'shared_0.png'));
+    await sharedImg.writeAsBytes(_tinyPng);
+    final extraImg = File(p.join(imagesDir.path, 'extra_1.png'));
+    final extraBytes = List<int>.from(_tinyPng)..add(1);
+    await extraImg.writeAsBytes(extraBytes);
+
+    final sharedRef = 'file://${sharedImg.path.replaceAll(r'\', '/')}';
+    final extraRef = 'file://${extraImg.path.replaceAll(r'\', '/')}';
+    final sharedAssetName =
+        '${sha1.convert(_tinyPng).toString().substring(0, 24)}.png';
+
+    // 批量新增笔记引用两个附件，触发 assetBundleThreshold: 2 打包上传。
+    await db.saveNote(makeNote('bulk-1', '![a]($sharedRef)'));
+    await db.saveNote(makeNote('bulk-2', '![b]($extraRef)'));
+    // 已存在的 shared 笔记也改成引用 sharedImg，会在同一轮主循环中走 _collectUploadAssets。
+    await editSharedNote('![shared]($sharedRef)', 15);
+
+    final statsA = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 10),
+      snapshotThreshold: 2,
+      assetBundleThreshold: 2,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(statsA.errors, 0);
+    // 附件应该只进 asset_bundles/*.zip，不单独上传到 sync/assets/。
+    expect(
+      dav.uploads.where((u) => u.startsWith('/InkPaper/sync/asset_bundles/')),
+      hasLength(1),
+    );
+    expect(
+      dav.uploads.where((u) => u == '/InkPaper/sync/assets/$sharedAssetName'),
+      isEmpty,
+    );
+
+    final sharedRemoteJson = jsonDecode(
+      utf8.decode(dav.files[notePath]!),
+    ) as Map<String, dynamic>;
+    final sharedAssets = sharedRemoteJson['assets'] as List<dynamic>;
+    expect(sharedAssets, hasLength(1));
+    final sharedAssetEntry = sharedAssets.first as Map<String, dynamic>;
+    expect(sharedAssetEntry['name'], sharedAssetName);
+    expect(sharedAssetEntry['bundle'], isA<String>());
+
+    // 设备 B 拉取后应能从 bundle 完整还原附件。
+    useMachine(rootB, dbB);
+    final statsB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 27, 10, 5),
+      snapshotThreshold: 2,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(statsB.errors, 0);
+    final restored = (await DatabaseService().getNotes())
+        .firstWhere((n) => n.id == 'note-1');
+    expect(restored.content, contains('sync_$sharedAssetName'));
+    final restoredFile = File(
+      p.join(rootB.path, 'images', 'sync_$sharedAssetName'),
+    );
+    expect(await restoredFile.exists(), isTrue);
+    expect(await restoredFile.readAsBytes(), _tinyPng);
+  });
+
+  test('Fix 2: 批量上传期间单个附件非 503 失败不中断快照上传且计入 unavailable', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    final imagesDir = Directory(p.join(rootA.path, 'images'));
+    await imagesDir.create(recursive: true);
+
+    final img1 = File(p.join(imagesDir.path, 'ok.png'));
+    await img1.writeAsBytes(_tinyPng);
+    final img2 = File(p.join(imagesDir.path, 'fail.png'));
+    final failBytes = List<int>.from(_tinyPng)..add(42);
+    await img2.writeAsBytes(failBytes);
+    final failAssetName =
+        '${sha1.convert(failBytes).toString().substring(0, 24)}.png';
+
+    await db.saveNote(
+      makeNote('b1', '![ok](file://${img1.path.replaceAll(r'\', '/')})'),
+    );
+    await db.saveNote(
+      makeNote('b2', '![fail](file://${img2.path.replaceAll(r'\', '/')})'),
+    );
+
+    dav.beforeUploadFileFromPath = (remotePath) {
+      if (remotePath.endsWith(failAssetName)) {
+        throw WebDavException(
+          'upload',
+          remotePath,
+          'server error',
+          statusCode: 500,
+        );
+      }
+    };
+
+    final stats = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 11),
+      snapshotThreshold: 2,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(stats.uploaded, 2);
+    expect(stats.resourcesUnavailable, greaterThanOrEqualTo(1));
+  });
+
+  test('Fix 3: 快照整理按 maxCompactionPerRun 限额并经 sleep 节流', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 4; i++) {
+      await db.saveNote(makeNote('c-$i', '整理笔记 $i'));
+    }
+
+    final sleeps = <Duration>[];
+    final stats = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 12),
+      snapshotThreshold: 100,
+      compactionThreshold: 2,
+      maxCompactionPerRun: 2,
+      requestPacingDelay: const Duration(milliseconds: 5),
+      sleep: (d) async => sleeps.add(d),
+    ).sync();
+
+    expect(stats.errors, 0);
+    expect(
+      dav.deletions.where((d) => d.startsWith('/InkPaper/sync/notes/')),
+      hasLength(2),
+    );
+    expect(
+      sleeps.where((d) => d == const Duration(milliseconds: 5)).length,
+      greaterThanOrEqualTo(2),
+    );
+  });
+
+  test('Fix 4: 仅批量上传且无剩余增量笔记时 manifest.json 只在提交点写一次', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 3; i++) {
+      await db.saveNote(makeNote('bulk-only-$i', '内容 $i'));
+    }
+
+    final stats = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 13),
+      snapshotThreshold: 2,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(stats.errors, 0);
+    expect(stats.uploaded, 3);
+    // 初次空清单 1 次 + commitBulkManifest 1 次 = 2 次；第 7 步不再重复写入第 3 次。
+    final manifestWrites =
+        dav.uploads.where((u) => u == '/InkPaper/sync/manifest.json').length;
+    expect(manifestWrites, 2);
+
+    // 已有远端清单后的纯批量上传：应只写 manifest.json 1 次。
+    dav.uploads.clear();
+    for (var i = 4; i <= 6; i++) {
+      await db.saveNote(makeNote('bulk-only-$i', '内容 $i'));
+    }
+    final stats2 = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 13, 5),
+      snapshotThreshold: 2,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(stats2.errors, 0);
+    expect(stats2.uploaded, 3);
+    expect(
+      dav.uploads.where((u) => u == '/InkPaper/sync/manifest.json').length,
+      1,
+    );
+  });
+
+  test('Opt A: manifest.json eTag 匹配且本地无变化时跳过下载 manifest.json', () async {
+    await seedSharedNote();
+    const manifestPath = '/InkPaper/sync/manifest.json';
+    dav.fileMeta[manifestPath] = (
+      eTag: '"etag-v1"',
+      mTime: DateTime.utc(2026, 12, 27, 14),
+    );
+
+    useMachine(rootA, dbA);
+    final first = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 14),
+      requestPacingDelay: Duration.zero,
+    ).sync();
+    expect(first.errors, 0);
+
+    dav.downloads.clear();
+    final second = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 14, 5),
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(second.errors, 0);
+    expect(second.uploaded, 0);
+    expect(second.downloaded, 0);
+    expect(dav.downloads.where((d) => d == manifestPath), isEmpty);
+  });
+
+  test('Opt B: shardConcurrency: 3 并发上传与下载多分片快照准确完整', () async {
+    useMachine(rootA, dbA);
+    final dbAInst = DatabaseService();
+    for (var i = 0; i < 12; i++) {
+      await dbAInst.saveNote(makeNote('par-$i', '并发笔记内容 $i'));
+    }
+
+    final statsA = await WebDavFolderSyncEngine(
+      dav,
+      dbAInst,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 27, 15),
+      snapshotThreshold: 2,
+      shardConcurrency: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+    expect(statsA.errors, 0);
+    expect(statsA.uploaded, 12);
+
+    useMachine(rootB, dbB);
+    final dbBInst = DatabaseService();
+    final statsB = await WebDavFolderSyncEngine(
+      dav,
+      dbBInst,
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 27, 15, 5),
+      snapshotThreshold: 2,
+      shardConcurrency: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+    expect(statsB.errors, 0);
+    expect(statsB.downloaded, 12);
+    expect((await dbBInst.getNotes()).length, 12);
+  });
+
+  test('Opt C: 低频 GC 删除超过 180 天的 trash/versions 文件并保留近期文件', () async {
+    await seedSharedNote();
+    final now = DateTime.utc(2026, 12, 27, 16);
+    const oldPath = '/InkPaper/sync/trash/versions/shared/1-old.json';
+    const newPath = '/InkPaper/sync/trash/versions/shared/2-new.json';
+    dav.files[oldPath] = utf8.encode('{}');
+    dav.fileMeta[oldPath] = (
+      eTag: null,
+      mTime: now.subtract(const Duration(days: 200)),
+    );
+    dav.files[newPath] = utf8.encode('{}');
+    dav.fileMeta[newPath] = (
+      eTag: null,
+      mTime: now.subtract(const Duration(days: 10)),
+    );
+
+    useMachine(rootA, dbA);
+    final stats = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => now,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(stats.errors, 0);
+    expect(dav.files.containsKey(oldPath), isFalse);
+    expect(dav.files.containsKey(newPath), isTrue);
+  });
+
+  test('Opt D: 分块扫描与懒水合在远端修改到来时仍能正确水合未改动本地笔记', () async {
+    await seedSharedNote();
+
+    // 设备 B 修改 shared 并同步到远端，使设备 A 本机相对基线未改动但需要应用远端变更。
+    useMachine(rootB, dbB);
+    await editSharedNote('来自设备 B 的更新', 20);
+    expect((await runB(2)).errors, 0);
+
+    useMachine(rootA, dbA);
+    final statsA = await runA(3);
+    expect(statsA.errors, 0);
+    expect(statsA.downloaded, 1);
+
+    final updated = (await DatabaseService().getNotes())
+        .firstWhere((n) => n.id == 'note-1');
+    expect(updated.content, '来自设备 B 的更新');
   });
 }

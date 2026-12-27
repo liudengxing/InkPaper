@@ -912,6 +912,33 @@ class DatabaseService {
     return List.generate(maps.length, (i) => Note.fromMap(maps[i]));
   }
 
+  /// 分块读取全部笔记（含软删行），按 `id ASC` 稳定分页，供同步引擎低内存扫描。
+  Future<List<Note>> getNotesPage({
+    required int limit,
+    required int offset,
+  }) async {
+    final db = await database;
+    final maps = await db.query(
+      'notes',
+      orderBy: 'id ASC',
+      limit: limit,
+      offset: offset,
+    );
+    return maps.map(Note.fromMap).toList();
+  }
+
+  /// 按 ID 读取单条笔记（含软删行），供同步引擎按需水合。
+  Future<Note?> getNoteByIdIncludingDeleted(String id) async {
+    final db = await database;
+    final rows = await db.query(
+      'notes',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : Note.fromMap(rows.first);
+  }
+
   /// 桌面提醒轮询专用窄查询：只查未删除且 `reminder_time` 非空的笔记，
   /// 避免每 30 秒把整张笔记表扫进内存再过滤提醒字段。
   Future<List<Note>> getNotesWithReminders() async {

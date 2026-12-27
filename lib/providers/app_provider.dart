@@ -3536,32 +3536,19 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         debugPrint('AppProvider: 开始执行 WebDAV 自动同步');
       }
 
-      // 桌面端或开启 V2 双向同步时：自动任务跑双向同步；否则移动端保持
-      // 原有自动备份行为不受影响。
-      if (PlatformCapabilities.isDesktop || _webDavStore.config.syncV2Enabled) {
-        try {
-          final stats = await syncWithWebDav();
-          if (kDebugMode) {
-            debugPrint(
-              'AppProvider: WebDAV 自动同步完成 - 上传 ${stats?.uploaded} 下载 ${stats?.downloaded} '
-              '冲突 ${stats?.conflicts} 错误 ${stats?.errors}',
-            );
-          }
-        } on WebDavV2SetupRequired {
-          // 尚未经过用户确认初始化 V2 命名空间时，静默跳过自动同步。
+      // 自动定时任务在桌面端与 Android 统一走双向同步；手动「立即备份」仍保持 backupWithWebDav()。
+      try {
+        final stats = await syncWithWebDav();
+        if (kDebugMode) {
+          debugPrint(
+            'AppProvider: WebDAV 自动同步完成 - 上传 ${stats?.uploaded} 下载 ${stats?.downloaded} '
+            '冲突 ${stats?.conflicts} 错误 ${stats?.errors}',
+          );
         }
-        return;
+      } on WebDavV2SetupRequired {
+        // 尚未经过用户确认初始化 V2 命名空间时，静默跳过自动同步。
       }
-
-      final stats = await backupWithWebDav();
-
-      if (kDebugMode) {
-        debugPrint('AppProvider: WebDAV 自动备份完成 - $stats');
-      }
-
-      // 🚀 大厂标准：更新上次备份时间，用于智能判断
-      // 注意：backupWithWebDav() 内部已经更新了 lastSyncTime
-      // 这里只是确保逻辑清晰
+      return;
     } on Object catch (e) {
       if (kDebugMode) {
         debugPrint('AppProvider: WebDAV 自动备份失败: $e');

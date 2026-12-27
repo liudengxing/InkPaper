@@ -369,6 +369,42 @@ class VoiceModelDownloader {
     return File('${part.path}.$nonce.full.tmp');
   }
 
+  static void _renameSyncWithRetry(
+    FileSystemEntity entity,
+    String newPath, {
+    int maxAttempts = 6,
+  }) {
+    for (var attempt = 1;; attempt++) {
+      try {
+        entity.renameSync(newPath);
+        return;
+      } on FileSystemException {
+        if (attempt >= maxAttempts) {
+          rethrow;
+        }
+        sleep(Duration(milliseconds: 15 * attempt));
+      }
+    }
+  }
+
+  static Future<void> _renameWithRetry(
+    FileSystemEntity entity,
+    String newPath, {
+    int maxAttempts = 8,
+  }) async {
+    for (var attempt = 1;; attempt++) {
+      try {
+        await entity.rename(newPath);
+        return;
+      } on FileSystemException {
+        if (attempt >= maxAttempts) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 20 * attempt));
+      }
+    }
+  }
+
   /// 用完整下载的临时文件替换残片；替换失败时回滚已有有效残片。
   Future<void> _replacePartWithTemp(File temp, File part) async {
     await part.parent.create(recursive: true);
@@ -377,17 +413,17 @@ class VoiceModelDownloader {
       final nonce =
           '${DateTime.now().microsecondsSinceEpoch}_${++_fullTempCounter}';
       backup = File('${part.path}.$nonce.prev.tmp');
-      await part.rename(backup.path);
+      await _renameWithRetry(part, backup.path);
     }
     try {
-      await temp.rename(part.path);
+      await _renameWithRetry(temp, part.path);
     } on Object {
       if (backup != null && await backup.exists()) {
         try {
           if (await part.exists()) {
             await part.delete();
           }
-          await backup.rename(part.path);
+          await _renameWithRetry(backup, part.path);
         } on Object catch (_) {}
       }
       rethrow;
@@ -1039,7 +1075,17 @@ class VoiceModelDownloader {
       if (cancelled()) {
         return const VoiceModelInstallResult.cancelled();
       }
-      return await _installArchiveBytes(d, bytes, task: task);
+      final result = await _installArchiveBytes(d, bytes, task: task);
+      if (result.isInstalled) {
+        try {
+          if (await part.exists()) {
+            await part.delete();
+          }
+        } on Object catch (e) {
+          debugPrint('VoiceModelDownloader: 清理已安装的下载临时文件失败 $e');
+        }
+      }
+      return result;
     } on Object catch (e) {
       if (cancelled()) {
         return const VoiceModelInstallResult.cancelled();
@@ -1288,18 +1334,18 @@ class VoiceModelDownloader {
           dir.parent.createSync(recursive: true);
           final hadOld = dir.existsSync();
           if (hadOld) {
-            dir.renameSync(backup.path);
+            _renameSyncWithRetry(dir, backup.path);
             movedOld = true;
           }
           if (cancelled()) {
             // 取消仍发生在正式发布前：同步回滚旧目录，旧模型保持可用。
             if (movedOld && backup.existsSync()) {
-              backup.renameSync(dir.path);
+              _renameSyncWithRetry(backup, dir.path);
               movedOld = false;
             }
             return const VoiceModelInstallResult.cancelled();
           }
-          staging.renameSync(dir.path);
+          _renameSyncWithRetry(staging, dir.path);
           published = true;
         } on Object {
           // 正式发布失败：把旧模型换回来，避免两头落空。
@@ -1308,7 +1354,7 @@ class VoiceModelDownloader {
               if (dir.existsSync()) {
                 dir.deleteSync(recursive: true);
               }
-              backup.renameSync(dir.path);
+              _renameSyncWithRetry(backup, dir.path);
               movedOld = false;
             } on Object catch (rollbackError) {
               debugPrint('VoiceModelDownloader: 回滚旧模型失败 $rollbackError');

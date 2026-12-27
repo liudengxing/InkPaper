@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:inkpaper/platform/database_platform.dart';
 import 'package:inkpaper/services/analytics/analytics_clock.dart';
 import 'package:inkpaper/services/analytics/analytics_config.dart';
 import 'package:inkpaper/services/analytics/analytics_event.dart';
@@ -62,7 +63,7 @@ class AnalyticsEventRepository {
   }
 
   static Future<Database> _openDefaultDatabase() async {
-    final base = await getDatabasesPath();
+    final base = await resolvePlatformDatabaseDirectory();
     final path = p.join(base, AnalyticsConfig.databaseName);
     return openDatabase(
       path,
@@ -77,7 +78,7 @@ class AnalyticsEventRepository {
   /// 而这里恰恰是「用户拒绝了统计、本机一个统计文件都不该有」的那条路径。
   static Future<bool> _defaultDatabaseExists() async {
     try {
-      final base = await getDatabasesPath();
+      final base = await resolvePlatformDatabaseDirectory();
       return await databaseFactory.databaseExists(
         p.join(base, AnalyticsConfig.databaseName),
       );

@@ -128,7 +128,7 @@ class VoiceVadStore {
       if (!alreadyReady) {
         // 不先删除旧文件。检查取消后同步发布，其他任务即使同时完成也只能
         // 发布相同 SHA 的权重，且各自仅清理自己的临时文件。
-        tmp.renameSync(target.path);
+        _renameSyncWithRetry(tmp, target.path);
       }
       return target.path;
     } finally {
@@ -137,6 +137,24 @@ class VoiceVadStore {
           await tmp.delete();
         }
       } on Object catch (_) {}
+    }
+  }
+
+  static void _renameSyncWithRetry(
+    File entity,
+    String newPath, {
+    int maxAttempts = 6,
+  }) {
+    for (var attempt = 1;; attempt++) {
+      try {
+        entity.renameSync(newPath);
+        return;
+      } on FileSystemException {
+        if (attempt >= maxAttempts) {
+          rethrow;
+        }
+        sleep(Duration(milliseconds: 15 * attempt));
+      }
     }
   }
 

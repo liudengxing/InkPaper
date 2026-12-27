@@ -10,6 +10,7 @@ import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/memos_resource_service.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/share_image_widget.dart';
 import 'package:inkpaper/utils/tag_utils.dart' as tag_utils;
 import 'package:intl/intl.dart';
@@ -1901,7 +1902,7 @@ class ShareUtils {
 
       if (imagePath.startsWith('file://')) {
         // 本地文件
-        final filePath = imagePath.replaceFirst('file://', '');
+        final filePath = localPathFromFileUri(imagePath);
         final file = File(filePath);
         if (await file.exists()) {
           final bytes = await file.readAsBytes();

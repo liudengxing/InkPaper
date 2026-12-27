@@ -181,5 +181,19 @@ void main() {
         returnsNormally,
       );
     });
+
+    test('保留 non-BMP emoji 代理对、平衡括号与 UNC 路径往返', () {
+      const emojiPath = r'file://C:\Users\📸\a%20b.png';
+      expect(localPathFromFileUri(emojiPath), r'C:\Users\📸\a b.png');
+
+      const uncPath = r'\\server\share\dir\a b.png';
+      final uncUri = toLocalFileUri(uncPath);
+      expect(uncUri, 'file://server/share/dir/a%20b.png');
+      expect(localPathFromFileUri(uncUri), uncPath);
+
+      const mdParens = r'![图](file://C:\Users\photo (1).png)';
+      final normalized = normalizeMarkdownLocalFileUris(mdParens);
+      expect(normalized, '![图](file:///C:/Users/photo%20(1).png)');
+    });
   });
 }

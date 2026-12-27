@@ -265,6 +265,11 @@ class RecordingService {
         },
         onDone: () {
           debugPrint('RecordingService: 采集流结束');
+          if (!identical(_session, session)) {
+            return;
+          }
+          lastError ??= '采集流意外结束';
+          unawaited(stop(sessionId: session.sessionId));
         },
       );
       return session;
@@ -329,14 +334,16 @@ class RecordingService {
 
   /// 释放整个服务（页面销毁时）。
   Future<void> dispose() async {
-    await stop();
-    final recorder = _recorder;
-    if (recorder != null) {
-      try {
-        await recorder.dispose();
-      } on Object catch (_) {}
-    }
-    _recorder = null;
+    await _enqueue(() async {
+      await _stopLocked(null);
+      final recorder = _recorder;
+      _recorder = null;
+      if (recorder != null) {
+        try {
+          await recorder.dispose();
+        } on Object catch (_) {}
+      }
+    });
     await _chunkController.close();
     await _levelController.close();
   }

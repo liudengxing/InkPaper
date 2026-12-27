@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:video_player/video_player.dart';
 
 /// 全屏视频播放页。
@@ -100,7 +101,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       // 正文里的 `file://` 仍指向旧设备路径，这里断得清楚比抛解码错误好懂。
       final path = widget.path;
       if (path.startsWith('file://')) {
-        final file = File(path.replaceFirst('file://', ''));
+        final file = File(localPathFromFileUri(path));
         if (!await file.exists()) {
           if (mounted) {
             setState(() => _localFileMissing = true);
@@ -139,7 +140,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
 
     // 本地：先看附件缓存有没有离线副本，再退回原路径
     final plain =
-        path.startsWith('file://') ? path.replaceFirst('file://', '') : path;
+        path.startsWith('file://') ? localPathFromFileUri(path) : path;
     final cached = AttachmentCache.instance.pathFor(path) ??
         AttachmentCache.instance.pathFor(plain);
     return VideoPlayerController.file(File(cached ?? plain));

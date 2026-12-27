@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:inkpaper/screens/video_player_screen.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 
 /// 笔记里的视频卡片：封面（首帧缩略图）+ 播放角标，点开全屏播放。
@@ -32,7 +33,7 @@ class NoteVideoCard extends StatelessWidget {
   /// 找这段视频的首帧缩略图。本地视频直接查；服务端资源先落到离线副本再查。
   static File? coverFileFor(String path) {
     final plain =
-        path.startsWith('file://') ? path.replaceFirst('file://', '') : path;
+        path.startsWith('file://') ? localPathFromFileUri(path) : path;
     final direct = ThumbCache.instance.lookup(plain);
     if (direct != null) {
       return direct;

@@ -8,6 +8,7 @@ import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/image_cache_manager.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/memos_markdown_converter.dart';
 import 'package:intl/intl.dart';
 
@@ -541,7 +542,7 @@ class CustomizableMemoContent extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: Image.file(
-            File(imagePath.replaceFirst('file://', '')),
+            File(localPathFromFileUri(imagePath)),
             fit: BoxFit.contain,
           ),
         ),

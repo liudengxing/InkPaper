@@ -101,7 +101,7 @@ String rewriteMarkdownImagePaths(
 /// 很可能重名）被覆盖。
 String localFileNameForAttachment(String remotePath) {
   final clean = remotePath.split('?').first.split('#').first;
-  final name = clean.split('/').last;
+  final name = clean.split(RegExp(r'[/\\]')).last;
   final parts = _attachmentNameParts(name);
   final digest =
       sha1.convert(utf8.encode(remotePath)).toString().substring(0, 8);
@@ -129,13 +129,16 @@ String canonicalAttachmentKey(String fileName) {
   return '${parts.$1}.${parts.$2}';
 }
 
+final RegExp _safeExtension = RegExp(r'^[a-z0-9]{1,12}$');
+
 /// 去掉非法字符的 (文件名主干, 小写扩展名)。
 (String, String) _attachmentNameParts(String name) {
   final dot = name.lastIndexOf('.');
   final rawBase = dot > 0 ? name.substring(0, dot) : name;
-  final ext = dot > 0 && dot < name.length - 1
+  final rawExt = dot > 0 && dot < name.length - 1
       ? name.substring(dot + 1).toLowerCase()
-      : 'jpg';
+      : '';
+  final ext = _safeExtension.hasMatch(rawExt) ? rawExt : 'jpg';
   var base = rawBase.replaceAll(RegExp('[^a-zA-Z0-9._-]'), '_');
   if (base.isEmpty) {
     base = 'image';
@@ -191,7 +194,7 @@ Set<String> referencedLocalImageFiles(Iterable<Note> notes) {
       names.add(localFileNameForAttachment(path));
     } else if (path.startsWith(localImagePrefix)) {
       final rest = path.substring(localImagePrefix.length);
-      final name = rest.split('/').first;
+      final name = rest.split(RegExp(r'[/\\]')).first;
       if (name.isNotEmpty) {
         names.add(name);
       }

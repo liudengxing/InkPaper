@@ -775,27 +775,42 @@ class VoiceModelStore {
       // 对这类瞬态 FileSystemException 做有界退避重试；若 tmp 提交失败则把 backup
       // 还原回正式索引，避免正式索引缺失后下一个写者基于空索引覆盖丢条目。
       const maxCommitAttempts = 8;
+      var movedOldToBackup = false;
       for (var attempt = 1;; attempt++) {
-        final hadOld = await f.exists();
         try {
-          if (hadOld) {
+          if (!movedOldToBackup && await f.exists()) {
             await f.rename(backup.path);
+            movedOldToBackup = true;
           }
           try {
             await tmp.rename(f.path);
             break;
           } on FileSystemException {
-            if (hadOld && await backup.exists() && !await f.exists()) {
+            if (movedOldToBackup &&
+                await backup.exists() &&
+                !await f.exists()) {
               try {
                 await backup.rename(f.path);
+                movedOldToBackup = false;
               } on FileSystemException {
-                // 回滚同样遇到瞬态锁时，交由外层下一轮或 finally 保留 backup 兜底。
+                // 回滚同样遇到瞬态锁时，保留 movedOldToBackup = true，
+                // 让下一轮继续重试或由 finally 保留 backup 兜底。
               }
             }
             rethrow;
           }
         } on FileSystemException {
           if (attempt >= maxCommitAttempts) {
+            if (movedOldToBackup &&
+                await backup.exists() &&
+                !await f.exists()) {
+              try {
+                await backup.rename(f.path);
+                movedOldToBackup = false;
+              } on FileSystemException {
+                // 最后仍失败时保留 backup，供下次启动恢复。
+              }
+            }
             rethrow;
           }
           await Future<void>.delayed(Duration(milliseconds: 20 * attempt));
@@ -1129,6 +1144,7 @@ class VoiceModelStore {
     }
     final indexFile = await _indexFile();
     await _withIndexLock(indexFile.path, () async {
+      var deleteFailed = false;
       try {
         final backup = Directory('${dir.path}.old');
         if (await backup.exists()) {
@@ -1138,7 +1154,11 @@ class VoiceModelStore {
           await dir.delete(recursive: true);
         }
       } on Object catch (e) {
+        deleteFailed = true;
         debugPrint('VoiceModelStore: 删除模型目录失败 $e');
+      }
+      if (deleteFailed && await dir.exists()) {
+        return;
       }
       await _removeIndexEntryLocked(d.modelId, d.revision);
     });

@@ -23,7 +23,7 @@ final RegExp _legacyMdAnglePattern = RegExp(
   caseSensitive: false,
 );
 final RegExp _legacyMdPlainPattern = RegExp(
-  r'''(\]\(\s*)(file:\/\/[^)\r\n]+?)(\s*(?:["'][^"'\r\n]*["']\s*)?\))''',
+  r'''(\]\(\s*)(file:\/\/(?:[^()\r\n]|\([^()\r\n]*\))*?)(\s*(?:["'][^"'\r\n]*["']\s*)?\))''',
   caseSensitive: false,
 );
 final RegExp _legacyHtmlSrcPattern = RegExp(
@@ -103,6 +103,10 @@ String localPathFromFileUri(String raw) {
         // POSIX 路径（/data/...）显式用 windows:false，避免在 Windows 上测试
         // 跨平台回环时把 Android 路径误转成反斜杠 `\data\...`。
         return uri.toFilePath(windows: false);
+      }
+      if (uri.path.isNotEmpty) {
+        // UNC 路径：file://server/share/a.png → \\server\share\a.png
+        return uri.toFilePath(windows: true);
       }
     }
   } on Object {
@@ -191,6 +195,16 @@ String _percentDecode(String input) {
         i += 2;
         continue;
       }
+    }
+    if (unit >= 0xD800 &&
+        unit <= 0xDBFF &&
+        i + 1 < input.length &&
+        input.codeUnitAt(i + 1) >= 0xDC00 &&
+        input.codeUnitAt(i + 1) <= 0xDFFF) {
+      // Preserve non-BMP UTF-16 surrogate pairs (e.g. emoji in paths).
+      bytes.add(utf8.encode(input.substring(i, i + 2)));
+      i += 1;
+      continue;
     }
     bytes.add(utf8.encode(input[i]));
   }

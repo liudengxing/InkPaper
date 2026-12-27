@@ -3,8 +3,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:inkpaper/platform/app_storage.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 /// 录音文件的私有存储：
 /// `<documents>/recordings/<recordingId>.wav`（方案 6.1）。
@@ -14,8 +14,7 @@ import 'package:path_provider/path_provider.dart';
 class RecordingStorageService {
   RecordingStorageService({
     Future<Directory> Function()? documentsDirectory,
-  }) : _documentsDirectory =
-            documentsDirectory ?? getApplicationDocumentsDirectory;
+  }) : _documentsDirectory = documentsDirectory ?? getAppDataDirectory;
 
   final Future<Directory> Function() _documentsDirectory;
 

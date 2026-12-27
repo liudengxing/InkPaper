@@ -13,6 +13,7 @@ import 'package:inkpaper/utils/image_cache_manager.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
 import 'package:inkpaper/utils/image_utils.dart';
 import 'package:inkpaper/utils/live_photo_utils.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -269,7 +270,7 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
 
       if (uriString.startsWith('file://')) {
         final fileImage = FileImage(
-          File(uriString.replaceFirst('file://', '')),
+          File(localPathFromFileUri(uriString)),
         );
         if (maxWidth == null) {
           return fileImage;
@@ -298,7 +299,7 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
     final cachedAttachment =
         AttachmentCache.instance.pathFor(_currentImagePath);
     if (cachedAttachment != null) {
-      return 'file://$cachedAttachment';
+      return toLocalFileUri(cachedAttachment);
     }
 
     if (_currentImagePath.startsWith('http://') ||

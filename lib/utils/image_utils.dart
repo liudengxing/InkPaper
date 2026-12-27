@@ -10,6 +10,7 @@ import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
 import 'package:inkpaper/config/asset_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/utils/image_cache_manager.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -116,7 +117,7 @@ class ImageUtils {
     String? downloadImageFailed,
   }) async {
     if (imageUrl.startsWith('file://')) {
-      final file = File(Uri.parse(imageUrl).toFilePath());
+      final file = File(localPathFromFileUri(imageUrl));
       if (await file.exists()) {
         return file.readAsBytes();
       }
@@ -502,7 +503,7 @@ class ImageUtils {
   static File? _existingLocalFile(String source) {
     try {
       final candidates = <String>[
-        if (source.startsWith('file://')) Uri.parse(source).toFilePath(),
+        if (source.startsWith('file://')) localPathFromFileUri(source),
         source,
       ];
       for (final path in candidates) {

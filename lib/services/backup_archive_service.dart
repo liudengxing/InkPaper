@@ -270,7 +270,7 @@ class BackupArchiveService {
   }
 
   static Future<Directory> _defaultRecordingsDirectory() async {
-    final docs = await getApplicationDocumentsDirectory();
+    final docs = await getAppDataDirectory();
     return Directory('${docs.path}/recordings');
   }
 

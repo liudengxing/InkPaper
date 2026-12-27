@@ -6,9 +6,13 @@
 // 下载与安装 Intent。视觉沿用纸本设置语言（低圆角、发丝描边、无 Material 蓝）。
 // ============================================================================
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/platform/desktop_update_service.dart';
+import 'package:inkpaper/platform/desktop_window_service.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/services/update_check_service.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -44,6 +48,7 @@ Future<bool> showDesktopUpdateDialog(
   DesktopUpdateInfo info, {
   DesktopUpdateService? service,
   VoidCallback? onPostpone,
+  Future<void> Function()? onExitForInstall,
 }) async {
   final launched = await showDialog<bool>(
     context: context,
@@ -52,6 +57,7 @@ Future<bool> showDesktopUpdateDialog(
       info: info,
       service: service ?? DesktopUpdateService.instance,
       onPostpone: onPostpone,
+      onExitForInstall: onExitForInstall,
     ),
   );
   return launched ?? false;
@@ -64,11 +70,13 @@ class _DesktopUpdateDialog extends StatefulWidget {
     required this.info,
     required this.service,
     this.onPostpone,
+    this.onExitForInstall,
   });
 
   final DesktopUpdateInfo info;
   final DesktopUpdateService service;
   final VoidCallback? onPostpone;
+  final Future<void> Function()? onExitForInstall;
 
   @override
   State<_DesktopUpdateDialog> createState() => _DesktopUpdateDialogState();
@@ -231,12 +239,14 @@ class _DesktopUpdateDialogState extends State<_DesktopUpdateDialog> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: <Widget>[
                   TextButton(
-                    onPressed: _working
-                        ? null
-                        : () {
-                            Navigator.of(context).pop(false);
-                            widget.onPostpone?.call();
-                          },
+                    onPressed: _phase == _DesktopUpdatePhase.downloading
+                        ? () => widget.service.cancel()
+                        : _working
+                            ? null
+                            : () {
+                                Navigator.of(context).pop(false);
+                                widget.onPostpone?.call();
+                              },
                     style: TextButton.styleFrom(
                       foregroundColor: muted,
                       minimumSize: const Size(0, 36),
@@ -245,7 +255,11 @@ class _DesktopUpdateDialogState extends State<_DesktopUpdateDialog> {
                         borderRadius: BorderRadius.circular(8),
                       ),
                     ),
-                    child: const Text('稍后再说'),
+                    child: Text(
+                      _phase == _DesktopUpdatePhase.downloading
+                          ? '取消下载'
+                          : '稍后再说',
+                    ),
                   ),
                   const SizedBox(width: 8),
                   FilledButton(
@@ -361,6 +375,15 @@ class _DesktopUpdateDialogState extends State<_DesktopUpdateDialog> {
       return;
     }
     if (!download.ok || download.installerPath == null) {
+      if (download.cancelled) {
+        setState(() {
+          _phase = _DesktopUpdatePhase.idle;
+          _received = 0;
+          _total = null;
+          _error = null;
+        });
+        return;
+      }
       setState(() {
         _phase = _DesktopUpdatePhase.error;
         _error = download.error ?? '下载失败，请稍后重试';
@@ -382,6 +405,13 @@ class _DesktopUpdateDialogState extends State<_DesktopUpdateDialog> {
       return;
     }
     Navigator.of(context).pop(true);
+    final exitCallback = widget.onExitForInstall ??
+        (PlatformCapabilities.isWindows
+            ? DesktopWindowService.instance.forceExit
+            : null);
+    if (exitCallback != null) {
+      unawaited(exitCallback());
+    }
   }
 
   static String? _formatBytes(int? bytes) {

@@ -128,6 +128,7 @@ class LocalVoiceInputService {
 
   LocalSpeechEngine? _engine;
   Future<LocalSpeechEngine?>? _loadingFuture;
+  bool _disposed = false;
 
   /// 当前引擎身份指纹（ID + 修订 + 完整参数），同 ID 调参时才换引擎（修复 07）。
   String? _engineKey;
@@ -289,6 +290,9 @@ class LocalVoiceInputService {
   /// 确保模型就绪、引擎已加载；并发调用自动复用同一次加载，失败返回 null
   /// （原因见 [needsModelDownload]）。
   Future<LocalSpeechEngine?> ensureEngine() {
+    if (_disposed) {
+      return Future<LocalSpeechEngine?>.value();
+    }
     final inFlight = _loadingFuture;
     if (inFlight != null) {
       return inFlight;
@@ -304,6 +308,9 @@ class LocalVoiceInputService {
   }
 
   Future<LocalSpeechEngine?> _ensureEngineImpl() async {
+    if (_disposed) {
+      return null;
+    }
     final previousDescriptor = _resolvedDescriptor;
     _lastError = null;
     _fallbackNotice = null;
@@ -320,6 +327,9 @@ class LocalVoiceInputService {
       _lastError = '模型解析失败：$e';
       return null;
     }
+    if (_disposed) {
+      return null;
+    }
     if (candidates.isEmpty) {
       _needsModelDownload = true;
       return null;
@@ -332,6 +342,9 @@ class LocalVoiceInputService {
       if (_engineFingerprint(leading) == _engineKey &&
           await _modelStore.isInstalled(leading)) {
         final path = await _modelStore.installedPath(leading);
+        if (_disposed) {
+          return null;
+        }
         if (path != null) {
           _useResolved(leading, path);
           return _engine;
@@ -342,6 +355,9 @@ class LocalVoiceInputService {
     final verifiedPaths = <String, bool>{};
     Object? lastFailure;
     for (var i = 0; i < candidates.length; i++) {
+      if (_disposed) {
+        return null;
+      }
       final descriptor = candidates[i];
       final isFallback = i > 0;
 
@@ -358,6 +374,9 @@ class LocalVoiceInputService {
       String? vadPath;
       if (descriptor.recognizerFamily == 'sense-voice') {
         vadPath = await _vadStore.readyPath();
+        if (_disposed) {
+          return null;
+        }
         if (vadPath == null) {
           lastFailure = '多语言模型缺少 Silero VAD 权重';
           debugPrint('LocalVoiceInputService: 多语言模型缺少 VAD 权重，尝试下一个模型');
@@ -371,6 +390,9 @@ class LocalVoiceInputService {
       } on Object catch (e) {
         debugPrint('LocalVoiceInputService: 解析模型失败 $e');
         _lastError = '模型解析失败：$e';
+        return null;
+      }
+      if (_disposed) {
         return null;
       }
       if (dirPath == null) {
@@ -389,6 +411,9 @@ class LocalVoiceInputService {
         } on Object catch (e) {
           debugPrint('LocalVoiceInputService: 解析模型失败 $e');
           _lastError = '模型解析失败：$e';
+          return null;
+        }
+        if (_disposed) {
           return null;
         }
         verifiedPaths[verifyKey] = verified;
@@ -414,6 +439,10 @@ class LocalVoiceInputService {
       try {
         final config = _buildConfig(descriptor, dirPath, vadPath: vadPath);
         final engine = _loadEngine(config);
+        if (_disposed) {
+          _disposeEngineOnce(engine);
+          return null;
+        }
         final old = _engine;
         _engine = engine;
         _engineKey = key;
@@ -587,16 +616,21 @@ class LocalVoiceInputService {
   }
 
   void dispose() {
+    _disposed = true;
     final current = _engine;
     _engine = null;
     _engineKey = null;
     if (current != null) {
-      _disposeEngineOnce(current);
+      _retireEngine(current);
     }
     for (final e in _retiredEngines.toList()) {
-      _disposeEngineOnce(e);
+      final tracker = speechEngineSessionTrackerFor(e);
+      if (tracker.activeSessions <= 0) {
+        _disposeRetiredEngine(e);
+      } else {
+        tracker.onAllSessionsReleased = () => _disposeRetiredEngine(e);
+      }
     }
-    _retiredEngines.clear();
     if (_ownsCatalogService) {
       _catalogService?.dispose();
       _catalogService = null;

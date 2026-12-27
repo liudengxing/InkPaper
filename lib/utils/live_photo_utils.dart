@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:inkpaper/utils/local_file_uri.dart';
+
 /// 从 Motion Photo（动图 / Live 图）里解析出来的动态片段。
 class MotionPhotoData {
   const MotionPhotoData({
@@ -35,7 +37,7 @@ class LivePhotoUtils {
 
   /// 一张图片对应的动图文件路径（约定式，无需改数据模型）。
   static String videoPathFor(String imagePath) {
-    final normalized = imagePath.replaceFirst('file://', '');
+    final normalized = localPathFromFileUri(imagePath);
     final dot = normalized.lastIndexOf('.');
     final separator = normalized.lastIndexOf(RegExp(r'[/\\]'));
     if (dot <= separator) {
@@ -75,7 +77,7 @@ class LivePhotoUtils {
       return false;
     }
     try {
-      final file = File(imagePath.replaceFirst('file://', ''));
+      final file = File(localPathFromFileUri(imagePath));
       if (!file.existsSync()) {
         return false;
       }

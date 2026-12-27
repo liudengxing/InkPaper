@@ -633,7 +633,10 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: GestureDetector(
-          onTap: () => _handleImageTap(context, imagePath),
+          onTap: () => _handleImageTap(
+            context,
+            toLocalFileUri(cachedAttachment.path),
+          ),
           onLongPress: () => _showImageSaveDialog(
             context,
             toLocalFileUri(cachedAttachment.path),
@@ -891,20 +894,35 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
     final imagePaths = MemosContentHelper.extractMarkdownImagePaths(
       widget.content,
     );
+    String normalizePath(String path) {
+      final cached = AttachmentCache.instance.pathFor(path);
+      if (cached != null) {
+        return toLocalFileUri(cached);
+      }
+      if (path.toLowerCase().startsWith('file://')) {
+        return toLocalFileUri(path);
+      }
+      return path;
+    }
+
+    final normalizedTarget = normalizePath(imagePath);
     final uniquePaths = <String>[];
     for (final path in imagePaths) {
-      if (!uniquePaths.contains(path)) {
-        uniquePaths.add(path);
+      final normalized = normalizePath(path);
+      if (!uniquePaths.contains(normalized)) {
+        uniquePaths.add(normalized);
       }
     }
-    if (!uniquePaths.contains(imagePath)) {
-      uniquePaths.add(imagePath);
+    if (!uniquePaths.contains(normalizedTarget)) {
+      uniquePaths.add(normalizedTarget);
     }
 
     ImageViewerScreen.open(
       context,
       imagePaths: uniquePaths,
-      initialIndex: uniquePaths.indexOf(imagePath).clamp(0, uniquePaths.length),
+      initialIndex: uniquePaths
+          .indexOf(normalizedTarget)
+          .clamp(0, uniquePaths.length - 1),
     );
   }
 

@@ -75,7 +75,7 @@ class StartupUpdateService {
     DateTime? postponeUntil,
     DateTime? now,
   }) {
-    if (compareVersions(latestVersion, currentVersion) <= 0) {
+    if (compareSemVer(latestVersion, currentVersion) <= 0) {
       return false;
     }
     return skippedVersion != latestVersion ||

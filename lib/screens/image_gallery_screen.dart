@@ -12,6 +12,7 @@ import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/image_cache_manager.dart';
 import 'package:inkpaper/utils/image_decode_width.dart';
+import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -210,7 +211,7 @@ class _GalleryTile extends StatelessWidget {
     }
 
     if (path.startsWith('file://')) {
-      final filePath = path.replaceFirst('file://', '');
+      final filePath = localPathFromFileUri(path);
       // 未生成缩略图时挂后台补齐，下次进入直接命中
       final thumb = ThumbCache.instance.lookup(filePath);
       if (thumb == null) {

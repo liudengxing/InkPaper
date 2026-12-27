@@ -315,6 +315,9 @@ class _DesktopShellState extends State<DesktopShell>
       if (provider.webDavConfig.enabled && provider.webDavConfig.isValid) {
         try {
           final stats = await provider.syncWithWebDav();
+          if (stats != null && stats.rateLimited) {
+            return;
+          }
           if (stats != null && stats.errors > 0) {
             throw StateError('WebDAV 同步完成但包含 ${stats.errors} 个错误');
           }

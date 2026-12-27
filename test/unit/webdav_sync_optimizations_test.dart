@@ -345,4 +345,54 @@ void main() {
       expect(restore.isSync, isFalse);
     });
   });
+
+  group('syncSnapshotShardKey and SyncAssetRef bundle', () {
+    test('syncSnapshotShardKey is deterministic single lowercase hex char', () {
+      final hexChar = RegExp(r'^[0-9a-f]$');
+      for (final id in const <String>['note-1', 'note-2', 'abc', '中文笔记']) {
+        final key = syncSnapshotShardKey(id);
+        expect(key, matches(hexChar));
+        expect(syncSnapshotShardKey(id), key);
+      }
+    });
+
+    test('SyncAssetRef bundle roundtrips through SyncNoteFile json', () {
+      final now = DateTime.utc(2026, 12, 27, 6);
+      final note = SyncNoteFile(
+        id: 'n-bundle',
+        content: '![img](file:///tmp/a.png)',
+        createdAt: now,
+        updatedAt: now,
+        tags: const <String>[],
+        isPinned: false,
+        reminderTime: null,
+        deleted: false,
+        deletedAt: null,
+        hash: 'a' * 40,
+        deviceId: 'dev-1',
+        rev: 1,
+        assets: const <SyncAssetRef>[
+          SyncAssetRef(
+            ref: 'file:///tmp/a.png',
+            name: '0123456789abcdef01234567.png',
+            size: 123,
+            bundle: 'bundle_2026-12-27_0.zip',
+          ),
+          SyncAssetRef(
+            ref: 'file:///tmp/b.png',
+            name: 'fedcba9876543210fedcba98.png',
+            size: 456,
+          ),
+        ],
+      );
+
+      final json = note.toJson();
+      final decoded = SyncNoteFile.fromJson(json);
+      expect(decoded.assets, hasLength(2));
+      expect(decoded.assets[0].bundle, 'bundle_2026-12-27_0.zip');
+      expect(decoded.assets[1].bundle, isNull);
+      final rawAssets = json['assets'] as List<dynamic>;
+      expect((rawAssets[1] as Map).containsKey('bundle'), isFalse);
+    });
+  });
 }

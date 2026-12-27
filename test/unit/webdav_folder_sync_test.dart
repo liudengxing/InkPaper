@@ -1218,7 +1218,7 @@ void main() {
     );
   });
 
-  test('批量快照上传下载往返：A→B 全量走 snapshot.json.gz，后续 B 单条编辑可回传 A', () async {
+  test('批量分片快照上传下载往返：A→B 全量走 snapshots/*.json.gz，后续 B 单条编辑可回传 A', () async {
     useMachine(rootA, dbA);
     final db = DatabaseService();
     for (var i = 1; i <= 4; i++) {
@@ -1238,7 +1238,14 @@ void main() {
 
     expect(upA.errors, 0);
     expect(upA.uploaded, 4);
-    expect(dav.uploads, contains('/InkPaper/sync/snapshot.json.gz'));
+    final uploadedShards = dav.uploads
+        .where(
+          (path) =>
+              path.startsWith('/InkPaper/sync/snapshots/') &&
+              path.endsWith('.json.gz'),
+        )
+        .toList();
+    expect(uploadedShards, isNotEmpty);
     expect(
       dav.uploads.where((path) => path.startsWith('/InkPaper/sync/notes/')),
       isEmpty,
@@ -1259,7 +1266,14 @@ void main() {
 
     expect(downB.errors, 0);
     expect(downB.downloaded, 4);
-    expect(dav.binaryDownloads, contains('/InkPaper/sync/snapshot.json.gz'));
+    expect(
+      dav.binaryDownloads.where(
+        (path) =>
+            path.startsWith('/InkPaper/sync/snapshots/') &&
+            path.endsWith('.json.gz'),
+      ),
+      isNotEmpty,
+    );
     expect(
       dav.downloads.where((path) => path.startsWith('/InkPaper/sync/notes/')),
       isEmpty,
@@ -1302,6 +1316,225 @@ void main() {
     expect(pullA.errors, 0);
     expect(pullA.downloaded, 1);
     expect((await activeNotes())['note-1']!.content, 'B 修改后的快照笔记 1');
+  });
+
+  test('旧版 sync/snapshot.json.gz 向后兼容回退下载', () async {
+    final now = DateTime.utc(2026, 12, 20, 10, 1);
+    final legacyNotes = <String, dynamic>{};
+    final manifestNotes = <String, dynamic>{};
+    for (var i = 1; i <= 4; i++) {
+      final id = 'legacy-$i';
+      final content = '旧快照笔记 $i';
+      final hash = syncNoteHash(
+        content: content,
+        isPinned: false,
+        tags: const <String>[],
+      );
+      legacyNotes[id] = SyncNoteFile(
+        id: id,
+        content: content,
+        createdAt: now,
+        updatedAt: now,
+        tags: const <String>[],
+        isPinned: false,
+        reminderTime: null,
+        deleted: false,
+        deletedAt: null,
+        hash: hash,
+        deviceId: 'legacy-device',
+        rev: 1,
+        assets: const <SyncAssetRef>[],
+      ).toJson();
+      manifestNotes[id] = RemoteNoteEntry(
+        hash: hash,
+        updatedAt: now,
+        deleted: false,
+        deviceId: 'legacy-device',
+        rev: 1,
+      ).toJson();
+    }
+    dav.files[manifestPath] = utf8.encode(
+      jsonEncode(<String, dynamic>{
+        'protocol': WebDavFolderSyncEngine.protocolVersion,
+        'updatedAt': now.toIso8601String(),
+        'updatedBy': 'legacy-device',
+        'devices': <String, dynamic>{},
+        'notes': manifestNotes,
+      }),
+    );
+    dav.files['/InkPaper/sync/snapshot.json.gz'] = gzip.encode(
+      utf8.encode(
+        jsonEncode(<String, dynamic>{
+          'protocol': WebDavFolderSyncEngine.protocolVersion,
+          'updatedAt': now.toIso8601String(),
+          'notes': legacyNotes,
+        }),
+      ),
+    );
+
+    useMachine(rootB, dbB);
+    dav.downloads.clear();
+    dav.binaryDownloads.clear();
+    final downB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 20, 10, 2),
+      snapshotThreshold: 10,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(downB.errors, 0);
+    expect(downB.downloaded, 4);
+    expect(dav.binaryDownloads, contains('/InkPaper/sync/snapshot.json.gz'));
+    final notesB = await activeNotes();
+    expect(
+      notesB.keys.toSet(),
+      {'legacy-1', 'legacy-2', 'legacy-3', 'legacy-4'},
+    );
+    for (var i = 1; i <= 4; i++) {
+      expect(notesB['legacy-$i']!.content, '旧快照笔记 $i');
+    }
+  });
+
+  test('自动快照整理：单条 notes/*.json 达到阈值后合并进分片并清理旧单条', () async {
+    useMachine(rootA, dbA);
+    final db = DatabaseService();
+    for (var i = 1; i <= 4; i++) {
+      await db.saveNote(makeNote('cmp-$i', '整理笔记 $i'));
+    }
+
+    dav.deletions.clear();
+    final upA = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      snapshotThreshold: 10,
+      compactionThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(upA.errors, 0);
+    expect(upA.uploaded, 4);
+    expect(
+      dav.files.keys.where((k) => k.startsWith('/InkPaper/sync/notes/')),
+      isEmpty,
+    );
+    expect(
+      dav.files.keys.where(
+        (k) =>
+            k.startsWith('/InkPaper/sync/snapshots/') && k.endsWith('.json.gz'),
+      ),
+      isNotEmpty,
+    );
+    expect(
+      dav.deletions.where((k) => k.startsWith('/InkPaper/sync/notes/')).length,
+      4,
+    );
+
+    useMachine(rootB, dbB);
+    final downB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 20, 10, 2),
+      snapshotThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(downB.errors, 0);
+    expect(downB.downloaded, 4);
+    final notesB = await activeNotes();
+    for (var i = 1; i <= 4; i++) {
+      expect(notesB['cmp-$i']!.content, '整理笔记 $i');
+    }
+  });
+
+  test('批量附件 Zip 打包：A 上传 1 个 zip，B 解压还原全部 4 张图片', () async {
+    useMachine(rootA, dbA);
+    final imagesDir = Directory(p.join(rootA.path, 'images'))
+      ..createSync(recursive: true);
+    final expectedByName = <String, List<int>>{};
+    final refs = <String>[];
+    for (var i = 0; i < 4; i++) {
+      final bytes = Uint8List.fromList(<int>[..._tinyPng, i]);
+      final file = File(p.join(imagesDir.path, 'bundle_img_$i.png'))
+        ..writeAsBytesSync(bytes);
+      final digest = sha1.convert(bytes).toString().substring(0, 24);
+      expectedByName['$digest.png'] = bytes;
+      refs.add('file://${file.path}');
+    }
+
+    final db = DatabaseService();
+    await db.saveNote(makeNote('b-1', '图1 ![a](${refs[0]}) ![b](${refs[1]})'));
+    await db.saveNote(makeNote('b-2', '图2 ![c](${refs[2]})'));
+    await db.saveNote(makeNote('b-3', '图3 ![d](${refs[3]})'));
+
+    dav.uploads.clear();
+    final upA = await WebDavFolderSyncEngine(
+      dav,
+      db,
+      stateFilePath: p.join(rootA.path, 'sync_state.json'),
+      deviceName: 'PC-A',
+      clock: () => DateTime(2026, 12, 20, 10, 1),
+      snapshotThreshold: 3,
+      assetBundleThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(upA.errors, 0);
+    expect(upA.uploaded, 3);
+    expect(upA.resourceUploaded, 4);
+    final bundleUploads = dav.uploads
+        .where(
+          (path) =>
+              path.startsWith('/InkPaper/sync/asset_bundles/') &&
+              path.endsWith('.zip'),
+        )
+        .toList();
+    expect(bundleUploads, hasLength(1));
+    expect(
+      dav.uploads.where((path) => path.startsWith('/InkPaper/sync/assets/')),
+      isEmpty,
+    );
+
+    useMachine(rootB, dbB);
+    dav.binaryDownloads.clear();
+    final downB = await WebDavFolderSyncEngine(
+      dav,
+      DatabaseService(),
+      stateFilePath: p.join(rootB.path, 'sync_state.json'),
+      deviceName: 'PC-B',
+      clock: () => DateTime(2026, 12, 20, 10, 2),
+      snapshotThreshold: 3,
+      assetBundleThreshold: 3,
+      requestPacingDelay: Duration.zero,
+    ).sync();
+
+    expect(downB.errors, 0);
+    expect(downB.downloaded, 3);
+    expect(
+      dav.binaryDownloads.where(
+        (path) => path.startsWith('/InkPaper/sync/asset_bundles/'),
+      ),
+      hasLength(1),
+    );
+    expect(
+      dav.binaryDownloads.where(
+        (path) => path.startsWith('/InkPaper/sync/assets/'),
+      ),
+      isEmpty,
+    );
+
+    for (final entry in expectedByName.entries) {
+      final restored = File(p.join(rootB.path, 'images', 'sync_${entry.key}'));
+      expect(restored.existsSync(), isTrue, reason: entry.key);
+      expect(restored.readAsBytesSync(), entry.value, reason: entry.key);
+    }
   });
 
   test('lowRequestMode 与坚果云自动检测：单条新增上传不探测远端 notes/*.json', () async {

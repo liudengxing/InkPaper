@@ -28,4 +28,10 @@ class WebDavStore {
 
   /// 最近一次备份/恢复的结果，供设置页常驻展示（持久化在 SharedPreferences）。
   WebDavTransferResult? lastResult;
+
+  /// 触发 HTTP 503/429 限流后的后台静默续传定时器。
+  Timer? rateLimitResumeTimer;
+
+  /// 预计下次自动静默续传的时间（null 表示当前无待续传计划）。
+  DateTime? rateLimitResumeAt;
 }

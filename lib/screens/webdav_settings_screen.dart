@@ -404,7 +404,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
               ],
             ),
             if (provider.lastWebDavResult != null)
-              _buildLastResultCard(provider.lastWebDavResult!),
+              _buildLastResultCard(
+                provider.lastWebDavResult!,
+                rateLimitResumeAt: provider.webDavRateLimitResumeAt,
+              ),
             SettingsSection(
               title: l10n?.timedBackupSettings ?? '定时备份',
               children: [
@@ -723,7 +726,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     );
   }
 
-  Widget _buildLastResultCard(WebDavTransferResult result) {
+  Widget _buildLastResultCard(
+    WebDavTransferResult result, {
+    DateTime? rateLimitResumeAt,
+  }) {
     final failed = !result.success;
     final theme = Theme.of(context);
     final statusColor = failed
@@ -850,6 +856,19 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                             fontSize: 11.5,
                             height: 1.5,
                             color: statusColor,
+                          ),
+                        ),
+                      ],
+                      if (result.rateLimited &&
+                          rateLimitResumeAt != null &&
+                          rateLimitResumeAt.isAfter(DateTime.now())) ...[
+                        const SizedBox(height: 5),
+                        Text(
+                          '预计 ${rateLimitResumeAt.hour.toString().padLeft(2, '0')}:${rateLimitResumeAt.minute.toString().padLeft(2, '0')} 自动静默续传（也可稍后手动点击重试）',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.5,
+                            color: SettingsPalette.value(context),
                           ),
                         ),
                       ],

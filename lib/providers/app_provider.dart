@@ -2638,6 +2638,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _mounted = false;
     // ✅ dispose 时重置启动备份标志
     _stopWebDavAutoBackup(resetStartupFlag: true);
+    _cancelWebDavRateLimitResume();
     super.dispose();
   }
 
@@ -2987,6 +2988,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         }
       }
 
+      if (!config.enabled || !config.isValid) {
+        _cancelWebDavRateLimitResume();
+      }
+
       notifyListeners();
     } on Object {
       rethrow;
@@ -3088,6 +3093,41 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   // 恢复使用临时客户端，不能再只靠同一个同步引擎的状态避免并发。
   bool _webDavTransferActive = false;
 
+  /// HTTP 503/429 限流后的后台静默续传冷却时长。
+  static const Duration webDavRateLimitCooldown = Duration(minutes: 25);
+
+  /// 预计下次限流自动静默续传的时间（null 表示当前无待续传计划）。
+  DateTime? get webDavRateLimitResumeAt => _webDavStore.rateLimitResumeAt;
+
+  void _scheduleWebDavRateLimitResume({Duration? delay}) {
+    _webDavStore.rateLimitResumeTimer?.cancel();
+    final effectiveDelay = delay ?? webDavRateLimitCooldown;
+    _webDavStore.rateLimitResumeAt = DateTime.now().add(effectiveDelay);
+    notifyListeners();
+    _webDavStore.rateLimitResumeTimer = Timer(effectiveDelay, () {
+      _webDavStore.rateLimitResumeTimer = null;
+      _webDavStore.rateLimitResumeAt = null;
+      notifyListeners();
+      if (_mounted &&
+          _webDavStore.config.enabled &&
+          _webDavStore.config.isValid &&
+          !_webDavTransferActive) {
+        unawaited(syncWithWebDav());
+      }
+    });
+  }
+
+  void _cancelWebDavRateLimitResume() {
+    _webDavStore.rateLimitResumeTimer?.cancel();
+    _webDavStore.rateLimitResumeTimer = null;
+    if (_webDavStore.rateLimitResumeAt != null) {
+      _webDavStore.rateLimitResumeAt = null;
+      if (_mounted) {
+        notifyListeners();
+      }
+    }
+  }
+
   bool _hasSameWebDavConfigFields(WebDavConfig a, WebDavConfig b) =>
       a.serverUrl == b.serverUrl &&
       a.username == b.username &&
@@ -3183,9 +3223,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await refreshLoadedNotesWindow();
 
       // 单条失败或限流暂停时保留上次完整成功时间，仍将统计交给界面展示。
-      if (stats.errors > 0 || stats.rateLimited) {
+      if (stats.rateLimited) {
+        _scheduleWebDavRateLimitResume();
         return stats;
       }
+      if (stats.errors > 0) {
+        return stats;
+      }
+      _cancelWebDavRateLimitResume();
 
       // 更新最后同步时间（跳过初始化，只更新时间戳）
       final updatedConfig = _webDavStore.config.copyWith(

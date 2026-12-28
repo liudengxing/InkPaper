@@ -94,9 +94,9 @@ class _FixedApiClient extends AnalyticsApiClient {
 /// 传入的是 `当前 retry_count + 1`，所以第 1 次失败 = 30s × 2^0 = 30s：
 /// 30 → 60 → 120 → 240 → 480 → 960 → 1920 秒（指数到 6 即封顶）。
 ///
-/// 因此 `retryMaxExponent = 6` 让名义值上限停在 30s × 64 = 32 分钟，常规路径
-/// **碰不到** `retryMaxDelay`（1 小时）。那是防御性兜底分支，不是渐近线；
-/// 测试按这个真实形态断言，不把 1h 当成必然到达的值。
+/// 因此 `retryMaxExponent = 6` 让名义值上限停在 30s × 64 = 32 分钟，与
+/// `retryMaxDelay`（32 分钟）一致；±20% 抖动后实际值最高约 38.4 分钟。
+/// 测试按这个真实形态断言（名义封顶 + 抖动上界），不把上限当成必然到达的值。
 int _specNominalDelayMs(int attempt) {
   final exponent = (attempt - 1).clamp(0, AnalyticsConfig.retryMaxExponent);
   var delayMs = AnalyticsConfig.retryBaseDelay.inMilliseconds * (1 << exponent);
@@ -538,7 +538,7 @@ void main() {
       expect(kept.nextRetryAt!.isAfter(clock.now().toUtc()), isTrue);
     });
 
-    test('指数退避：持续失败时逐次增长，且始终不超过 1h 上限', () async {
+    test('指数退避：持续失败时逐次增长，且始终不超过 32min 名义上限（含抖动）', () async {
       final client = _FixedApiClient(
         const AnalyticsUploadOutcome(
           status: AnalyticsUploadStatus.serverUnavailable,
@@ -561,10 +561,13 @@ void main() {
         expect(event.retryCount, attempt);
         final delay = event.nextRetryAt!.difference(before);
         delays.add(delay);
+        final maxJittered = (AnalyticsConfig.retryMaxDelay.inMilliseconds *
+                (1 + AnalyticsConfig.retryJitterRatio))
+            .ceil();
         expect(
           delay.inMilliseconds,
-          lessThanOrEqualTo(AnalyticsConfig.retryMaxDelay.inMilliseconds),
-          reason: '第 $attempt 次退避 $delay 超过 1h 上限',
+          lessThanOrEqualTo(maxJittered),
+          reason: '第 $attempt 次退避 $delay 超过 32min 名义上限 + 抖动',
         );
         clock.advance(delay + const Duration(seconds: 1));
       }
@@ -589,7 +592,7 @@ void main() {
       // 规格 §7 原文：首次 30s（retryBaseDelay），随后逐次翻倍。
       // 实现实测：首次**确实**是 30s（`exponent = (attempt-1).clamp(0,6)`，
       // 第 1 次 2^0 = 30s），之后 60/120/240/480… 逐次翻倍，
-      // 指数在 2^6 封顶（≈32 分钟），因此**碰不到** retryMaxDelay(1h) 兜底。
+      // 指数在 2^6 封顶（≈32 分钟），名义上限就是 retryMaxDelay（32min）。
       //
       // 原先这条被写成「保留为失败用例」，理由是误以为首次是 60s；实测修正后
       // 它与规格一致，改为正常断言，并把封顶形态一并钉住。

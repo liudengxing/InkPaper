@@ -47,7 +47,7 @@ class AnalyticsUploadReport {
 /// - **部分成功**：HTTP 200 时只删 `accepted` 与「永久失败」的条目，
 ///   `rejected` 里可重试的条目按 `index` 单独退避，**绝不整批删除**；
 /// - **失败不丢**：网络异常 / 超时 / 503 / 4xx / 坏响应一律整批保留；
-/// - **退避**：30s 起翻倍，上限 1h，±20% 抖动，避免同时唤醒打爆服务端。
+/// - **退避**：30s 起翻倍，名义值上限 32min，±20% 抖动，避免同时唤醒打爆服务端。
 class AnalyticsUploader {
   AnalyticsUploader({
     required AnalyticsEventRepository repository,
@@ -495,7 +495,7 @@ class AnalyticsUploader {
     return batch.length;
   }
 
-  /// 第 [attempt] 次失败后的重试时刻：`30s * 2^(attempt-1)`，上限 1h，±20% 抖动。
+  /// 第 [attempt] 次失败后的重试时刻：`30s * 2^(attempt-1)`，名义上限 32min，±20% 抖动。
   DateTime _nextRetryAt(int attempt) {
     final exponent = (attempt - 1).clamp(0, AnalyticsConfig.retryMaxExponent);
     var delayMs = AnalyticsConfig.retryBaseDelay.inMilliseconds *

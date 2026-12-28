@@ -8,6 +8,8 @@
 /// 接口字段与错误码见 `docs/云开发/匿名统计/匿名统计产品契约.md`。
 library;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
 /// 统计接口与队列的配置。
 class AnalyticsConfig {
   const AnalyticsConfig._();
@@ -17,8 +19,19 @@ class AnalyticsConfig {
   // ---------------------------------------------------------------------------
 
   /// CloudBase 网关上的统计上报端点（第一阶段已上线，本阶段不改动服务端）。
-  static const String endpoint =
+  static const String productionEndpoint =
       'https://central-barracuda-d5daen37f78d46-1300216280.ap-shanghai.app.tcloudbase.com/api/stat';
+
+  /// 统计上报端点。
+  ///
+  /// 仅 Debug 构建允许通过 `--dart-define=ANALYTICS_TEST_ENDPOINT=...` 覆盖到隔离的
+  /// QA 应用；Release/Profile 恒定使用 [productionEndpoint]，避免误把测试流量发到别处。
+  static const String endpoint = kDebugMode
+      ? String.fromEnvironment(
+          'ANALYTICS_TEST_ENDPOINT',
+          defaultValue: productionEndpoint,
+        )
+      : productionEndpoint;
 
   /// 平台标识。当前只支持 `android`：服务端会拒绝其他取值（`INVALID_PLATFORM`），
   /// 开发期的 Mock（`tool/mock_stat_server.dart`）也已收窄为 `^android$`，
@@ -67,9 +80,11 @@ class AnalyticsConfig {
   // ---------------------------------------------------------------------------
 
   static const Duration retryBaseDelay = Duration(seconds: 30);
-  static const Duration retryMaxDelay = Duration(hours: 1);
 
-  /// 连续失败到该次数后按 [retryMaxDelay] 兜底，不再继续翻倍。
+  /// 最大名义等待时间：30s × 2^6 = 32min，抖动另算（±20%）。
+  static const Duration retryMaxDelay = Duration(minutes: 32);
+
+  /// 连续失败到该次数后按 [retryMaxDelay] 封顶，不再继续翻倍。
   static const int retryMaxExponent = 6;
 
   /// 抖动比例（±20%），避免所有安装实例在同一秒重试。

@@ -19,6 +19,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- **🎁 Year-End Letter**: Unwrap the Home gift box and let AI reread your year to write you a heartfelt letter.
+- **🖥️ Windows Desktop App**: New three-pane paper workspace with live editing, tray quick-capture, and shortcuts.
+- **🔄 Cross-Device WebDAV Sync**: Automatic two-way sync across Android and Windows with live progress and conflict views.
+
+### Improved
+
+- **🖼️ Dynamic Photo Grid**: Home cards adapt columns to image count, using a clean 2x2 grid for four photos.
+- **⚡ Faster, Steadier Sync**: Faster large-library sync with low-request mode and automatic resume after rate limits.
+
+### Fixed
+
+- **🛠️ Stability & Performance**: Fixed known issues, improved stability and runtime efficiency.
+
+---
+
 ## [1.1.159] - 2026-12-24
 
 ### Added

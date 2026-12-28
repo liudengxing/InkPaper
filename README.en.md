@@ -12,7 +12,7 @@ InkPaper is a local-first note-taking app for **Android and Windows desktop**, s
 
 ## Current Version
 
-`1.1.159`
+`1.2.0`
 
 The current source has passed Android device installation checks. See the release page for public downloads.
 

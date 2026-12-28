@@ -1410,16 +1410,20 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     );
   }
 
-  /// AI 侧的头像：透明底的蓝色胖鲸鱼
+  /// AI 侧的头像：与首页右上角、空态一致的新版鲸鱼图标
   Widget _buildWhaleAvatar({bool dimmed = false}) {
+    final icon = Image.asset(
+      'assets/images/deepseek_logo.png',
+      width: 26,
+      height: 26,
+      fit: BoxFit.contain,
+      excludeFromSemantics: true,
+    );
     return SizedBox(
       width: 34,
       height: 34,
       child: Center(
-        child: DeepSeekWhale(
-          size: 26,
-          color: dimmed ? Colors.grey[400]! : DeepSeekWhale.brandBlue,
-        ),
+        child: dimmed ? Opacity(opacity: 0.45, child: icon) : icon,
       ),
     );
   }

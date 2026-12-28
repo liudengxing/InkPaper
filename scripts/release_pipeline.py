@@ -761,6 +761,8 @@ def run_publish(
                 clean_tag,
                 "--manifest",
                 str(resolved_manifest),
+                "--push-git",
+                "--notes-from-changelog",
                 "--verify-download",
                 "--dry-run",
             ]
@@ -790,6 +792,8 @@ def run_publish(
                 clean_tag,
                 "--manifest",
                 str(resolved_manifest),
+                "--push-git",
+                "--notes-from-changelog",
                 "--verify-download",
                 "--verify-retries",
                 "2",

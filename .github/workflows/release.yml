@@ -358,54 +358,6 @@ jobs:
           draft: false
           prerelease: false
 
-  # 大陆用户直连 GitHub 太慢，同步一份到 Gitee 镜像（代码 + tag + APK，不含 AAB）。
-  #
-  # 单独成 job 是为了能挂 concurrency：Gitee 的附件上传通道一次只能好好服务一个
-  # 50MB 的上传，两个 run 同时推时后一个的 APK 会被挤掉，Release 建好了资产却是
-  # 空的 —— 而 /releases/latest 已经指向它，用户点「更新」直接 404（1.1.83 就是这么
-  # 翻的车）。同一个 concurrency 组（gitee-sync，与 ci.yml 的 mirror 共用）下后来者
-  # 排队。隔离在镜像这一步的好处是：排队/取消都不会影响 GitHub Release 的发布，
-  # 最坏情况只是重跑一次镜像作业。
-  #
-  # Gitee 的附件上传在 Actions 机房里经常卡死，脚本内已加低速断开 + 重试，
-  # 这里再压一道 45 分钟上限，避免像 1.1.79 / 1.1.80 那样挂到 job 超时。
-  mirror-gitee:
-    name: Mirror to Gitee
-    runs-on: ubuntu-latest
-    needs: [prepare, publish]
-    if: ${{ inputs.dry_run != true }}
-    concurrency:
-      group: gitee-sync
-      cancel-in-progress: false
-    env:
-      # Gitee 镜像用；没配这个 secret 就只发 GitHub，不影响发版。
-      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-      TAG: ${{ needs.prepare.outputs.tag }}
-      # 机房到 Gitee 只有约 10 KB/s，50 MB 的 APK 在 CI 里必定传不完，
-      # 只同步代码/标签/Release 本体，安装包由本机 scripts/gitee_release.py 补传。
-      SKIP_ASSET_UPLOAD: '1'
-    steps:
-      - name: Skip (GITEE_TOKEN not configured)
-        if: env.GITEE_TOKEN == ''
-        run: echo 'GITEE_TOKEN 未配置，跳过 Gitee 镜像同步。'
-      # 镜像作业只拿产物，不需要构建缓存；checkout 要完整历史，脚本里要推 tag。
-      - uses: actions/checkout@v6
-        if: env.GITEE_TOKEN != ''
-        with:
-          fetch-depth: 0
-      - uses: actions/download-artifact@v7
-        if: env.GITEE_TOKEN != ''
-        with:
-          name: android-release
-          path: dist
-      # release_notes.md 也在 dist/ 里，Release 正文靠它。
-      - uses: actions/download-artifact@v7
-        if: env.GITEE_TOKEN != ''
-        with:
-          name: release-notes
-          path: dist
-      - name: Push code, tags and release to Gitee
-        if: env.GITEE_TOKEN != ''
-        shell: bash
-        timeout-minutes: 20
-        run: bash scripts/publish_gitee.sh
+# Gitee 镜像同步、Release 创建与安装包上传统一在本机执行（见 scripts/gitee_release.py
+# 与 dart tool/inkpaper.dart release-publish），不再通过 GitHub Actions 上传，
+# 避免机房到 Gitee 的带宽与限流限制。

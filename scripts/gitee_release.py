@@ -429,6 +429,98 @@ def prune_gitee_releases(token, owner, repo, keep, *, dry_run=False):
     return report
 
 
+def load_notes_from_changelog(tag, changelog_path=None):
+    """从本地 CHANGELOG.md 生成指定 tag 的发布说明（不访问 GitHub API）。"""
+    version = tag.lstrip('v').strip()
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import release_notes  # noqa: PLC0415
+
+    target = Path(changelog_path) if changelog_path else (
+        Path(__file__).resolve().parent.parent / 'CHANGELOG.md'
+    )
+    changelog = target.read_text(encoding='utf-8')
+    sections = release_notes.parse_sections(changelog)
+    if version not in sections:
+        raise RuntimeError('CHANGELOG.md 中未找到版本 %s 的发布说明' % version)
+    body = sections[version] or ('InkPaper ' + version)
+    return body + '\n\n' + release_notes.download_block(version)
+
+
+def push_git_to_gitee(token, owner, repo, tag, *, dry_run=False):
+    """将本地 main 与指定 tag 同步推送到 Gitee（临时 URL，不写入 .git/config）。"""
+    root = Path(__file__).resolve().parent.parent
+    refspecs = []
+    has_main = subprocess.run(
+        ['git', 'rev-parse', '--verify', '--quiet', 'refs/heads/main'],
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+    if has_main:
+        refspecs.append('+refs/heads/main:refs/heads/main')
+    has_tag = subprocess.run(
+        ['git', 'rev-parse', '--verify', '--quiet', 'refs/tags/' + tag],
+        cwd=root,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+    if has_tag:
+        refspecs.append('+refs/tags/%s:refs/tags/%s' % (tag, tag))
+    elif not dry_run:
+        raise RuntimeError('本地不存在标签 %s，无法推送到 Gitee' % tag)
+
+    if dry_run:
+        return {'dry_run': True, 'refspecs': refspecs, 'pushed': [], 'failed': []}
+
+    remote_url = 'https://%s:%s@gitee.com/%s/%s.git' % (
+        urllib.parse.quote(owner, safe=''),
+        urllib.parse.quote(token, safe=''),
+        owner,
+        repo,
+    )
+    pushed = []
+    failed = []
+    for refspec in refspecs:
+        ok = False
+        last_err = ''
+        for attempt in range(1, 4):
+            print('  git push gitee %s（第 %d 次）' % (refspec, attempt))
+            proc = subprocess.run(
+                [
+                    'git',
+                    '-c',
+                    'http.lowSpeedLimit=1024',
+                    '-c',
+                    'http.lowSpeedTime=120',
+                    'push',
+                    remote_url,
+                    refspec,
+                ],
+                cwd=root,
+                capture_output=True,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+            )
+            if proc.returncode == 0:
+                ok = True
+                break
+            err = (proc.stderr or proc.stdout or '').replace(token, '***').replace(
+                urllib.parse.quote(token, safe=''), '***'
+            )
+            last_err = err.strip()[:300]
+            print('  .. 第 %d 次失败：%s' % (attempt, last_err))
+            if attempt < 3:
+                time.sleep(10)
+        if ok:
+            pushed.append(refspec)
+        else:
+            failed.append({'refspec': refspec, 'error': last_err})
+    return {'dry_run': False, 'refspecs': refspecs, 'pushed': pushed, 'failed': failed}
+
+
 def main():
     parser = argparse.ArgumentParser(description='向 Gitee 镜像仓补传发布附件')
     parser.add_argument('--tag', required=True, help='如 v1.1.85')
@@ -449,6 +541,16 @@ def main():
         help='GitHub 下载加速前缀，传空字符串表示直连',
     )
     parser.add_argument('--notes-from-github', action='store_true')
+    parser.add_argument(
+        '--notes-from-changelog',
+        action='store_true',
+        help='从本地 CHANGELOG.md 生成 Release 说明（不依赖 GitHub API）',
+    )
+    parser.add_argument(
+        '--push-git',
+        action='store_true',
+        help='先将本地 main 分支与目标 tag 推送到 Gitee 镜像仓',
+    )
     parser.add_argument(
         '--apk-from-github',
         action='store_true',
@@ -505,6 +607,7 @@ def main():
         'tag': tag,
         'dry_run': args.dry_run,
         'manifest': manifest_info,
+        'push_git': None,
         'verify_download': None,
         'prune': None,
     }
@@ -512,6 +615,13 @@ def main():
     if args.dry_run:
         print('=== gitee_release --dry-run ===')
         print('目标仓库：%s/%s | tag：%s' % (args.owner, args.repo, tag))
+        if args.push_git:
+            git_report = push_git_to_gitee(token, args.owner, args.repo, tag, dry_run=True)
+            result_summary['push_git'] = git_report
+            print('将推送 Git 引用：%s' % (', '.join(git_report['refspecs']) or '无'))
+        if args.notes_from_changelog:
+            notes = load_notes_from_changelog(tag)
+            print('将从本地 CHANGELOG.md 生成 Release 说明（%d 字）' % len(notes))
         if manifest_info:
             print('将上传：%s <- %s' % (manifest_info['upload_name'], manifest_info['apk_path']))
         elif args.assets:
@@ -547,7 +657,17 @@ def main():
 
     if args.notes_from_github:
         notes = gh.get('body') or ''
-        print('  发布说明 %d 字' % len(notes))
+        print('  发布说明 %d 字（来自 GitHub）' % len(notes))
+    elif args.notes_from_changelog:
+        notes = load_notes_from_changelog(tag)
+        print('  发布说明 %d 字（来自本地 CHANGELOG.md）' % len(notes))
+
+    if args.push_git:
+        print('== 同步代码与标签到 gitee.com/%s/%s ==' % (args.owner, args.repo))
+        git_report = push_git_to_gitee(token, args.owner, args.repo, tag)
+        result_summary['push_git'] = git_report
+        if git_report['failed']:
+            raise SystemExit('推送 Git 引用到 Gitee 失败：%s' % git_report['failed'])
 
     upload_items = []
     if manifest_info:

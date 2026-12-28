@@ -281,12 +281,47 @@ jobs:
           path: ${{ env.INKPAPER_PACKAGES }}/manifest.json
           if-no-files-found: error
 
-  # 目前只发 Android。以后要恢复桌面端 / iOS，从 git 历史里把对应作业搬回来，
-  # 并在这里把作业名加回 needs 与 files 列表。
+  # Windows 桌面端正式构建：产出 Inno Setup 安装包、便携 ZIP 与 SHA256SUMS.txt。
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    needs: [prepare, quality, secret-scan]
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Pub get
+        shell: pwsh
+        run: flutter pub get
+      # 无管理员权限 / 未开开发者模式时重建插件 Junction。
+      - name: Repair plugin symlinks
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/setup_symlinks.ps1
+      - name: Build Windows release
+        shell: pwsh
+        run: flutter build windows --release
+      - name: Package installer, portable zip and checksums
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/windows/package_installer.ps1 -Version "${{ needs.prepare.outputs.version }}" -OutputDir dist
+      - name: Upload Windows release artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: windows-release
+          path: dist/**
+          if-no-files-found: error
+
+  # 统一发布 Android（APK + AAB）与 Windows（Setup EXE + Portable ZIP + SHA256SUMS.txt）。
   publish:
     name: Publish
     runs-on: ubuntu-latest
-    needs: [prepare, android]
+    needs: [prepare, android, windows]
     # 手动触发的验证跑只到构建为止，不创建 Release。
     if: ${{ inputs.dry_run != true }}
     steps:
@@ -297,6 +332,10 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: android-release
+          path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-release
           path: dist
       - uses: actions/download-artifact@v7
         with:
@@ -313,6 +352,9 @@ jobs:
           files: |
             dist/*.apk
             dist/*.aab
+            dist/InkPaper-Setup-*.exe
+            dist/InkPaper-Portable-*.zip
+            dist/SHA256SUMS.txt
           draft: false
           prerelease: false
 

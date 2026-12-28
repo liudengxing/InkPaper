@@ -1,9 +1,8 @@
 # InkPaper Windows 桌面版交付文档
 
-> 分支：`feature/windows-desktop`（由 `main@8a8d7cc` 检出；纸本审美改造轮已将 `main@de20c1b` cherry-pick 为 `3a3b9a3`）
-> Worktree：`F:\VibeCoding Project\InkPaper-Windows`（与原仓库同一 Git 仓库，未 push、未合并到 `main`）
-> 版本：`1.1.158+10261`
-> 最后更新：2026-12-20
+> 分支：`main`（已于 `4b5a71d2` 合并 `feature/windows-desktop`，并自 `v1.2.0` 起并入 `.github/workflows/release.yml` 双端发版流水线）
+> 版本：`1.2.0+10263`
+> 最后更新：2026-12-28
 
 ## 1. Windows 平台架构
 

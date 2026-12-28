@@ -5,9 +5,10 @@ name: Windows Desktop CI
 # 触发：
 #   - pull_request：改动 lib / windows / scripts/windows / test / 本 workflow /
 #     pubspec 时跑 analyze + 单测 + Widget 测试 + `flutter build windows --release`；
-#   - push tag `v*.*.*`：在门禁与构建之外，额外调打包脚本产出 Inno Setup `.exe`
-#     安装器、便携 `.zip` 与 `SHA256SUMS.txt`，并上传到 GitHub Release；
-#   - workflow_dispatch：手动触发，可填 version 覆盖发布版本号。
+#   - workflow_dispatch：手动触发，可填 version 覆盖打包版本号（产物仅上传 Artifact）。
+#
+# 说明：打 tag `v*.*.*` 触发的正式双端发布已统一收敛到 `.github/workflows/release.yml`
+# 的 `windows` + `publish` 作业，避免两个 workflow 并发操作同一个 GitHub Release。
 #
 # 约定与 ci.yml / release.yml 保持一致：固定 Flutter 3.47.7、pub.flutter-io.cn
 # 镜像、actions/checkout@v6、subosito/flutter-action@v2、upload-artifact@v6、
@@ -24,9 +25,6 @@ on:
       - ".github/workflows/windows-desktop.yml"
       - "pubspec.yaml"
       - "pubspec.lock"
-  push:
-    tags:
-      - "v*.*.*"
   workflow_dispatch:
     inputs:
       version:
@@ -154,11 +152,11 @@ jobs:
           Write-Host "Release version: $version"
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      # tag 或手动 workflow_dispatch 触发时打包：Inno Setup `.exe` 安装器 + 便携 `.zip` + SHA256SUMS.txt。
+      # 手动 workflow_dispatch 触发时打包：Inno Setup `.exe` 安装器 + 便携 `.zip` + SHA256SUMS.txt。
       # 调用 scripts/windows/package_installer.ps1：-Version <version>（去 v 前缀）、
       # -OutputDir dist（安装器 / 便携包 / 校验和落点目录）。
       - name: Package installer, portable zip and checksums
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         run: pwsh -NoProfile -File scripts/windows/package_installer.ps1 -Version "${{ steps.version.outputs.version }}" -OutputDir dist
 
@@ -170,75 +168,9 @@ jobs:
           if-no-files-found: error
 
       - name: Upload installer artifact
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
         with:
           name: windows-installer
           path: dist/**
           if-no-files-found: error
-
-  release:
-    name: Publish GitHub Release
-    runs-on: windows-latest
-    needs: build-windows
-    if: startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download release artifacts
-        uses: actions/download-artifact@v7
-        with:
-          name: windows-installer
-          path: dist
-
-      - name: List release assets
-        shell: pwsh
-        run: Get-ChildItem -Recurse dist | Select-Object FullName, Length
-
-      # 资产文件名（package_installer.ps1 产出）：
-      #   InkPaper-Setup-<version>.exe
-      #   InkPaper-Portable-<version>.zip
-      #   SHA256SUMS.txt
-      # 避免与 release.yml 并发覆盖 Release 正文：已存在则仅 `gh release upload --clobber`；
-      # 不存在时创建并在竞态冲突时回退到 upload。
-      - name: Publish release assets
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = '${{ github.ref_name }}'
-          $files = @(Get-ChildItem -Path dist -File | Where-Object {
-            $_.Name -like 'InkPaper-Setup-*.exe' -or
-            $_.Name -like 'InkPaper-Portable-*.zip' -or
-            $_.Name -eq 'SHA256SUMS.txt'
-          } | ForEach-Object { $_.FullName })
-          if ($files.Count -eq 0) {
-            Write-Host '::error::No release assets found in dist/.'
-            exit 1
-          }
-          $maxAttempts = 3
-          for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-            gh release view $tag *> $null
-            if ($LASTEXITCODE -eq 0) {
-              Write-Host "Release $tag exists; uploading assets without modifying body."
-              gh release upload $tag @files --clobber
-              if ($LASTEXITCODE -eq 0) { exit 0 }
-            } else {
-              Write-Host "Release $tag not found yet; creating with Windows assets."
-              gh release create $tag @files --title "InkPaper $tag" --notes ""
-              if ($LASTEXITCODE -eq 0) { exit 0 }
-              Write-Host "Release create conflicted or failed; retrying upload without modifying body."
-              gh release upload $tag @files --clobber
-              if ($LASTEXITCODE -eq 0) { exit 0 }
-            }
-            Write-Host "Attempt $attempt failed; retrying in 10s..."
-            Start-Sleep -Seconds 10
-          }
-          Write-Host "::error::Failed to publish Windows release assets for $tag."
-          exit 1

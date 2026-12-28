@@ -26,9 +26,30 @@ class AboutScreen extends StatelessWidget {
 
   Future<void> _launchURL(String url) async {
     final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
+    try {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } on Object {
+      // 忽略外部应用无法拉起时的平台异常，避免崩溃。
     }
+  }
+
+  /// 打开作者小红书主页：Android 优先直拉小红书 App，未安装或失败则自动回退网页。
+  Future<void> _openAuthorXiaohongshu() async {
+    if (PlatformCapabilities.isAndroid) {
+      try {
+        final appUri = Uri.parse(AppConfig.authorXiaohongshuAppUri);
+        final launched = await launchUrl(
+          appUri,
+          mode: LaunchMode.externalApplication,
+        );
+        if (launched) {
+          return;
+        }
+      } on Object {
+        // 拉起 App 失败，继续走网页兜底。
+      }
+    }
+    await _launchURL(AppConfig.authorXiaohongshuWebUrl);
   }
 
   @override
@@ -40,6 +61,18 @@ class AboutScreen extends StatelessWidget {
       height: 1.75,
       color: colors.onSurface.withValues(alpha: 0.72),
     );
+    final features = <(SettingsGlyph, String)>[
+      (SettingsGlyph.checkCircle, '本地优先存储'),
+      (SettingsGlyph.cloud, 'WebDAV 同步'),
+      (SettingsGlyph.code, l10n?.markdownSupport ?? 'Markdown 渲染'),
+      (SettingsGlyph.tag, l10n?.intelligentTagSystem ?? '层级标签'),
+      (SettingsGlyph.filter, l10n?.fullTextSearch ?? '全文搜索'),
+      (SettingsGlyph.shuffle, l10n?.randomReviewFeature ?? '随机回顾'),
+      (SettingsGlyph.shield, l10n?.localEncryption ?? '本地加密'),
+      (SettingsGlyph.devices, '移动端与桌面端'),
+      (SettingsGlyph.bolt, l10n?.offlineUse ?? '离线使用'),
+      (SettingsGlyph.download, l10n?.dataExport ?? '数据导入导出'),
+    ];
 
     return SettingsScaffold(
       title: l10n?.aboutUs ?? '关于 InkPaper',
@@ -55,23 +88,23 @@ class AboutScreen extends StatelessWidget {
               children: [
                 _paragraph(
                   l10n?.appIntroduction ??
-                      'InkPaper 是一款本地优先的 Android 笔记应用。笔记、标签和附件都保存在你自己的手机上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
+                      'InkPaper 是一款本地优先的跨平台笔记应用，支持 Android 与 Windows 桌面端。笔记、标签和附件都保存在你自己的设备上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
                   bodyStyle,
                 ),
                 _paragraph(
                   l10n?.technicalDetails ??
-                      '当前只发布 Android 版本。应用提供富文本式编辑、Markdown 渲染、图片、标签、搜索、提醒、随机回顾、WebDAV 备份、导入导出和可选 AI 功能。',
+                      '应用提供实时 Markdown 编辑、图片与附件、层级标签、全文搜索、提醒、随机回顾、WebDAV 同步、导入导出和可选 AI 功能。',
                   bodyStyle,
                 ),
                 _paragraph(
                   l10n?.securityCommitment ??
-                      '笔记、标签和附件都保存在这台手机上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
+                      '笔记、标签和附件都保存在当前设备上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
                   bodyStyle,
                 ),
               ],
             ),
 
-            // 核心功能：一段说明 + 一组纯文字目录行，行内只留图标与名称。
+            // 核心功能：一段说明 + 纸本轻描边标签流（压缩高度，双端自适应折行）。
             SettingsSection(
               title: l10n?.coreFeaturesTitle ?? '核心功能',
               divided: false,
@@ -81,65 +114,40 @@ class AboutScreen extends StatelessWidget {
                       '这些是当前版本已经开放的主要能力。全部数据都在本机数据库里，备份与恢复通过本地 ZIP 或 WebDAV 完成。',
                   bodyStyle,
                 ),
-              ],
-            ),
-            SettingsSection(
-              children: [
-                _featureRow(SettingsGlyph.checkCircle, '本地优先存储'),
-                _featureRow(SettingsGlyph.cloud, 'WebDAV 备份'),
-                _featureRow(
-                  SettingsGlyph.code,
-                  l10n?.markdownSupport ?? 'Markdown支持',
-                ),
-                _featureRow(
-                  SettingsGlyph.tag,
-                  l10n?.intelligentTagSystem ?? '层级标签',
-                ),
-                _featureRow(
-                  SettingsGlyph.filter,
-                  l10n?.fullTextSearch ?? '全文搜索',
-                ),
-                _featureRow(
-                  SettingsGlyph.shuffle,
-                  l10n?.randomReviewFeature ?? '随机回顾',
-                ),
-                _featureRow(
-                  SettingsGlyph.gauge,
-                  l10n?.dataStatistics ?? '数据统计',
-                ),
-                _featureRow(
-                  SettingsGlyph.refresh,
-                  l10n?.realtimeSync ?? '本地优先',
-                ),
-                _featureRow(
-                  SettingsGlyph.shield,
-                  l10n?.localEncryption ?? '本地加密',
-                ),
-                _featureRow(
-                  SettingsGlyph.theme,
-                  l10n?.multiTheme ?? '多主题切换',
-                ),
-                _featureRow(SettingsGlyph.devices, '移动端和桌面端'),
-                _featureRow(
-                  SettingsGlyph.bolt,
-                  l10n?.offlineUse ?? '离线使用',
-                ),
-                _featureRow(
-                  SettingsGlyph.download,
-                  l10n?.dataExport ?? '数据导出',
-                ),
-                _featureRow(
-                  SettingsGlyph.image,
-                  l10n?.imageManagement ?? '图片管理',
-                ),
-                _featureRow(
-                  SettingsGlyph.server,
-                  l10n?.privateDeployment ?? '私有化部署',
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 14, 4, 4),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (glyph, label) in features)
+                        _featureChip(context, glyph, label),
+                    ],
+                  ),
                 ),
               ],
             ),
 
-            // 联系方式：说明文字 + 目录行（邮件 / 仓库 / 反馈 / 捐赠 / 隐私）。
+            // 获取客户端：移动端与桌面端均跳转夸克网盘统一分享页。
+            SettingsSection(
+              title: '获取客户端',
+              children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.download,
+                  title: '获取移动端',
+                  subtitle: 'Android 安装包 · 夸克网盘',
+                  onTap: () => _launchURL(AppConfig.quarkUpdateShare),
+                ),
+                SettingsRow(
+                  glyph: SettingsGlyph.devices,
+                  title: '获取桌面端',
+                  subtitle: 'Windows 安装包 · 夸克网盘',
+                  onTap: () => _launchURL(AppConfig.quarkUpdateShare),
+                ),
+              ],
+            ),
+
+            // 联系方式：说明文字 + 目录行（作者 / 邮件 / 仓库 / 反馈 / 捐赠 / 隐私）。
             SettingsSection(
               title: l10n?.contactUs ?? '联系我们',
               divided: false,
@@ -153,6 +161,12 @@ class AboutScreen extends StatelessWidget {
             ),
             SettingsSection(
               children: [
+                SettingsRow(
+                  glyph: SettingsGlyph.user,
+                  title: '作者',
+                  subtitle: '小红书 @${AppConfig.authorXiaohongshuName}',
+                  onTap: _openAuthorXiaohongshu,
+                ),
                 SettingsRow(
                   glyph: SettingsGlyph.email,
                   title: l10n?.emailAddress ?? '电子邮件',
@@ -203,10 +217,39 @@ class AboutScreen extends StatelessWidget {
         child: Text(text, style: style),
       );
 
-  Widget _featureRow(SettingsGlyph glyph, String label) => SettingsRow(
-        glyph: glyph,
-        title: label,
-      );
+  Widget _featureChip(
+    BuildContext context,
+    SettingsGlyph glyph,
+    String label,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: SettingsPalette.divider(context)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SettingsIcon(
+            glyph,
+            size: 14,
+            color: SettingsPalette.icon(context),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.25,
+              color: colors.onSurface.withValues(alpha: 0.82),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// 关于页底部：本地版本号 + 「检查更新」+ 上次检查结论。

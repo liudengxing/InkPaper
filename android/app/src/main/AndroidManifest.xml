@@ -348,6 +348,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="tel" />
         </intent>
+        <!-- 作者小红书主页直达（Android 11+ 包可见性声明） -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="xhsdiscover" />
+        </intent>
 
         <!-- speech_to_text: Android 11+ 包可见性。不声明这条时
              SpeechRecognizer.isRecognitionAvailable() 一律返回 false，

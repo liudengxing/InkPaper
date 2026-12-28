@@ -344,6 +344,19 @@ class AppConfig {
   /// 更新弹窗默认打开的网盘分享页。
   static const String quarkUpdateShare = 'https://pan.quark.cn/s/b6295fc61570';
 
+  /// 作者小红书昵称、展示号与永久主页 User ID。
+  static const String authorXiaohongshuName = '想自由的六等星';
+  static const String authorXiaohongshuId = '5074920510';
+  static const String authorXiaohongshuUserId = '63d10bb3000000002702a630';
+
+  /// 作者小红书 App 直达协议（Android 优先尝试，失败回退网页）。
+  static const String authorXiaohongshuAppUri =
+      'xhsdiscover://user/$authorXiaohongshuUserId';
+
+  /// 作者小红书永久网页主页（去除了带时效的分享追踪参数）。
+  static const String authorXiaohongshuWebUrl =
+      'https://www.xiaohongshu.com/user/profile/$authorXiaohongshuUserId';
+
   /// GitHub仓库地址
   static const String githubRepo = 'https://github.com/liudengxing/InkPaper';
 

@@ -163,6 +163,7 @@ bool _isLegacyLocalFileUri(String ref) {
   final rest = ref.substring('file://'.length);
   return rest.contains(r'\') ||
       rest.toLowerCase().contains('%5c') ||
+      rest.contains(' ') ||
       _legacyDriveAuthority.hasMatch(rest);
 }
 

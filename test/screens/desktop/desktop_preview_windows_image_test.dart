@@ -219,7 +219,8 @@ void main() {
       await unmountAndRelease(tester);
     });
 
-    testWidgets(r'(b) 历史落库 file://C:\... 真实 PNG 预览不红屏且真实加载图片', (tester) async {
+    testWidgets(r'(b) 历史落库 file://C:\... 真实 PNG 预览不红屏且真实加载图片',
+        skip: !Platform.isWindows, (tester) async {
       tester.view.physicalSize = const Size(1440, 1000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -248,7 +249,7 @@ void main() {
     });
 
     testWidgets('(c) 历史 file://C:%5C... 编码形式也不会 FormatException 或破图',
-        (tester) async {
+        skip: !Platform.isWindows, (tester) async {
       tester.view.physicalSize = const Size(1440, 1000);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);

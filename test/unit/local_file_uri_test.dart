@@ -166,6 +166,13 @@ void main() {
         ),
       );
       expect(normalized, contains('](<file:///C:/dir%20name/pic.png>)'));
+      const posixWithSpace = '![图](file:///tmp/历史 图片/老图.png)';
+      final normalizedPosix = normalizeMarkdownLocalFileUris(posixWithSpace);
+      expect(
+        normalizedPosix,
+        '![图](file:///tmp/%E5%8E%86%E5%8F%B2%20%E5%9B%BE%E7%89%87/%E8%80%81%E5%9B%BE.png)',
+      );
+      expect(normalizeMarkdownLocalFileUris(normalizedPosix), normalizedPosix);
       expect(
         () => Uri.parse(
           normalized

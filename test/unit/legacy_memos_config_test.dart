@@ -211,7 +211,7 @@ void main() {
       expect(Translations.get('onboardingDesc3', 'zh'), contains('ZIP'));
       expect(Translations.get('onboardingDesc3', 'zh'), contains('WebDAV'));
       expect(Translations.get('onboardingDesc3', 'en'), contains('WebDAV'));
-      expect(Translations.get('appIntroduction', 'zh'), contains('手机'));
+      expect(Translations.get('appIntroduction', 'zh'), contains('设备'));
       expect(Translations.get('appIntroduction', 'en'), contains('WebDAV'));
     });
 

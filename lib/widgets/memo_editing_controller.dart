@@ -142,6 +142,29 @@ class MemoEditingController extends TextEditingController {
     );
   }
 
+  /// 切换指定偏移处的待办复选框（`☐` ↔ `☑`），保留现有行内样式范围。
+  bool toggleTodoAtOffset(int boxOffset) {
+    if (boxOffset < 0 || boxOffset >= text.length) {
+      return false;
+    }
+    final current = text[boxOffset];
+    if (current != '☐' && current != '☑') {
+      return false;
+    }
+    final replacement = current == '☐' ? '☑' : '☐';
+    final nextText = text.replaceRange(boxOffset, boxOffset + 1, replacement);
+    _suppressRangeTransform = true;
+    try {
+      super.value = value.copyWith(
+        text: nextText,
+        composing: TextRange.empty,
+      );
+    } finally {
+      _suppressRangeTransform = false;
+    }
+    return true;
+  }
+
   void insertLink(String label, String url) {
     final safeLabel = label.trim().isEmpty ? url.trim() : label.trim();
     final safeUrl = url.trim();

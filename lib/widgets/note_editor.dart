@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -36,6 +37,7 @@ import 'package:inkpaper/utils/text_style_helper.dart';
 import 'package:inkpaper/utils/thumb_cache.dart';
 import 'package:inkpaper/widgets/capsule_text_selection_toolbar.dart';
 import 'package:inkpaper/widgets/memo_editing_controller.dart';
+import 'package:inkpaper/widgets/memo_visual_list_formatter.dart';
 import 'package:inkpaper/widgets/note_recordings_section.dart';
 import 'package:inkpaper/widgets/note_reference_dialog.dart';
 import 'package:inkpaper/widgets/note_thumbnail.dart';
@@ -240,6 +242,7 @@ class _NoteEditorState extends State<NoteEditor>
   OverlayEntry? _tagSuggestionOverlay;
   int _tagStartPosition = 0;
   final LayerLink _textFieldLayerLink = LayerLink(); // 用于跟踪光标位置
+  Offset? _bodyPointerDownPos;
 
   String _loadVisualContent(String markdown) {
     final imageRegex = RegExp(r'!\[(.*?)\]\((.*?)\)');
@@ -1591,10 +1594,16 @@ class _NoteEditorState extends State<NoteEditor>
                                           // 只旁听，不抢手势：TextField 自身的落点、
                                           // 选词、双击判定全部照旧。
                                           child: Listener(
+                                            onPointerDown: (event) =>
+                                                _bodyPointerDownPos =
+                                                    event.position,
                                             onPointerUp: _handleBodyPointerUp,
                                             child: TextField(
                                               controller: _textController,
                                               focusNode: _textFocusNode,
+                                              inputFormatters: const [
+                                                MemoVisualListInputFormatter(),
+                                              ],
                                               scrollPhysics:
                                                   const NeverScrollableScrollPhysics(),
                                               keyboardType:
@@ -2854,8 +2863,41 @@ class _NoteEditorState extends State<NoteEditor>
     );
   }
 
-  // 🎯 插入待办事项（用户看到复选框，保存时转为 Memos Markdown）
+  // 🎯 插入/取消待办事项（用户看到复选框，保存时转为 Memos Markdown）
   void _insertTodoItem() {
+    final currentText = _textController.text;
+    final selection = _textController.selection;
+    final cursorPos = selection.isValid ? selection.start : currentText.length;
+
+    final searchOffset = math.max(0, cursorPos - 1);
+    var lineStart = currentText.lastIndexOf('\n', searchOffset);
+    lineStart = lineStart == -1 ? 0 : lineStart + 1;
+
+    final lineEndIndex = currentText.indexOf('\n', cursorPos);
+    final lineEnd = lineEndIndex == -1 ? currentText.length : lineEndIndex;
+    final line = currentText.substring(lineStart, lineEnd);
+
+    final todoMatch = RegExp(r'^(\s*)(?:☐|☑) ').firstMatch(line);
+    if (todoMatch != null) {
+      final indent = todoMatch.group(1) ?? '';
+      final prefixEnd = lineStart + todoMatch.end;
+      final nextLine = '$indent${line.substring(todoMatch.end)}';
+      final nextText = currentText.replaceRange(lineStart, lineEnd, nextLine);
+      final removedLen = todoMatch.end - indent.length;
+      final nextCursor = cursorPos <= lineStart + indent.length
+          ? cursorPos
+          : cursorPos < prefixEnd
+              ? lineStart + indent.length
+              : cursorPos - removedLen;
+      _textController.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(
+          offset: nextCursor.clamp(0, nextText.length),
+        ),
+      );
+      return;
+    }
+
     _insertVisualLinePrefix('☐ ');
   }
 
@@ -3236,6 +3278,14 @@ class _NoteEditorState extends State<NoteEditor>
   /// 用 [Listener] 而不是 GestureDetector 是有意的 —— 它不参与手势竞技场，
   /// TextField 该落的落点、该选的词、双击判定一律照旧。
   void _handleBodyPointerUp(PointerUpEvent event) {
+    final downPos = _bodyPointerDownPos;
+    _bodyPointerDownPos = null;
+    if ((downPos == null ||
+            (event.position - downPos).distance <= kTouchSlop) &&
+        _tryToggleTodoCheckboxAt(event.position)) {
+      return;
+    }
+
     final editableState = _editableTextState();
     if (editableState == null || !_textFocusNode.hasFocus) {
       return;
@@ -3273,6 +3323,78 @@ class _NoteEditorState extends State<NoteEditor>
       }
       _editableTextState()?.showToolbar();
     });
+  }
+
+  /// 点击待办行首复选框（`☐` / `☑`）时直接切换完成状态，避免弹出编辑菜单。
+  bool _tryToggleTodoCheckboxAt(Offset globalPosition) {
+    final editableState = _editableTextState();
+    if (editableState == null) {
+      return false;
+    }
+
+    final renderEditable = editableState.renderEditable;
+    if (!renderEditable.hasSize) {
+      return false;
+    }
+
+    final text = _textController.text;
+    if (text.isEmpty) {
+      return false;
+    }
+
+    final tapped = renderEditable.getPositionForPoint(globalPosition);
+    final safeOffset = tapped.offset.clamp(0, text.length);
+    final lineStart =
+        safeOffset == 0 ? 0 : text.lastIndexOf('\n', safeOffset - 1) + 1;
+    final rawLineEnd = text.indexOf('\n', safeOffset);
+    final lineEnd = rawLineEnd == -1 ? text.length : rawLineEnd;
+    final line = text.substring(lineStart, lineEnd);
+
+    final match = RegExp(r'^(\s*)(☐|☑) ').firstMatch(line);
+    if (match == null) {
+      return false;
+    }
+
+    final indent = match.group(1) ?? '';
+    final boxOffset = lineStart + indent.length;
+    final localTap = renderEditable.globalToLocal(globalPosition);
+    final boxStartRect =
+        renderEditable.getLocalRectForCaret(TextPosition(offset: boxOffset));
+    final boxEndRect = renderEditable
+        .getLocalRectForCaret(TextPosition(offset: boxOffset + 2));
+
+    final withinY = localTap.dy >= boxStartRect.top - 4 &&
+        localTap.dy <= boxStartRect.bottom + 4;
+    final withinX = localTap.dx >= boxStartRect.left - 8 &&
+        localTap.dx <= math.max(boxStartRect.left + 16, boxEndRect.left) + 4;
+    if (!withinY || !withinX) {
+      return false;
+    }
+
+    final toggled = _textController.toggleTodoAtOffset(boxOffset);
+    if (!toggled) {
+      return false;
+    }
+
+    editableState.hideToolbar();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final currentEditable = _editableTextState();
+      currentEditable?.hideToolbar();
+      final currentSelection = _textController.selection;
+      if (currentSelection.isValid &&
+          currentSelection.isCollapsed &&
+          currentSelection.baseOffset >= boxOffset &&
+          currentSelection.baseOffset <= boxOffset + 1) {
+        final targetOffset =
+            (boxOffset + 2).clamp(0, _textController.text.length);
+        _textController.selection =
+            TextSelection.collapsed(offset: targetOffset);
+      }
+    });
+    return true;
   }
 
   /// TextField 不对外暴露内部的 [EditableTextState]，而选词、显示工具栏这些能力

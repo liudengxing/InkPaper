@@ -394,6 +394,9 @@ class AnalyticsCoordinator {
             );
           }
           grantedIdentity = identity;
+          // 授权刚写入 accepted：供前台计时热路径同步判断的 `_allowed` 要立刻
+          // 反映新状态，否则 `isAllowed` 仍为 false，观察者不会挂起 10 秒计时器。
+          _allowed = true;
           _startForegroundTimer(identity);
           return const AnalyticsGrantReport(
             status: AnalyticsGrantStatus.granted,

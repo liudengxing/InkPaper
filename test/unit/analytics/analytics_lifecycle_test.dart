@@ -136,6 +136,16 @@ void main() {
       expect(event.occurredAt, harness.clock.now().toUtc());
       expect(event.installId, _installId);
       expect(event.appVersion, _appVersion);
+      expect(
+        recorder.requestedDelays,
+        hasLength(2),
+        reason: '当天结算后应保留下一北京午夜的计时器',
+      );
+      expect(
+        recorder.lastCreatedTimer.isActive,
+        isTrue,
+        reason: '下一午夜计时器应处于活动状态',
+      );
     });
   });
 
@@ -156,10 +166,11 @@ void main() {
       await observer.tick();
 
       expect(await harness.repository.count(), 1);
+      expect(recorder.requestedDelays, hasLength(2));
       expect(
-        recorder.requestedDelays,
-        [AnalyticsConfig.activeThreshold],
-        reason: '满足条件后记录 active，不应再请求新的计时器',
+        recorder.lastCreatedTimer.isActive,
+        isTrue,
+        reason: '满足条件后把当前日计时换成下一午夜计时',
       );
     });
   });
@@ -227,8 +238,18 @@ void main() {
       final observer = _buildObserver(harness: harness, recorder: recorder);
 
       observer.onResumed();
-      // 前进 15 秒：北京 2026-12-10 00:00:05，跨过零点。
+      // 前进 15 秒：北京 2026-12-10 00:00:05，跨过零点后只经过 5 秒。
       harness.clock.advance(const Duration(seconds: 15));
+      await observer.tick();
+
+      expect(
+        await harness.repository.count(),
+        0,
+        reason: '新一天必须从零点重新连续满足 10 秒',
+      );
+      expect(recorder.requestedDelays.last, const Duration(seconds: 5));
+
+      harness.clock.advance(const Duration(seconds: 5));
       await observer.tick();
 
       expect(await harness.repository.count(), 1);
@@ -257,7 +278,16 @@ void main() {
         reason: '零点前剩余时长为 5 秒',
       );
 
-      // 再前进 10 秒：零点后累计已达 15 秒，但属于新的一天，需要重新满足阈值。
+      // 先到零点。新一天从 00:00 重新计时。
+      harness.clock.advance(const Duration(seconds: 5));
+      await observer.tick();
+      expect(await harness.repository.count(), 0);
+      expect(
+        recorder.requestedDelays.last,
+        AnalyticsConfig.activeThreshold,
+        reason: '零点后应重新请求完整 10 秒',
+      );
+
       harness.clock.advance(const Duration(seconds: 10));
       await observer.tick();
 

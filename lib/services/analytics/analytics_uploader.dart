@@ -408,7 +408,7 @@ class AnalyticsUploader {
     }
     final deleted = await _repository.deleteByIds(confirmedIds);
     await _markReportedDates(batch, confirmedIds, generation, round);
-    final retried = await _scheduleWithCodes(retryCodes, generation);
+    final retried = await _scheduleWithCodes(retryCodes, batch, generation);
     final dropped =
         await _stillOurs(generation, round) ? await _dropCodes(dropIds) : 0;
     return _ApplyResult(
@@ -438,16 +438,21 @@ class AnalyticsUploader {
     }
   }
 
-  Future<int> _scheduleWithCodes(Map<int, String> codes, int generation) async {
+  Future<int> _scheduleWithCodes(
+    Map<int, String> codes,
+    List<AnalyticsEvent> batch,
+    int generation,
+  ) async {
     if (codes.isEmpty) {
       return 0;
     }
-    // 同一批里可重试的条目失败原因相同，退避时刻一致即可；各自保留 retry_count。
-    final next = _nextRetryAt(1);
-    final grouped = <String, List<int>>{};
-    codes.forEach((id, code) {
-      grouped.putIfAbsent(code, () => <int>[]).add(id);
-    });
+    // 每个事件按自己的 retry_count 计算退避，避免同批里已失败多次的事件被拉回首档。
+    final byId = {for (final event in batch) event.localId: event};
+    final grouped = <(int, String), List<int>>{};
+    for (final entry in codes.entries) {
+      final attempt = byId[entry.key]!.retryCount + 1;
+      grouped.putIfAbsent((attempt, entry.value), () => <int>[]).add(entry.key);
+    }
     var scheduled = 0;
     for (final entry in grouped.entries) {
       if (!await _canContinue(generation)) {
@@ -455,8 +460,8 @@ class AnalyticsUploader {
       }
       await _repository.scheduleRetry(
         ids: entry.value,
-        nextRetryAt: next,
-        errorCode: entry.key,
+        nextRetryAt: _nextRetryAt(entry.key.$1),
+        errorCode: entry.key.$2,
       );
       scheduled += entry.value.length;
     }

@@ -15,7 +15,8 @@ typedef AnalyticsActiveWriter = Future<AnalyticsEvent?> Function(
 /// 规则（任务书 §6）：
 /// - 只有前台**连续**停留满 10 秒才算活跃；中途退到后台要重新计时；
 /// - 同一天多次打开只产生一条 active；
-/// - 跨过北京时间零点后，新的一天需要重新满足条件才会产生新的 active；
+/// - 跨过北京时间零点后，新的一天从零点重新连续满足 10 秒才产生新的 active；
+/// - 当天结算后只保留一个下一午夜计时器，不在前台按 10 秒反复查库；
 /// - 进程被杀时计时器随之消失，下次启动重新计时（不会凭空补一条）。
 ///
 /// 与 `main.dart` 里已有的 `AppLifecycleListener` 对接：只接收「已在前台 / 已到后台」
@@ -63,13 +64,33 @@ class AnalyticsLifecycleObserver {
 
   Timer? _timer;
   AnalyticsActiveWriter? _withInstallId;
-  int _foregroundGeneration = 0;
 
   /// 当前是否处在前台。
   bool _inForeground = false;
 
   /// 计时起点（前台连续停留的开始时刻）。
   DateTime? _foregroundSince;
+
+  /// 当前计时窗口所属的北京统计日期。
+  String? _windowStatDate;
+
+  /// 当日已真实产生或确认存在的 active 所属北京统计日期。
+  ///
+  /// 只有队列写入成功、唯一索引确认已有 active，或查库确认已存在时才赋值。
+  /// 完成以后当天不再查库，只保留下一午夜计时器。
+  String? _settledStatDate;
+
+  /// 当前前台会话已经尝试但尚未取得确定性结果。
+  ///
+  /// 身份暂未就绪或查库异常时不能占满当天，但同一前台会话也不能按 10 秒反复
+  /// 重试。这里记录会话世代，只压住本次会话；下一次 resume 或跨日后会重新计时。
+  int? _attemptedGeneration;
+
+  /// 每次前后台切换或跨日都会递增，用来让迟到的异步回调失效。
+  int _sessionGeneration = 0;
+
+  int? _checkingGeneration;
+  String? _checkingStatDate;
 
   bool get isInForeground => _inForeground;
 
@@ -84,53 +105,131 @@ class AnalyticsLifecycleObserver {
     }
     _withInstallId = withInstallId;
     _inForeground = true;
-    _foregroundSince = _clock.now();
-    _startTimer(_remainingToThreshold());
+    _sessionGeneration++;
+    _attemptedGeneration = null;
+    final now = _clock.now();
+    final statDate = AnalyticsClock.statDateOf(now);
+    _windowStatDate = statDate;
+    _foregroundSince = now;
+
+    if (_settledStatDate == statDate) {
+      _startNextMidnightTimer(now);
+      return;
+    }
+    _startWindowTimer(now);
   }
 
   /// 进入后台：取消计时，本次前台停留作废。
   void onPaused() {
-    _foregroundGeneration++;
-    _withInstallId = null;
     _cancelTimer();
+    _sessionGeneration++;
+    _attemptedGeneration = null;
+    _withInstallId = null;
     _inForeground = false;
     _foregroundSince = null;
+    _windowStatDate = null;
   }
 
   /// 主动停止（App 退出 / 测试收尾）。
-  void dispose() => onPaused();
+  void dispose() {
+    _cancelTimer();
+    _sessionGeneration++;
+    _attemptedGeneration = null;
+    _withInstallId = null;
+    _inForeground = false;
+    _foregroundSince = null;
+    _windowStatDate = null;
+    _settledStatDate = null;
+  }
 
   /// 立即结算一次「是否已满足条件」。
   ///
   /// 计时器在 Doze 或极端节流下可能晚触发，所以结算只看**实际经过的时长**，
   /// 不依赖计时器是否准点。协调器也会在启动、网络恢复等时机调用一次。
   Future<void> tick() async {
-    final since = _foregroundSince;
-    if (!_inForeground || since == null) {
+    if (!_inForeground) {
       return;
     }
-    final elapsed = _clock.now().difference(since);
-    if (elapsed < _threshold) {
-      // 还没满：按剩余时长重新挂一次计时（覆盖计时器被提前触发的情况）。
-      _startTimer(_threshold - elapsed);
-      return;
-    }
-    await _recordActive();
-  }
 
-  Duration _remainingToThreshold() {
+    final now = _clock.now();
+    final statDate = AnalyticsClock.statDateOf(now);
+    _beginWindowIfDateChanged(now, statDate);
+
     final since = _foregroundSince;
     if (since == null) {
-      return _threshold;
+      return;
     }
-    final elapsed = _clock.now().difference(since);
-    final remaining = _threshold - elapsed;
-    return remaining.isNegative ? Duration.zero : remaining;
+    if (_settledStatDate == statDate ||
+        _attemptedGeneration == _sessionGeneration) {
+      _startNextMidnightTimer(now);
+      return;
+    }
+
+    final elapsed = now.difference(since);
+    if (elapsed < _threshold) {
+      _startWindowTimer(now);
+      return;
+    }
+
+    if (_checkingGeneration == _sessionGeneration &&
+        _checkingStatDate == statDate) {
+      return;
+    }
+    await _recordActive(
+      now: now,
+      statDate: statDate,
+      generation: _sessionGeneration,
+      windowStart: since,
+    );
+  }
+
+  void _beginWindowIfDateChanged(DateTime now, String statDate) {
+    if (_windowStatDate == statDate) {
+      return;
+    }
+
+    // 跨日是一个新会话：旧日期正在等待的身份或查库结果必须失效。
+    _cancelTimer();
+    _sessionGeneration++;
+    _attemptedGeneration = null;
+    _windowStatDate = statDate;
+    _foregroundSince = _shanghaiDayStart(now);
+  }
+
+  void _startWindowTimer(DateTime now) {
+    final since = _foregroundSince;
+    if (since == null) {
+      return;
+    }
+    final remaining = _nonNegative(_threshold - now.difference(since));
+    final untilMidnight = _nonNegative(_nextMidnight(now).difference(now));
+    _startTimer(
+      remaining <= untilMidnight ? remaining : untilMidnight,
+    );
+  }
+
+  void _startNextMidnightTimer(DateTime now) {
+    _startTimer(_nonNegative(_nextMidnight(now).difference(now)));
   }
 
   void _startTimer(Duration delay) {
     _cancelTimer();
-    _timer = _timerFactory(delay, tick);
+    if (!_allowsRecording()) {
+      return;
+    }
+    final generation = _sessionGeneration;
+    late Timer currentTimer;
+    currentTimer = _timerFactory(delay, () {
+      if (!identical(_timer, currentTimer)) {
+        return Future<void>.value();
+      }
+      _timer = null;
+      if (!_inForeground || generation != _sessionGeneration) {
+        return Future<void>.value();
+      }
+      return tick();
+    });
+    _timer = currentTimer;
   }
 
   void _cancelTimer() {
@@ -138,41 +237,74 @@ class AnalyticsLifecycleObserver {
     _timer = null;
   }
 
-  Future<void> _recordActive() async {
-    final now = _clock.now();
-    final statDate = AnalyticsClock.statDateOf(now);
+  Future<void> _recordActive({
+    required DateTime now,
+    required String statDate,
+    required int generation,
+    required DateTime windowStart,
+  }) async {
+    _cancelTimer();
+    _checkingGeneration = generation;
+    _checkingStatDate = statDate;
     try {
       // 授权二次检查：用户可能在计时期间退出了计划。
-      final allowed = _isAllowed;
-      if (allowed != null && !allowed()) {
+      if (!_allowsRecording()) {
         _log.debug('Skipping active: participation disabled');
-        _cancelTimer();
         return;
       }
-      final generation = _foregroundGeneration;
+
+      bool stillCurrent() =>
+          _isCurrentWindow(generation, statDate, windowStart) &&
+          _allowsRecording();
+
       Future<AnalyticsEvent?> record(String installId) async {
-        if (generation != _foregroundGeneration ||
-            await _repository.hasActiveForDate(installId, statDate) ||
-            generation != _foregroundGeneration) {
+        if (!stillCurrent()) {
           return null;
         }
-        return _repository.enqueueActive(
+        final already = await _repository.hasActiveForDate(installId, statDate);
+        if (!stillCurrent()) {
+          return null;
+        }
+        if (already) {
+          _log.debug('Active already recorded for $statDate');
+          _settledStatDate = statDate;
+          return null;
+        }
+        final event = await _repository.enqueueActive(
           installId: installId,
           appVersion: _appVersionResolver(),
           occurredAt: now,
           statDate: statDate,
         );
+        if (!_isCurrentWindow(generation, statDate, windowStart)) {
+          return null;
+        }
+        _settledStatDate = statDate;
+        return event;
       }
 
       final writer = _withInstallId;
       final AnalyticsEvent? event;
       if (writer != null) {
         event = await writer(record);
+        if (event == null && _settledStatDate != statDate && stillCurrent()) {
+          // 身份尚未就绪或授权在读盘期间变化：本会话不再按 10 秒重试，
+          // 只保留下一午夜计时器，等下一次 resume 再试。
+          _attemptedGeneration = generation;
+        }
       } else {
         final installId = await _installIdResolver();
-        event = installId == null ? null : await record(installId);
+        if (!stillCurrent()) {
+          return;
+        }
+        if (installId == null) {
+          _log.debug('Skipping active: install identity not ready');
+          _attemptedGeneration = generation;
+          return;
+        }
+        event = await record(installId);
       }
-      if (generation != _foregroundGeneration) {
+      if (!stillCurrent()) {
         return;
       }
       if (event != null) {
@@ -182,11 +314,75 @@ class AnalyticsLifecycleObserver {
           await callback();
         }
       }
-      if (generation == _foregroundGeneration) {
-        _cancelTimer();
-      }
     } on Object catch (error) {
-      _log.warning('Recording daily active failed', data: {'error': '$error'});
+      _log.warning(
+        'Recording daily active failed',
+        data: {'error': '$error'},
+      );
+      if (_isCurrentWindow(generation, statDate, windowStart) &&
+          _allowsRecording()) {
+        // 本日已经完成一次尝试。保留下一午夜计时，但不在前台按 10 秒重试。
+        _attemptedGeneration = generation;
+      }
+    } finally {
+      if (_checkingGeneration == generation && _checkingStatDate == statDate) {
+        _checkingGeneration = null;
+        _checkingStatDate = null;
+      }
+      _finishDailyWindow(generation, statDate);
     }
   }
+
+  void _finishDailyWindow(int generation, String statDate) {
+    if (!_inForeground || generation != _sessionGeneration) {
+      // 后台、dispose 或新的前台会话已经接管计时，旧回调不得取消它。
+      return;
+    }
+
+    final now = _clock.now();
+    final currentStatDate = AnalyticsClock.statDateOf(now);
+    if (currentStatDate != statDate) {
+      _beginWindowIfDateChanged(now, currentStatDate);
+      _startWindowTimer(now);
+      return;
+    }
+
+    if (_settledStatDate == statDate || _attemptedGeneration == generation) {
+      _startNextMidnightTimer(now);
+    } else {
+      _cancelTimer();
+    }
+  }
+
+  bool _isCurrentWindow(
+    int generation,
+    String statDate,
+    DateTime windowStart,
+  ) {
+    return _inForeground &&
+        generation == _sessionGeneration &&
+        _windowStatDate == statDate &&
+        _foregroundSince == windowStart &&
+        AnalyticsClock.statDateOf(_clock.now()) == statDate;
+  }
+
+  bool _allowsRecording() {
+    final allowed = _isAllowed;
+    return allowed == null || allowed();
+  }
+
+  static DateTime _shanghaiDayStart(DateTime instant) {
+    final shanghai = instant.toUtc().add(AnalyticsConfig.shanghaiOffset);
+    return DateTime.utc(shanghai.year, shanghai.month, shanghai.day)
+        .subtract(AnalyticsConfig.shanghaiOffset);
+  }
+
+  static DateTime _nextMidnight(DateTime instant) {
+    final shanghai = instant.toUtc().add(AnalyticsConfig.shanghaiOffset);
+    return DateTime.utc(shanghai.year, shanghai.month, shanghai.day + 1)
+        .subtract(AnalyticsConfig.shanghaiOffset);
+  }
+
+  static Duration _nonNegative(Duration duration) =>
+      duration.isNegative ? Duration.zero : duration;
 }

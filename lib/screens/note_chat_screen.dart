@@ -829,9 +829,25 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final accent = widget.embedded
         ? DesktopTokens.accent(context)
         : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
-    final noteCountText = _range.isActive
-        ? '本机${_range.label}的笔记'
-        : (_totalNoteCount > 0 ? '本机 $_totalNoteCount 条笔记' : '本机全部笔记');
+    final scopeLabel = _range.isActive ? '本机 ${_range.label} 的' : '本机';
+    final scopedCount = _getScopedNotes()?.length;
+    final effectiveTotal = scopedCount ??
+        (_range.isActive
+            ? null
+            : (_totalNoteCount > 0 ? _totalNoteCount : null));
+    final String noteCountText;
+    if (effectiveTotal == null) {
+      noteCountText =
+          _range.isActive ? '本机 ${_range.label} 的笔记（不含图片）' : '本机全部笔记（不含图片）';
+    } else if (effectiveTotal > _maxNotes) {
+      noteCountText =
+          '$scopeLabel $_maxNotes 条笔记（共 $effectiveTotal 条，上限 $_maxNotes 条，不含图片）';
+    } else if (effectiveTotal > 0) {
+      noteCountText = '$scopeLabel $effectiveTotal 条笔记（不含图片）';
+    } else {
+      noteCountText =
+          _range.isActive ? '本机 ${_range.label} 的 0 条笔记（不含图片）' : '本机全部笔记（不含图片）';
+    }
 
     final children = <Widget>[
       // 与首页右上角「问笔记」入口同一枚官方 DeepSeek logo 资产
@@ -853,7 +869,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
       ),
       const SizedBox(height: 8),
       Text(
-        '会把$noteCountText（不含图片）作为资料交给 AI，'
+        '会把$noteCountText作为资料交给 AI，'
         '回答只依据这些内容。',
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 13, color: secondaryColor, height: 1.5),

@@ -448,4 +448,30 @@ void main() {
     await tester.pumpAndSettle();
     await _unmount(tester);
   });
+
+  testWidgets('超过发送上限时，空态提示展示实际提交条数与总量', (tester) async {
+    const cap = NotesContextBuilder.defaultMaxNotes;
+    const total = cap + 5;
+    final notes = List<Note>.generate(
+      total,
+      (i) => Note(
+        id: 'n-$i',
+        content: '笔记内容 $i',
+        createdAt: DateTime(2026, 6).subtract(Duration(hours: i)),
+        updatedAt: DateTime(2026, 6).subtract(Duration(hours: i)),
+      ),
+    );
+    final service = _RecordingQa();
+    await _mount(tester, service, provider: _ScopeProvider(samples: notes));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        '会把本机 $cap 条笔记（共 $total 条，上限 $cap 条，不含图片）'
+        '作为资料交给 AI，回答只依据这些内容。',
+      ),
+      findsOneWidget,
+    );
+    await _unmount(tester);
+  });
 }

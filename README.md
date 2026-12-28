@@ -7,6 +7,7 @@
 
 <p>
   <a href="https://github.com/liudengxing/InkPaper/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/zh-download-dark.svg"><img alt="下载最新版本" src="marketing/readme-buttons/zh-download-light.svg" height="28"></picture></a>&nbsp;
+  <a href="https://github.com/liudengxing/InkPaper/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/zh-windows-dark.svg"><img alt="Windows 桌面版" src="marketing/readme-buttons/zh-windows-light.svg" height="28"></picture></a>&nbsp;
   <a href="https://liudengxing.github.io/InkPaper/#features"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/zh-demo-dark.svg"><img alt="体验在线演示" src="marketing/readme-buttons/zh-demo-light.svg" height="28"></picture></a>&nbsp;
   <a href="https://liudengxing.github.io/InkPaper/"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/zh-landing-dark.svg"><img alt="发布页" src="marketing/readme-buttons/zh-landing-light.svg" height="28"></picture></a>&nbsp;
   <a href="https://github.com/liudengxing/InkPaper/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/zh-issues-dark.svg"><img alt="问题反馈" src="marketing/readme-buttons/zh-issues-light.svg" height="28"></picture></a>&nbsp;
@@ -21,7 +22,7 @@
 
 `1.2.0`
 
-已发布的 Android 安装包以发行页为准。历史交付见[更新日志](CHANGELOG.md)。
+已发布的 Android 与 Windows 安装包以发行页为准。历史交付见[更新日志](CHANGELOG.md)。
 
 ## 当前版本开发进度
 

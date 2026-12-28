@@ -4,6 +4,7 @@ InkPaper is a local-first note-taking app for **Android and Windows desktop**, s
 
 <p>
   <a href="https://github.com/liudengxing/InkPaper/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-download-dark.svg"><img alt="Latest Release" src="marketing/readme-buttons/en-download-light.svg" height="28"></picture></a>&nbsp;
+  <a href="https://github.com/liudengxing/InkPaper/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-windows-dark.svg"><img alt="Windows Desktop" src="marketing/readme-buttons/en-windows-light.svg" height="28"></picture></a>&nbsp;
   <a href="https://liudengxing.github.io/InkPaper/#features"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-demo-dark.svg"><img alt="Live Demo" src="marketing/readme-buttons/en-demo-light.svg" height="28"></picture></a>&nbsp;
   <a href="https://liudengxing.github.io/InkPaper/"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-landing-dark.svg"><img alt="Landing Page" src="marketing/readme-buttons/en-landing-light.svg" height="28"></picture></a>&nbsp;
   <a href="https://github.com/liudengxing/InkPaper/issues"><picture><source media="(prefers-color-scheme: dark)" srcset="marketing/readme-buttons/en-issues-dark.svg"><img alt="Issues" src="marketing/readme-buttons/en-issues-light.svg" height="28"></picture></a>&nbsp;
@@ -33,7 +34,7 @@ The current source has passed Android device installation checks. See the releas
 - Quick-note and random-review widgets.
 - AI-assisted writing, custom prompts, and six AI Insight lenses with an optional analysis summary.
 - Chinese and English UI.
-- Android releases ship as APK and AAB; Windows desktop source is included for local builds.
+- Android releases ship as APK and AAB; Windows desktop ships as Setup EXE and Portable ZIP.
 
 Pull down at the top of the home feed to open **AI Insights, Random Walk, or Random Review**. Random Walk is also available in the sidebar. Candidate cards reserve five lines for the note preview. Open a card to see why it was suggested and expand the full note in place.
 

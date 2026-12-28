@@ -34,6 +34,7 @@ class AppConfig {
     this.aiApiPreset = AI_PRESET_DEEPSEEK, // API 服务预设
     this.aiEnabled = false, // 默认不启用AI
     this.aiInsightSummaryEnabled = true,
+    this.annualLetterEntryOverride,
     this.autoShowEditorOnLaunch = false, // 默认不自动弹出编辑框
     this.widgetReviewRefreshIntervalMinutes = 60,
     this.widgetReviewRangeDays = 0,
@@ -78,6 +79,9 @@ class AppConfig {
       aiApiPreset: aiApiPreset,
       aiEnabled: json['aiEnabled'] ?? false,
       aiInsightSummaryEnabled: json['aiInsightSummaryEnabled'] != false,
+      annualLetterEntryOverride: json.containsKey('annualLetterEntryOverride')
+          ? json['annualLetterEntryOverride'] as bool?
+          : (json['annualLetterEntryEnabled'] == false ? false : null),
       autoShowEditorOnLaunch: json['autoShowEditorOnLaunch'] ?? false,
       widgetReviewRefreshIntervalMinutes:
           json['widgetReviewRefreshIntervalMinutes'] ?? 60,
@@ -185,8 +189,30 @@ class AppConfig {
   final String? aiApiKey; // AI API密钥
   final String aiModel; // AI模型：deepseek-chat, gpt-3.5-turbo等
   final String aiApiPreset; // API 服务预设：AI_PRESET_DEEPSEEK / AI_PRESET_CUSTOM
+  /// 是否处于年终来信自动展示窗口（每年 12 月 15 日至次年 1 月 15 日，含两端）。
+  static bool isInAnnualLetterSeason([DateTime? now]) {
+    final current = now ?? DateTime.now();
+    return (current.month == 12 && current.day >= 15) ||
+        (current.month == 1 && current.day <= 15);
+  }
+
+  /// 当前年终来信对应的年份（1 月归属上一年，其余月份归属当年）。
+  static int resolveAnnualLetterYear([DateTime? now]) {
+    final current = now ?? DateTime.now();
+    return current.month == 1 ? current.year - 1 : current.year;
+  }
+
+  /// 首页「年终来信」礼盒入口是否应当显示。
+  ///
+  /// - `annualLetterEntryOverride == null`：按每年 12 月 15 日至次年 1 月 15 日自动展示；
+  /// - `annualLetterEntryOverride == true`：实验室手动开启后常驻展示，不受日期限制；
+  /// - `annualLetterEntryOverride == false`：长按隐藏或实验室手动关闭后隐藏。
+  bool isAnnualLetterEntryVisible([DateTime? now]) =>
+      annualLetterEntryOverride ?? isInAnnualLetterSeason(now);
+
   final bool aiEnabled; // 是否启用AI功能
   final bool aiInsightSummaryEnabled;
+  final bool? annualLetterEntryOverride; // null=跟随季节窗口，true=常驻显示，false=强制隐藏
 
   // AI自定义Prompt配置
   final bool useCustomPrompt; // 是否使用自定义Prompt
@@ -443,6 +469,8 @@ class AppConfig {
     String? aiApiPreset,
     bool? aiEnabled,
     bool? aiInsightSummaryEnabled,
+    bool? annualLetterEntryOverride,
+    bool clearAnnualLetterEntryOverride = false,
     bool updateAiApiUrl = false,
     bool updateAiApiKey = false,
     bool? autoShowEditorOnLaunch,
@@ -486,6 +514,9 @@ class AppConfig {
         aiEnabled: aiEnabled ?? this.aiEnabled,
         aiInsightSummaryEnabled:
             aiInsightSummaryEnabled ?? this.aiInsightSummaryEnabled,
+        annualLetterEntryOverride: clearAnnualLetterEntryOverride
+            ? null
+            : (annualLetterEntryOverride ?? this.annualLetterEntryOverride),
         autoShowEditorOnLaunch:
             autoShowEditorOnLaunch ?? this.autoShowEditorOnLaunch,
         widgetReviewRefreshIntervalMinutes:
@@ -533,6 +564,7 @@ class AppConfig {
         'aiApiPreset': aiApiPreset,
         'aiEnabled': aiEnabled,
         'aiInsightSummaryEnabled': aiInsightSummaryEnabled,
+        'annualLetterEntryOverride': annualLetterEntryOverride,
         'autoShowEditorOnLaunch': autoShowEditorOnLaunch,
         'widgetReviewRefreshIntervalMinutes':
             widgetReviewRefreshIntervalMinutes,

@@ -22,6 +22,9 @@ enum DesktopWorkspaceView {
   /// 问笔记。
   noteChat,
 
+  /// 2026 年终来信。
+  annualLetter,
+
   /// WebDAV 同步冲突对比与解决。
   syncConflict,
 

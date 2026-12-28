@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
@@ -6,6 +7,7 @@ import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_tree.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
+import 'package:inkpaper/services/notes_qa_service.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
@@ -240,6 +242,19 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
                   selected: view == DesktopWorkspaceView.aiInsight,
                   tooltip: 'AI 洞察',
                   onTap: () => onSelectView(DesktopWorkspaceView.aiInsight),
+                ),
+                _NavItem(
+                  glyph: SettingsGlyph.email,
+                  label: AppLocalizationsSimple.of(context)
+                          ?.annualLetterEntryLabel(
+                        NotesQaService.resolveAnnualLetterYear(),
+                      ) ??
+                      '${NotesQaService.resolveAnnualLetterYear()} 年终来信',
+                  collapsed: collapsed,
+                  selected: view == DesktopWorkspaceView.annualLetter,
+                  tooltip:
+                      '${AppLocalizationsSimple.of(context)?.annualLetterEntryLabel(NotesQaService.resolveAnnualLetterYear()) ?? '${NotesQaService.resolveAnnualLetterYear()} 年终来信'} · ${AppLocalizationsSimple.of(context)?.annualLetterHeadline ?? '这一年，你的笔记能告诉你什么？'}',
+                  onTap: () => onSelectView(DesktopWorkspaceView.annualLetter),
                 ),
                 _NavItem(
                   glyph: SettingsGlyph.chat,

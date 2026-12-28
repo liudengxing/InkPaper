@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
@@ -19,7 +22,9 @@ import 'package:inkpaper/widgets/settings_date_range_dialog.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// 「问笔记」：以全库笔记为资料跟 AI 对话。
 class NoteChatScreen extends StatefulWidget {
@@ -27,12 +32,25 @@ class NoteChatScreen extends StatefulWidget {
     super.key,
     this.service,
     this.embedded = false,
+    this.annualLetterMode = false,
+    this.annualLetterYear,
+    this.onExportAnnualLetterFile,
   });
 
   final NotesQaService? service;
 
   /// 桌面内嵌工作区模式：不挂载移动端抽屉与 AppBar，功能收进顶部轻量工具行。
   final bool embedded;
+
+  /// 年终来信活动模式：默认锁定对应自然年，并用书信专属提示词与跨季度抽样。
+  final bool annualLetterMode;
+
+  /// 年终来信对应的年份；未显式传入时按当前日期自动推算（1 月归属上一年）。
+  final int? annualLetterYear;
+
+  /// 测试用导出回调：替换默认的系统分享 / 保存文件弹窗。
+  final Future<bool> Function(String fileName, String content)?
+      onExportAnnualLetterFile;
 
   @override
   State<NoteChatScreen> createState() => _NoteChatScreenState();
@@ -51,15 +69,31 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   bool _isSending = false;
   NotesContext? _lastContext;
 
-  /// 笔记时间范围筛选。null = 全部笔记（默认不限制）。
-  _NoteRange _range = _NoteRange.all();
+  /// 年终来信「存为笔记」状态：按消息下标记录已保存与保存中，避免重复写入。
+  final Set<int> _savedMessageIndices = <int>{};
+  final Set<int> _savingMessageIndices = <int>{};
+
+  int get _effectiveAnnualLetterYear =>
+      widget.annualLetterYear ?? NotesQaService.resolveAnnualLetterYear();
+
+  /// 笔记时间范围筛选。null = 全部笔记（默认不限制）；年终来信模式默认锁定对应自然年。
+  late _NoteRange _range = widget.annualLetterMode
+      ? _NoteRange.year(_effectiveAnnualLetterYear)
+      : _NoteRange.all();
 
   /// 只发送带这些标签的笔记；空集 = 不限标签。
   Set<String> _selectedTags = <String>{};
 
-  /// 一次最多发多少条（0 表示沿用默认）、每条最多保留多少字。
-  int _maxNotes = NotesContextBuilder.defaultMaxNotes;
-  int _perNoteLimit = NotesContextBuilder.perNoteLimit;
+  /// 一次最多发多少条、每条最多保留多少字；年终来信默认 500 条 / 每条 400 字。
+  late int _maxNotes = widget.annualLetterMode
+      ? NotesQaService.annualLetterDefaultMaxNotes
+      : NotesContextBuilder.defaultMaxNotes;
+  late int _perNoteLimit = widget.annualLetterMode
+      ? NotesQaService.annualLetterDefaultPerNoteLimit
+      : NotesContextBuilder.perNoteLimit;
+
+  /// 是否排除从实验室「微信读书同步」导入的数据（年终来信模式默认开启）。
+  late bool _excludeWeReadSync = widget.annualLetterMode;
 
   /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器
   /// 按压音 Ya1(264ms) 与松开音 Ya2(144ms) 用两个独立播放器，模拟 DSH 的「先播 Ya1、
@@ -81,7 +115,21 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
 
   /// 全量笔记快照：第一次提问时读一次，之后复用，避免每次发送都查一遍数据库
   List<Note>? _allNotesSnapshot;
+  List<Note>? _cachedScopedNotes;
   int _totalNoteCount = 0;
+
+  void _invalidateScopedCache() {
+    _cachedScopedNotes = null;
+  }
+
+  /// 缓存筛选后的笔记列表，避免键盘弹出动画/build 期反复遍历全量笔记并跑正则。
+  List<Note>? _getScopedNotes() {
+    final snapshot = _allNotesSnapshot;
+    if (snapshot == null) {
+      return null;
+    }
+    return _cachedScopedNotes ??= _filterByRange(snapshot);
+  }
 
   static const List<String> _suggestions = <String>[
     '我这周主要在关注什么？',
@@ -119,6 +167,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     setState(() {
       _allNotesSnapshot = notes;
       _totalNoteCount = notes.length;
+      _invalidateScopedCache();
     });
   }
 
@@ -144,14 +193,18 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   }
 
   /// 按当前范围筛选笔记（按 displayTime 判断，缺失时回退 createdAt）。
-  /// 时间范围 ∩ 标签 同时生效：标签空集表示不限标签。
+  /// 时间范围 ∩ 标签 同时生效：标签空集表示不限标签；年终来信默认排除微信读书同步笔记。
   List<Note> _filterByRange(List<Note> notes) {
     final range = _range;
     final tags = _selectedTags;
-    if (!range.isActive && tags.isEmpty) {
+    final excludeWeRead = _excludeWeReadSync;
+    if (!range.isActive && tags.isEmpty && !excludeWeRead) {
       return notes;
     }
     return notes.where((n) {
+      if (excludeWeRead && NotesQaService.isWeReadSyncedNote(n)) {
+        return false;
+      }
       if (range.isActive) {
         final t = n.displayTime;
         if (t.isBefore(range.start) || t.isAfter(range.end)) {
@@ -212,7 +265,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     if (!mounted || _isSending) {
       return;
     }
-    final availableTags = _collectTags(notes);
+    final availableTags = widget.annualLetterMode
+        ? const <MapEntry<String, int>>[]
+        : _collectTags(notes);
     final result = await showDialog<_RangeResult>(
       context: context,
       builder: (ctx) => _RangeDialog(
@@ -220,7 +275,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         currentTags: _selectedTags,
         currentMaxNotes: _maxNotes,
         currentPerNoteLimit: _perNoteLimit,
+        currentExcludeWeReadSync: _excludeWeReadSync,
         availableTags: availableTags,
+        annualLetterYear:
+            widget.annualLetterMode ? _effectiveAnnualLetterYear : null,
       ),
     );
     if (result == null || !mounted || _isSending) {
@@ -231,7 +289,8 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         _range.end != result.range.end ||
         !setEquals(_selectedTags, result.tags) ||
         _maxNotes != result.maxNotes ||
-        _perNoteLimit != result.perNoteLimit;
+        _perNoteLimit != result.perNoteLimit ||
+        _excludeWeReadSync != result.excludeWeReadSync;
     if (!scopeChanged) {
       return;
     }
@@ -240,9 +299,13 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
       _selectedTags = result.tags;
       _maxNotes = result.maxNotes;
       _perNoteLimit = result.perNoteLimit;
+      _excludeWeReadSync = result.excludeWeReadSync;
+      _invalidateScopedCache();
       // Existing answers can quote notes outside the newly selected scope.
       _messages.clear();
       _history.clear();
+      _savedMessageIndices.clear();
+      _savingMessageIndices.clear();
       _lastContext = null;
     });
   }
@@ -340,19 +403,36 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     _scrollToBottom();
 
     final notes = _allNotesSnapshot ?? await provider.loadAllNotesSnapshot();
-    _allNotesSnapshot = notes;
+    if (_allNotesSnapshot != notes) {
+      _allNotesSnapshot = notes;
+      _invalidateScopedCache();
+    }
 
     // 按选定的时间范围 + 标签筛选后再交给服务
-    final scopedNotes = _filterByRange(notes);
+    final scopedNotes = _getScopedNotes() ?? _filterByRange(notes);
 
-    final result = await _service.ask(
-      config: provider.appConfig,
-      notes: scopedNotes,
-      history: List<QaTurn>.from(_history),
-      question: question,
-      maxNotes: _maxNotes,
-      perNoteLimit: _perNoteLimit,
-    );
+    final isFullYear = _range.presetYear == _effectiveAnnualLetterYear;
+    final result = widget.annualLetterMode
+        ? await _service.writeAnnualLetter(
+            config: provider.appConfig,
+            notes: scopedNotes,
+            history: List<QaTurn>.from(_history),
+            question: question,
+            year: _effectiveAnnualLetterYear,
+            scopeLabel: _range.label,
+            isFullYear: isFullYear,
+            excludeWeReadSync: _excludeWeReadSync,
+            maxNotes: _maxNotes,
+            perNoteLimit: _perNoteLimit,
+          )
+        : await _service.ask(
+            config: provider.appConfig,
+            notes: scopedNotes,
+            history: List<QaTurn>.from(_history),
+            question: question,
+            maxNotes: _maxNotes,
+            perNoteLimit: _perNoteLimit,
+          );
 
     if (!mounted) {
       return;
@@ -382,6 +462,128 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     );
   }
 
+  /// 将年终来信一键存为一条新笔记，自动附带 `#2026年终来信` 标签。
+  Future<void> _saveLetterAsNote(int index, String text) async {
+    if (_savedMessageIndices.contains(index) ||
+        _savingMessageIndices.contains(index)) {
+      return;
+    }
+    final l10n = AppLocalizationsSimple.of(context);
+    final tag = '#$_effectiveAnnualLetterYear年终来信';
+    final trimmed = text.trim();
+    final content = trimmed.contains(tag) ? trimmed : '$trimmed\n\n$tag';
+    setState(() => _savingMessageIndices.add(index));
+    try {
+      final provider = Provider.of<AppProvider>(context, listen: false);
+      final created = await provider.createNote(content);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _savingMessageIndices.remove(index);
+        _savedMessageIndices.add(index);
+        if (_allNotesSnapshot != null) {
+          _allNotesSnapshot = <Note>[created, ..._allNotesSnapshot!];
+          _totalNoteCount = _allNotesSnapshot!.length;
+          _invalidateScopedCache();
+        }
+      });
+      SnackBarUtils.showSuccess(
+        context,
+        l10n?.annualLetterSaveSuccess(_effectiveAnnualLetterYear) ??
+            '已存为笔记，并打上 $tag',
+      );
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _savingMessageIndices.remove(index));
+      SnackBarUtils.showError(
+        context,
+        l10n?.annualLetterSaveFailed ?? '保存笔记失败，请稍后重试',
+      );
+    }
+  }
+
+  /// 未配置 API Key（或想用外部 AI）时，将完整写信提示词 + 跨季度抽样笔记导出为 `.txt` 文件。
+  Future<void> _exportAnnualLetterForExternalAi() async {
+    final l10n = AppLocalizationsSimple.of(context);
+    final provider = Provider.of<AppProvider>(context, listen: false);
+    final notes = _allNotesSnapshot ?? await provider.loadAllNotesSnapshot();
+    if (_allNotesSnapshot != notes) {
+      _allNotesSnapshot = notes;
+      _invalidateScopedCache();
+    }
+    if (!mounted) {
+      return;
+    }
+    final scopedNotes = _getScopedNotes() ?? _filterByRange(notes);
+    final notesContext = NotesQaService.buildAnnualLetterContext(
+      scopedNotes,
+      maxNotes: _maxNotes,
+      perNoteLimit: _perNoteLimit,
+      excludeWeReadSync: _excludeWeReadSync,
+    );
+    if (notesContext.noteCount == 0) {
+      SnackBarUtils.showWarning(
+        context,
+        l10n?.annualLetterCopyEmptyWarning ?? '当前范围内还没有可用的文字笔记，可先在右上角切换时间范围。',
+      );
+      return;
+    }
+    final prompt = NotesQaService.buildExternalAnnualLetterPrompt(
+      notesContext,
+      year: _effectiveAnnualLetterYear,
+      scopeLabel: _range.label,
+      isFullYear: _range.presetYear == _effectiveAnnualLetterYear,
+    );
+    final fileName = 'InkPaper-$_effectiveAnnualLetterYear年终来信.txt';
+    var exported = false;
+    try {
+      final exporter = widget.onExportAnnualLetterFile;
+      if (exporter != null) {
+        exported = await exporter(fileName, prompt);
+      } else if (Platform.isAndroid || Platform.isIOS) {
+        final tempDir = await getTemporaryDirectory();
+        final file = File('${tempDir.path}/$fileName');
+        await file.writeAsString(prompt);
+        await Share.shareXFiles(
+          [XFile(file.path, mimeType: 'text/plain')],
+          subject: '$_effectiveAnnualLetterYear 年终来信 · 提示词与笔记',
+        );
+        exported = true;
+      } else {
+        final savePath = await FilePicker.platform.saveFile(
+          dialogTitle: '导出提示词与笔记',
+          fileName: fileName,
+          type: FileType.custom,
+          allowedExtensions: const <String>['txt'],
+        );
+        if (savePath != null && savePath.isNotEmpty) {
+          await File(savePath).writeAsString(prompt);
+          exported = true;
+        }
+      }
+    } on Object {
+      if (!mounted) {
+        return;
+      }
+      SnackBarUtils.showError(
+        context,
+        l10n?.annualLetterExportFailed ?? '导出文件失败，请稍后重试',
+      );
+      return;
+    }
+    if (!exported || !mounted) {
+      return;
+    }
+    SnackBarUtils.showSuccess(
+      context,
+      l10n?.annualLetterExportSuccess(notesContext.noteCount) ??
+          '已导出提示词与 ${notesContext.noteCount} 条笔记，可发给常用 AI',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
@@ -402,8 +604,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
       backgroundColor: backgroundColor,
       resizeToAvoidBottomInset: true,
       drawer: widget.embedded ? null : const Sidebar(),
+      // 使用 MediaQuery.sizeOf 避免键盘 viewInsets 动画每帧重建整个页面导致卡顿。
       drawerEdgeDragWidth:
-          widget.embedded ? null : MediaQuery.of(context).size.width * 0.2,
+          widget.embedded ? null : MediaQuery.sizeOf(context).width * 0.2,
       appBar: widget.embedded
           ? null
           : AppBar(
@@ -418,7 +621,14 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    AppLocalizationsSimple.of(context)?.askNotes ?? '问笔记',
+                    widget.annualLetterMode
+                        ? (AppLocalizationsSimple.of(context)
+                                ?.annualLetterTitle(
+                              _effectiveAnnualLetterYear,
+                            ) ??
+                            '$_effectiveAnnualLetterYear 的一封信')
+                        : (AppLocalizationsSimple.of(context)?.askNotes ??
+                            '问笔记'),
                     style: TextStyle(
                       color: textColor,
                       fontWeight: FontWeight.w600,
@@ -491,6 +701,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                     itemBuilder: (context, index) {
                       final bubble = _buildBubble(
                         _messages[index],
+                        index,
                         isDarkMode,
                       );
                       if (!widget.embedded) {
@@ -505,8 +716,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                     },
                   ),
                 // 消息区下边就是输入面板上边，自动跟随安全区、键盘和输入高度。
-                if (Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
-                    AppConfig.AI_PRESET_DEEPSEEK)
+                // 年终来信模式隐藏右下角悬浮鲸鱼娘，避免遮挡阅读或破坏书信氛围。
+                if (!widget.annualLetterMode &&
+                    Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
+                        AppConfig.AI_PRESET_DEEPSEEK)
                   _buildWhaleOverlay(isDarkMode),
               ],
             ),
@@ -521,6 +734,8 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     setState(() {
       _messages.clear();
       _history.clear();
+      _savedMessageIndices.clear();
+      _savingMessageIndices.clear();
       _lastContext = null;
     });
   }
@@ -602,6 +817,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   }
 
   Widget _buildEmptyState(bool isDarkMode) {
+    if (widget.annualLetterMode) {
+      return _buildAnnualLetterEmptyState(isDarkMode);
+    }
     final textColor = widget.embedded
         ? DesktopTokens.inkPrimary(context)
         : (isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87);
@@ -748,7 +966,248 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     );
   }
 
-  Widget _buildBubble(_ChatMessage message, bool isDarkMode) {
+  Widget _buildAnnualLetterEmptyState(bool isDarkMode) {
+    final l10n = AppLocalizationsSimple.of(context);
+    final textColor = widget.embedded
+        ? DesktopTokens.inkPrimary(context)
+        : (isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87);
+    final secondaryColor = widget.embedded
+        ? DesktopTokens.inkSecondary(context)
+        : (isDarkMode ? Colors.grey[400] : Colors.grey[600]);
+    final cardColor = widget.embedded
+        ? DesktopTokens.noteCardSurface(context)
+        : (isDarkMode ? AppTheme.darkCardColor : Colors.white);
+    final giftAccent =
+        isDarkMode ? const Color(0xFFFF7B66) : const Color(0xFFE0533C);
+    final canUseAi = context.select<AppProvider, bool>(
+      (p) =>
+          p.appConfig.aiEnabled &&
+          (p.appConfig.aiApiUrl?.trim().isNotEmpty ?? false) &&
+          (p.appConfig.aiApiKey?.trim().isNotEmpty ?? false),
+    );
+    final scopedCount = _getScopedNotes()?.length;
+    final isScopedEmpty = scopedCount != null && scopedCount == 0;
+    final hasAnyNotes = _allNotesSnapshot?.isNotEmpty ?? true;
+    final year = _effectiveAnnualLetterYear;
+    final subtitle = scopedCount == null
+        ? (l10n?.annualLetterSubtitleLoading(
+              _range.label,
+              year,
+            ) ??
+            '准备重读你 ${_range.label} 的笔记（不含图片），为你写一封真正属于 $year 年的信。')
+        : (scopedCount > _maxNotes
+            ? (l10n?.annualLetterSubtitleReadyCapped(
+                  _range.label,
+                  _maxNotes,
+                  scopedCount,
+                  year,
+                ) ??
+                '已准备好本机 ${_range.label} 的 $_maxNotes 条笔记（共 $scopedCount 条，上限 $_maxNotes 条，不含图片），跨时段回顾后，为你写一封真正属于 $year 年的信。')
+            : (scopedCount > 0
+                ? (l10n?.annualLetterSubtitleReady(
+                      _range.label,
+                      scopedCount,
+                      year,
+                    ) ??
+                    '已准备好本机 ${_range.label} 的 $scopedCount 条笔记（不含图片），跨时段回顾后，为你写一封真正属于 $year 年的信。')
+                : (hasAnyNotes && _range.isActive
+                    ? (l10n?.annualLetterSubtitleEmpty(_range.label) ??
+                        '本机 ${_range.label} 还没有笔记，可以先切换为「全部时间」再拆开这封信。')
+                    : (l10n?.annualLetterSubtitleEmptyAll ??
+                        '本机还没有可用笔记，先随手写下几条记录，再来拆开这封信吧。'))));
+    final userPrompt = NotesQaService.buildAnnualLetterUserPrompt(
+      year: year,
+      scopeLabel: _range.label,
+      isFullYear: _range.presetYear == year,
+    );
+
+    final children = <Widget>[
+      Center(
+        child: Container(
+          width: 60,
+          height: 60,
+          decoration: BoxDecoration(
+            color: giftAccent.withValues(alpha: isDarkMode ? 0.18 : 0.12),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Icon(
+            Icons.card_giftcard_rounded,
+            size: 30,
+            color: giftAccent,
+          ),
+        ),
+      ),
+      const SizedBox(height: 18),
+      Text(
+        l10n?.annualLetterHeadline ?? '这一年，你的笔记能告诉你什么？',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 19,
+          fontWeight: FontWeight.w600,
+          color: textColor,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        subtitle,
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 13, color: secondaryColor, height: 1.55),
+      ),
+      const SizedBox(height: 20),
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: isDarkMode
+                ? Colors.white.withValues(alpha: 0.08)
+                : Colors.black.withValues(alpha: 0.06),
+          ),
+        ),
+        child: Text(
+          l10n?.annualLetterQuotePreview(_effectiveAnnualLetterYear) ??
+              '「$_effectiveAnnualLetterYear年快要结束了，请给我写一封信吧。我们已经认识了很久，'
+                  '这一年里，你也见过许多不同状态下的我……请不要局限于我们最近的聊天，'
+                  '尽可能回顾这一年来你所认识的我。至于写什么、怎么写、写多长，都由你决定。」',
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.65,
+            color: textColor.withValues(alpha: 0.86),
+          ),
+        ),
+      ),
+      const SizedBox(height: 20),
+      if (isScopedEmpty && _range.isActive && hasAnyNotes) ...[
+        FilledButton.icon(
+          key: const ValueKey('annual_letter_switch_all_time'),
+          style: FilledButton.styleFrom(
+            backgroundColor: giftAccent,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: () => setState(() {
+            _range = _NoteRange.all();
+            _invalidateScopedCache();
+            _messages.clear();
+            _history.clear();
+            _savedMessageIndices.clear();
+            _savingMessageIndices.clear();
+            _lastContext = null;
+          }),
+          icon: const Icon(Icons.date_range_rounded, size: 18),
+          label: Text(
+            l10n?.annualLetterSwitchAllTime ?? '切换为「全部时间」',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ] else if (canUseAi) ...[
+        FilledButton.icon(
+          key: const ValueKey('annual_letter_start'),
+          style: FilledButton.styleFrom(
+            backgroundColor: giftAccent,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed:
+              (_isSending || isScopedEmpty) ? null : () => _send(userPrompt),
+          icon: const Icon(Icons.mail_outline_rounded, size: 18),
+          label: Text(
+            l10n?.annualLetterOpenButton(_effectiveAnnualLetterYear) ??
+                '拆开 $_effectiveAnnualLetterYear 年的一封信',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          key: const ValueKey('annual_letter_export_external'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: textColor,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            side: BorderSide(
+              color: isDarkMode
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.black.withValues(alpha: 0.12),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: isScopedEmpty ? null : _exportAnnualLetterForExternalAi,
+          icon: const Icon(Icons.file_upload_outlined, size: 16),
+          label: Text(
+            l10n?.annualLetterExportExternal ?? '导出提示词 + 笔记文件，发给外部 AI',
+          ),
+        ),
+      ] else ...[
+        FilledButton.icon(
+          key: const ValueKey('annual_letter_export_external'),
+          style: FilledButton.styleFrom(
+            backgroundColor: giftAccent,
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: isScopedEmpty ? null : _exportAnnualLetterForExternalAi,
+          icon: const Icon(Icons.ios_share_rounded, size: 18),
+          label: Text(
+            l10n?.annualLetterExportExternalPrimary ?? '导出提示词 + 笔记文件，发给常用 AI',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(
+          key: const ValueKey('annual_letter_open_ai_settings'),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: textColor,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            side: BorderSide(
+              color: isDarkMode
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.black.withValues(alpha: 0.12),
+            ),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onPressed: () => context.pushNamed('aiSettings'),
+          icon: const Icon(Icons.tune_rounded, size: 16),
+          label:
+              Text(l10n?.annualLetterOpenAiSettings ?? '或配置内置 AI 直接在 App 内生成'),
+        ),
+      ],
+    ];
+
+    if (widget.embedded) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(32, 48, 32, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 32, 20, 24),
+      children: children,
+    );
+  }
+
+  Widget _buildBubble(_ChatMessage message, int index, bool isDarkMode) {
     final accent = widget.embedded
         ? DesktopTokens.accent(context)
         : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
@@ -815,7 +1274,13 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    '正在翻你的笔记…',
+                    widget.annualLetterMode && _history.isEmpty
+                        ? (AppLocalizationsSimple.of(context)
+                                ?.annualLetterWriting(
+                              _effectiveAnnualLetterYear,
+                            ) ??
+                            '正在重读你 $_effectiveAnnualLetterYear 年的笔记，为你写信…')
+                        : '正在翻你的笔记…',
                     style: TextStyle(
                       fontSize: 13,
                       color: Colors.white.withValues(alpha: 0.85),
@@ -871,31 +1336,70 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                 if (!isError)
                   Align(
                     alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        minimumSize: const Size(0, 32),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed: () => _copy(message.text),
-                      icon: widget.embedded
-                          ? SettingsIcon(
-                              SettingsGlyph.copy,
+                    child: Wrap(
+                      spacing: 4,
+                      children: [
+                        if (widget.annualLetterMode)
+                          TextButton.icon(
+                            key: ValueKey('annual_letter_save_note_$index'),
+                            style: TextButton.styleFrom(
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              minimumSize: const Size(0, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed: _savedMessageIndices.contains(index) ||
+                                    _savingMessageIndices.contains(index)
+                                ? null
+                                : () => _saveLetterAsNote(index, message.text),
+                            icon: Icon(
+                              _savedMessageIndices.contains(index)
+                                  ? Icons.check_rounded
+                                  : Icons.bookmark_add_outlined,
                               size: 14,
-                              color: Colors.white.withValues(alpha: 0.75),
-                            )
-                          : Icon(
-                              Icons.copy_rounded,
-                              size: 14,
+                              color: Colors.white.withValues(alpha: 0.8),
+                            ),
+                            label: Text(
+                              _savedMessageIndices.contains(index)
+                                  ? (AppLocalizationsSimple.of(context)
+                                          ?.annualLetterSavedAsNote ??
+                                      '已存为笔记')
+                                  : (AppLocalizationsSimple.of(context)
+                                          ?.annualLetterSaveAsNote ??
+                                      '存为笔记'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.white.withValues(alpha: 0.8),
+                              ),
+                            ),
+                          ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => _copy(message.text),
+                          icon: widget.embedded
+                              ? SettingsIcon(
+                                  SettingsGlyph.copy,
+                                  size: 14,
+                                  color: Colors.white.withValues(alpha: 0.75),
+                                )
+                              : Icon(
+                                  Icons.copy_rounded,
+                                  size: 14,
+                                  color: Colors.white.withValues(alpha: 0.75),
+                                ),
+                          label: Text(
+                            '复制',
+                            style: TextStyle(
+                              fontSize: 12,
                               color: Colors.white.withValues(alpha: 0.75),
                             ),
-                      label: Text(
-                        '复制',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.75),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
               ],
@@ -956,8 +1460,12 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
               onSubmitted: (_) => _send(),
               style: TextStyle(fontSize: 14, color: textColor),
               decoration: InputDecoration(
-                hintText: AppLocalizationsSimple.of(context)?.askNotesHint ??
-                    '问问你的笔记…',
+                hintText: widget.annualLetterMode
+                    ? (AppLocalizationsSimple.of(context)
+                            ?.annualLetterFollowUpHint ??
+                        '读完信后，想接着聊点什么…')
+                    : (AppLocalizationsSimple.of(context)?.askNotesHint ??
+                        '问问你的笔记…'),
                 hintStyle: TextStyle(
                   fontSize: 14,
                   color: widget.embedded
@@ -1185,6 +1693,7 @@ class _NoteRange {
     required this.isActive,
     this.isCustom = false,
     this.presetDays,
+    this.presetYear,
   });
 
   /// 不限制（全部笔记）
@@ -1193,6 +1702,15 @@ class _NoteRange {
         start: DateTime.fromMillisecondsSinceEpoch(0),
         end: DateTime(2100),
         isActive: false,
+      );
+
+  /// 某个完整自然年（用于年终来信）
+  factory _NoteRange.year(int year) => _NoteRange(
+        label: '$year 全年',
+        start: DateTime(year),
+        end: DateTime(year, 12, 31, 23, 59, 59, 999),
+        isActive: true,
+        presetYear: year,
       );
 
   /// 最近 N 天
@@ -1228,6 +1746,7 @@ class _NoteRange {
   final bool isActive;
   final bool isCustom;
   final int? presetDays;
+  final int? presetYear;
 
   /// 自选时间在 AppBar 这类窄位置上的紧凑写法。
   String get shortLabel {
@@ -1242,19 +1761,21 @@ class _NoteRange {
   }
 }
 
-/// 范围选择结果：时间范围 + 标签 + 条数/单条字数。
+/// 范围选择结果：时间范围 + 标签 + 条数/单条字数 + 微信读书排除开关。
 class _RangeResult {
   const _RangeResult({
     required this.range,
     required this.tags,
     required this.maxNotes,
     required this.perNoteLimit,
+    required this.excludeWeReadSync,
   });
 
   final _NoteRange range;
   final Set<String> tags;
   final int maxNotes;
   final int perNoteLimit;
+  final bool excludeWeReadSync;
 }
 
 /// 范围选择弹窗：时间范围 + 标签多选 + 条数/单条字数。
@@ -1265,14 +1786,18 @@ class _RangeDialog extends StatefulWidget {
     required this.currentTags,
     required this.currentMaxNotes,
     required this.currentPerNoteLimit,
+    required this.currentExcludeWeReadSync,
     required this.availableTags,
+    this.annualLetterYear,
   });
 
   final _NoteRange currentRange;
   final Set<String> currentTags;
   final int currentMaxNotes;
   final int currentPerNoteLimit;
+  final bool currentExcludeWeReadSync;
   final List<MapEntry<String, int>> availableTags;
+  final int? annualLetterYear;
 
   @override
   State<_RangeDialog> createState() => _RangeDialogState();
@@ -1283,6 +1808,7 @@ class _RangeDialogState extends State<_RangeDialog> {
   late Set<String> _tags;
   late TextEditingController _countController;
   late TextEditingController _perNoteController;
+  late bool _excludeWeReadSync;
   String _tagQuery = '';
 
   @override
@@ -1293,6 +1819,7 @@ class _RangeDialogState extends State<_RangeDialog> {
     _countController = TextEditingController(text: '${widget.currentMaxNotes}');
     _perNoteController =
         TextEditingController(text: '${widget.currentPerNoteLimit}');
+    _excludeWeReadSync = widget.currentExcludeWeReadSync;
   }
 
   @override
@@ -1304,12 +1831,16 @@ class _RangeDialogState extends State<_RangeDialog> {
 
   void _submit() {
     var maxNotes = int.tryParse(_countController.text.trim()) ??
-        NotesContextBuilder.defaultMaxNotes;
+        (widget.annualLetterYear != null
+            ? NotesQaService.annualLetterDefaultMaxNotes
+            : NotesContextBuilder.defaultMaxNotes);
     if (maxNotes < 1) {
       maxNotes = 1;
     }
     var perNote = int.tryParse(_perNoteController.text.trim()) ??
-        NotesContextBuilder.perNoteLimit;
+        (widget.annualLetterYear != null
+            ? NotesQaService.annualLetterDefaultPerNoteLimit
+            : NotesContextBuilder.perNoteLimit);
     if (perNote < 50) {
       perNote = 50;
     }
@@ -1319,6 +1850,7 @@ class _RangeDialogState extends State<_RangeDialog> {
         tags: _tags,
         maxNotes: maxNotes,
         perNoteLimit: perNote,
+        excludeWeReadSync: _excludeWeReadSync,
       ),
     );
   }
@@ -1352,7 +1884,9 @@ class _RangeDialogState extends State<_RangeDialog> {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
           child: Text(
-            '时间 + 标签 + 条数 组合生效，只发送符合的笔记',
+            widget.annualLetterYear != null
+                ? '时间 + 条数 组合生效，只发送符合的笔记'
+                : '时间 + 标签 + 条数 组合生效，只发送符合的笔记',
             style: TextStyle(
               fontSize: 12.5,
               height: 1.4,
@@ -1370,6 +1904,20 @@ class _RangeDialogState extends State<_RangeDialog> {
                 spacing: 6,
                 runSpacing: 4,
                 children: [
+                  if (widget.annualLetterYear != null)
+                    SettingsFilterChip(
+                      label: AppLocalizationsSimple.of(context)
+                              ?.annualLetterFullYear(
+                            widget.annualLetterYear!,
+                          ) ??
+                          '${widget.annualLetterYear!} 全年',
+                      selected: _range.presetYear == widget.annualLetterYear,
+                      onTap: () => setState(
+                        () => _range = _NoteRange.year(
+                          widget.annualLetterYear!,
+                        ),
+                      ),
+                    ),
                   for (final preset in presets)
                     SettingsFilterChip(
                       label: preset.$2,
@@ -1403,65 +1951,80 @@ class _RangeDialogState extends State<_RangeDialog> {
                 }
               },
             ),
-          ],
-        ),
-        SettingsSection(
-          title: '标签（可多选，不选=不限）',
-          trailing: _tags.isEmpty
-              ? const Text('不限')
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('已选 ${_tags.length} 个'),
-                    const SizedBox(width: 8),
-                    SettingsTextAction(
-                      label: '清空',
-                      onPressed: () => setState(_tags.clear),
-                    ),
-                  ],
-                ),
-          divided: false,
-          children: [
-            // 标签栏始终保留：即便当前还没有标签，搜索入口和空态也会占位，
-            // 用户不会误以为按标签发送的能力被拿掉了。
-            SettingsField(
-              label: '搜索标签',
-              hint: '输入标签名筛选',
-              prefixGlyph: SettingsGlyph.search,
-              onChanged: (value) => setState(() => _tagQuery = value),
-            ),
-            if (widget.availableTags.isEmpty)
-              _buildTagHint(context, '还没有标签，给笔记加上 #标签 后就能按标签筛选')
-            else if (filteredTags.isEmpty)
-              _buildTagHint(context, '没有匹配的标签')
-            else
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 176),
-                child: SingleChildScrollView(
-                  primary: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final entry in filteredTags)
-                          SettingsOutlineChip(
-                            label: '#${entry.key}  ${entry.value}',
-                            selected: _tags.contains(entry.key),
-                            onTap: () => setState(() {
-                              if (!_tags.remove(entry.key)) {
-                                _tags.add(entry.key);
-                              }
-                            }),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
+            if (widget.annualLetterYear != null)
+              SettingsSwitchRow(
+                key: const ValueKey('annual_letter_exclude_weread_switch'),
+                glyph: SettingsGlyph.book,
+                title: AppLocalizationsSimple.of(context)
+                        ?.annualLetterExcludeWeReadTitle ??
+                    '排除微信读书同步笔记',
+                subtitle: AppLocalizationsSimple.of(context)
+                        ?.annualLetterExcludeWeReadSubtitle ??
+                    '默认不纳入从实验室「微信读书同步」导入的划线、想法与档案',
+                value: _excludeWeReadSync,
+                onChanged: (value) =>
+                    setState(() => _excludeWeReadSync = value),
               ),
           ],
         ),
+        if (widget.annualLetterYear == null)
+          SettingsSection(
+            title: '标签（可多选，不选=不限）',
+            trailing: _tags.isEmpty
+                ? const Text('不限')
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('已选 ${_tags.length} 个'),
+                      const SizedBox(width: 8),
+                      SettingsTextAction(
+                        label: '清空',
+                        onPressed: () => setState(_tags.clear),
+                      ),
+                    ],
+                  ),
+            divided: false,
+            children: [
+              // 标签栏始终保留：即便当前还没有标签，搜索入口和空态也会占位，
+              // 用户不会误以为按标签发送的能力被拿掉了。
+              SettingsField(
+                label: '搜索标签',
+                hint: '输入标签名筛选',
+                prefixGlyph: SettingsGlyph.search,
+                onChanged: (value) => setState(() => _tagQuery = value),
+              ),
+              if (widget.availableTags.isEmpty)
+                _buildTagHint(context, '还没有标签，给笔记加上 #标签 后就能按标签筛选')
+              else if (filteredTags.isEmpty)
+                _buildTagHint(context, '没有匹配的标签')
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 176),
+                  child: SingleChildScrollView(
+                    primary: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final entry in filteredTags)
+                            SettingsOutlineChip(
+                              label: '#${entry.key}  ${entry.value}',
+                              selected: _tags.contains(entry.key),
+                              onTap: () => setState(() {
+                                if (!_tags.remove(entry.key)) {
+                                  _tags.add(entry.key);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         SettingsSection(
           title: '发送条数与单条长度',
           divided: false,

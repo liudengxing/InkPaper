@@ -5,6 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
@@ -19,6 +20,7 @@ import 'package:inkpaper/screens/font_download_screen.dart';
 import 'package:inkpaper/services/font_pack_service.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/note_recording_repository.dart';
+import 'package:inkpaper/services/notes_qa_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
@@ -245,6 +247,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   List<Note> _onThisDayNotes = const <Note>[];
   bool _onThisDayDismissed = false;
 
+  // 🎁 年终来信首次提醒：红点（打开一次即消）与顶部轻提示气泡（可单独关闭），按年份独立记录
+  String get _annualLetterSeenPrefKey =>
+      'annual_letter_${NotesQaService.resolveAnnualLetterYear()}_seen';
+  String get _annualLetterTipDismissedPrefKey =>
+      'annual_letter_${NotesQaService.resolveAnnualLetterYear()}_tip_dismissed';
+  bool _showAnnualLetterDot = false;
+  bool _showAnnualLetterTip = false;
+
   // ListView.builder 本身是懒构建，不需要再手写「分帧递增可见数量」。
 
   @override
@@ -304,6 +314,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     // 🕰️ 那年今日：首帧之后异步查库，避免阻塞启动
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadOnThisDay();
+      unawaited(_loadAnnualLetterHintState());
       unawaited(_remindMissingFonts());
     });
 
@@ -1312,6 +1323,258 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _shortcutPillIconSize +
         _shortcutPillIconGap +
         textWidth;
+  }
+
+  Future<void> _loadAnnualLetterHintState() async {
+    if (_screenshotMode) {
+      return;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final seen = prefs.getBool(_annualLetterSeenPrefKey) ?? false;
+      final tipDismissed =
+          prefs.getBool(_annualLetterTipDismissedPrefKey) ?? false;
+      if (!mounted) {
+        return;
+      }
+      final showDot = !seen;
+      final showTip = !seen && !tipDismissed;
+      if (showDot != _showAnnualLetterDot || showTip != _showAnnualLetterTip) {
+        setState(() {
+          _showAnnualLetterDot = showDot;
+          _showAnnualLetterTip = showTip;
+        });
+      }
+    } on Object {
+      // SharedPreferences 不可用（例如未 mock 插件的最小组件测试）时静默跳过。
+    }
+  }
+
+  void _openAnnualLetter(BuildContext context) {
+    if (_showAnnualLetterDot || _showAnnualLetterTip) {
+      setState(() {
+        _showAnnualLetterDot = false;
+        _showAnnualLetterTip = false;
+      });
+    }
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_annualLetterSeenPrefKey, true);
+        await prefs.setBool(_annualLetterTipDismissedPrefKey, true);
+      } on Object {
+        // 持久化失败不阻断跳转。
+      }
+    }());
+    unawaited(
+      context.pushNamed(
+        'noteChat',
+        queryParameters: const <String, String>{'mode': 'annual_letter'},
+      ),
+    );
+  }
+
+  void _dismissAnnualLetterTip() {
+    if (_showAnnualLetterTip) {
+      setState(() => _showAnnualLetterTip = false);
+    }
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(_annualLetterTipDismissedPrefKey, true);
+      } on Object {
+        // 持久化失败不影响本次收起。
+      }
+    }());
+  }
+
+  Future<void> _confirmHideAnnualLetterEntry(BuildContext context) async {
+    unawaited(HapticFeedback.mediumImpact());
+    final l10n = AppLocalizationsSimple.of(context);
+    final year = NotesQaService.resolveAnnualLetterYear();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          l10n?.annualLetterHideDialogTitle(year) ?? '隐藏「$year 年终来信」入口？',
+        ),
+        content: Text(
+          l10n?.annualLetterHideDialogMessage ?? '隐藏后，可随时在「设置 → 实验室」中重新开启。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n?.cancel ?? '取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(l10n?.annualLetterHideConfirm ?? '隐藏'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) {
+      return;
+    }
+    if (_showAnnualLetterDot || _showAnnualLetterTip) {
+      setState(() {
+        _showAnnualLetterDot = false;
+        _showAnnualLetterTip = false;
+      });
+    }
+    final provider = Provider.of<AppProvider>(context, listen: false);
+    await provider.updateConfig(
+      provider.appConfig.copyWith(annualLetterEntryOverride: false),
+    );
+    if (!context.mounted) {
+      return;
+    }
+    SnackBarUtils.showInfo(
+      context,
+      l10n?.annualLetterHiddenNotice ?? '已隐藏入口，可在「设置 → 实验室」重新打开',
+    );
+  }
+
+  Widget _buildAnnualLetterAction(BuildContext context) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final giftColor =
+        isDarkMode ? const Color(0xFFFF7B66) : const Color(0xFFE0533C);
+    final year = NotesQaService.resolveAnnualLetterYear();
+    final label =
+        AppLocalizationsSimple.of(context)?.annualLetterEntryLabel(year) ??
+            '$year 年终来信';
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkResponse(
+          key: const ValueKey('home_annual_letter'),
+          radius: 22,
+          containedInkWell: true,
+          borderRadius: BorderRadius.circular(22),
+          onTap: () => _openAnnualLetter(context),
+          onLongPress: () => unawaited(_confirmHideAnnualLetterEntry(context)),
+          child: SizedBox(
+            width: 44,
+            height: 44,
+            child: Center(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    Icons.card_giftcard_rounded,
+                    size: 20,
+                    color: giftColor,
+                  ),
+                  if (_showAnnualLetterDot)
+                    Positioned(
+                      key: const ValueKey('home_annual_letter_dot'),
+                      right: -2,
+                      top: -2,
+                      child: Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: giftColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAnnualLetterTipBubble(BuildContext context) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final giftColor =
+        isDarkMode ? const Color(0xFFFF7B66) : const Color(0xFFE0533C);
+    final cardColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
+    final textColor =
+        isDarkMode ? AppTheme.darkTextPrimaryColor : Colors.black87;
+    final text = AppLocalizationsSimple.of(context)?.annualLetterHeadline ??
+        '这一年，你的笔记能告诉你什么？';
+    return Positioned(
+      top: 4,
+      right: 12,
+      child: Material(
+        key: const ValueKey('home_annual_letter_tip'),
+        color: Colors.transparent,
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 290),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: giftColor.withValues(alpha: isDarkMode ? 0.45 : 0.3),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDarkMode ? 0.32 : 0.1),
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: InkWell(
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(14),
+                  ),
+                  onTap: () => _openAnnualLetter(context),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.card_giftcard_rounded,
+                          size: 16,
+                          color: giftColor,
+                        ),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            text,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: textColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('home_annual_letter_tip_close'),
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                visualDensity: VisualDensity.compact,
+                iconSize: 15,
+                color: textColor.withValues(alpha: 0.55),
+                onPressed: _dismissAnnualLetterTip,
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildAskNotesAction(BuildContext context) {
@@ -2547,6 +2810,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         )
                       : const SizedBox.shrink(),
                 ),
+                // 2026 年终来信礼盒入口：紧邻「问笔记」小鲸鱼，长按可隐藏并在实验室重新打开。
+                Selector<AppProvider, bool>(
+                  selector: (_, provider) =>
+                      provider.appConfig.isAnnualLetterEntryVisible(),
+                  builder: (context, enabled, _) => enabled
+                      ? _buildAnnualLetterAction(context)
+                      : const SizedBox.shrink(),
+                ),
                 // 问笔记沿用官方鲸鱼标识；宽屏显示名称，窄屏保留 44 的触达面。
                 // 与设置页按钮同源，但不改变首页其它工具图标的原有节奏。
                 _buildAskNotesAction(context),
@@ -2880,6 +3151,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     // 第二层：拉满快捷入口之后才出现的刷新提示。
                     // 它必须浮在列表之上，否则追加高度会让卡片跟着跳。
                     if (!_isSearchActive) _buildPullRefreshIndicator(),
+
+                    // 🎁 首次进入首页的年终来信轻提示气泡（非阻塞，点击进入或关闭后不再弹出）。
+                    if (!_isSearchActive &&
+                        _showAnnualLetterTip &&
+                        appProvider.appConfig.isAnnualLetterEntryVisible())
+                      _buildAnnualLetterTipBubble(context),
 
                     // 🧊 不再铺「背景色 → 透明」的底部渐隐层：                    // 那层铺在列表之上、底栏之下且底部全不透明，会把
                     // BackdropFilter 糊到的内容抹平成纯色，玻璃感被抽空。

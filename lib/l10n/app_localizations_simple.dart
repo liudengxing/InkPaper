@@ -856,7 +856,7 @@ class AppLocalizationsSimple {
   String get appIntroduction => _t(
         'appIntroduction',
         fallback:
-            'InkPaper 是一款本地优先的 Android 笔记应用。笔记、标签和附件都保存在你自己的手机上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
+            'InkPaper 是一款本地优先的跨平台笔记应用，支持 Android 与 Windows 桌面端。笔记、标签和附件都保存在你自己的设备上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
       );
   String get appTechDescription => _t(
         'appTechDescription',
@@ -865,12 +865,12 @@ class AppLocalizationsSimple {
   String get technicalDetails => _t(
         'technicalDetails',
         fallback:
-            '当前只发布 Android 版本。应用提供富文本式编辑、Markdown 渲染、图片、标签、搜索、提醒、随机回顾、WebDAV 备份、导入导出和可选 AI 功能。',
+            '应用提供实时 Markdown 编辑、图片与附件、层级标签、全文搜索、提醒、随机回顾、WebDAV 同步、导入导出和可选 AI 功能。',
       );
   String get securityCommitment => _t(
         'securityCommitment',
         fallback:
-            '笔记、标签和附件都保存在这台手机上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
+            '笔记、标签和附件都保存在当前设备上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
       );
   String get coreFeaturesTitle => _t('coreFeaturesTitle', fallback: '核心功能');
   String get contactMessage =>
@@ -2923,6 +2923,160 @@ class AppLocalizationsSimple {
   String get appLockBetaWarning => _t(
         'appLockBetaWarning',
         fallback: '当前功能还在测试阶段，开启此功能请启用数据备份。',
+      );
+
+  // ===== 年终来信 =====
+  String annualLetterEntryLabel(int year) => _t(
+        'annualLetterEntryLabel',
+        fallback: '$year 年终来信',
+      ).replaceAll('{year}', '$year');
+  String get annualLetterHeadline => _t(
+        'annualLetterHeadline',
+        fallback: '这一年，你的笔记能告诉你什么？',
+      );
+  String annualLetterTitle(int year) => _t(
+        'annualLetterTitle',
+        fallback: '$year 的一封信',
+      ).replaceAll('{year}', '$year');
+  String annualLetterFullYear(int year) => _t(
+        'annualLetterFullYear',
+        fallback: '$year 全年',
+      ).replaceAll('{year}', '$year');
+  String get annualLetterSwitchAllTime => _t(
+        'annualLetterSwitchAllTime',
+        fallback: '切换为「全部时间」',
+      );
+  String annualLetterOpenButton(int year) => _t(
+        'annualLetterOpenButton',
+        fallback: '拆开 $year 年的一封信',
+      ).replaceAll('{year}', '$year');
+  String get annualLetterCopyExternal => _t(
+        'annualLetterCopyExternal',
+        fallback: '复制提示词 + 笔记，发给外部 AI',
+      );
+  String get annualLetterCopyExternalPrimary => _t(
+        'annualLetterCopyExternalPrimary',
+        fallback: '复制提示词 + 笔记，发给常用 AI',
+      );
+  String get annualLetterOpenAiSettings => _t(
+        'annualLetterOpenAiSettings',
+        fallback: '或配置内置 AI 直接在 App 内生成',
+      );
+  String annualLetterQuotePreview(int year) => _t(
+        'annualLetterQuotePreview',
+        fallback:
+            '「$year年快要结束了，请给我写一封信吧。我们已经认识了很久，这一年里，你也见过许多不同状态下的我……请不要局限于我们最近的聊天，尽可能回顾这一年来你所认识的我。至于写什么、怎么写、写多长，都由你决定。」',
+      ).replaceAll('{year}', '$year');
+  String annualLetterSubtitleLoading(String range, int year) => _t(
+        'annualLetterSubtitleLoading',
+        fallback: '准备重读你 $range 的笔记（不含图片），为你写一封真正属于 $year 年的信。',
+      ).replaceAll('{range}', range).replaceAll('{year}', '$year');
+  String annualLetterSubtitleReady(String range, int count, int year) => _t(
+        'annualLetterSubtitleReady',
+        fallback:
+            '已准备好本机 $range 的 $count 条笔记（不含图片），跨时段回顾后，为你写一封真正属于 $year 年的信。',
+      )
+          .replaceAll('{range}', range)
+          .replaceAll('{count}', '$count')
+          .replaceAll('{year}', '$year');
+  String annualLetterSubtitleReadyCapped(
+    String range,
+    int selected,
+    int total,
+    int year,
+  ) =>
+      _t(
+        'annualLetterSubtitleReadyCapped',
+        fallback:
+            '已准备好本机 $range 的 $selected 条笔记（共 $total 条，上限 $selected 条，不含图片），跨时段回顾后，为你写一封真正属于 $year 年的信。',
+      )
+          .replaceAll('{range}', range)
+          .replaceAll('{selected}', '$selected')
+          .replaceAll('{total}', '$total')
+          .replaceAll('{year}', '$year');
+  String annualLetterSubtitleEmpty(String range) => _t(
+        'annualLetterSubtitleEmpty',
+        fallback: '本机 $range 还没有笔记，可以先切换为「全部时间」再拆开这封信。',
+      ).replaceAll('{range}', range);
+  String get annualLetterSubtitleEmptyAll => _t(
+        'annualLetterSubtitleEmptyAll',
+        fallback: '本机还没有可用笔记，先随手写下几条记录，再来拆开这封信吧。',
+      );
+  String annualLetterWriting(int year) => _t(
+        'annualLetterWriting',
+        fallback: '正在重读你 $year 年的笔记，为你写信…',
+      ).replaceAll('{year}', '$year');
+  String get annualLetterFollowUpHint => _t(
+        'annualLetterFollowUpHint',
+        fallback: '读完信后，想接着聊点什么…',
+      );
+  String get annualLetterSaveAsNote => _t(
+        'annualLetterSaveAsNote',
+        fallback: '存为笔记',
+      );
+  String get annualLetterSavedAsNote => _t(
+        'annualLetterSavedAsNote',
+        fallback: '已存为笔记',
+      );
+  String annualLetterSaveSuccess(int year) => _t(
+        'annualLetterSaveSuccess',
+        fallback: '已存为笔记，并打上 #$year年终来信',
+      ).replaceAll('{year}', '$year');
+  String get annualLetterSaveFailed => _t(
+        'annualLetterSaveFailed',
+        fallback: '保存笔记失败，请稍后重试',
+      );
+  String get annualLetterCopyEmptyWarning => _t(
+        'annualLetterCopyEmptyWarning',
+        fallback: '当前范围内还没有可用的文字笔记，可先在右上角切换时间范围。',
+      );
+  String annualLetterCopySuccess(int count) => _t(
+        'annualLetterCopySuccess',
+        fallback: '已复制写信提示词与 $count 条笔记，去粘贴给常用 AI 吧',
+      ).replaceAll('{count}', '$count');
+  String annualLetterHideDialogTitle(int year) => _t(
+        'annualLetterHideDialogTitle',
+        fallback: '隐藏「$year 年终来信」入口？',
+      ).replaceAll('{year}', '$year');
+  String get annualLetterHideDialogMessage => _t(
+        'annualLetterHideDialogMessage',
+        fallback: '隐藏后，可随时在「设置 → 实验室」中重新开启。',
+      );
+  String get annualLetterHideConfirm => _t(
+        'annualLetterHideConfirm',
+        fallback: '隐藏',
+      );
+  String get annualLetterHiddenNotice => _t(
+        'annualLetterHiddenNotice',
+        fallback: '已隐藏入口，可在「设置 → 实验室」重新打开',
+      );
+  String get annualLetterLabSubtitle => _t(
+        'annualLetterLabSubtitle',
+        fallback: '每年 12 月 15 日至次年 1 月 15 日自动展示，手动开关后不受日期限制（长按首页礼盒可隐藏）',
+      );
+  String get annualLetterExportExternal => _t(
+        'annualLetterExportExternal',
+        fallback: '导出提示词 + 笔记文件，发给外部 AI',
+      );
+  String get annualLetterExportExternalPrimary => _t(
+        'annualLetterExportExternalPrimary',
+        fallback: '导出提示词 + 笔记文件，发给常用 AI',
+      );
+  String annualLetterExportSuccess(int count) => _t(
+        'annualLetterExportSuccess',
+        fallback: '已导出提示词与 $count 条笔记，可发给常用 AI',
+      ).replaceAll('{count}', '$count');
+  String get annualLetterExportFailed => _t(
+        'annualLetterExportFailed',
+        fallback: '导出文件失败，请稍后重试',
+      );
+  String get annualLetterExcludeWeReadTitle => _t(
+        'annualLetterExcludeWeReadTitle',
+        fallback: '排除微信读书同步笔记',
+      );
+  String get annualLetterExcludeWeReadSubtitle => _t(
+        'annualLetterExcludeWeReadSubtitle',
+        fallback: '默认不纳入从实验室「微信读书同步」导入的划线、想法与档案',
       );
 }
 

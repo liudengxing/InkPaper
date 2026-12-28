@@ -605,16 +605,18 @@ class AppRouter {
         },
       ),
 
-      // 💬 问笔记：以全库笔记为资料跟 AI 对话
+      // 💬 问笔记：以全库笔记为资料跟 AI 对话（支持 ?mode=annual_letter 进入 2026 年终来信）
       GoRoute(
         path: '/note-chat',
         name: 'noteChat',
         pageBuilder: (context, state) {
+          final annualLetterMode =
+              state.uri.queryParameters['mode'] == 'annual_letter';
           return buildSlideTransition(
             context: context,
             state: state,
             begin: const Offset(0, 0.06),
-            child: const NoteChatScreen(),
+            child: NoteChatScreen(annualLetterMode: annualLetterMode),
           );
         },
       ),

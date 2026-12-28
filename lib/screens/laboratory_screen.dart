@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/settings_navigation.dart';
+import 'package:inkpaper/services/notes_qa_service.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
+import 'package:provider/provider.dart';
 
 /// 实验室
 /// 收纳实验性或面向进阶用户的功能入口
@@ -24,6 +29,29 @@ class LaboratoryScreen extends StatelessWidget {
         SettingsSection(
           title: '功能',
           children: [
+            SettingsSwitchRow(
+              key: const ValueKey('lab_annual_letter_switch'),
+              glyph: SettingsGlyph.email,
+              title: l10n?.annualLetterEntryLabel(
+                    NotesQaService.resolveAnnualLetterYear(),
+                  ) ??
+                  '${NotesQaService.resolveAnnualLetterYear()} 年终来信',
+              subtitle: l10n?.annualLetterLabSubtitle ??
+                  '每年 12 月 15 日至次年 1 月 15 日自动展示，手动开关后不受日期限制（长按首页礼盒可隐藏）',
+              value: context.select<AppProvider, bool>(
+                (p) => p.appConfig.isAnnualLetterEntryVisible(),
+              ),
+              onChanged: (enabled) {
+                final provider = context.read<AppProvider>();
+                unawaited(
+                  provider.updateConfig(
+                    provider.appConfig.copyWith(
+                      annualLetterEntryOverride: enabled,
+                    ),
+                  ),
+                );
+              },
+            ),
             SettingsRow(
               glyph: SettingsGlyph.nodes,
               title: l10n?.cognitiveMap ?? '认知地图',

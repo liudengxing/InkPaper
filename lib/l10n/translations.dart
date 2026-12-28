@@ -1165,9 +1165,9 @@ class Translations {
     },
     'appIntroduction': {
       'zh':
-          'InkPaper 是一款本地优先的 Android 笔记应用。笔记、标签和附件都保存在你自己的手机上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
+          'InkPaper 是一款本地优先的跨平台笔记应用，支持 Android 与 Windows 桌面端。笔记、标签和附件都保存在你自己的设备上，不需要账号，也不会自己联网；需要备份或换设备时，可以导出加密 ZIP 或同步到 WebDAV。',
       'en':
-          'InkPaper is a local-first Android note app. Notes, tags, and attachments live on your own phone, with no account and no background syncing. To back up or move to a new device, export an encrypted ZIP or sync to WebDAV.',
+          'InkPaper is a local-first note app for Android and Windows desktop. Notes, tags, and attachments live on your own device, with no account and no background syncing. To back up or move to a new device, export an encrypted ZIP or sync to WebDAV.',
     },
     'appTechDescription': {
       'zh': '这些是当前版本已经开放的主要能力。全部数据都在本机数据库里，备份与恢复通过本地 ZIP 或 WebDAV 完成。',
@@ -1176,15 +1176,15 @@ class Translations {
     },
     'technicalDetails': {
       'zh':
-          '当前只发布 Android 版本。应用提供富文本式编辑、Markdown 渲染、图片、标签、搜索、提醒、随机回顾、WebDAV 备份、导入导出和可选 AI 功能。',
+          '应用提供实时 Markdown 编辑、图片与附件、层级标签、全文搜索、提醒、随机回顾、WebDAV 同步、导入导出和可选 AI 功能。',
       'en':
-          'InkPaper ships for Android only. It includes rich-text-style editing, Markdown rendering, images, tags, search, reminders, random review, WebDAV backup, import/export, and optional AI features.',
+          'It includes live Markdown editing, images and attachments, hierarchical tags, full-text search, reminders, random review, WebDAV sync, import/export, and optional AI features.',
     },
     'securityCommitment': {
       'zh':
-          '笔记、标签和附件都保存在这台手机上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
+          '笔记、标签和附件都保存在当前设备上，卸载或清除数据会一并删除；WebDAV 备份与 AI 相关配置由你主动设置，只有你自己打开的联网功能才会发请求。',
       'en':
-          'Notes, tags, and attachments are stored on this phone only and are deleted when the app is uninstalled or its data cleared. WebDAV backup and AI settings are configured by you, and only the network features you enable make requests.',
+          'Notes, tags, and attachments are stored on this device only and are deleted when the app is uninstalled or its data cleared. WebDAV backup and AI settings are configured by you, and only the network features you enable make requests.',
     },
     'coreFeaturesTitle': {'zh': '核心功能', 'en': 'Core Features'},
     'contactUs': {'zh': '联系我们', 'en': 'Contact Us'},
@@ -3011,6 +3011,153 @@ class Translations {
       'zh': '当前功能还在测试阶段，开启此功能请启用数据备份。',
       'en':
           'This feature is still in beta — please enable data backup before turning it on.',
+    },
+    // ===== 年终来信 =====
+    'annualLetterEntryLabel': {
+      'zh': '{year} 年终来信',
+      'en': '{year} Year-End Letter',
+    },
+    'annualLetterHeadline': {
+      'zh': '这一年，你的笔记能告诉你什么？',
+      'en': 'What can your notes tell you about this year?',
+    },
+    'annualLetterTitle': {
+      'zh': '{year} 的一封信',
+      'en': 'A Letter for {year}',
+    },
+    'annualLetterFullYear': {
+      'zh': '{year} 全年',
+      'en': 'All of {year}',
+    },
+    'annualLetterSwitchAllTime': {
+      'zh': '切换为「全部时间」',
+      'en': 'Switch to All Time',
+    },
+    'annualLetterOpenButton': {
+      'zh': '拆开 {year} 年的一封信',
+      'en': 'Open your {year} letter',
+    },
+    'annualLetterCopyExternal': {
+      'zh': '复制提示词 + 笔记，发给外部 AI',
+      'en': 'Copy prompt + notes for external AI',
+    },
+    'annualLetterCopyExternalPrimary': {
+      'zh': '复制提示词 + 笔记，发给常用 AI',
+      'en': 'Copy prompt + notes for your AI',
+    },
+    'annualLetterOpenAiSettings': {
+      'zh': '或配置内置 AI 直接在 App 内生成',
+      'en': 'Or configure built-in AI to generate here',
+    },
+    'annualLetterQuotePreview': {
+      'zh':
+          '「{year}年快要结束了，请给我写一封信吧。我们已经认识了很久，这一年里，你也见过许多不同状态下的我……请不要局限于我们最近的聊天，尽可能回顾这一年来你所认识的我。至于写什么、怎么写、写多长，都由你决定。」',
+      'en':
+          '"{year} is coming to an end. Please write me a letter. We have known each other for a long time, and this year you have seen many sides of me... Please don\'t limit yourself to our recent chats—look back over the whole year. What you write, how you write it, and how long it is are all up to you."',
+    },
+    'annualLetterSubtitleLoading': {
+      'zh': '准备重读你 {range} 的笔记（不含图片），为你写一封真正属于 {year} 年的信。',
+      'en':
+          'Getting ready to reread your notes from {range} (text only) and write a letter for {year}.',
+    },
+    'annualLetterSubtitleReady': {
+      'zh': '已准备好本机 {range} 的 {count} 条笔记（不含图片），跨时段回顾后，为你写一封真正属于 {year} 年的信。',
+      'en':
+          'Ready with {count} local notes from {range} (text only) to write a letter for {year}.',
+    },
+    'annualLetterSubtitleReadyCapped': {
+      'zh':
+          '已准备好本机 {range} 的 {selected} 条笔记（共 {total} 条，上限 {selected} 条，不含图片），跨时段回顾后，为你写一封真正属于 {year} 年的信。',
+      'en':
+          'Ready with {selected} of {total} local notes from {range} (limit {selected}, text only) to write a letter for {year}.',
+    },
+    'annualLetterSubtitleEmpty': {
+      'zh': '本机 {range} 还没有笔记，可以先切换为「全部时间」再拆开这封信。',
+      'en':
+          'No notes found in {range} yet. Switch to All Time to open this letter.',
+    },
+    'annualLetterSubtitleEmptyAll': {
+      'zh': '本机还没有可用笔记，先随手写下几条记录，再来拆开这封信吧。',
+      'en':
+          'No local notes yet. Write a few notes first, then come back to open this letter.',
+    },
+    'annualLetterWriting': {
+      'zh': '正在重读你 {year} 年的笔记，为你写信…',
+      'en': 'Rereading your {year} notes and writing your letter…',
+    },
+    'annualLetterFollowUpHint': {
+      'zh': '读完信后，想接着聊点什么…',
+      'en': 'Ask a follow-up about this letter…',
+    },
+    'annualLetterSaveAsNote': {
+      'zh': '存为笔记',
+      'en': 'Save as note',
+    },
+    'annualLetterSavedAsNote': {
+      'zh': '已存为笔记',
+      'en': 'Saved',
+    },
+    'annualLetterSaveSuccess': {
+      'zh': '已存为笔记，并打上 #{year}年终来信',
+      'en': 'Saved as a note with #{year}年终来信',
+    },
+    'annualLetterSaveFailed': {
+      'zh': '保存笔记失败，请稍后重试',
+      'en': 'Failed to save note. Please try again.',
+    },
+    'annualLetterCopyEmptyWarning': {
+      'zh': '当前范围内还没有可用的文字笔记，可先在右上角切换时间范围。',
+      'en': 'No text notes in the current range. Try changing the range first.',
+    },
+    'annualLetterCopySuccess': {
+      'zh': '已复制写信提示词与 {count} 条笔记，去粘贴给常用 AI 吧',
+      'en': 'Copied prompt and {count} notes. Paste them into your AI app.',
+    },
+    'annualLetterHideDialogTitle': {
+      'zh': '隐藏「{year} 年终来信」入口？',
+      'en': 'Hide "{year} Year-End Letter"?',
+    },
+    'annualLetterHideDialogMessage': {
+      'zh': '隐藏后，可随时在「设置 → 实验室」中重新开启。',
+      'en': 'You can re-enable it anytime in Settings → Laboratory.',
+    },
+    'annualLetterHideConfirm': {
+      'zh': '隐藏',
+      'en': 'Hide',
+    },
+    'annualLetterHiddenNotice': {
+      'zh': '已隐藏入口，可在「设置 → 实验室」重新打开',
+      'en': 'Entry hidden. Re-enable it in Settings → Laboratory.',
+    },
+    'annualLetterLabSubtitle': {
+      'zh': '每年 12 月 15 日至次年 1 月 15 日自动展示，手动开关后不受日期限制（长按首页礼盒可隐藏）',
+      'en':
+          'Auto-shown Dec 15–Jan 15 each year; toggling here overrides the date window (long-press Home icon to hide)',
+    },
+    'annualLetterExportExternal': {
+      'zh': '导出提示词 + 笔记文件，发给外部 AI',
+      'en': 'Export prompt + notes file for external AI',
+    },
+    'annualLetterExportExternalPrimary': {
+      'zh': '导出提示词 + 笔记文件，发给常用 AI',
+      'en': 'Export prompt + notes file for your AI',
+    },
+    'annualLetterExportSuccess': {
+      'zh': '已导出提示词与 {count} 条笔记，可发给常用 AI',
+      'en': 'Exported prompt and {count} notes for your AI',
+    },
+    'annualLetterExportFailed': {
+      'zh': '导出文件失败，请稍后重试',
+      'en': 'Failed to export file. Please try again.',
+    },
+    'annualLetterExcludeWeReadTitle': {
+      'zh': '排除微信读书同步笔记',
+      'en': 'Exclude WeRead synced notes',
+    },
+    'annualLetterExcludeWeReadSubtitle': {
+      'zh': '默认不纳入从实验室「微信读书同步」导入的划线、想法与档案',
+      'en':
+          'Excludes highlights, thoughts, and archives imported via WeRead sync',
     },
   };
 

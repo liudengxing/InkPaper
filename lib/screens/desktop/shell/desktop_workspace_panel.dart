@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/ai_insight_screen.dart';
@@ -14,6 +15,7 @@ import 'package:inkpaper/screens/desktop/views/desktop_todo_view.dart';
 import 'package:inkpaper/screens/desktop/views/desktop_trash_view.dart';
 import 'package:inkpaper/screens/note_chat_screen.dart';
 import 'package:inkpaper/screens/random_walk_screen.dart';
+import 'package:inkpaper/services/notes_qa_service.dart';
 import 'package:inkpaper/utils/todo_parser.dart';
 import 'package:provider/provider.dart';
 
@@ -69,6 +71,19 @@ class DesktopWorkspacePanel extends StatelessWidget {
           scrollable: false,
           padding: EdgeInsets.zero,
           child: NoteChatScreen(embedded: true),
+        );
+      case DesktopWorkspaceView.annualLetter:
+        final l10n = AppLocalizationsSimple.of(context);
+        final year = NotesQaService.resolveAnnualLetterYear();
+        return DesktopEmbeddedWorkspace(
+          title: l10n?.annualLetterTitle(year) ?? '$year 的一封信',
+          maxContentWidth: double.infinity,
+          scrollable: false,
+          padding: EdgeInsets.zero,
+          child: const NoteChatScreen(
+            embedded: true,
+            annualLetterMode: true,
+          ),
         );
       case DesktopWorkspaceView.syncConflict:
         return _SyncConflictWorkspace(onLocalMutation: onLocalMutation);

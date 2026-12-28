@@ -101,9 +101,13 @@ void main() {
     await _pumpHomeWithRouter(tester);
 
     expect(
-        find.byKey(const ValueKey('home_annual_letter_tip')), findsOneWidget);
+      find.byKey(const ValueKey('home_annual_letter_tip')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey('home_annual_letter_dot')), findsOneWidget);
+      find.byKey(const ValueKey('home_annual_letter_dot')),
+      findsOneWidget,
+    );
     expect(find.text('这一年，你的笔记能告诉你什么？'), findsOneWidget);
 
     await tester
@@ -113,7 +117,9 @@ void main() {
 
     expect(find.byKey(const ValueKey('home_annual_letter_tip')), findsNothing);
     expect(
-        find.byKey(const ValueKey('home_annual_letter_dot')), findsOneWidget);
+      find.byKey(const ValueKey('home_annual_letter_dot')),
+      findsOneWidget,
+    );
 
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool('annual_letter_2026_tip_dismissed'), isTrue);
@@ -128,9 +134,13 @@ void main() {
     await _pumpHomeWithRouter(tester);
 
     expect(
-        find.byKey(const ValueKey('home_annual_letter_tip')), findsOneWidget);
+      find.byKey(const ValueKey('home_annual_letter_tip')),
+      findsOneWidget,
+    );
     expect(
-        find.byKey(const ValueKey('home_annual_letter_dot')), findsOneWidget);
+      find.byKey(const ValueKey('home_annual_letter_dot')),
+      findsOneWidget,
+    );
 
     await tester.tap(find.byKey(const ValueKey('home_annual_letter')));
     await tester.pump();
@@ -165,7 +175,9 @@ void main() {
 
     expect(find.byKey(const ValueKey('home_annual_letter')), findsOneWidget);
     expect(
-        find.byKey(const ValueKey('home_annual_letter_tip')), findsOneWidget);
+      find.byKey(const ValueKey('home_annual_letter_tip')),
+      findsOneWidget,
+    );
 
     await tester.longPress(find.byKey(const ValueKey('home_annual_letter')));
     await tester.pump();

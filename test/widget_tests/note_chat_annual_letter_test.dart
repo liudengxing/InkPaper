@@ -473,28 +473,44 @@ void main() {
 
   test('seasonal window and dynamic year resolve accurately', () {
     expect(
-        NotesQaService.isInAnnualLetterSeason(DateTime(2026, 12, 14)), isFalse);
+      NotesQaService.isInAnnualLetterSeason(DateTime(2026, 12, 14)),
+      isFalse,
+    );
     expect(
-        NotesQaService.isInAnnualLetterSeason(DateTime(2026, 12, 15)), isTrue);
+      NotesQaService.isInAnnualLetterSeason(DateTime(2026, 12, 15)),
+      isTrue,
+    );
     expect(
-        NotesQaService.isInAnnualLetterSeason(DateTime(2026, 12, 28)), isTrue);
+      NotesQaService.isInAnnualLetterSeason(DateTime(2026, 12, 28)),
+      isTrue,
+    );
     expect(NotesQaService.isInAnnualLetterSeason(DateTime(2027)), isTrue);
     expect(
-        NotesQaService.isInAnnualLetterSeason(DateTime(2027, 1, 15)), isTrue);
+      NotesQaService.isInAnnualLetterSeason(DateTime(2027, 1, 15)),
+      isTrue,
+    );
     expect(
-        NotesQaService.isInAnnualLetterSeason(DateTime(2027, 1, 16)), isFalse);
+      NotesQaService.isInAnnualLetterSeason(DateTime(2027, 1, 16)),
+      isFalse,
+    );
     expect(NotesQaService.isInAnnualLetterSeason(DateTime(2026, 6)), isFalse);
 
     expect(
-        NotesQaService.resolveAnnualLetterYear(DateTime(2026, 12, 15)), 2026);
+      NotesQaService.resolveAnnualLetterYear(DateTime(2026, 12, 15)),
+      2026,
+    );
     expect(NotesQaService.resolveAnnualLetterYear(DateTime(2027)), 2026);
     expect(NotesQaService.resolveAnnualLetterYear(DateTime(2027, 1, 15)), 2026);
     expect(
-        NotesQaService.resolveAnnualLetterYear(DateTime(2027, 12, 20)), 2027);
+      NotesQaService.resolveAnnualLetterYear(DateTime(2027, 12, 20)),
+      2027,
+    );
 
     final autoConfig = AppConfig();
     expect(
-        autoConfig.isAnnualLetterEntryVisible(DateTime(2026, 12, 15)), isTrue);
+      autoConfig.isAnnualLetterEntryVisible(DateTime(2026, 12, 15)),
+      isTrue,
+    );
     expect(autoConfig.isAnnualLetterEntryVisible(DateTime(2026, 6)), isFalse);
 
     final forcedOn = AppConfig(annualLetterEntryOverride: true);
@@ -502,7 +518,9 @@ void main() {
 
     final forcedOff = AppConfig(annualLetterEntryOverride: false);
     expect(
-        forcedOff.isAnnualLetterEntryVisible(DateTime(2026, 12, 28)), isFalse);
+      forcedOff.isAnnualLetterEntryVisible(DateTime(2026, 12, 28)),
+      isFalse,
+    );
   });
 
   testWidgets(

@@ -56,6 +56,7 @@ class NoteEditor extends StatefulWidget {
     this.startWithSpeech = false,
     this.preserveDraftOnClose = false,
     this.fullScreen = false,
+    this.backdropBlur = true,
     this.referenceTitles = const {},
   });
   final Function(String content) onSave;
@@ -76,20 +77,26 @@ class NoteEditor extends StatefulWidget {
   /// 复制一份全屏编辑器出来维护，是这套代码里最容易腐烂的做法。
   final bool fullScreen;
 
+  /// 底部卡片是否自绘一层 BackdropFilter。外层弹层（如首页遮罩）已经做了
+  /// 全屏毛玻璃时关掉，避免叠加两层 Gaussian Blur 造成键盘动画掉帧。
+  final bool backdropBlur;
+
   @override
   State<NoteEditor> createState() => _NoteEditorState();
 }
 
-class _NoteEditorState extends State<NoteEditor>
-    with TickerProviderStateMixin, WidgetsBindingObserver {
+class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
+  static final RegExp _markdownImageRegex = RegExp(r'!\[(.*?)\]\((.*?)\)');
+  static final RegExp _visualPrefixRegex = RegExp(r'^(\s*)(☐ |☑ |• |│ )');
+  static final RegExp _leadingWhitespaceRegex = RegExp(r'^\s*');
+  static final RegExp _todoLinePrefixRegex = RegExp(r'^(\s*)(?:☐|☑) ');
+
   late MemoEditingController _textController;
   final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
   final FocusNode _textFocusNode = FocusNode();
+  final GlobalKey _textFieldKey = GlobalKey();
   TextSelection? _lastUsableSelection;
-
-  // 语音识别动画控制器
-  late AnimationController _speechAnimationController;
 
   // 单行文本的估计高度
   final double _singleLineHeight = 22; // 字体大小 * 行高
@@ -99,6 +106,7 @@ class _NoteEditorState extends State<NoteEditor>
 
   // 文本内容行数（用 Notifier 驱动，避免输入路径 setState 整页重建）
   final ValueNotifier<int> _lineCountNotifier = ValueNotifier<int>(1);
+  String? _lastLineCountText;
 
   // 添加一个标志来防止多次保存
   bool _isSaving = false;
@@ -198,20 +206,18 @@ class _NoteEditorState extends State<NoteEditor>
   /// 已点停止，正在等识别收尾与写盘。
   bool _isLocalSpeechFinishing = false;
 
-  /// 最近 5 次采集到的音量电平（0..1），驱动底部极简声波条。
-  final List<double> _localWaveLevels = List<double>.filled(
-    5,
-    0,
-    growable: true,
-  );
+  /// 最近 5 次采集到的音量电平（0..1），用 ValueNotifier 局部刷新底部声波条，
+  /// 避免 ~30Hz 音频回调触发整个编辑器 setState 重建。
+  final ValueNotifier<List<double>> _localWaveLevelsNotifier =
+      ValueNotifier<List<double>>(const <double>[0, 0, 0, 0, 0]);
 
   /// 实时转写原地出字的锚点与长度（记录在正文光标处实时更新的片段）。
   int? _liveDictationStart;
   int _liveDictationLength = 0;
 
-  /// 语音录制计时器与已录制秒数。
+  /// 语音录制计时器与已录制秒数（局部刷新，不触发整页重建）。
   Timer? _voiceElapsedTimer;
-  int _voiceElapsedSeconds = 0;
+  final ValueNotifier<int> _voiceElapsedSecondsNotifier = ValueNotifier<int>(0);
 
   /// 语音相关 UI 是否处于激活态（准备/聆听/收尾任一段都算）。
   bool get _isSpeechUiActive =>
@@ -240,12 +246,14 @@ class _NoteEditorState extends State<NoteEditor>
 
   // 🚀 标签自动补全相关
   OverlayEntry? _tagSuggestionOverlay;
+  List<String> _tagSuggestions = const <String>[];
+  Object? _cachedRankedTagsSource;
+  List<String>? _cachedRankedTags;
   int _tagStartPosition = 0;
   final LayerLink _textFieldLayerLink = LayerLink(); // 用于跟踪光标位置
   Offset? _bodyPointerDownPos;
 
   String _loadVisualContent(String markdown) {
-    final imageRegex = RegExp(r'!\[(.*?)\]\((.*?)\)');
     final imageItems = <_ImageItem>[];
     final markdownCodes = <String>[];
     final markdownAnchors = <int>[];
@@ -253,7 +261,7 @@ class _NoteEditorState extends State<NoteEditor>
     final body = StringBuffer();
     var cursor = 0;
 
-    for (final match in imageRegex.allMatches(markdown)) {
+    for (final match in _markdownImageRegex.allMatches(markdown)) {
       final alt =
           match.group(1) ?? (AppLocalizationsSimple.of(context)?.image ?? '图片');
       final imagePath = match.group(2) ?? '';
@@ -304,9 +312,22 @@ class _NoteEditorState extends State<NoteEditor>
     return trimmedBody;
   }
 
-  // 更新内容行数（只更新 Notifier，不触发整页 setState）
+  // 更新内容行数（只更新 Notifier，不触发整页 setState；全屏模式不需要按行数算高度）
   void _updateLineCount() {
-    final nextCount = '\n'.allMatches(_textController.text).length + 1;
+    if (widget.fullScreen) {
+      return;
+    }
+    final text = _textController.text;
+    if (_lastLineCountText == text) {
+      return;
+    }
+    _lastLineCountText = text;
+    var nextCount = 1;
+    for (var i = 0; i < text.length; i++) {
+      if (text.codeUnitAt(i) == 0x0A) {
+        nextCount++;
+      }
+    }
     if (_lineCountNotifier.value != nextCount) {
       _lineCountNotifier.value = nextCount;
     }
@@ -345,13 +366,21 @@ class _NoteEditorState extends State<NoteEditor>
     }
 
     final appProvider = Provider.of<AppProvider>(context, listen: false);
-    // 候选按「最近 + 最常用」排，而不是字典序：
-    // 用户攒起来的常用标签要浮到前面，否则每次都得在字母表里翻。
-    final allTags = rankTagsByUsage(
-      notes: appProvider.notes.map(
-        (note) => (tags: note.tags, updatedAt: note.updatedAt),
-      ),
-    );
+    final notes = appProvider.notes;
+    // 候选按「最近 + 最常用」排，按 notes 引用缓存结果，避免输入标签每个字符都全量扫描重排。
+    List<String> allTags;
+    if (identical(_cachedRankedTagsSource, notes) &&
+        _cachedRankedTags != null) {
+      allTags = _cachedRankedTags!;
+    } else {
+      allTags = rankTagsByUsage(
+        notes: notes.map(
+          (note) => (tags: note.tags, updatedAt: note.updatedAt),
+        ),
+      );
+      _cachedRankedTagsSource = notes;
+      _cachedRankedTags = allTags;
+    }
 
     final suggestions = rankTagSuggestions(
       allTags: allTags,
@@ -374,93 +403,101 @@ class _NoteEditorState extends State<NoteEditor>
       return;
     }
 
-    // 移除旧的overlay
-    _tagSuggestionOverlay?.remove();
-
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-
-    // 🎯 显示最多8个建议，横向滚动
-    final displaySuggestions = suggestions.take(8).toList();
+    // 🎯 显示最多8个建议，横向滚动；复用同一条 OverlayEntry 避免每次按键移除再重插
+    _tagSuggestions = suggestions.take(8).toList(growable: false);
+    if (_tagSuggestionOverlay != null) {
+      _tagSuggestionOverlay!.markNeedsBuild();
+      return;
+    }
 
     // 🎨 参考小红书/抖音 - 紧凑的标签卡片，在工具栏上方
     _tagSuggestionOverlay = OverlayEntry(
-      builder: (context) => Positioned(
-        left: 0,
-        right: 0,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 50, // 在工具栏正上方
-        child: Material(
-          color: Colors.transparent,
-          child: Container(
-            height: 36, // 更小巧
-            margin: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              color: isDarkMode
-                  ? const Color(0xFF2C2C2E).withValues(alpha: 0.95)
-                  : Colors.white.withValues(alpha: 0.95),
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [
-                BoxShadow(
-                  color:
-                      Colors.black.withValues(alpha: isDarkMode ? 0.3 : 0.06),
-                  blurRadius: 8,
-                  offset: const Offset(0, -1),
-                ),
-              ],
-            ),
-            child: ListView.separated(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              scrollDirection: Axis.horizontal, // 横向滚动
-              itemCount: displaySuggestions.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 6),
-              itemBuilder: (context, index) {
-                final tag = displaySuggestions[index];
-                return InkWell(
-                  onTap: () => _insertTag(tag),
-                  borderRadius: BorderRadius.circular(6),
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryColor.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: AppTheme.primaryColor.withValues(alpha: 0.15),
-                        width: 0.5,
+      builder: (overlayContext) {
+        final isDarkMode =
+            Theme.of(overlayContext).brightness == Brightness.dark;
+        final displaySuggestions = _tagSuggestions;
+        return Positioned(
+          left: 0,
+          right: 0,
+          bottom:
+              MediaQuery.viewInsetsOf(overlayContext).bottom + 50, // 在工具栏正上方
+          child: Material(
+            color: Colors.transparent,
+            child: Container(
+              height: 36, // 更小巧
+              margin: const EdgeInsets.symmetric(horizontal: 8),
+              decoration: BoxDecoration(
+                color: isDarkMode
+                    ? const Color(0xFF2C2C2E).withValues(alpha: 0.95)
+                    : Colors.white.withValues(alpha: 0.95),
+                borderRadius: BorderRadius.circular(8),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                      alpha: isDarkMode ? 0.3 : 0.06,
+                    ),
+                    blurRadius: 8,
+                    offset: const Offset(0, -1),
+                  ),
+                ],
+              ),
+              child: ListView.separated(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                scrollDirection: Axis.horizontal, // 横向滚动
+                itemCount: displaySuggestions.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 6),
+                itemBuilder: (context, index) {
+                  final tag = displaySuggestions[index];
+                  return InkWell(
+                    onTap: () => _insertTag(tag),
+                    borderRadius: BorderRadius.circular(6),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.primaryColor.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: AppTheme.primaryColor.withValues(alpha: 0.15),
+                          width: 0.5,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // 话题图标
+                          const Text(
+                            '#',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: AppTheme.primaryColor,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          // 标签文字
+                          Text(
+                            tag,
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: isDarkMode
+                                  ? Colors.white.withValues(alpha: 0.9)
+                                  : Colors.black87,
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // 话题图标
-                        const Text(
-                          '#',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: AppTheme.primaryColor,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        // 标签文字
-                        Text(
-                          tag,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: isDarkMode
-                                ? Colors.white.withValues(alpha: 0.9)
-                                : Colors.black87,
-                            fontWeight: FontWeight.w400,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+                  );
+                },
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
 
     Overlay.of(context).insert(_tagSuggestionOverlay!);
@@ -468,6 +505,7 @@ class _NoteEditorState extends State<NoteEditor>
 
   // 🚀 隐藏标签建议
   void _hideTagSuggestions() {
+    _tagSuggestions = const <String>[];
     _tagSuggestionOverlay?.remove();
     _tagSuggestionOverlay = null;
   }
@@ -618,12 +656,6 @@ class _NoteEditorState extends State<NoteEditor>
 
     WidgetsBinding.instance.addObserver(this);
 
-    // 初始化语音识别动画控制器
-    _speechAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    ); // 不自动重复，根据音量控制
-
     // 初始化内容行数
     _updateLineCount();
 
@@ -697,8 +729,6 @@ class _NoteEditorState extends State<NoteEditor>
     _voiceElapsedTimer = null;
     if (_isSpeechListening) {
       _speechService.stopListening();
-      _speechAnimationController.stop();
-      _speechAnimationController.reset();
     }
     // 本地语音输入：结束本次会话，保留全局缓存的 ONNX 引擎以便下次秒开。
     if (_voiceInputController != null) {
@@ -709,10 +739,11 @@ class _NoteEditorState extends State<NoteEditor>
 
     _textController.dispose();
     _lineCountNotifier.dispose();
+    _localWaveLevelsNotifier.dispose();
+    _voiceElapsedSecondsNotifier.dispose();
     _textFocusNode.dispose();
     _scrollController.dispose();
     _imageGridScrollController.dispose();
-    _speechAnimationController.dispose();
     super.dispose();
   }
 
@@ -1429,7 +1460,7 @@ class _NoteEditorState extends State<NoteEditor>
 
     Widget withGlass(Widget child) {
       final tinted = ColoredBox(color: surfaceColor, child: child);
-      if (widget.fullScreen) {
+      if (widget.fullScreen || !widget.backdropBlur) {
         return tinted;
       }
       return BackdropFilter(
@@ -1600,6 +1631,7 @@ class _NoteEditorState extends State<NoteEditor>
                                                     event.position,
                                             onPointerUp: _handleBodyPointerUp,
                                             child: TextField(
+                                              key: _textFieldKey,
                                               controller: _textController,
                                               focusNode: _textFocusNode,
                                               inputFormatters: const [
@@ -2845,13 +2877,14 @@ class _NoteEditorState extends State<NoteEditor>
     final lineEndIndex = currentText.indexOf('\n', cursorPos);
     final lineEnd = lineEndIndex == -1 ? currentText.length : lineEndIndex;
     final line = currentText.substring(lineStart, lineEnd);
-    final existingPrefixMatch = RegExp(r'^(\s*)(☐ |☑ |• |│ )').firstMatch(line);
+    final existingPrefixMatch = _visualPrefixRegex.firstMatch(line);
     final cleanLine = existingPrefixMatch == null
         ? line
         : '${existingPrefixMatch.group(1) ?? ''}'
             '${line.substring(existingPrefixMatch.end)}';
 
-    final indent = RegExp(r'^\s*').firstMatch(cleanLine)?.group(0) ?? '';
+    final indent =
+        _leadingWhitespaceRegex.firstMatch(cleanLine)?.group(0) ?? '';
     final nextLine = '$indent$prefix${cleanLine.substring(indent.length)}';
     final nextText = currentText.replaceRange(lineStart, lineEnd, nextLine);
     final cursorDelta = nextLine.length - line.length;
@@ -2878,7 +2911,7 @@ class _NoteEditorState extends State<NoteEditor>
     final lineEnd = lineEndIndex == -1 ? currentText.length : lineEndIndex;
     final line = currentText.substring(lineStart, lineEnd);
 
-    final todoMatch = RegExp(r'^(\s*)(?:☐|☑) ').firstMatch(line);
+    final todoMatch = _todoLinePrefixRegex.firstMatch(line);
     if (todoMatch != null) {
       final indent = todoMatch.group(1) ?? '';
       final prefixEnd = lineStart + todoMatch.end;
@@ -3351,7 +3384,7 @@ class _NoteEditorState extends State<NoteEditor>
     final lineEnd = rawLineEnd == -1 ? text.length : rawLineEnd;
     final line = text.substring(lineStart, lineEnd);
 
-    final match = RegExp(r'^(\s*)(☐|☑) ').firstMatch(line);
+    final match = _todoLinePrefixRegex.firstMatch(line);
     if (match == null) {
       return false;
     }
@@ -3399,8 +3432,9 @@ class _NoteEditorState extends State<NoteEditor>
   }
 
   /// TextField 不对外暴露内部的 [EditableTextState]，而选词、显示工具栏这些能力
-  /// 都在它身上，只能从编辑器子树里把它捞出来。
+  /// 都在它身上。优先从 `_textFieldKey` 的极浅子树查找，避免每次点击整页 DFS。
   EditableTextState? _editableTextState() {
+    final root = (_textFieldKey.currentContext ?? context) as Element;
     EditableTextState? found;
     void visit(Element element) {
       if (found != null) {
@@ -3413,7 +3447,7 @@ class _NoteEditorState extends State<NoteEditor>
       element.visitChildren(visit);
     }
 
-    (context as Element).visitChildren(visit);
+    root.visitChildren(visit);
     return found;
   }
 
@@ -3472,8 +3506,6 @@ class _NoteEditorState extends State<NoteEditor>
         text.trim().isNotEmpty ? text.trim() : _partialSpeechText.trim();
     _commitLiveDictationText(recognized);
     _stopVoiceElapsedTimer();
-    _speechAnimationController.stop();
-    _speechAnimationController.reset();
     setState(() {
       _isSpeechListening = false;
       _partialSpeechText = '';
@@ -3494,8 +3526,6 @@ class _NoteEditorState extends State<NoteEditor>
     debugPrint('NoteEditor: 语音识别出错 - $message');
     _discardLiveDictationText();
     _stopVoiceElapsedTimer();
-    _speechAnimationController.stop();
-    _speechAnimationController.reset();
     setState(() {
       _isSpeechListening = false;
       _partialSpeechText = '';
@@ -3505,39 +3535,22 @@ class _NoteEditorState extends State<NoteEditor>
 
   // 启动识别（可重用）
   Future<void> _startRecognition() async {
-    // 🎯 不在这里启动动画，等有声音时再启动（像大厂一样）
-    // 动画由 onSoundLevel 回调控制
-
     final success = await _speechService.startListening(
       appConfig: Provider.of<AppProvider>(context, listen: false).appConfig,
       onResult: (text) async {
         if (text.isNotEmpty && mounted) {
           // 有结果说明识别链路是通的，看门狗可以撤了
           _speechWatchdog?.cancel();
-          // 原地实时更新正文光标处的转写片段
+          // 原地实时更新正文光标处的转写片段（不触发整页 setState）
+          _partialSpeechText = text;
           _updateLiveDictationText(text);
-          setState(() {
-            _partialSpeechText = text;
-          });
         }
       },
-      // 🎤 监听音量变化，控制动画播放
+      // 🎤 监听音量变化，确认麦克风链路活跃
       onSoundLevel: (level) {
-        if (mounted) {
-          // 🎯 只在有声音时播放动画（像大厂一样）
-          if (level > 0.1) {
-            _speechHeardAnySound = true;
-            _speechWatchdog?.cancel();
-            if (!_speechAnimationController.isAnimating) {
-              _speechAnimationController.repeat();
-            }
-          } else {
-            // 静音时暂停动画
-            if (_speechAnimationController.isAnimating) {
-              _speechAnimationController.stop();
-              _speechAnimationController.reset();
-            }
-          }
+        if (mounted && level > 0.1) {
+          _speechHeardAnySound = true;
+          _speechWatchdog?.cancel();
         }
       },
       // 讯飞判停把这次识别收尾了：
@@ -3549,6 +3562,7 @@ class _NoteEditorState extends State<NoteEditor>
     );
 
     if (!success) {
+      _stopVoiceElapsedTimer();
       if (mounted) {
         setState(() {
           _isSpeechListening = false;
@@ -3577,8 +3591,7 @@ class _NoteEditorState extends State<NoteEditor>
   /// 看门狗判定识别没有真正工作时，收尾并提示。
   void _abortSpeechWithHint(String message) {
     _speechWatchdog?.cancel();
-    _speechAnimationController.stop();
-    _speechAnimationController.reset();
+    _stopVoiceElapsedTimer();
     if (mounted) {
       setState(() {
         _isSpeechListening = false;
@@ -3623,8 +3636,6 @@ class _NoteEditorState extends State<NoteEditor>
 
         // 🎯 先复位界面，再去等平台释放麦克风：
         // 平台调用即使卡住，用户也不会再看到"正在聆听"一直挂在屏幕上
-        _speechAnimationController.stop();
-        _speechAnimationController.reset();
         setState(() {
           _isSpeechListening = false;
           _partialSpeechText = '';
@@ -3723,17 +3734,14 @@ class _NoteEditorState extends State<NoteEditor>
       // 先进入「准备中」状态（独立于真正聆听），加载模型/启动录音期间就有明确反馈，
       // 且随时可再点一次取消，不会被防抖静默吞掉。
       final token = ++_localSpeechStartToken;
+      _localWaveLevelsNotifier.value = const <double>[0, 0, 0, 0, 0];
       setState(() {
         _partialSpeechText = '';
         _isLocalSpeechPreparing = true;
         _isLocalSpeechFinishing = false;
         _isLocalSpeechListening = false;
         _isSpeechListening = false;
-        _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
       });
-      if (!_speechAnimationController.isAnimating) {
-        _speechAnimationController.repeat();
-      }
 
       final service = _resolveLocalVoiceService(voiceModelId);
       final controller = await service.createController();
@@ -3865,21 +3873,19 @@ class _NoteEditorState extends State<NoteEditor>
     _textController.setLiveDictationRange(null);
 
     _voiceElapsedTimer?.cancel();
-    _voiceElapsedSeconds = 0;
+    _voiceElapsedSecondsNotifier.value = 0;
     _voiceElapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) {
         return;
       }
-      setState(() {
-        _voiceElapsedSeconds++;
-      });
+      _voiceElapsedSecondsNotifier.value++;
     });
   }
 
   void _stopVoiceElapsedTimer() {
     _voiceElapsedTimer?.cancel();
     _voiceElapsedTimer = null;
-    _voiceElapsedSeconds = 0;
+    _voiceElapsedSecondsNotifier.value = 0;
   }
 
   void _updateLiveDictationText(String nextText) {
@@ -3971,8 +3977,6 @@ class _NoteEditorState extends State<NoteEditor>
     _speechWatchdog?.cancel();
     _discardLiveDictationText();
     _stopVoiceElapsedTimer();
-    _speechAnimationController.stop();
-    _speechAnimationController.reset();
     setState(() {
       _isSpeechListening = false;
       _partialSpeechText = '';
@@ -3984,8 +3988,7 @@ class _NoteEditorState extends State<NoteEditor>
   void _resetLocalSpeechUi() {
     _localSpeechStartToken++;
     _stopVoiceElapsedTimer();
-    _speechAnimationController.stop();
-    _speechAnimationController.reset();
+    _localWaveLevelsNotifier.value = const <double>[0, 0, 0, 0, 0];
     if (!mounted) {
       return;
     }
@@ -3995,7 +3998,6 @@ class _NoteEditorState extends State<NoteEditor>
       _isLocalSpeechFinishing = false;
       _isSpeechListening = false;
       _partialSpeechText = '';
-      _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
     });
   }
 
@@ -4006,16 +4008,22 @@ class _NoteEditorState extends State<NoteEditor>
     }
     if (c.phase == VoiceInputPhase.recording) {
       if (c.text != _partialSpeechText) {
+        _partialSpeechText = c.text;
         _updateLiveDictationText(c.text);
       }
-      setState(() {
-        _isSpeechListening = true;
-        _partialSpeechText = c.text;
-        if (_localWaveLevels.isNotEmpty) {
-          _localWaveLevels.removeAt(0);
-          _localWaveLevels.add(c.soundLevel.clamp(0.0, 1.0));
-        }
-      });
+      final prev = _localWaveLevelsNotifier.value;
+      _localWaveLevelsNotifier.value = <double>[
+        prev[1],
+        prev[2],
+        prev[3],
+        prev[4],
+        c.soundLevel.clamp(0.0, 1.0),
+      ];
+      if (!_isSpeechListening) {
+        setState(() {
+          _isSpeechListening = true;
+        });
+      }
     }
   }
 
@@ -4029,8 +4037,6 @@ class _NoteEditorState extends State<NoteEditor>
     }
     controller.removeListener(_onLocalVoiceChanged);
     _stopVoiceElapsedTimer();
-    _speechAnimationController.stop();
-    _speechAnimationController.reset();
     if (mounted) {
       setState(() {
         _isLocalSpeechListening = false;
@@ -4065,13 +4071,13 @@ class _NoteEditorState extends State<NoteEditor>
     if (draft != null && draft.recordingReady) {
       _pendingRecordings.add(draft);
     }
+    _localWaveLevelsNotifier.value = const <double>[0, 0, 0, 0, 0];
     setState(() {
       _isLocalSpeechFinishing = false;
       _isLocalSpeechListening = false;
       _isLocalSpeechPreparing = false;
       _isSpeechListening = false;
       _partialSpeechText = '';
-      _localWaveLevels.fillRange(0, _localWaveLevels.length, 0);
     });
     if (!hasText && draft != null) {
       SnackBarUtils.showInfo(context, '已停止录音，未识别到文字');
@@ -4273,12 +4279,15 @@ class _NoteEditorState extends State<NoteEditor>
                   ),
                   if (!isBusy) ...[
                     const SizedBox(width: 8),
-                    Text(
-                      _formatVoiceElapsed(_voiceElapsedSeconds),
-                      style: TextStyle(
-                        color: secondaryTextColor,
-                        fontSize: 12,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    ValueListenableBuilder<int>(
+                      valueListenable: _voiceElapsedSecondsNotifier,
+                      builder: (context, elapsedSeconds, _) => Text(
+                        _formatVoiceElapsed(elapsedSeconds),
+                        style: TextStyle(
+                          color: secondaryTextColor,
+                          fontSize: 12,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ],
@@ -4327,28 +4336,32 @@ class _NoteEditorState extends State<NoteEditor>
   }
 
   // 极简紧凑声波条（5 根竖条，随真实音量微幅起伏）
-  Widget _buildSoundWaveAnimation(Color color) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: List.generate(
-          _localWaveLevels.length,
-          (index) {
-            final listening = _isLocalSpeechListening;
-            final level = listening
-                ? _localWaveLevels[index]
-                : (_isSpeechUiActive ? 0.15 : 0.0);
-            final height = (4 + math.sqrt(level) * 14).clamp(4.0, 18.0);
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 110),
-              curve: Curves.easeOut,
-              width: 2.5,
-              height: height,
-              margin: const EdgeInsets.symmetric(horizontal: 1.5),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: listening ? 0.88 : 0.5),
-                borderRadius: BorderRadius.circular(1.5),
-              ),
-            );
-          },
+  Widget _buildSoundWaveAnimation(Color color) =>
+      ValueListenableBuilder<List<double>>(
+        valueListenable: _localWaveLevelsNotifier,
+        builder: (context, waveLevels, _) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(
+            waveLevels.length,
+            (index) {
+              final listening = _isLocalSpeechListening;
+              final level = listening
+                  ? waveLevels[index]
+                  : (_isSpeechUiActive ? 0.15 : 0.0);
+              final height = (4 + math.sqrt(level) * 14).clamp(4.0, 18.0);
+              return AnimatedContainer(
+                duration: const Duration(milliseconds: 110),
+                curve: Curves.easeOut,
+                width: 2.5,
+                height: height,
+                margin: const EdgeInsets.symmetric(horizontal: 1.5),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: listening ? 0.88 : 0.5),
+                  borderRadius: BorderRadius.circular(1.5),
+                ),
+              );
+            },
+          ),
         ),
       );
 
@@ -4435,6 +4448,9 @@ class _NoteEditorState extends State<NoteEditor>
             ? appConfig.customContinuationPrompt
             : null, // 🔥 传递自定义续写提示词
       );
+      if (!mounted) {
+        return;
+      }
 
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
@@ -4446,9 +4462,13 @@ class _NoteEditorState extends State<NoteEditor>
 
       if (continuation != null) {
         // 在光标位置插入续写内容
-        final cursorPos = _textController.selection.baseOffset;
+        final currentText = _textController.text;
+        final rawCursorPos = _textController.selection.baseOffset;
+        final cursorPos = rawCursorPos < 0
+            ? currentText.length
+            : rawCursorPos.clamp(0, currentText.length);
         final newText =
-            '${content.substring(0, cursorPos)}\n\n$continuation${content.substring(cursorPos)}';
+            '${currentText.substring(0, cursorPos)}\n\n$continuation${currentText.substring(cursorPos)}';
 
         _textController.text = newText;
         _textController.selection = TextSelection.collapsed(
@@ -4462,10 +4482,14 @@ class _NoteEditorState extends State<NoteEditor>
         );
       }
     } on Object catch (e) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      SnackBarUtils.showError(context, 'AI 续写失败: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        SnackBarUtils.showError(context, 'AI 续写失败: $e');
+      }
     } finally {
-      setState(() => _isAIProcessing = false);
+      if (mounted) {
+        setState(() => _isAIProcessing = false);
+      }
     }
   }
 
@@ -4544,6 +4568,9 @@ class _NoteEditorState extends State<NoteEditor>
         model: model,
         allNotes: appProvider.notes,
       );
+      if (!mounted) {
+        return;
+      }
 
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
 
@@ -4569,10 +4596,14 @@ class _NoteEditorState extends State<NoteEditor>
         );
       }
     } on Object catch (e) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      SnackBarUtils.showError(context, 'AI 标签生成失败: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        SnackBarUtils.showError(context, 'AI 标签生成失败: $e');
+      }
     } finally {
-      setState(() => _isAIProcessing = false);
+      if (mounted) {
+        setState(() => _isAIProcessing = false);
+      }
     }
   }
 }

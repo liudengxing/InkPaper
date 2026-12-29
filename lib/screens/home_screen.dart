@@ -2011,12 +2011,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           return Stack(
             children: [
               Positioned.fill(
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-                  child: ColoredBox(
-                    color: isDark
-                        ? Colors.black.withValues(alpha: 0.28)
-                        : Colors.white.withValues(alpha: 0.18),
+                child: RepaintBoundary(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: ColoredBox(
+                      color: isDark
+                          ? Colors.black.withValues(alpha: 0.28)
+                          : Colors.white.withValues(alpha: 0.18),
+                    ),
                   ),
                 ),
               ),
@@ -2034,6 +2036,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _showComposerSheet(
       NoteEditor(
         startWithSpeech: startWithSpeech,
+        backdropBlur: false,
         onSave: (content) async {
           if (content.trim().isNotEmpty) {
             try {
@@ -2095,6 +2098,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       NoteEditor(
         initialContent: initialContent, // 🔥 预填充分享的内容
         startWithSpeech: startWithSpeech,
+        backdropBlur: false,
         onSave: (content) async {
           if (content.trim().isNotEmpty) {
             try {

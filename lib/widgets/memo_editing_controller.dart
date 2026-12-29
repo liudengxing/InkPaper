@@ -65,11 +65,18 @@ class MemoEditingController extends TextEditingController {
     setMarkdown(markdown);
   }
 
+  static final RegExp _tagRegex = RegExp(
+    r'(^|[^\w:/#])#([^\s\[\],，、;；:：！!？?\n#]+)',
+    unicode: true,
+  );
+
   final List<MemoStyleRange> _ranges = [];
   final Map<String, String> referenceTitles;
   final Set<MemoTextMark> _activeMarks = {};
   bool _suppressRangeTransform = false;
   TextRange? _liveDictationRange;
+  String? _cachedTagSource;
+  List<MemoStyleRange> _cachedTagRanges = const <MemoStyleRange>[];
 
   List<MemoStyleRange> get ranges => List.unmodifiable(_ranges);
 
@@ -311,25 +318,39 @@ class MemoEditingController extends TextEditingController {
       return TextSpan(style: baseStyle, text: '');
     }
 
+    final tagRanges = _buildTagRanges(textValue);
     final effectiveRanges = <MemoStyleRange>[
-      ..._ranges.where((range) => range.isValid),
-      ..._buildTagRanges(textValue),
+      for (final range in _ranges)
+        if (range.isValid) range,
+      ...tagRanges,
     ];
 
     final composing = value.composing;
+    final hasComposing = withComposing && composing.isValid;
+    final liveRange = _liveDictationRange;
+    final hasLiveRange =
+        liveRange != null && liveRange.isValid && !liveRange.isCollapsed;
+
+    if (effectiveRanges.isEmpty && !hasComposing && !hasLiveRange) {
+      return TextSpan(style: baseStyle, text: textValue);
+    }
+
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
     final boundaries = <int>{0, textValue.length};
     for (final range in effectiveRanges) {
       boundaries
         ..add(_clampOffset(range.start, textValue.length))
         ..add(_clampOffset(range.end, textValue.length));
     }
-    if (withComposing && composing.isValid) {
+    if (hasComposing) {
       boundaries
         ..add(_clampOffset(composing.start, textValue.length))
         ..add(_clampOffset(composing.end, textValue.length));
     }
-    final liveRange = _liveDictationRange;
-    if (liveRange != null && liveRange.isValid && !liveRange.isCollapsed) {
+    if (hasLiveRange) {
       boundaries
         ..add(_clampOffset(liveRange.start, textValue.length))
         ..add(_clampOffset(liveRange.end, textValue.length));
@@ -348,14 +369,11 @@ class MemoEditingController extends TextEditingController {
       var segmentStyle = baseStyle;
       for (final range in effectiveRanges) {
         if (range.start <= start && range.end >= end) {
-          segmentStyle = _applyMarkStyle(context, segmentStyle, range);
+          segmentStyle = _applyMarkStyle(colorScheme, segmentStyle, range);
         }
       }
 
-      if (withComposing &&
-          composing.isValid &&
-          composing.start <= start &&
-          composing.end >= end) {
+      if (hasComposing && composing.start <= start && composing.end >= end) {
         segmentStyle = segmentStyle.copyWith(
           decoration: TextDecoration.combine([
             segmentStyle.decoration ?? TextDecoration.none,
@@ -364,17 +382,12 @@ class MemoEditingController extends TextEditingController {
         );
       }
 
-      if (liveRange != null &&
-          liveRange.isValid &&
-          !liveRange.isCollapsed &&
-          liveRange.start <= start &&
-          liveRange.end >= end) {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        final accent = Theme.of(context).colorScheme.primary;
+      if (hasLiveRange && liveRange.start <= start && liveRange.end >= end) {
         segmentStyle = segmentStyle.copyWith(
           color: (segmentStyle.color ?? baseStyle.color)
               ?.withValues(alpha: isDark ? 0.82 : 0.72),
-          backgroundColor: accent.withValues(alpha: isDark ? 0.16 : 0.08),
+          backgroundColor:
+              colorScheme.primary.withValues(alpha: isDark ? 0.16 : 0.08),
         );
       }
 
@@ -390,7 +403,7 @@ class MemoEditingController extends TextEditingController {
   }
 
   TextStyle _applyMarkStyle(
-    BuildContext context,
+    ColorScheme colorScheme,
     TextStyle style,
     MemoStyleRange range,
   ) {
@@ -416,8 +429,7 @@ class MemoEditingController extends TextEditingController {
       case MemoTextMark.code:
         return style.copyWith(
           fontFamily: 'monospace',
-          backgroundColor:
-              Theme.of(context).colorScheme.surfaceContainerHighest,
+          backgroundColor: colorScheme.surfaceContainerHighest,
         );
       case MemoTextMark.heading:
         return style.copyWith(
@@ -427,7 +439,7 @@ class MemoEditingController extends TextEditingController {
       case MemoTextMark.link:
       case MemoTextMark.reference:
         return style.copyWith(
-          color: Theme.of(context).colorScheme.primary,
+          color: colorScheme.primary,
           decoration: TextDecoration.combine([
             style.decoration ?? TextDecoration.none,
             TextDecoration.underline,
@@ -437,13 +449,17 @@ class MemoEditingController extends TextEditingController {
   }
 
   List<MemoStyleRange> _buildTagRanges(String source) {
+    if (_cachedTagSource == source) {
+      return _cachedTagRanges;
+    }
+    _cachedTagSource = source;
+    if (!source.contains('#')) {
+      _cachedTagRanges = const <MemoStyleRange>[];
+      return _cachedTagRanges;
+    }
     final ranges = <MemoStyleRange>[];
-    final tagRegex = RegExp(
-      r'(^|[^\w:/#])#([^\s\[\],，、;；:：！!？?\n#]+)',
-      unicode: true,
-    );
 
-    for (final match in tagRegex.allMatches(source)) {
+    for (final match in _tagRegex.allMatches(source)) {
       final prefix = match.group(1) ?? '';
       final start = match.start + prefix.length;
       final end = match.end;
@@ -459,6 +475,7 @@ class MemoEditingController extends TextEditingController {
       }
     }
 
+    _cachedTagRanges = ranges;
     return ranges;
   }
 
@@ -731,13 +748,20 @@ class MemoMarkdownEditingCodec {
     return encoded.join('\n');
   }
 
+  static final RegExp _headingLineRegex = RegExp(r'^(#{1,3})\s+(.+)$');
+  static final RegExp _todoLineRegex =
+      RegExp(r'^(\s*)[-*+]\s+\[([ xX])\]\s*(.*)$');
+  static final RegExp _listLineRegex = RegExp(r'^(\s*)[-*+]\s+(?!\[)(.*)$');
+  static final RegExp _quoteLineRegex = RegExp(r'^>\s?(.*)$');
+  static final RegExp _leadingWhitespaceRegex = RegExp(r'^\s*');
+
   static void _decodeLine(
     String line,
     StringBuffer output,
     List<MemoStyleRange> ranges,
     Map<String, String> referenceTitles,
   ) {
-    final headingMatch = RegExp(r'^(#{1,3})\s+(.+)$').firstMatch(line);
+    final headingMatch = _headingLineRegex.firstMatch(line);
     if (headingMatch != null) {
       final start = output.length;
       _decodeInline(
@@ -760,8 +784,7 @@ class MemoMarkdownEditingCodec {
       return;
     }
 
-    final todoMatch =
-        RegExp(r'^(\s*)[-*+]\s+\[([ xX])\]\s*(.*)$').firstMatch(line);
+    final todoMatch = _todoLineRegex.firstMatch(line);
     if (todoMatch != null) {
       output
         ..write(todoMatch.group(1) ?? '')
@@ -770,7 +793,7 @@ class MemoMarkdownEditingCodec {
       return;
     }
 
-    final listMatch = RegExp(r'^(\s*)[-*+]\s+(?!\[)(.*)$').firstMatch(line);
+    final listMatch = _listLineRegex.firstMatch(line);
     if (listMatch != null) {
       output
         ..write(listMatch.group(1) ?? '')
@@ -779,7 +802,7 @@ class MemoMarkdownEditingCodec {
       return;
     }
 
-    final quoteMatch = RegExp(r'^>\s?(.*)$').firstMatch(line);
+    final quoteMatch = _quoteLineRegex.firstMatch(line);
     if (quoteMatch != null) {
       output.write('│ ');
       _decodeInline(quoteMatch.group(1) ?? '', output, ranges, referenceTitles);
@@ -1097,7 +1120,7 @@ class MemoMarkdownEditingCodec {
   }
 
   static String _encodeVisualBlockPrefix(String line) {
-    final indentMatch = RegExp(r'^\s*').firstMatch(line);
+    final indentMatch = _leadingWhitespaceRegex.firstMatch(line);
     final indent = indentMatch?.group(0) ?? '';
     final rest = line.substring(indent.length);
 

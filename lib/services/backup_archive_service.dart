@@ -360,6 +360,9 @@ class BackupArchiveService {
     }
   }
 
+  static final RegExp _markdownMediaRegex = RegExp(r'!\[([^\]]*)\]\(([^)\s]+)');
+  static final RegExp _windowsDrivePrefixRegex = RegExp(r'^[A-Za-z]:[\\/]');
+
   /// 生成备份 ZIP 并直接写到 [target]。
   ///
   /// 和 `ZipEncoder().encode(archive)` 的关键差别是**不把整包攒在内存里**：
@@ -475,7 +478,8 @@ class BackupArchiveService {
             final liveArchivePath = '$resourceDirName/'
                 'video_${noteIndex + 1}_${resources.length + 1}.mp4';
             encoder.addArchiveFile(
-              ArchiveFile(liveArchivePath, liveBytes.length, liveBytes),
+              ArchiveFile(liveArchivePath, liveBytes.length, liveBytes)
+                ..compress = false,
             );
             final livePath = LivePhotoUtils.videoPathFor(originalPath);
             resources.add({
@@ -496,15 +500,24 @@ class BackupArchiveService {
         for (var i = 0; i < notes.length; i++) {
           final note = notes[i];
           final refs = contentMediaRefs(note);
-          final bodyImages =
-              refs.where((ref) => !ref.isVideo).map((ref) => ref.path).toList();
-          final bodyVideos =
-              refs.where((ref) => ref.isVideo).map((ref) => ref.path).toList();
+          final bodyImages = <String>[];
+          final bodyImageSet = <String>{};
+          final bodyVideos = <String>[];
+          final bodyVideoSet = <String>{};
+          for (final ref in refs) {
+            if (ref.isVideo) {
+              bodyVideos.add(ref.path);
+              bodyVideoSet.add(ref.path);
+            } else {
+              bodyImages.add(ref.path);
+              bodyImageSet.add(ref.path);
+            }
+          }
 
           if (includeImages) {
             final candidates = <String>[
               ...bodyImages,
-              ...extractImagePaths(note).where((p) => !bodyImages.contains(p)),
+              ..._extraResourceImagePaths(note, bodyImageSet),
             ];
             for (final originalPath in candidates) {
               await archiveMedia(
@@ -512,7 +525,7 @@ class BackupArchiveService {
                 note: note,
                 originalPath: originalPath,
                 isVideo: false,
-                referencedInBody: bodyImages.contains(originalPath),
+                referencedInBody: bodyImageSet.contains(originalPath),
               );
               // Live 图的动态片段不写在正文里（正文只有一张静图），但少了它
               // 动图就退化成静态图。所以只要打了这张图，就顺手把旁边的
@@ -533,7 +546,7 @@ class BackupArchiveService {
           if (includeVideos) {
             final candidates = <String>[
               ...bodyVideos,
-              ...extractVideoPaths(note).where((p) => !bodyVideos.contains(p)),
+              ..._extraResourceVideoPaths(note, bodyVideoSet),
             ];
             for (final originalPath in candidates) {
               await archiveMedia(
@@ -541,7 +554,7 @@ class BackupArchiveService {
                 note: note,
                 originalPath: originalPath,
                 isVideo: true,
-                referencedInBody: bodyVideos.contains(originalPath),
+                referencedInBody: bodyVideoSet.contains(originalPath),
               );
             }
           }
@@ -839,8 +852,7 @@ class BackupArchiveService {
   /// 解压后双击 html 就能直接看到图。找不到本地文件的图片降级成占位文字，
   /// 不会留下一个打不开的空图。
   String _renderHtmlContent(String markdown, Map<String, String> archived) {
-    final imageRegex = RegExp(r'!\[([^\]]*)\]\(([^)\s]+)');
-    return _escapeHtml(markdown).replaceAllMapped(imageRegex, (match) {
+    return _escapeHtml(markdown).replaceAllMapped(_markdownMediaRegex, (match) {
       final alt = match.group(1) ?? '';
       final originalPath = match.group(2) ?? '';
       final archivePath = archived[originalPath];
@@ -1155,6 +1167,24 @@ class BackupArchiveService {
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
+    final useCounts = <String, int>{};
+    for (final item in rawList) {
+      if (item is Map) {
+        final archivePath = item['archivePath']?.toString() ?? '';
+        if (archivePath.isNotEmpty) {
+          useCounts[archivePath] = (useCounts[archivePath] ?? 0) + 1;
+        }
+      }
+    }
+    void releaseArchiveFile(String archivePath, ArchiveFile archivedFile) {
+      final remaining = (useCounts[archivePath] ?? 1) - 1;
+      useCounts[archivePath] = remaining;
+      if (remaining <= 0) {
+        archivedFile.clear();
+        files.remove(archivePath);
+      }
+    }
+
     final restored = <RestoredRecording>[];
     for (final item in rawList) {
       if (item is! Map) {
@@ -1176,6 +1206,7 @@ class BackupArchiveService {
         // 校验摘要：对不上说明条目损坏，跳过这一段（不整包失败）。
         final digest = sha256.convert(bytes).toString();
         if (digest != expectedSha) {
+          releaseArchiveFile(archivePath, archivedFile);
           continue;
         }
       }
@@ -1192,13 +1223,16 @@ class BackupArchiveService {
           candidate = File('${dir.path}${Platform.pathSeparator}$name');
         }
       }
+      final byteLength = bytes.length;
       try {
         if (!await candidate.exists()) {
-          await candidate.writeAsBytes(bytes, flush: true);
+          await candidate.writeAsBytes(bytes);
           createdPaths.add(candidate.path);
         }
       } on Object {
         continue;
+      } finally {
+        releaseArchiveFile(archivePath, archivedFile);
       }
       restored.add(
         RestoredRecording(
@@ -1209,7 +1243,7 @@ class BackupArchiveService {
           relativePath: '$recordingDirName/$name',
           mimeType: item['mimeType']?.toString() ?? 'audio/wav',
           durationMs: (item['durationMs'] as num?)?.toInt() ?? 0,
-          byteLength: bytes.length,
+          byteLength: byteLength,
           sha256: expectedSha,
           sortOrder: (item['sortOrder'] as num?)?.toInt() ?? 0,
           transcriptionStatus:
@@ -1271,10 +1305,33 @@ class BackupArchiveService {
 
     // Live 图的动态片段要贴在还原后的静图旁边（`<图>.live.mp4`），
     // 所以分两趟：先落静图与普通视频，再回头补侧车片段。
-    final liveSidecars =
-        <({String originalPath, ArchiveFile file, String liveOf})>[];
+    final rawItems = decoded['resources'] as List<dynamic>;
+    final useCounts = <String, int>{};
+    for (final item in rawItems) {
+      if (item is Map) {
+        final archivePath = item['archivePath']?.toString();
+        if (archivePath != null && archivePath.isNotEmpty) {
+          useCounts[archivePath] = (useCounts[archivePath] ?? 0) + 1;
+        }
+      }
+    }
+    void releaseArchiveFile(String archivePath, ArchiveFile archivedFile) {
+      final remaining = (useCounts[archivePath] ?? 1) - 1;
+      useCounts[archivePath] = remaining;
+      if (remaining <= 0) {
+        archivedFile.clear();
+        files.remove(archivePath);
+      }
+    }
 
-    for (final item in decoded['resources'] as List<dynamic>) {
+    final liveSidecars = <({
+      String originalPath,
+      String archivePath,
+      ArchiveFile file,
+      String liveOf,
+    })>[];
+
+    for (final item in rawItems) {
       if (item is! Map) {
         continue;
       }
@@ -1294,7 +1351,12 @@ class BackupArchiveService {
       final liveOf = item['liveOf']?.toString();
       if (liveOf != null && liveOf.isNotEmpty) {
         liveSidecars.add(
-          (originalPath: originalPath, file: archivedFile, liveOf: liveOf),
+          (
+            originalPath: originalPath,
+            archivePath: archivePath,
+            file: archivedFile,
+            liveOf: liveOf,
+          ),
         );
         continue;
       }
@@ -1318,6 +1380,8 @@ class BackupArchiveService {
         // 写入创建的，登记进清单跟着回滚；确认不了归属的就不碰。
         await _trackPartialWrite(localFile, createdPaths);
         rethrow;
+      } finally {
+        releaseArchiveFile(archivePath, archivedFile);
       }
       createdPaths.add(localFile.path);
       // 还原出来的图/视频也要进缩略图缓存，否则恢复后第一次浏览信息流
@@ -1333,6 +1397,7 @@ class BackupArchiveService {
       final imagePath = restored[sidecar.liveOf];
       if (imagePath == null) {
         // 静图没还原出来，孤立的动图片段没有意义
+        releaseArchiveFile(sidecar.archivePath, sidecar.file);
         continue;
       }
       final localImage = imagePath.replaceFirst('file://', '');
@@ -1352,6 +1417,8 @@ class BackupArchiveService {
         // 留下的半成品不能只登记进回滚清单，因为导入成功时清单整批保留，坏
         // 片段会一直占着 `<静图>.live.mp4` 这个名字。目标是解的当前就删。
         await _discardPartialWrite(targetFile, createdPaths);
+      } finally {
+        releaseArchiveFile(sidecar.archivePath, sidecar.file);
       }
     }
 
@@ -1400,7 +1467,7 @@ class BackupArchiveService {
     if (writer != null) {
       return writer(file, bytes);
     }
-    return file.writeAsBytes(bytes, flush: true);
+    return file.writeAsBytes(bytes);
   }
 
   /// 把一次失败写入留下的半成品登记进回滚清单。
@@ -1487,19 +1554,91 @@ class BackupArchiveService {
     Map<String, String> restored, {
     bool jsonEncoded = false,
   }) {
-    if (restored.isEmpty) {
+    if (restored.isEmpty || content.isEmpty) {
       return content;
     }
-    var result = content;
     // 长路径优先，避免 /file/a 把 /file/a.png 的前缀吃掉
     final keys = restored.keys.toList()
       ..sort((a, b) => b.length.compareTo(a.length));
-    for (final key in keys) {
-      final from = jsonEncoded ? _jsonEscapePath(key) : key;
-      final to = jsonEncoded ? _jsonEscapePath(restored[key]!) : restored[key]!;
-      result = result.replaceAll(from, to);
+    if (keys.length <= 2) {
+      var result = content;
+      for (final key in keys) {
+        if (key.isEmpty) {
+          continue;
+        }
+        final from = jsonEncoded ? _jsonEscapePath(key) : key;
+        final to =
+            jsonEncoded ? _jsonEscapePath(restored[key]!) : restored[key]!;
+        result = result.replaceAll(from, to);
+      }
+      return result;
     }
-    return result;
+
+    final replacements = <String, String>{};
+    final orderedFroms = <String>[];
+    for (final key in keys) {
+      if (key.isEmpty) {
+        continue;
+      }
+      final from = jsonEncoded ? _jsonEscapePath(key) : key;
+      if (replacements.containsKey(from)) {
+        continue;
+      }
+      replacements[from] =
+          jsonEncoded ? _jsonEscapePath(restored[key]!) : restored[key]!;
+      orderedFroms.add(from);
+    }
+    if (orderedFroms.isEmpty) {
+      return content;
+    }
+
+    // 单趟替换：同时保持最长前缀优先，且不会对已替换的新路径二次误替换。
+    if (orderedFroms.length <= 300) {
+      final pattern = RegExp(orderedFroms.map(RegExp.escape).join('|'));
+      return content.replaceAllMapped(
+        pattern,
+        (match) => replacements[match.group(0)!] ?? match.group(0)!,
+      );
+    }
+
+    // 超大批次按首字符分桶单趟扫描，避免构造超大 RegExp 状态机。
+    final buckets = <int, List<String>>{};
+    for (final from in orderedFroms) {
+      (buckets[from.codeUnitAt(0)] ??= <String>[]).add(from);
+    }
+    final buffer = StringBuffer();
+    var lastCopy = 0;
+    var index = 0;
+    final length = content.length;
+    while (index < length) {
+      final candidates = buckets[content.codeUnitAt(index)];
+      if (candidates != null) {
+        String? matched;
+        for (final from in candidates) {
+          if (content.startsWith(from, index)) {
+            matched = from;
+            break;
+          }
+        }
+        if (matched != null) {
+          if (index > lastCopy) {
+            buffer.write(content.substring(lastCopy, index));
+          }
+          buffer.write(replacements[matched]);
+          index += matched.length;
+          lastCopy = index;
+          continue;
+        }
+      }
+      index++;
+    }
+    if (lastCopy == 0) {
+      return content;
+    }
+    if (lastCopy < length) {
+      buffer.write(content.substring(lastCopy));
+    }
+    return buffer.toString();
   }
 
   String _jsonEscapePath(String value) => value.replaceAll(r'\', r'\\');
@@ -1513,11 +1652,14 @@ class BackupArchiveService {
   /// 视频和图片用的是同一套 `![alt](path)` 语法，必须靠 alt 约定与扩展名
   /// 分流：否则「包含图片」会把视频也当图片塞进包里，统计和提示全错。
   List<({String path, bool isVideo})> contentMediaRefs(Note note) {
+    if (!note.content.contains('![')) {
+      return const [];
+    }
     final refs = <({String path, bool isVideo})>[];
-    final imageRegex = RegExp(r'!\[([^\]]*)\]\(([^)\s]+)');
-    for (final match in imageRegex.allMatches(note.content)) {
+    final seen = <String>{};
+    for (final match in _markdownMediaRegex.allMatches(note.content)) {
       final path = match.group(2)?.trim() ?? '';
-      if (path.isEmpty || refs.any((ref) => ref.path == path)) {
+      if (path.isEmpty || !seen.add(path)) {
         continue;
       }
       final isVideo = MediaPaths.isVideoMarkdown(
@@ -1527,6 +1669,59 @@ class BackupArchiveService {
       refs.add((path: path, isVideo: isVideo));
     }
     return refs;
+  }
+
+  List<String> _extraResourceImagePaths(Note note, Set<String> bodyImageSet) {
+    if (note.resourceList.isEmpty) {
+      return const [];
+    }
+    final extra = <String>[];
+    final seen = <String>{...bodyImageSet};
+
+    void add(String? path) {
+      final value = path?.trim();
+      if (value == null || value.isEmpty || !seen.add(value)) {
+        return;
+      }
+      if (MediaPaths.isVideoPath(value)) {
+        return;
+      }
+      extra.add(value);
+    }
+
+    for (final resource in note.resourceList) {
+      add(resource['localPath']?.toString());
+      add(resource['path']?.toString());
+      add(resource['filename']?.toString());
+    }
+    return extra;
+  }
+
+  List<String> _extraResourceVideoPaths(Note note, Set<String> bodyVideoSet) {
+    if (note.resourceList.isEmpty) {
+      return const [];
+    }
+    final extra = <String>[];
+    final seen = <String>{...bodyVideoSet};
+
+    void add(String? path, {String alt = ''}) {
+      final value = path?.trim();
+      if (value == null || value.isEmpty || !seen.add(value)) {
+        return;
+      }
+      if (!MediaPaths.isVideoMarkdown(path: value, alt: alt)) {
+        return;
+      }
+      extra.add(value);
+    }
+
+    for (final resource in note.resourceList) {
+      final alt = resource['alt']?.toString() ?? '';
+      add(resource['localPath']?.toString(), alt: alt);
+      add(resource['path']?.toString(), alt: alt);
+      add(resource['filename']?.toString());
+    }
+    return extra;
   }
 
   /// 正文 Markdown 语法里直接引用到的图片路径。
@@ -1634,7 +1829,7 @@ class BackupArchiveService {
       return null;
     }
     final isAbsolute =
-        path.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path);
+        path.startsWith('/') || _windowsDrivePrefixRegex.hasMatch(path);
     final direct = await exists(path);
     if (direct != null) {
       return direct;

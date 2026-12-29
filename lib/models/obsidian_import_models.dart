@@ -1531,15 +1531,17 @@ class ObsidianImportPlan {
   /// 是否没有任何记录。
   bool get isEmpty => drafts.isEmpty;
 
-  /// 按身份键取草稿。
-  ObsidianNoteDraft? draftFor(String sourceKey) {
+  late final Map<String, ObsidianNoteDraft> _draftsBySourceKey = () {
+    final map = <String, ObsidianNoteDraft>{};
     for (final draft in drafts) {
-      if (draft.sourceKey == sourceKey) {
-        return draft;
-      }
+      map.putIfAbsent(draft.sourceKey, () => draft);
     }
-    return null;
-  }
+    return map;
+  }();
+
+  /// 按身份键取草稿。
+  ObsidianNoteDraft? draftFor(String sourceKey) =>
+      _draftsBySourceKey[sourceKey];
 
   /// 只保留这批身份键，其余从计划中摘掉。
   ///

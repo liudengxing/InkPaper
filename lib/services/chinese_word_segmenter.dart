@@ -38,7 +38,8 @@ class ChineseWordSegmenter {
   }) sync* {
     for (final match in pattern.allMatches(text)) {
       final run = match[0]!;
-      if (!_hanRuns.hasMatch(run) || run.length == 1) {
+      final first = run.codeUnitAt(0);
+      if (run.length == 1 || first < 0x4E00 || first > 0x9FFF) {
         yield (match.start, match.end);
         continue;
       }

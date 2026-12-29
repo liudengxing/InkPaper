@@ -133,13 +133,25 @@ class RandomWalkIndex {
   static final _chineseTerm = RegExp(r'^[\u4e00-\u9fa5]+$');
   static final _wordCharacter = RegExp(r'[\p{L}\p{M}\p{N}]', unicode: true);
 
-  static String _plainText(String text) => text
-      .replaceAll(MemosContentHelper.markdownMediaRegex, ' ')
-      .replaceAllMapped(_links, (match) => match.group(1)!)
-      .replaceAll(_internalLinks, ' ')
-      .replaceAll(_urls, ' ')
-      .replaceAll(_html, ' ')
-      .trim();
+  static String _plainText(String text) {
+    var result = text;
+    if (result.contains('![')) {
+      result = result.replaceAll(MemosContentHelper.markdownMediaRegex, ' ');
+    }
+    if (result.contains('](')) {
+      result = result.replaceAllMapped(_links, (match) => match.group(1)!);
+    }
+    if (result.contains('[[')) {
+      result = result.replaceAll(_internalLinks, ' ');
+    }
+    if (result.contains('://')) {
+      result = result.replaceAll(_urls, ' ');
+    }
+    if (result.contains('<')) {
+      result = result.replaceAll(_html, ' ');
+    }
+    return result.trim();
+  }
 
   final _documents = <String, _WalkDocument>{};
   final _tags = <String, List<String>>{};
@@ -162,7 +174,12 @@ class RandomWalkIndex {
       log(1 + (_documents.length - frequency + 0.5) / (frequency + 0.5));
 
   static Iterable<String> _sourceUrls(String content) sync* {
-    final text = content.replaceAll(MemosContentHelper.markdownMediaRegex, ' ');
+    if (!content.contains('://')) {
+      return;
+    }
+    final text = content.contains('![')
+        ? content.replaceAll(MemosContentHelper.markdownMediaRegex, ' ')
+        : content;
     for (final match in _sourceUrl.allMatches(text)) {
       final url = Uri.tryParse(
         match.group(0)!.replaceFirst(_urlTrailingPunctuation, ''),
@@ -319,9 +336,30 @@ class RandomWalkIndex {
           tagMatches.add(entry);
         }
       }
+      const candidateCap = 128;
+      double baseRelevance(_WalkScore s) => s.hasTextMatch
+          ? log(1 + s.textScore) + min(0.35, s.tagScore * 0.1)
+          : s.tagScore;
+      List<MapEntry<String, _WalkScore>> trimCandidates(
+        List<MapEntry<String, _WalkScore>> list,
+      ) {
+        if (list.length <= candidateCap) {
+          return list;
+        }
+        list.sort((a, b) {
+          final byScore = baseRelevance(b.value).compareTo(
+            baseRelevance(a.value),
+          );
+          return byScore != 0 ? byScore : a.key.compareTo(b.key);
+        });
+        return list.sublist(0, candidateCap);
+      }
+
+      final trimmedText = trimCandidates(textMatches);
+      final trimmedTags = trimCandidates(tagMatches);
       while (picks.length < limit &&
-          (textMatches.isNotEmpty || tagMatches.isNotEmpty)) {
-        final candidates = textMatches.isNotEmpty ? textMatches : tagMatches;
+          (trimmedText.isNotEmpty || trimmedTags.isNotEmpty)) {
+        final candidates = trimmedText.isNotEmpty ? trimmedText : trimmedTags;
         var bestIndex = 0;
         var bestScore = -1.0;
         for (var i = 0; i < candidates.length; i++) {

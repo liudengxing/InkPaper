@@ -75,12 +75,13 @@ class FlomoHtmlParser {
       // 正文与附件都先按「原始引用」收集，后面才决定要不要保留。
       final rawContentHtml = contentElement?.innerHtml.trim() ?? '';
       final images = <String>[];
+      final seenImageKeys = <String>{};
       if (contentElement != null) {
-        _collectImages(contentElement, images);
+        _collectImages(contentElement, images, seenImageKeys);
       }
       final filesElement = memo.querySelector('.files');
       if (filesElement != null) {
-        _collectImages(filesElement, images);
+        _collectImages(filesElement, images, seenImageKeys);
       }
 
       final markdown = contentElement == null
@@ -150,20 +151,21 @@ class FlomoHtmlParser {
   }
 
   /// 收集图片引用，按出现顺序去重（正文在前，`.files` 里的补充在后）。
-  static void _collectImages(Element root, List<String> target) {
+  static void _collectImages(
+    Element root,
+    List<String> target,
+    Set<String> seenKeys,
+  ) {
     for (final image in root.querySelectorAll('img')) {
       final src = (image.attributes['src'] ?? '').trim();
       if (src.isEmpty || src.startsWith('data:')) {
         continue;
       }
       final key = _imageKey(src);
-      if (key.isEmpty) {
+      if (key.isEmpty || !seenKeys.add(key)) {
         continue;
       }
-      final duplicated = target.any((existing) => _imageKey(existing) == key);
-      if (!duplicated) {
-        target.add(src);
-      }
+      target.add(src);
     }
   }
 
@@ -179,7 +181,9 @@ class FlomoHtmlParser {
     if (value.startsWith('./')) {
       value = value.substring(2);
     }
-    value = value.replaceAll(RegExp(r'\\'), '/');
+    if (value.contains(r'\')) {
+      value = value.replaceAll(r'\', '/');
+    }
     try {
       value = Uri.decodeFull(value);
     } on Object catch (_) {
@@ -535,10 +539,15 @@ class _FlomoMarkdownRenderer {
     return buffer.toString().replaceAll('\r\n', '\n');
   }
 
+  static final RegExp _codeLanguageRegex = RegExp('language-([A-Za-z0-9_+-]+)');
+  static final RegExp _excessNewlinesRegex = RegExp('\n{3,}');
+  static final RegExp _whitespaceCollapseRegex = RegExp('[ \t\r\n]+');
+  static final RegExp _brSpaceRegex = RegExp(' ?\u0001 ?');
+
   String _codeLanguage(Element pre) {
     final code = pre.querySelector('code');
     final className = code?.attributes['class'] ?? '';
-    final match = RegExp('language-([A-Za-z0-9_+-]+)').firstMatch(className);
+    final match = _codeLanguageRegex.firstMatch(className);
     return match?.group(1) ?? '';
   }
 
@@ -628,13 +637,13 @@ class _FlomoMarkdownRenderer {
   /// 折叠不会碰到它们，最后由 [render] 统一还原。
   String _finishInline(String raw) {
     final collapsed = _collapse(raw);
-    return collapsed.replaceAll(RegExp('\n{3,}'), '\n\n').trim();
+    return collapsed.replaceAll(_excessNewlinesRegex, '\n\n').trim();
   }
 
   /// 折叠空白，并把 `<br>` 标记换成 Markdown 硬换行（行尾两个空格）。
   String _collapse(String value) {
-    var text = value.replaceAll(RegExp('[ \t\r\n]+'), ' ');
-    text = text.replaceAll(RegExp(' ?\u0001 ?'), '\u0001');
+    var text = value.replaceAll(_whitespaceCollapseRegex, ' ');
+    text = text.replaceAll(_brSpaceRegex, '\u0001');
     text = text.replaceAll('\u0001', '  \n');
     return text;
   }

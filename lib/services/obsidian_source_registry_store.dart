@@ -165,6 +165,45 @@ class SqliteObsidianSourceRegistry implements ObsidianSourceRegistry {
     );
   }
 
+  /// 批量保存来源映射：单事务 + batch 落库，并只刷新一次来源的 last_used_at。
+  Future<void> saveBindings(Iterable<ObsidianImportBinding> bindings) async {
+    final list = bindings.toList(growable: false);
+    if (list.isEmpty) {
+      return;
+    }
+    final db = await _database.database;
+    final timestamp = _now().toIso8601String();
+    final sourceIds = <String>{};
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final binding in list) {
+        sourceIds.add(binding.sourceId);
+        batch.insert(
+          DatabaseService.tableObsidianBindings,
+          <String, Object?>{
+            'source_key': binding.sourceKey,
+            'source_id': binding.sourceId,
+            'relative_path': binding.relativePath.value,
+            'local_note_id': binding.localNoteId,
+            'file_fingerprint': binding.fileFingerprint,
+            'content_fingerprint': binding.contentFingerprint,
+            'imported_at': binding.importedAt.toIso8601String(),
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+      for (final sourceId in sourceIds) {
+        batch.update(
+          DatabaseService.tableObsidianSources,
+          <String, Object?>{'last_used_at': timestamp},
+          where: 'source_id = ?',
+          whereArgs: <Object?>[sourceId],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
   /// 合并备份里的来源与映射。已有项保留，指向不存在笔记的映射跳过。
   Future<void> restoreBackup({
     required Iterable<ObsidianImportSource> sources,

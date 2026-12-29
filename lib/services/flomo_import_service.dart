@@ -114,6 +114,7 @@ class FlomoImportService {
 
   /// 正文里的 Markdown 图片引用（alt 与目标都可能带括号外的任意字符）。
   static final RegExp _markdownImage = RegExp(r'!\[([^\]]*)\]\(([^)]*)\)');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
 
   /// 解析入口，并完成全库查重。
   ///
@@ -169,22 +170,35 @@ class FlomoImportService {
       return const <FlomoDuplicateCandidate>[];
     }
 
-    final existing = await _database.getNotes();
-    if (existing.isEmpty) {
+    final db = await _database.database;
+    final rows = await db.rawQuery(
+      'SELECT id, content, createdAt FROM active_notes',
+    );
+    if (rows.isEmpty) {
       return const <FlomoDuplicateCandidate>[];
     }
 
     // 同一条正文可能在库里有多份（旧版重导过），取最新的一条当代表即可：
     // 用户要决定的是「这条还要不要再导一份」，不需要逐份列出。
-    final byKey = <String, Note>{};
-    for (final note in existing) {
-      final key = comparisonKey(note.content);
+    final byKey = <String, ({String id, DateTime createdAt})>{};
+    for (final row in rows) {
+      final id = row['id'] as String?;
+      final content = row['content'] as String?;
+      final rawCreatedAt = row['createdAt'] as String?;
+      if (id == null || content == null) {
+        continue;
+      }
+      final key = comparisonKey(content);
       if (key.isEmpty) {
         continue;
       }
+      final createdAt = rawCreatedAt == null
+          ? DateTime.fromMillisecondsSinceEpoch(0)
+          : (DateTime.tryParse(rawCreatedAt) ??
+              DateTime.fromMillisecondsSinceEpoch(0));
       final current = byKey[key];
-      if (current == null || note.createdAt.isAfter(current.createdAt)) {
-        byKey[key] = note;
+      if (current == null || createdAt.isAfter(current.createdAt)) {
+        byKey[key] = (id: id, createdAt: createdAt);
       }
     }
 
@@ -325,7 +339,7 @@ class FlomoImportService {
                 // 这份文件属于先前那条笔记，删了会把它的图弄丢。
                 noteSavedImages++;
               } else {
-                await target.parent.create(recursive: true);
+                // imagesDir 已在循环前确保存在，target 直接落在其下无需重复 mkdir。
                 // 先登记再写。复制写到一半抛错会留下半截文件，登记晚了它就被
                 // 漏在清单外：既清不掉，下次又会被上面的 `exists()` 当成完整
                 // 附件直接复用，正文里那张图就永久是坏的。
@@ -395,14 +409,18 @@ class FlomoImportService {
             prepared.map((p) => p.localId),
           );
           final seen = <String>{};
+          final batch = txn.batch();
           for (final note in prepared) {
             if (existing.contains(note.localId) || !seen.add(note.localId)) {
               // 已存在（本地编辑/软删都保留原样）或同批重复：跳过，不算失败。
               skippedExisting++;
               continue;
             }
-            await txn.insert('notes', note.toNote().toMap());
+            batch.insert('notes', note.toNote().toMap());
             ids.add(note.localId);
+          }
+          if (ids.isNotEmpty) {
+            await batch.commit(noResult: true);
           }
           return ids;
         },
@@ -555,7 +573,7 @@ class FlomoImportService {
       final alt = match.group(1) ?? '图片';
       final rawTarget = (match.group(2) ?? '').trim();
       // Markdown 允许 `(路径 "标题")`，只取路径部分。
-      final target = rawTarget.split(RegExp(r'\s+')).first;
+      final target = rawTarget.split(_whitespaceRegex).first;
       final decoded = _safeDecode(target);
       final localName = localNames[target] ??
           localNames[Uri.encodeComponent(target)] ??

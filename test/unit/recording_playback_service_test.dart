@@ -169,4 +169,27 @@ void main() {
     expect(fake.calls.any((c) => c.startsWith('seek:')), isTrue);
     await svc.dispose();
   });
+
+  test('pause 与 resume 均通过 currentChanges 通知订阅者刷新播放/暂停图标', () async {
+    final svc = RecordingPlaybackService();
+    final events = <String?>[];
+    final sub = svc.currentChanges.listen(events.add);
+
+    await svc.play('rec-1', '/tmp/a.wav');
+    final afterPlayCount = events.length;
+
+    await svc.pause();
+    expect(svc.isPlayingId('rec-1'), isFalse);
+    expect(svc.isPaused, isTrue);
+    expect(events.length, greaterThan(afterPlayCount));
+
+    final afterPauseCount = events.length;
+    await svc.resume();
+    expect(svc.isPlayingId('rec-1'), isTrue);
+    expect(svc.isPaused, isFalse);
+    expect(events.length, greaterThan(afterPauseCount));
+
+    await sub.cancel();
+    await svc.dispose();
+  });
 }

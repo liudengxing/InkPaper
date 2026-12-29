@@ -107,6 +107,12 @@ class _CognitiveMapCanvasState extends State<CognitiveMapCanvas>
   var _hiddenAtLayout = const <String>{};
 
   List<_Blob> _blobs = const <_Blob>[];
+  Map<String, TextPainter> _cachedLabels = const <String, TextPainter>{};
+  List<_Blob>? _labelSourceBlobs;
+  TextScaler? _labelScaler;
+  TextDirection? _labelDirection;
+  Color? _labelInk;
+  String? _labelFontFamily;
 
   double? get _scale =>
       _viewport.isEmpty ? null : _camera.value.getMaxScaleOnAxis();
@@ -139,9 +145,18 @@ class _CognitiveMapCanvasState extends State<CognitiveMapCanvas>
     if (identical(widget.controller?._state, this)) {
       widget.controller?._state = null;
     }
+    _disposeLabels();
     _motion.dispose();
     _camera.dispose();
     super.dispose();
+  }
+
+  void _disposeLabels() {
+    for (final painter in _cachedLabels.values) {
+      painter.dispose();
+    }
+    _cachedLabels = const <String, TextPainter>{};
+    _labelSourceBlobs = null;
   }
 
   static bool _sameIds(Set<String> left, Set<String> right) {
@@ -349,7 +364,7 @@ class _CognitiveMapCanvasState extends State<CognitiveMapCanvas>
         if (_dirty) {
           _computeLayout(size);
         }
-        final labels = _buildLabels(
+        final labels = _ensureLabels(
           scaler,
           direction,
           ink,
@@ -419,12 +434,20 @@ class _CognitiveMapCanvasState extends State<CognitiveMapCanvas>
     return (1 - t).clamp(0.0, 1.0);
   }
 
-  Map<String, TextPainter> _buildLabels(
+  Map<String, TextPainter> _ensureLabels(
     TextScaler scaler,
     TextDirection direction,
     Color ink,
     String? fontFamily,
   ) {
+    if (identical(_labelSourceBlobs, _blobs) &&
+        _labelScaler == scaler &&
+        _labelDirection == direction &&
+        _labelInk == ink &&
+        _labelFontFamily == fontFamily) {
+      return _cachedLabels;
+    }
+    _disposeLabels();
     final labels = <String, TextPainter>{};
     for (final blob in _blobs) {
       final title = TextSpan(
@@ -455,6 +478,12 @@ class _CognitiveMapCanvasState extends State<CognitiveMapCanvas>
         ellipsis: '…',
       )..layout(maxWidth: 132);
     }
+    _cachedLabels = labels;
+    _labelSourceBlobs = _blobs;
+    _labelScaler = scaler;
+    _labelDirection = direction;
+    _labelInk = ink;
+    _labelFontFamily = fontFamily;
     return labels;
   }
 }
@@ -578,6 +607,9 @@ class _MapPainter extends CustomPainter {
   }
 
   void _paintLabels(Canvas canvas) {
+    final fading = <({TextPainter painter, Offset offset})>[];
+    Rect? fadingBounds;
+
     for (final blob in blobs) {
       final painter = labels[blob.theme.id];
       if (painter == null) {
@@ -602,21 +634,34 @@ class _MapPainter extends CustomPainter {
       if (alpha >= 0.99) {
         painter.paint(canvas, offset);
       } else {
-        canvas.saveLayer(rect, Paint()..color = Color.fromRGBO(0, 0, 0, alpha));
-        painter.paint(canvas, offset);
-        canvas.restore();
+        fading.add((painter: painter, offset: offset));
+        fadingBounds =
+            fadingBounds == null ? rect : fadingBounds.expandToInclude(rect);
       }
+    }
+
+    if (fading.isNotEmpty && fadingBounds != null) {
+      canvas.saveLayer(
+        fadingBounds,
+        Paint()..color = Color.fromRGBO(0, 0, 0, labelFade),
+      );
+      for (final item in fading) {
+        item.painter.paint(canvas, item.offset);
+      }
+      canvas.restore();
     }
   }
 
   @override
   bool shouldRepaint(_MapPainter oldDelegate) =>
       oldDelegate.scale != scale ||
+      oldDelegate.visible != visible ||
       oldDelegate.selectedThemeId != selectedThemeId ||
       oldDelegate.terrainInk != terrainInk ||
       oldDelegate.inkColor != inkColor ||
       !identical(oldDelegate.blobs, blobs) ||
       !identical(oldDelegate.points, points) ||
+      !identical(oldDelegate.labels, labels) ||
       oldDelegate.labelFade != labelFade;
 }
 

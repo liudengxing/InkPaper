@@ -1117,6 +1117,11 @@ CognitiveMapData _layout({
     }
   }
 
+  final previousPointsById = previous == null
+      ? const <String, CognitiveMapPoint>{}
+      : <String, CognitiveMapPoint>{
+          for (final point in previous.points) point.noteId: point,
+        };
   final assigned = <String, String?>{};
   final points = <CognitiveMapPoint>[];
   final themeList = <CognitiveMapTheme>[];
@@ -1131,7 +1136,7 @@ CognitiveMapData _layout({
     for (var j = 0; j < theme.members.length; j++) {
       final index = theme.members[j];
       final noteId = docs[index].id;
-      final reused = previous?.pointFor(noteId);
+      final reused = previousPointsById[noteId];
       final point = reused != null && reused.themeId == id
           ? (x: reused.x, y: reused.y)
           : _sunflower(center, radius, j, theme.members.length);
@@ -1173,7 +1178,7 @@ CognitiveMapData _layout({
   for (var k = 0; k < ungrouped.length; k++) {
     final index = ungrouped[k];
     final noteId = docs[index].id;
-    final reused = previous?.pointFor(noteId);
+    final reused = previousPointsById[noteId];
     final point = reused != null && reused.themeId == null
         ? (x: reused.x, y: reused.y)
         : _outerRing(k, ungrouped.length);

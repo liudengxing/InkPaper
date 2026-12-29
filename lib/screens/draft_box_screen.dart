@@ -43,12 +43,12 @@ class _DraftBoxScreenState extends State<DraftBoxScreen> {
   Future<void> _openDraft(NoteDraft draft) async {
     final appProvider = Provider.of<AppProvider>(context, listen: false);
     Note? linkedNote;
-    if (draft.noteId != null) {
-      for (final note in appProvider.notes) {
-        if (note.id == draft.noteId) {
-          linkedNote = note;
-          break;
-        }
+    final draftNoteId = draft.noteId;
+    if (draftNoteId != null && draftNoteId.isNotEmpty) {
+      linkedNote = appProvider.getNoteById(draftNoteId) ??
+          await appProvider.databaseService.getNoteById(draftNoteId);
+      if (!mounted) {
+        return;
       }
     }
     final note = linkedNote;

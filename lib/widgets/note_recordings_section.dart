@@ -325,6 +325,9 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
     } on Object catch (e) {
       debugPrint('NoteRecordingsSection: 更新转写状态失败 $e');
     }
+    if (!mounted) {
+      return;
+    }
     widget.onRetranscribed?.call(updated, trimmed);
   }
 }

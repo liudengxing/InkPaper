@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
-import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/periodic_review_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -29,10 +29,12 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
   bool _isLoading = false;
   String? _error;
 
-  /// 生成时笔记集合的指纹（条数 + 最新时间）：
-  /// 首页数据是分页加载的，进页面时笔记可能还没读完，之前会直接判定
-  /// "这个周期还没有笔记"；数据到位后要能自动重算。
-  String? _notesFingerprint;
+  /// 请求代数令牌：切换周/月周期时递增，使仍在飞的旧请求自动作废，避免跨周期回写。
+  int _requestToken = 0;
+
+  /// 上次生成时观察到的数据库笔记版本号，用于防抖重算（不再在 build 中写状态）。
+  int _lastNotesRevision = -1;
+  AppProvider? _listenedProvider;
   Timer? _refreshDebounce;
 
   @override
@@ -40,77 +42,82 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _generate();
+        unawaited(_generate());
       }
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final provider = context.read<AppProvider>();
+    if (!identical(provider, _listenedProvider)) {
+      _listenedProvider?.removeListener(_onProviderChanged);
+      _listenedProvider = provider..addListener(_onProviderChanged);
+    }
+  }
+
+  @override
   void dispose() {
     _refreshDebounce?.cancel();
+    _listenedProvider?.removeListener(_onProviderChanged);
     super.dispose();
   }
 
   void _openDrawer() => _scaffoldKey.currentState?.openDrawer();
 
-  String _fingerprintOf(List<Note> notes) {
-    var latest = 0;
-    for (final note in notes) {
-      final millis = note.displayTime.millisecondsSinceEpoch;
-      if (millis > latest) {
-        latest = millis;
-      }
-    }
-    return '${notes.length}_$latest';
-  }
-
-  /// 笔记集合变了（首次加载完成 / 刚写了新笔记）就重算，防抖避免连续触发
-  void _syncNotesFingerprint(String fingerprint) {
-    if (_isLoading) {
+  void _onProviderChanged() {
+    if (!mounted) {
       return;
     }
-    if (_notesFingerprint == null) {
-      _notesFingerprint = fingerprint;
+    final provider = _listenedProvider;
+    if (provider == null || provider.isLoading) {
       return;
     }
-    if (_notesFingerprint == fingerprint) {
+    final rev = DatabaseService.notesRevision;
+    if (_lastNotesRevision == rev) {
       return;
     }
     _refreshDebounce?.cancel();
     _refreshDebounce = Timer(const Duration(milliseconds: 400), () {
       if (mounted) {
-        _generate();
+        unawaited(_generate());
       }
     });
   }
 
   Future<void> _generate({bool force = false}) async {
-    if (_isLoading) {
-      return;
-    }
     final provider = Provider.of<AppProvider>(context, listen: false);
+    final period = _period;
+    final token = ++_requestToken;
+    final revisionAtStart = DatabaseService.notesRevision;
     setState(() {
       _isLoading = true;
       _error = null;
     });
 
     try {
+      // 拉取全量可见笔记而非仅首屏分页缓存，保证 30 天及环比 60 天统计完整准确。
+      final allNotes = await provider.getAllVisibleNotes();
+      if (!mounted || token != _requestToken) {
+        return;
+      }
       final result = await _service.generate(
         config: provider.appConfig,
-        allNotes: provider.notes,
-        period: _period,
+        allNotes: allNotes,
+        period: period,
         forceRefresh: force,
       );
-      if (!mounted) {
+      if (!mounted || token != _requestToken) {
         return;
       }
       setState(() {
         _result = result;
         _isLoading = false;
-        _notesFingerprint = _fingerprintOf(provider.notes);
+        _lastNotesRevision = revisionAtStart;
       });
     } on Object catch (e) {
-      if (!mounted) {
+      if (!mounted || token != _requestToken) {
         return;
       }
       setState(() {
@@ -127,8 +134,9 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
     setState(() {
       _period = period;
       _result = null;
+      _error = null;
     });
-    _generate();
+    unawaited(_generate());
   }
 
   Future<void> _copySummary(String content) async {
@@ -190,12 +198,12 @@ class _PeriodicReviewScreenState extends State<PeriodicReviewScreen> {
           const SizedBox(width: 4),
         ],
       ),
-      body: Consumer<AppProvider>(
-        builder: (context, appProvider, _) {
-          if (appProvider.isLoading) {
+      body: Selector<AppProvider, bool>(
+        selector: (_, provider) => provider.isLoading,
+        builder: (context, isProviderLoading, _) {
+          if (isProviderLoading) {
             return const Center(child: CircularProgressIndicator());
           }
-          _syncNotesFingerprint(_fingerprintOf(appProvider.notes));
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
             children: [

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
@@ -450,9 +451,10 @@ class PeriodicReviewService {
   }
 
   /// 提示词指纹：进缓存键，保证改完 Prompt 立刻重新生成。
+  /// 使用确定性 SHA-256 截断替代进程随机化的 `String.hashCode`，避免重启后缓存全失效。
   String _promptSignature(ReviewPeriod period, AppConfig config) {
-    final custom = _customPrompt(config);
-    return (custom ?? 'default_${period.name}').hashCode.toRadixString(16);
+    final source = _customPrompt(config) ?? 'default_${period.name}';
+    return sha256.convert(utf8.encode(source)).toString().substring(0, 12);
   }
 
   String _stampOf(DateTime start) => '${start.year}'
@@ -488,20 +490,61 @@ class PeriodicReviewService {
     }
   }
 
+  static const int _maxCachedReviews = 12;
+  static const int _cacheMaxAgeMs = 45 * 24 * 60 * 60 * 1000;
+
   Future<void> _writeCache(String key, String content, int noteCount) async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
       await prefs.setString(
         key,
         jsonEncode({
           'content': content,
           'usedRemote': true,
           'noteCount': noteCount,
-          'savedAt': DateTime.now().millisecondsSinceEpoch,
+          'savedAt': nowMs,
         }),
       );
+      await _pruneStaleCaches(prefs, keepKey: key, nowMs: nowMs);
     } on Object catch (e) {
       debugPrint('PeriodicReview: 缓存写入失败: $e');
+    }
+  }
+
+  Future<void> _pruneStaleCaches(
+    SharedPreferences prefs, {
+    required String keepKey,
+    required int nowMs,
+  }) async {
+    final entries = <({String key, int savedAt})>[];
+    for (final k in prefs.getKeys()) {
+      if (!k.startsWith(_cachePrefix) || k == keepKey) {
+        continue;
+      }
+      var savedAt = 0;
+      try {
+        final raw = prefs.getString(k);
+        if (raw != null) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            savedAt = (decoded['savedAt'] as num?)?.toInt() ?? 0;
+          }
+        }
+      } on Object {
+        savedAt = 0;
+      }
+      if (savedAt <= 0 || nowMs - savedAt > _cacheMaxAgeMs) {
+        await prefs.remove(k);
+      } else {
+        entries.add((key: k, savedAt: savedAt));
+      }
+    }
+    if (entries.length >= _maxCachedReviews) {
+      entries.sort((a, b) => b.savedAt.compareTo(a.savedAt));
+      for (final stale in entries.skip(_maxCachedReviews - 1)) {
+        await prefs.remove(stale.key);
+      }
     }
   }
 }

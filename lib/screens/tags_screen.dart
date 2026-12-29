@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/themes/app_typography.dart';
 import 'package:inkpaper/utils/logger.dart';
@@ -41,7 +42,15 @@ class _TagsScreenState extends State<TagsScreen>
   Timer? _reloadDebounce;
   bool _reloading = false;
   bool _dirty = false;
+  int _lastNotesRevision = -1;
   AppProvider? _listenedProvider;
+
+  // 缓存派生出的归一化标签列表与标签树，避免重复遍历全量笔记。
+  List<Note>? _cachedTagsSource;
+  List<String> _cachedNormalizedTags = const <String>[];
+  List<Note>? _cachedTreeSource;
+  String? _cachedTreeQuery;
+  List<TagNode> _cachedTagNodes = const <TagNode>[];
 
   @override
   void initState() {
@@ -50,20 +59,24 @@ class _TagsScreenState extends State<TagsScreen>
       duration: const Duration(milliseconds: 300),
       vsync: this,
     );
-    // 🚀 初始化（静默）
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _refreshNotes();
-      _reloadAllNotes();
+      if (!mounted) {
+        return;
+      }
+      unawaited(_reloadAllNotes());
 
       // 只在首次进入时触发一次标签刷新，避免每次切换到标签页都做全量扫描导致卡顿
       if (!_didRequestTagRefresh) {
         _didRequestTagRefresh = true;
         final appProvider = Provider.of<AppProvider>(context, listen: false);
-        appProvider.refreshAllNoteTagsWithDatabase().then((_) {
-          if (mounted) {
-            setState(() {});
-          }
-        });
+        unawaited(
+          appProvider.refreshAllNoteTagsWithDatabase().then((_) {
+            if (mounted &&
+                DatabaseService.notesRevision != _lastNotesRevision) {
+              unawaited(_reloadAllNotes());
+            }
+          }),
+        );
       }
     });
   }
@@ -89,11 +102,14 @@ class _TagsScreenState extends State<TagsScreen>
   }
 
   void _onProviderChanged() {
-    // 防抖合并通知风暴（同步/分页加载时会连发通知），
-    // 全量查库本身很快（<10ms），卡顿来自整棵标签树重建。
+    // 只有底层笔记数据版本真正前进时才重查全库，过滤掉同步进度/分页等无关 UI 通知。
+    if (DatabaseService.notesRevision == _lastNotesRevision &&
+        _allNotes != null) {
+      return;
+    }
     _reloadDebounce ??= Timer(const Duration(milliseconds: 250), () {
       _reloadDebounce = null;
-      _reloadAllNotes();
+      unawaited(_reloadAllNotes());
     });
   }
 
@@ -104,10 +120,12 @@ class _TagsScreenState extends State<TagsScreen>
     }
     _reloading = true;
     try {
+      final revision = DatabaseService.notesRevision;
       final all = await context.read<AppProvider>().getAllVisibleNotes();
       if (!mounted) {
         return;
       }
+      _lastNotesRevision = revision;
       setState(() => _allNotes = all);
     } finally {
       _reloading = false;
@@ -116,11 +134,6 @@ class _TagsScreenState extends State<TagsScreen>
         unawaited(_reloadAllNotes());
       }
     }
-  }
-
-  void _refreshNotes() {
-    // 🚀 刷新（静默）
-    setState(() {});
   }
 
   // 导航到标签详情页（使用 pushNamed 避免URL特殊字符问题）
@@ -159,7 +172,6 @@ class _TagsScreenState extends State<TagsScreen>
 
   @override
   Widget build(BuildContext context) {
-    // 🚀 构建UI（静默）
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final backgroundColor =
         isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
@@ -170,48 +182,43 @@ class _TagsScreenState extends State<TagsScreen>
     final iconColor =
         isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
 
-    return Consumer<AppProvider>(
-      builder: (context, appProvider, _) {
-        final tags = _visibleNormalizedTags(
-          // 全量查完用库里的；首帧还没查完先用内存分页列表，避免闪空
-          _allNotes ?? appProvider.notes,
-        );
-        // 🚀 标签统计（静默）
+    final appProvider = context.read<AppProvider>();
+    // 全量查完用库里的；首帧还没查完先用内存分页列表，避免闪空
+    final tags = _visibleNormalizedTags(_allNotes ?? appProvider.notes);
 
-        return ResponsiveLayout(
-          mobile: _buildMobileLayout(
-            context,
-            appProvider,
-            backgroundColor,
-            cardColor,
-            textColor,
-            secondaryTextColor,
-            iconColor,
-            tags,
-          ),
-          tablet: _buildTabletLayout(
-            context,
-            appProvider,
-            backgroundColor,
-            cardColor,
-            textColor,
-            secondaryTextColor,
-            iconColor,
-            tags,
-          ),
-          desktop: _buildDesktopLayout(
-            context,
-            appProvider,
-            backgroundColor,
-            cardColor,
-            textColor,
-            secondaryTextColor,
-            iconColor,
-            tags,
-          ),
-        );
-      },
-    );
+    // 只构建当前断点对应的布局，避免 ResponsiveLayout 同时构建三端子树导致标签树重复算 3 遍。
+    return switch (ResponsiveUtils.getScreenType(context)) {
+      ScreenType.mobile => _buildMobileLayout(
+          context,
+          appProvider,
+          backgroundColor,
+          cardColor,
+          textColor,
+          secondaryTextColor,
+          iconColor,
+          tags,
+        ),
+      ScreenType.tablet => _buildTabletLayout(
+          context,
+          appProvider,
+          backgroundColor,
+          cardColor,
+          textColor,
+          secondaryTextColor,
+          iconColor,
+          tags,
+        ),
+      ScreenType.desktop => _buildDesktopLayout(
+          context,
+          appProvider,
+          backgroundColor,
+          cardColor,
+          textColor,
+          secondaryTextColor,
+          iconColor,
+          tags,
+        ),
+    };
   }
 
   Widget _buildMobileLayout(
@@ -902,6 +909,9 @@ class _TagsScreenState extends State<TagsScreen>
   }
 
   List<String> _visibleNormalizedTags(List<Note> notes) {
+    if (identical(_cachedTagsSource, notes)) {
+      return _cachedNormalizedTags;
+    }
     final tags = <String>{};
     for (final note in notes) {
       for (final tag in note.tags) {
@@ -911,8 +921,11 @@ class _TagsScreenState extends State<TagsScreen>
         }
       }
     }
-    return tags.toList()
+    final sorted = tags.toList()
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    _cachedTagsSource = notes;
+    _cachedNormalizedTags = sorted;
+    return sorted;
   }
 
   Widget _buildEmptyState(
@@ -1184,17 +1197,27 @@ class _TagsScreenState extends State<TagsScreen>
     final appProvider = Provider.of<AppProvider>(context, listen: false);
     // 全量查完用库里的；首帧还没查完先用内存分页列表
     final notes = _allNotes ?? appProvider.notes;
-    final validTagSet = validTags.toSet();
-    final tagNodes = _searchQuery.trim().isEmpty
-        ? TagNode.buildTreeFromNoteTags(notes.map((note) => note.tags))
-        : TagNode.buildTreeFromNoteTags(
-            notes.map(
-              (note) => note.tags.where((tag) {
-                final normalized = normalizeIncomingTagPath(tag);
-                return normalized != null && validTagSet.contains(normalized);
-              }),
-            ),
-          );
+    final trimmedQuery = _searchQuery.trim();
+    final List<TagNode> tagNodes;
+    if (identical(_cachedTreeSource, notes) &&
+        _cachedTreeQuery == trimmedQuery) {
+      tagNodes = _cachedTagNodes;
+    } else {
+      final validTagSet = validTags.toSet();
+      tagNodes = trimmedQuery.isEmpty
+          ? TagNode.buildTreeFromNoteTags(notes.map((note) => note.tags))
+          : TagNode.buildTreeFromNoteTags(
+              notes.map(
+                (note) => note.tags.where((tag) {
+                  final normalized = normalizeIncomingTagPath(tag);
+                  return normalized != null && validTagSet.contains(normalized);
+                }),
+              ),
+            );
+      _cachedTreeSource = notes;
+      _cachedTreeQuery = trimmedQuery;
+      _cachedTagNodes = tagNodes;
+    }
 
     if (tagNodes.isEmpty) {
       return Center(

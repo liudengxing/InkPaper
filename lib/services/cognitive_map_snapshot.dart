@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/cognitive_map_models.dart';
@@ -273,7 +274,9 @@ class CognitiveMapSnapshotStore {
     }
     Object? decoded;
     try {
-      decoded = jsonDecode(raw);
+      decoded = raw.length > 32768
+          ? await Isolate.run(() => _decodeSnapshotJson(raw))
+          : jsonDecode(raw);
     } on FormatException catch (e) {
       debugPrint('CognitiveMapSnapshotStore: 快照不是合法 JSON: $e');
       return null;
@@ -307,8 +310,12 @@ class CognitiveMapSnapshotStore {
     }
     final staging = File('${file.path}.part');
     try {
+      final jsonMap = snapshot.toJson();
+      final encoded = snapshot.entries.length > 200
+          ? await Isolate.run(() => _encodeSnapshotJson(jsonMap))
+          : jsonEncode(jsonMap);
       await staging.writeAsString(
-        jsonEncode(snapshot.toJson()),
+        encoded,
         flush: true,
       );
       final pause = debugSnapshotCommitGate;
@@ -365,3 +372,7 @@ class CognitiveMapSnapshotStore {
     }
   }
 }
+
+Object? _decodeSnapshotJson(String raw) => jsonDecode(raw);
+
+String _encodeSnapshotJson(Map<String, dynamic> map) => jsonEncode(map);

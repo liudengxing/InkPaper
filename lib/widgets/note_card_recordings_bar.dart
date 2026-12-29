@@ -301,13 +301,14 @@ class _NoteCardRecordingsBarState extends State<NoteCardRecordingsBar> {
     required Color activeColor,
     required Color timeColor,
   }) {
-    final isPlaying = _playback.currentId == r.recordingId;
+    final isCurrent = _playback.currentId == r.recordingId;
+    final isPlaying = _playback.isPlayingId(r.recordingId);
     final totalMs = r.durationMs > 0 ? r.durationMs : 1000;
-    final progress = isPlaying
+    final progress = isCurrent
         ? (_playback.position.inMilliseconds / totalMs).clamp(0.0, 1.0)
         : 0.0;
     final displayMs =
-        isPlaying ? _playback.position.inMilliseconds : r.durationMs;
+        isCurrent ? _playback.position.inMilliseconds : r.durationMs;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,

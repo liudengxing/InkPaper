@@ -62,10 +62,33 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
   static final RegExp _whitespaceRegex = RegExp(r'\s+');
 
+  /// 加载代数序号：防止旧的 `_loadNote()` 晚于新笔记或待办切换返回时覆盖状态。
+  int _loadSeq = 0;
+
+  /// 待办切换串行队列，保证连续快速勾选多条待办时严格按顺序基于最新正文落库。
+  Future<void> _todoChain = Future<void>.value();
+
   @override
   void initState() {
     super.initState();
     _loadNote();
+  }
+
+  @override
+  void didUpdateWidget(covariant NoteDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.noteId != widget.noteId) {
+      _loadSeq++;
+      setState(() {
+        _loadingNote = true;
+        _noteLoadFailed = false;
+        _aiSummary = null;
+        _isGeneratingSummary = false;
+        _showSummary = false;
+        _setNote(null);
+      });
+      unawaited(_loadNote());
+    }
   }
 
   /// 统一更新笔记，并同步图片路径缓存。只能在 setState 内调用。
@@ -103,6 +126,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
   }
 
   Future<void> _loadNote() async {
+    final seq = ++_loadSeq;
     final appProvider = Provider.of<AppProvider>(context, listen: false);
     final noteId = widget.noteId;
     Note? note;
@@ -114,7 +138,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
       debugPrint('NoteDetailScreen: 加载笔记失败: $error');
       failed = true;
     }
-    if (!mounted) {
+    if (!mounted || seq != _loadSeq) {
       return;
     }
     final removed = !failed && note == null && _note != null;
@@ -280,14 +304,14 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
     }
   }
 
-  // 🎯 切换笔记中指定索引的待办事项
+  // 🎯 切换笔记中指定索引的待办事项（串行化防连点竞态）
   void _toggleTodoInNote(int todoIndex) {
-    if (_note == null) {
+    final currentNote = _note;
+    if (currentNote == null) {
       return;
     }
 
-    final previousNote = _note!;
-    final todos = TodoParser.parseTodos(previousNote.content);
+    final todos = TodoParser.parseTodos(currentNote.content);
     if (todoIndex < 0 || todoIndex >= todos.length) {
       if (kDebugMode) {
         debugPrint('NoteDetailScreen: 待办事项索引越界 $todoIndex/${todos.length}');
@@ -297,53 +321,62 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
     final todo = todos[todoIndex];
     final newContent =
-        TodoParser.toggleTodoAtLine(previousNote.content, todo.lineNumber);
+        TodoParser.toggleTodoAtLine(currentNote.content, todo.lineNumber);
     if (kDebugMode) {
       debugPrint(
         'NoteDetailScreen: 切换待办事项 #$todoIndex 行${todo.lineNumber}: "${todo.text}"',
       );
     }
 
-    setState(() {
-      _setNote(
-        previousNote.copyWith(
-          content: newContent,
-          updatedAt: DateTime.now(),
-          tags: tag_utils.extractTagsFromContent(newContent),
-          isSynced: false,
-        ),
-      );
-    });
+    final optimisticNote = currentNote.copyWith(
+      content: newContent,
+      updatedAt: DateTime.now(),
+      tags: tag_utils.extractTagsFromContent(newContent),
+      isSynced: false,
+    );
+    // 递增加载序号，作废任何尚未返回的旧 `_loadNote()`，防止覆盖乐观状态。
+    final toggleSeq = ++_loadSeq;
+    setState(() => _setNote(optimisticNote));
 
     final appProvider = Provider.of<AppProvider>(context, listen: false);
-    appProvider.updateNote(previousNote, newContent).then((success) {
-      if (kDebugMode) {
-        debugPrint('NoteDetailScreen: 待办事项状态已更新 success=$success');
-      }
-      if (!mounted) {
-        return;
-      }
-      if (success) {
-        _loadNote(); // 刷新笔记数据
-      } else {
-        setState(() => _setNote(previousNote));
+    final noteId = currentNote.id;
+    _todoChain = _todoChain.then((_) async {
+      try {
+        final success = await appProvider.updateNote(currentNote, newContent);
+        if (kDebugMode) {
+          debugPrint('NoteDetailScreen: 待办事项状态已更新 success=$success');
+        }
+        if (!mounted || widget.noteId != noteId) {
+          return;
+        }
+        if (success) {
+          if (toggleSeq == _loadSeq) {
+            await _loadNote();
+          }
+        } else {
+          if (toggleSeq == _loadSeq) {
+            setState(() => _setNote(currentNote));
+          }
+          SnackBarUtils.showError(
+            context,
+            AppLocalizationsSimple.of(context)?.updateFailed ?? '更新失败',
+          );
+        }
+      } on Object catch (error) {
+        if (kDebugMode) {
+          debugPrint('NoteDetailScreen: 更新待办事项失败: $error');
+        }
+        if (!mounted || widget.noteId != noteId) {
+          return;
+        }
+        if (toggleSeq == _loadSeq) {
+          setState(() => _setNote(currentNote));
+        }
         SnackBarUtils.showError(
           context,
           AppLocalizationsSimple.of(context)?.updateFailed ?? '更新失败',
         );
       }
-    }).catchError((error) {
-      if (kDebugMode) {
-        debugPrint('NoteDetailScreen: 更新待办事项失败: $error');
-      }
-      if (!mounted) {
-        return;
-      }
-      setState(() => _setNote(previousNote));
-      SnackBarUtils.showError(
-        context,
-        AppLocalizationsSimple.of(context)?.updateFailed ?? '更新失败',
-      );
     });
   }
 

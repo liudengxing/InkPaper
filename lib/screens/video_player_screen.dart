@@ -71,6 +71,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   /// 播放倍速，跟控制器保持同步。
   double _playbackSpeed = 1;
 
+  /// 进度条拖动中的预览位置（毫秒）；松手时再真正调用 `seekTo`，避免拖动高频冲刷解码器。
+  double? _scrubMs;
+
   /// 倍速循环档位：微信/B 站都是这几档，够用又不至于难选。
   static const List<double> _speedSteps = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -96,6 +99,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   }
 
   Future<void> _initController() async {
+    VideoPlayerController? created;
     try {
       // 本地视频先确认文件在不在：从 WebDAV 恢复时可以选择不下载视频，
       // 正文里的 `file://` 仍指向旧设备路径，这里断得清楚比抛解码错误好懂。
@@ -109,13 +113,15 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
           return;
         }
       }
-      final controller = await _createController();
-      await controller.initialize();
-      await controller.setLooping(false);
+      created = await _createController();
+      await created.initialize();
+      await created.setLooping(false);
       if (!mounted) {
-        unawaited(controller.dispose());
+        unawaited(created.dispose());
         return;
       }
+      final controller = created;
+      created = null;
       setState(() {
         _controller = controller;
         _ready = true;
@@ -123,6 +129,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
       await controller.play();
       _scheduleHideControls();
     } on Object catch (e) {
+      if (created != null) {
+        unawaited(created.dispose());
+      }
       if (mounted) {
         setState(() => _error = e);
       }
@@ -459,9 +468,11 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
         final duration = value.duration;
         final position = value.position;
         final maxMs = duration.inMilliseconds.toDouble();
-        final currentMs = position.inMilliseconds
-            .clamp(0, duration.inMilliseconds)
-            .toDouble();
+        final currentMs = (_scrubMs ?? position.inMilliseconds.toDouble())
+            .clamp(0.0, maxMs <= 0 ? 0.0 : maxMs);
+        final displayPosition = _scrubMs != null
+            ? Duration(milliseconds: currentMs.round())
+            : position;
         return DecoratedBox(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -503,20 +514,33 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
                     child: Slider(
                       value: maxMs <= 0 ? 0 : currentMs,
                       max: maxMs <= 0 ? 1 : maxMs,
-                      // 拖动时先别让控制栏自己消失
-                      onChangeStart: (_) => _hideControlsTimer?.cancel(),
+                      // 拖动时先更新本地预览位置，松手再真正 seekTo，避免解码器反复 flush 掉帧
+                      onChangeStart: maxMs <= 0
+                          ? null
+                          : (start) {
+                              _hideControlsTimer?.cancel();
+                              setState(() => _scrubMs = start);
+                            },
                       onChanged: maxMs <= 0
                           ? null
-                          : (next) => controller.seekTo(
-                                Duration(milliseconds: next.round()),
-                              ),
-                      onChangeEnd: (_) => _scheduleHideControls(),
+                          : (next) => setState(() => _scrubMs = next),
+                      onChangeEnd: maxMs <= 0
+                          ? null
+                          : (end) {
+                              setState(() => _scrubMs = null);
+                              unawaited(
+                                controller.seekTo(
+                                  Duration(milliseconds: end.round()),
+                                ),
+                              );
+                              _scheduleHideControls();
+                            },
                     ),
                   ),
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  '${_format(position)} / ${_format(duration)}',
+                  '${_format(displayPosition)} / ${_format(duration)}',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 12,

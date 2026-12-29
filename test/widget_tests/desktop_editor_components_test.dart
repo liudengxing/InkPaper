@@ -218,6 +218,10 @@ void main() {
       await tester.pump();
       expect(zoom, 0.9);
       expect(find.text('保存中…'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('重置字号 (Ctrl+0)'));
+      await tester.pump();
+      expect(zoom, 1.0);
     });
   });
 

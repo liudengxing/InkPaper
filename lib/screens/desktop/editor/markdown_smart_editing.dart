@@ -126,6 +126,11 @@ class MarkdownSmartEditing {
       return null;
     }
 
+    // 光标落在前缀内部或行首前：放行给默认换行，把整行列表下移。
+    if (pos < lineStart + parsed.prefixLength) {
+      return null;
+    }
+
     final content = line.substring(parsed.prefixLength).trim();
     // 空列表项 / 空引用：清除当前行前缀，光标回到行首。
     if (content.isEmpty) {
@@ -139,8 +144,8 @@ class MarkdownSmartEditing {
 
     final nextPrefix = _nextPrefix(parsed);
     final insertion = '\n$nextPrefix';
-    final newText = text.replaceRange(lineEnd, lineEnd, insertion);
-    final cursor = lineEnd + 1 + nextPrefix.length;
+    final newText = text.replaceRange(pos, pos, insertion);
+    final cursor = pos + 1 + nextPrefix.length;
     return MarkdownEditingResult(
       newText,
       TextSelection.collapsed(offset: cursor),
@@ -191,6 +196,8 @@ class MarkdownSmartEditing {
   String _nextPrefix(_LinePrefix parsed) {
     switch (parsed.kind) {
       case _PrefixKind.todo:
+        // 无论上一条是否已勾选，新起的待办默认未勾选，与 Live Preview 和移动端一致。
+        return '${parsed.indent}${parsed.marker[0]} [ ] ';
       case _PrefixKind.bullet:
       case _PrefixKind.quote:
         return '${parsed.indent}${parsed.marker} ';

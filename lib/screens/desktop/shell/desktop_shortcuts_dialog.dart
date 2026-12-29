@@ -128,6 +128,12 @@ const List<DesktopShortcutGroup> defaultDesktopShortcutGroups =
         keywords: <String>['refresh', '刷新'],
       ),
       DesktopShortcutItem(
+        label: '快捷键速查表',
+        shortcut: 'Ctrl /',
+        description: '焦点在编辑区外时生效；编辑区内切换实时渲染 / 纯源码。',
+        keywords: <String>['shortcuts', 'help', '快捷键', '帮助'],
+      ),
+      DesktopShortcutItem(
         label: '关闭当前浮层',
         shortcut: 'Esc',
         description: '依次关闭文内查找、退出禅模式、清空搜索。',
@@ -173,6 +179,21 @@ const List<DesktopShortcutGroup> defaultDesktopShortcutGroups =
         label: '切换编辑 / 分栏 / 阅读视图',
         shortcut: 'Ctrl E',
         keywords: <String>['view', 'split', '视图'],
+      ),
+      DesktopShortcutItem(
+        label: '切换实时渲染 / 纯源码',
+        shortcut: 'Ctrl /',
+        keywords: <String>['live', 'source', 'markdown', '实时', '源码'],
+      ),
+      DesktopShortcutItem(
+        label: '上移 / 下移当前块',
+        shortcut: 'Alt ↑ ↓',
+        keywords: <String>['move', 'block', 'reorder', '移动', '块'],
+      ),
+      DesktopShortcutItem(
+        label: '放大 / 缩小 / 重置字号',
+        shortcut: 'Ctrl + - 0',
+        keywords: <String>['zoom', 'font', '缩放', '字号'],
       ),
       DesktopShortcutItem(
         label: '文内查找',

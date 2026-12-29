@@ -937,5 +937,48 @@ void main() {
           .widget<TextField>(find.byKey(const Key('desktop-editor-field')));
       expect(field.style?.fontFamily, 'LXGW WenKai');
     });
+
+    testWidgets('DesktopLiveEditor 输入 "- [ ] " 后即时升级为交互式待办复选框', (tester) async {
+      final controller = LiveMarkdownEditingController();
+      final scrollController = ScrollController();
+      addTearDown(controller.dispose);
+      addTearDown(scrollController.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DesktopLiveEditor(
+              controller: controller,
+              scrollController: scrollController,
+              fieldKey: const Key('desktop-editor-field'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 未输入尾随空格前不提前转块，避免打断输入。
+      await tester.enterText(
+        find.byKey(const Key('desktop-editor-field')),
+        '- [ ]',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('desktop-live-todo-0')),
+        findsNothing,
+      );
+
+      // 输入尾随空格后立即升级为可勾选待办块并保留焦点。
+      await tester.enterText(
+        find.byKey(const Key('desktop-editor-field')),
+        '- [ ] ',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey<String>('desktop-live-todo-0')),
+        findsOneWidget,
+      );
+      expect(controller.text, '- [ ] ');
+    });
   });
 }

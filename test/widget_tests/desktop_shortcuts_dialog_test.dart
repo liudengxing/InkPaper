@@ -42,19 +42,23 @@ void main() {
   testWidgets('默认分组渲染全部真实桌面快捷键与键帽', (tester) async {
     await _openDialog(tester);
 
-    expect(find.text('快捷键速查表'), findsOneWidget);
+    expect(find.text('快捷键速查表'), findsWidgets);
+    expect(find.text('切换实时渲染 / 纯源码'), findsOneWidget);
+    expect(find.text('上移 / 下移当前块'), findsOneWidget);
+    expect(find.text('放大 / 缩小 / 重置字号'), findsOneWidget);
     expect(find.text('全局'), findsOneWidget);
     expect(find.text('编辑区'), findsOneWidget);
     expect(find.text('列表与导航'), findsOneWidget);
     expect(find.text('命令面板与浮层'), findsOneWidget);
     expect(find.text('系统'), findsOneWidget);
 
-    // 键帽按 token 拆成独立徽章：Ctrl / N、Ctrl / Shift / Z、Ctrl / J。
+    // 键帽按 token 拆成独立徽章：Ctrl / N、Ctrl / Shift / Z、Ctrl / J、Ctrl / /。
     expect(find.text('Ctrl'), findsWidgets);
     expect(find.text('N'), findsNWidgets(2));
     expect(find.text('Shift'), findsNWidgets(4));
     expect(find.text('Z'), findsOneWidget);
     expect(find.text('J'), findsOneWidget);
+    expect(find.text('/'), findsNWidgets(2));
     expect(find.text('Esc'), findsNWidgets(3));
     expect(tester.takeException(), isNull);
   });

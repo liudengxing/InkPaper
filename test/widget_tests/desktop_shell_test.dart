@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/webdav_config.dart';
@@ -19,6 +20,7 @@ import 'package:inkpaper/screens/desktop/shell/desktop_resizable_divider.dart';
 import 'package:inkpaper/screens/preferences_screen.dart';
 import 'package:inkpaper/screens/sidebar_customization_screen.dart';
 import 'package:inkpaper/services/note_search_pager.dart';
+import 'package:inkpaper/services/notes_qa_service.dart';
 import 'package:provider/provider.dart';
 
 Note _note(String id, String content, {bool pinned = false}) {
@@ -35,12 +37,17 @@ Note _note(String id, String content, {bool pinned = false}) {
 
 /// 只实现桌面壳真正用到的成员：数据在内存里，不回库，不碰平台通道。
 class _DesktopProvider extends AppProvider {
-  _DesktopProvider(List<Note> notes, {List<Note>? extraVisibleNotes})
-      : _items = [...notes],
-        _extraVisibleNotes = extraVisibleNotes ?? const <Note>[];
+  _DesktopProvider(
+    List<Note> notes, {
+    List<Note>? extraVisibleNotes,
+    AppConfig? appConfigOverride,
+  })  : _items = [...notes],
+        _extraVisibleNotes = extraVisibleNotes ?? const <Note>[],
+        _appConfigOverride = appConfigOverride;
 
   final List<Note> _items;
   final List<Note> _extraVisibleNotes;
+  final AppConfig? _appConfigOverride;
   SortOrder _sortOrder = SortOrder.newest;
   int _created = 0;
   final List<String> savedContents = <String>[];
@@ -73,6 +80,9 @@ class _DesktopProvider extends AppProvider {
   @override
   Set<String> get pendingDeletedNoteIds =>
       Set<String>.unmodifiable(_pendingDeleted);
+
+  @override
+  AppConfig get appConfig => _appConfigOverride ?? super.appConfig;
 
   @override
   WebDavConfig get webDavConfig => const WebDavConfig();
@@ -964,5 +974,44 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('新建笔记'), findsWidgets);
+  });
+
+  testWidgets('焦点位于编辑区时 Ctrl+K 插入 Markdown 链接，不抢开命令面板', (tester) async {
+    final provider = _DesktopProvider(<Note>[_note('n1', '测试正文')]);
+    addTearDown(provider.dispose);
+
+    await _pumpShell(tester, provider, width: 1280, height: 800);
+    await tester.tap(find.byKey(const ValueKey('desktop-note-tile-n1')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_editorField);
+    await tester.pump();
+    final controller = tester.widget<TextField>(_editorField).controller!;
+    controller.selection = const TextSelection(baseOffset: 0, extentOffset: 4);
+    await tester.pump();
+
+    await pressCtrl(tester, LogicalKeyboardKey.keyK);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byType(DesktopCommandPalette),
+      findsNothing,
+      reason: '编辑区内 Ctrl+K 不应被命令面板拦截',
+    );
+    expect(controller.text, '[测试正文](https://)');
+  });
+
+  testWidgets('桌面侧栏年终来信入口跟随实验室关闭开关隐藏', (tester) async {
+    final year = NotesQaService.resolveAnnualLetterYear();
+    final provider = _DesktopProvider(
+      <Note>[_note('n1', '正文')],
+      appConfigOverride: AppConfig(annualLetterEntryOverride: false),
+    );
+    addTearDown(provider.dispose);
+
+    await _pumpShell(tester, provider, width: 1280, height: 800);
+    await tester.pumpAndSettle();
+
+    expect(find.text('$year 年终来信'), findsNothing);
   });
 }

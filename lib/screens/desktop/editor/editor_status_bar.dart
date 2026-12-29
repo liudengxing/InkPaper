@@ -168,12 +168,37 @@ class EditorStatusBar extends StatelessWidget {
                 ? null
                 : () => onZoomChanged!(clampZoom(zoom - zoomStep)),
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Text(
-              '$zoomPercent%',
-              style: _metaStyle(context).copyWith(
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          Tooltip(
+            message: '重置字号 (Ctrl+0)',
+            waitDuration: const Duration(milliseconds: 450),
+            child: MouseRegion(
+              cursor: onZoomChanged == null
+                  ? SystemMouseCursors.basic
+                  : SystemMouseCursors.click,
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap:
+                      onZoomChanged == null ? null : () => onZoomChanged!(1.0),
+                  hoverColor: DesktopTokens.hover(context),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 3,
+                    ),
+                    child: Text(
+                      '$zoomPercent%',
+                      style: _metaStyle(context).copyWith(
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),

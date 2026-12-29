@@ -915,6 +915,49 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
         : TextSelection.collapsed(offset: updatedBlock.end);
     _commitBlockMutation(reindexed, globalSel);
     _scheduleSegmentCaretLineUpdate(segIdx);
+
+    final composing = entry.controller.value.composing;
+    final isComposing = composing.isValid && !composing.isCollapsed;
+    if (!isComposing && _shouldPromoteSegment(newText, localSel)) {
+      scheduleMicrotask(() {
+        if (!mounted) {
+          return;
+        }
+        final hadFocus = _hostFocusNode.hasFocus;
+        _rebuildBlocksFromHost(
+          requestSelectionFocus: hadFocus && _editingImageBlockIndex == null,
+        );
+        if (mounted) {
+          setState(() {});
+        }
+      });
+    }
+  }
+
+  /// 判断当前文本段是否刚输入成型的块级语法（如 `- [ ] `、`---` 换行、闭合围栏代码块或图片），
+  /// 在不打断输入法组词或半成品语法的前提下即时升级为可交互块。
+  bool _shouldPromoteSegment(String text, TextSelection localSel) {
+    final subBlocks = parseLiveMarkdownBlocks(text);
+    if (subBlocks.every((block) => block is LiveTextBlock)) {
+      return false;
+    }
+    final cursor = localSel.isValid
+        ? localSel.extentOffset.clamp(0, text.length)
+        : text.length;
+    for (final block in subBlocks) {
+      if (block is LiveTodoBlock &&
+          cursor >= block.start &&
+          cursor <= block.end &&
+          !(block.prefix.endsWith(' ') || block.prefix.endsWith('\t'))) {
+        return false;
+      }
+      if (block is LiveRuleBlock &&
+          cursor >= block.start &&
+          cursor <= block.end) {
+        return false;
+      }
+    }
+    return true;
   }
 
   void _handleCodeChanged(int codeIdx) {

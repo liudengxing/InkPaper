@@ -293,15 +293,30 @@ class _TodoHeader extends StatelessWidget {
                   selected: status == value,
                   onTap: () => onStatusChanged(value),
                 ),
-              if (availableTags.isNotEmpty) const SizedBox(width: 6),
-              for (final tag in availableTags)
-                _TagChip(
-                  label: tag,
-                  selected: selectedTag == tag,
-                  onTap: () => onTagChanged(selectedTag == tag ? null : tag),
-                ),
             ],
           ),
+          if (availableTags.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  for (var i = 0; i < availableTags.length; i++) ...<Widget>[
+                    if (i > 0) const SizedBox(width: 6),
+                    _TagChip(
+                      label: availableTags[i],
+                      selected: selectedTag == availableTags[i],
+                      onTap: () => onTagChanged(
+                        selectedTag == availableTags[i]
+                            ? null
+                            : availableTags[i],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );

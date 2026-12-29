@@ -56,9 +56,25 @@ void main() {
       expect(result.text, '- [ ] 待办事项\n- [ ] ');
     });
 
-    test('已勾选 - [x] 续行保持勾选', () {
+    test('已勾选 - [x] 续行变为未勾选 - [ ]', () {
       final result = _enter('- [x] 已完成', 9);
-      expect(result.text, '- [x] 已完成\n- [x] ');
+      expect(result.text, '- [x] 已完成\n- [ ] ');
+      expect(result.selection, const TextSelection.collapsed(offset: 16));
+    });
+
+    test('列表项中间按 Enter 在光标处拆分到下一条', () {
+      final result = _enter('- [ ] 买牛奶', 7);
+      expect(result.text, '- [ ] 买\n- [ ] 牛奶');
+      expect(result.selection, const TextSelection.collapsed(offset: 14));
+    });
+
+    test('光标位于前缀之前按 Enter 不拦截', () {
+      const logic = MarkdownSmartEditing();
+      final result = logic.handleEnter(
+        '- [ ] 买牛奶',
+        const TextSelection.collapsed(offset: 0),
+      );
+      expect(result, isNull);
     });
 
     test('引用 > 续行', () {

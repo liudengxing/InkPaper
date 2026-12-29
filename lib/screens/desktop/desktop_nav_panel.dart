@@ -42,6 +42,7 @@ class DesktopNavPanel extends StatefulWidget {
     required this.onSyncNow,
     required this.onOpenWebDav,
     this.showBrand = false,
+    this.showAnnualLetter = true,
     super.key,
   });
 
@@ -71,6 +72,9 @@ class DesktopNavPanel extends StatefulWidget {
 
   /// 是否在导航栏内部渲染品牌头；壳层默认 false（品牌由标题栏承载）。
   final bool showBrand;
+
+  /// 是否显示年度来信入口（跟随有效期窗口与实验室开关）。
+  final bool showAnnualLetter;
 
   @override
   State<DesktopNavPanel> createState() => _DesktopNavPanelState();
@@ -243,19 +247,21 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
                   tooltip: 'AI 洞察',
                   onTap: () => onSelectView(DesktopWorkspaceView.aiInsight),
                 ),
-                _NavItem(
-                  glyph: SettingsGlyph.email,
-                  label: AppLocalizationsSimple.of(context)
-                          ?.annualLetterEntryLabel(
-                        NotesQaService.resolveAnnualLetterYear(),
-                      ) ??
-                      '${NotesQaService.resolveAnnualLetterYear()} 年终来信',
-                  collapsed: collapsed,
-                  selected: view == DesktopWorkspaceView.annualLetter,
-                  tooltip:
-                      '${AppLocalizationsSimple.of(context)?.annualLetterEntryLabel(NotesQaService.resolveAnnualLetterYear()) ?? '${NotesQaService.resolveAnnualLetterYear()} 年终来信'} · ${AppLocalizationsSimple.of(context)?.annualLetterHeadline ?? '这一年，你的笔记能告诉你什么？'}',
-                  onTap: () => onSelectView(DesktopWorkspaceView.annualLetter),
-                ),
+                if (widget.showAnnualLetter)
+                  _NavItem(
+                    glyph: SettingsGlyph.email,
+                    label: AppLocalizationsSimple.of(context)
+                            ?.annualLetterEntryLabel(
+                          NotesQaService.resolveAnnualLetterYear(),
+                        ) ??
+                        '${NotesQaService.resolveAnnualLetterYear()} 年终来信',
+                    collapsed: collapsed,
+                    selected: view == DesktopWorkspaceView.annualLetter,
+                    tooltip:
+                        '${AppLocalizationsSimple.of(context)?.annualLetterEntryLabel(NotesQaService.resolveAnnualLetterYear()) ?? '${NotesQaService.resolveAnnualLetterYear()} 年终来信'} · ${AppLocalizationsSimple.of(context)?.annualLetterHeadline ?? '这一年，你的笔记能告诉你什么？'}',
+                    onTap: () =>
+                        onSelectView(DesktopWorkspaceView.annualLetter),
+                  ),
                 _NavItem(
                   glyph: SettingsGlyph.chat,
                   label: '问笔记',

@@ -211,7 +211,7 @@ class _DesktopEmptyEditor extends StatelessWidget {
         glyph: SettingsGlyph.editNote,
         iconSize: 40,
         title: '选择一篇笔记开始阅读或编辑',
-        hint: isDesktop ? 'Ctrl+N 新建笔记 · Ctrl+F 搜索 · F5 刷新' : '',
+        hint: isDesktop ? 'Ctrl+N 新建笔记 · Ctrl+P 命令面板 · Ctrl+/ 快捷键' : '',
       ),
     );
   }

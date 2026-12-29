@@ -7,18 +7,20 @@ import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:provider/provider.dart';
 
-/// 导航栏订阅的 Provider 切片：只取同步卡片与笔记总数，避免无关状态通知
-/// 导致整棵三栏树重建。
+/// 导航栏订阅的 Provider 切片：只取同步卡片、笔记总数与年终来信入口开关，
+/// 避免无关状态通知导致整棵三栏树重建。
 class _NavSlice {
   const _NavSlice({
     required this.totalNotes,
     required this.config,
     required this.lastResult,
+    required this.showAnnualLetter,
   });
 
   final int totalNotes;
   final WebDavConfig config;
   final WebDavTransferResult? lastResult;
+  final bool showAnnualLetter;
 
   @override
   bool operator ==(Object other) =>
@@ -26,10 +28,12 @@ class _NavSlice {
       other is _NavSlice &&
           other.totalNotes == totalNotes &&
           other.config == config &&
-          other.lastResult == lastResult;
+          other.lastResult == lastResult &&
+          other.showAnnualLetter == showAnnualLetter;
 
   @override
-  int get hashCode => Object.hash(totalNotes, config, lastResult);
+  int get hashCode =>
+      Object.hash(totalNotes, config, lastResult, showAnnualLetter);
 }
 
 /// 把 [DesktopNavPanel] 接到状态层：分区 / 选中标签来自工作区 Controller，
@@ -73,6 +77,7 @@ class DesktopNavConnector extends StatelessWidget {
             totalNotes: provider.totalNotesCount,
             config: provider.webDavConfig,
             lastResult: provider.lastWebDavResult,
+            showAnnualLetter: provider.appConfig.isAnnualLetterEntryVisible(),
           ),
           builder: (context, slice, _) => DesktopNavPanel(
             section: workspace.section,
@@ -87,6 +92,7 @@ class DesktopNavConnector extends StatelessWidget {
             webDavConfig: slice.config,
             lastWebDavResult: slice.lastResult,
             webDavSyncing: webDavSyncing,
+            showAnnualLetter: slice.showAnnualLetter,
             onNewNote: onNewNote,
             onSelectSection: onSelectSection,
             onSelectView: onSelectView,

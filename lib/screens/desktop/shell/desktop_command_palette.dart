@@ -274,6 +274,7 @@ List<DesktopPaletteCommand> buildDesktopDefaultCommands({
   VoidCallback? onAskNote,
   VoidCallback? onOpenTrash,
   VoidCallback? onOpenTodoCenter,
+  VoidCallback? onShowShortcuts,
 }) {
   Future<void> Function()? wrapAction(VoidCallback? action) =>
       action == null ? null : () async => action();
@@ -289,7 +290,6 @@ List<DesktopPaletteCommand> buildDesktopDefaultCommands({
     DesktopPaletteCommand(
       id: 'sync-now',
       label: '立即同步',
-      shortcut: 'Ctrl S',
       glyph: SettingsGlyph.refresh,
       onInvoke: onSyncNow,
     ),
@@ -341,6 +341,13 @@ List<DesktopPaletteCommand> buildDesktopDefaultCommands({
       label: '待办中心',
       glyph: SettingsGlyph.checklist,
       onInvoke: wrapAction(onOpenTodoCenter),
+    ),
+    DesktopPaletteCommand(
+      id: 'show-shortcuts',
+      label: '快捷键速查表',
+      shortcut: 'Ctrl /',
+      glyph: SettingsGlyph.help,
+      onInvoke: wrapAction(onShowShortcuts),
     ),
   ];
 }

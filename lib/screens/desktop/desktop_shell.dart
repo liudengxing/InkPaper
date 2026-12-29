@@ -1025,6 +1025,7 @@ class _DesktopShellState extends State<DesktopShell>
           onOpenTrash: () => unawaited(_selectView(DesktopWorkspaceView.trash)),
           onOpenTodoCenter: () =>
               unawaited(_selectView(DesktopWorkspaceView.todo)),
+          onShowShortcuts: () => unawaited(_showShortcutsDialog()),
         ),
       );
       final result = await showDesktopCommandPalette(
@@ -1089,12 +1090,17 @@ class _DesktopShellState extends State<DesktopShell>
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       return false;
     }
-    // 光标在编辑区内时，Ctrl+/ 交给编辑区切换实时渲染 / 纯源码。
-    if (event.logicalKey == LogicalKeyboardKey.slash &&
-        (_editorKey.currentState?.hasEditorFocus ?? false)) {
+    // 光标在编辑区内时，Ctrl+/ 交给编辑区切换实时渲染 / 纯源码，
+    // Ctrl+K 交给编辑区插入 Markdown 链接（命令面板仍可用 Ctrl+P 打开）。
+    final hasEditorFocus = _editorKey.currentState?.hasEditorFocus ?? false;
+    final keyboard = HardwareKeyboard.instance;
+    if (hasEditorFocus &&
+        !keyboard.isShiftPressed &&
+        !keyboard.isAltPressed &&
+        (event.logicalKey == LogicalKeyboardKey.slash ||
+            event.logicalKey == LogicalKeyboardKey.keyK)) {
       return false;
     }
-    final keyboard = HardwareKeyboard.instance;
     for (final entry in _shortcuts().entries) {
       if (entry.key.accepts(event, keyboard)) {
         entry.value();

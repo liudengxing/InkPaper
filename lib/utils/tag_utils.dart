@@ -1,6 +1,11 @@
 // 标签处理工具类
 // 提供统一的标签识别和提取逻辑
 
+final RegExp _tagRegex = RegExp(
+  r'(?<![\w:/])(?!##)#([^\s\[\],，、;；:：！!？?\n#]+)',
+  unicode: true,
+);
+
 /// 获取改进的标签正则表达式
 ///
 /// 规则（参考Obsidian/Notion/Logseq）：
@@ -8,10 +13,7 @@
 /// - 前缀要求：#前面不能是字母、数字、下划线、冒号、斜杠
 /// - 排除连续##（Markdown标题）
 /// - 标签内容不包含#
-RegExp getTagRegex() => RegExp(
-      r'(?<![\w:/])(?!##)#([^\s\[\],，、;；:：！!？?\n#]+)',
-      unicode: true,
-    );
+RegExp getTagRegex() => _tagRegex;
 
 final _urlRegex = RegExp(r'[a-zA-Z]+://[^\s\)]+');
 

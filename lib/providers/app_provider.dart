@@ -218,19 +218,21 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     final reviewRangeDays = _appConfig.widgetReviewRangeDays;
 
     Future<void> scheduleWithNotes(
-      List<WidgetStatNote> statNotes,
+      List<WidgetStatNote>? statNotes,
       List<Note> feedNotes,
     ) async {
       if (!mounted || updateId != _widgetStore.snapshotUpdateId) {
         return;
       }
       _maybePersistFeedSnapshot(feedNotes);
-      WidgetSnapshotService.scheduleUpdate(
-        notes: statNotes,
-        reviewRefreshIntervalMinutes: reviewRefreshIntervalMinutes,
-        reviewRangeDays: reviewRangeDays,
-        delay: delay,
-      );
+      if (statNotes != null) {
+        WidgetSnapshotService.scheduleUpdate(
+          notes: statNotes,
+          reviewRefreshIntervalMinutes: reviewRefreshIntervalMinutes,
+          reviewRangeDays: reviewRangeDays,
+          delay: delay,
+        );
+      }
     }
 
     unawaited(
@@ -246,18 +248,23 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           return;
         }
 
+        final needNativeWidget = PlatformCapabilities.isMobile;
         if (_screenshotMode) {
-          await scheduleWithNotes(_asStatNotes(notes), notes);
+          await scheduleWithNotes(
+            needNativeWidget ? _asStatNotes(notes) : null,
+            notes,
+          );
           return;
         }
 
         try {
-          // 统计与回顾只需要窄列（不读关系那段 JSON），首屏快照要落盘完整
-          // 笔记，所以单独按最近 N 条取——两批各自只读自己用得上的字段。
-          final statNotes = _excludePendingDeletedNotes(
-            await _databaseService.getWidgetStatNotes(),
-            idOf: (note) => note.id,
-          );
+          // 桌面端没有原生桌面小组件，跳过全库 stat 扫描，只刷新首屏快照。
+          final statNotes = needNativeWidget
+              ? _excludePendingDeletedNotes(
+                  await _databaseService.getWidgetStatNotes(),
+                  idOf: (note) => note.id,
+                )
+              : null;
           final feedNotes = _excludePendingDeletedNotes(
             await _databaseService.getRecentActiveNotes(
               FeedSnapshotService.maxNotes +
@@ -269,7 +276,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           if (kDebugMode) {
             debugPrint('AppProvider: 读取小组件笔记失败，使用内存笔记: $e');
           }
-          await scheduleWithNotes(_asStatNotes(notes), notes);
+          await scheduleWithNotes(
+            needNativeWidget ? _asStatNotes(notes) : null,
+            notes,
+          );
         }
       }),
     );
@@ -855,19 +865,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
       // 应用配置加载完成
 
-      // 🔧 加载 WebDAV 配置
+      // 🔧 加载 WebDAV 配置（仅读本地配置与定时器，不发远端网络请求）
       await loadWebDavConfig();
-
-      // 旧版本在这里读取 Memos 用户并校验「已登录但配置是本地模式」。
-      // 账号体系退役后，启动不再读取任何账号凭据，本地库是唯一数据源。
-
-      // 修正历史数据里 updatedAt 早于 createdAt 的行（时区错位一天等）。
-      // 读路径已钳制，这里把库里的原始值一并写正，导出/排序才一致。
-      try {
-        await _databaseService.fixInvalidNoteTimestamps();
-      } on Object catch (e) {
-        debugPrint('AppProvider: 修正笔记时间戳失败: $e');
-      }
 
       // 🔄 本地数据优先加载 - 使用分页加载优化性能
       try {
@@ -883,8 +882,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 设置初始化标志为true，让UI可以立即显示本地数据
       _notesStore.isInitialized = true;
       notifyUiStateChanged();
-      // 给首屏留出渲染时间，再读取小组件需要的全量笔记。
+      // 给首屏留出渲染时间，再读取小组件需要的全量笔记，并一次性修正历史异常时间戳。
       _scheduleWidgetSnapshotUpdate(delay: const Duration(milliseconds: 750));
+      unawaited(_runOneTimeTimestampFix());
     } on Object {
       // 初始化应用异常
       // 即使出错也确保初始化标志为true，避免卡在启动页
@@ -1490,11 +1490,35 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
+  static const String _prefKeyTimestampsFixedV1 = 'notes_timestamps_fixed_v1';
+
+  /// 仅执行一次的历史时间戳修正：放在首屏笔记加载之后异步执行，避免每次冷启动全表扫描。
+  Future<void> _runOneTimeTimestampFix() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_prefKeyTimestampsFixedV1) ?? false) {
+        return;
+      }
+      await _databaseService.fixInvalidNoteTimestamps();
+      await prefs.setBool(_prefKeyTimestampsFixedV1, true);
+    } on Object catch (e) {
+      debugPrint('AppProvider: 修正笔记时间戳失败: $e');
+    }
+  }
+
+  static final RegExp _legacyBrokenImageRegex =
+      RegExp(r'!\[图片\]\(file://([^)]+)\)');
+
   // 修复失效的图片路径
   Future<bool> _fixBrokenImagePaths() async {
     var hasUpdates = false;
 
     try {
+      // 快路径：没有任何笔记包含旧格式本地图片引用时直接跳过目录扫描。
+      if (!_notesStore.notes.any((n) => n.content.contains('![图片](file://'))) {
+        return false;
+      }
+
       final appDir = await getAppDataDirectory();
       final imagesDir = Directory(p.join(appDir.path, 'images'));
 
@@ -1516,8 +1540,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
       for (var i = 0; i < _notesStore.notes.length; i++) {
         final note = _notesStore.notes[i];
-        final imageRegex = RegExp(r'!\[图片\]\(file://([^)]+)\)');
-        final matches = imageRegex.allMatches(note.content);
+        if (!note.content.contains('![图片](file://')) {
+          continue;
+        }
+        final matches = _legacyBrokenImageRegex.allMatches(note.content);
 
         if (matches.isEmpty) {
           continue;
@@ -1557,16 +1583,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       }
 
       if (hasUpdates) {
-        // 图片路径修复完成，触发UI刷新
-        // 立即触发UI刷新，让修复后的图片显示出来
         notifyListeners();
-
-        // 延迟一点时间后再次刷新，确保图片组件重新加载
-        Future.delayed(const Duration(milliseconds: 500), () {
-          if (_mounted) {
-            notifyListeners();
-          }
-        });
       }
     } on Object {
       // 修复图片路径失败
@@ -1718,25 +1735,21 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
   // 更新应用配置
   Future<void> updateConfig(AppConfig newConfig) async {
-    // 更新配置
-
-    // 检查暗黑模式是否变化
-    final darkModeChanged = _appConfig.isDarkMode != newConfig.isDarkMode;
+    final oldConfig = _appConfig;
+    final widgetSettingsChanged =
+        oldConfig.widgetReviewRefreshIntervalMinutes !=
+                newConfig.widgetReviewRefreshIntervalMinutes ||
+            oldConfig.widgetReviewRangeDays != newConfig.widgetReviewRangeDays;
 
     // 保存新配置
     _appConfig = newConfig;
     await _preferencesService.saveAppConfig(newConfig);
 
     // 字体缩放通过MediaQuery.textScaleFactor全局应用
-
-    // 如果暗黑模式变化，需要通知界面刷新主题
-    if (darkModeChanged) {
-      // 暗黑模式已切换
+    notifyUiStateChanged();
+    if (widgetSettingsChanged) {
+      _scheduleWidgetSnapshotUpdate(delay: Duration.zero);
     }
-
-    // 配置更新成功
-    notifyListeners();
-    _scheduleWidgetSnapshotUpdate(delay: Duration.zero);
   }
 
   // 获取当前深色模式状态
@@ -1838,7 +1851,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   }
 
   // 排序笔记
-  void sortNotes(SortOrder order) {
+  void sortNotes(SortOrder order, {bool notify = true}) {
     _notesStore.notes.sort(noteComparator(order));
     // 筛选态的列表是独立的一份，排序切换时也要跟着排，否则菜单里换了顺序
     // 只有「全部笔记」在变，有图片/有视频那一屏还是老顺序。
@@ -1847,7 +1860,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         ..sort(noteComparator(order));
       _mediaFilteredNotes = List<Note>.unmodifiable(sorted);
     }
-    notifyListeners();
+    if (notify) {
+      notifyListeners();
+    }
   }
 
   // 切换笔记的置顶状态
@@ -1863,16 +1878,12 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await _databaseService.updateNote(updatedNote);
       _localMutationRevision++;
 
-      // 先立即更新内存中的列表，让UI快速响应
+      // 更新内存中的列表并按当前排序重排后统一通知一次 UI
       final index = _notesStore.notes.indexWhere((n) => n.id == note.id);
       if (index != -1) {
         _notesStore.notes[index] = updatedNote;
       }
 
-      // 立即通知UI更新
-      notifyListeners();
-
-      // 重新排序笔记列表
       final currentOrder = _getCurrentSortOrder();
       sortNotes(currentOrder);
 
@@ -1974,7 +1985,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       }
     }
 
-    _applyCurrentSort();
+    _applyCurrentSort(notify: false);
     notifyListeners();
     // 筛选态下这一条可能刚好进出集合（刚加了图 / 删光了图），重查一次。
     // 未筛选时是空操作，不会额外查库。
@@ -1987,9 +1998,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   }
 
   // 应用当前排序规则
-  void _applyCurrentSort() {
+  void _applyCurrentSort({bool notify = true}) {
     final currentOrder = _getCurrentSortOrder();
-    sortNotes(currentOrder);
+    sortNotes(currentOrder, notify: notify);
   }
 
   /// 一条笔记改动后统一的收尾：写回内存 → 重建引用 → 重排 → 通知 UI。
@@ -2019,7 +2030,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await _processNoteReferences(note);
     }
 
-    _applyCurrentSort();
+    _applyCurrentSort(notify: false);
     notifyListeners();
     // 筛选态下这一条可能刚好进出集合（刚加了图 / 删光了图），重查一次。
     // 未筛选时是空操作，不会额外查库。
@@ -2636,8 +2647,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   @override
   void dispose() {
     _mounted = false;
-    // ✅ dispose 时重置启动备份标志
-    _stopWebDavAutoBackup(resetStartupFlag: true);
+    _notesStore.pendingDeleteCommitTimer?.cancel();
+    _notesStore.pendingDeleteCommitTimer = null;
+    // ✅ dispose 时重置启动备份标志并释放 WebDAV 服务资源
+    _disposeWebDavService(resetStartupFlag: true);
     _cancelWebDavRateLimitResume();
     super.dispose();
   }
@@ -2926,11 +2939,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         _webDavStore.config = storedConfig.copyWith(password: resolvedPassword);
 
         if (_webDavStore.config.enabled && _webDavStore.config.isValid) {
-          if (_webDavStore.config.syncV2Enabled) {
-            _startWebDavAutoBackup();
-          } else {
-            await _initializeWebDavService();
-          }
+          // 冷启动不做远端 PROPFIND/MKCOL 探活，避免离线或弱网时阻塞首屏加载；
+          // 真正触发同步或备份时再懒初始化 WebDavService / WebDavSyncEngine。
+          _startWebDavAutoBackup();
         }
       }
     } on Object catch (_) {

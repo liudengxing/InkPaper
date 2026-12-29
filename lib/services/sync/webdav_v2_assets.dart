@@ -203,9 +203,11 @@ class WebDavV2Assets {
     return output.toString();
   }
 
+  static final RegExp _queryOrFragment = RegExp('[?#]');
+
   static bool _isLocalReference(String reference) {
     if (isRemoteAttachmentPath(reference)) {
-      return _upDirectory.hasMatch(reference.split(RegExp('[?#]')).first);
+      return _upDirectory.hasMatch(reference.split(_queryOrFragment).first);
     }
     return reference.toLowerCase().startsWith('file:') ||
         _windowsDrive.hasMatch(reference) ||

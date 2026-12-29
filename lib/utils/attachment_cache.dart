@@ -19,6 +19,7 @@ class AttachmentCache {
   static final AttachmentCache instance = AttachmentCache._();
 
   String? _imagesDirPath;
+  String? _normalizedImagesDirPath;
   Future<void>? _prepareFuture;
 
   /// 远程路径 → 本地绝对路径；空字符串表示「查过了，本机没有副本」。
@@ -51,6 +52,7 @@ class AttachmentCache {
     try {
       final appDir = await getAppDataDirectory();
       _imagesDirPath = '${appDir.path}/images';
+      _normalizedImagesDirPath = p.normalize(_imagesDirPath!);
     } on Object catch (e) {
       debugPrint('附件缓存目录不可用: $e');
     }
@@ -63,15 +65,23 @@ class AttachmentCache {
       return null;
     }
     // flomo 导入的正文保留相对路径，文件已复制进正式 images 目录。
-    // 本地新增文件不使用远程附件的负缓存，导入完成后可立即命中。
+    // 仅缓存命中的本地文件，未命中不写负缓存，导入完成后可立即命中。
     if (remotePath.startsWith('images/')) {
-      final root = p.normalize(dir);
+      final cached = _resolved[remotePath];
+      if (cached != null && cached.isNotEmpty) {
+        return File(cached);
+      }
+      final root = _normalizedImagesDirPath ?? p.normalize(dir);
       final localPath = p.normalize(p.join(root, remotePath.substring(7)));
       if (!p.isWithin(root, localPath)) {
         return null;
       }
       final file = File(localPath);
-      return file.existsSync() ? file : null;
+      if (!file.existsSync()) {
+        return null;
+      }
+      _resolved[remotePath] = localPath;
+      return file;
     }
     if (!isRemoteAttachmentPath(remotePath)) {
       return null;

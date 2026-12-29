@@ -42,6 +42,7 @@ class DatabaseService {
   DatabaseService._internal();
   static final DatabaseService _instance = DatabaseService._internal();
   static Database? _database;
+  static Future<Database>? _databaseInitFuture;
 
   /// 笔记语料版本号：每写一次 note 行就自增。
   ///
@@ -62,11 +63,25 @@ class DatabaseService {
   }
 
   Future<Database> get database async {
-    if (_database != null) {
-      return _database!;
+    final existing = _database;
+    if (existing != null) {
+      return existing;
     }
-    _database = await _initDatabase();
-    return _database!;
+    final pending = _databaseInitFuture;
+    if (pending != null) {
+      return pending;
+    }
+    final future = _initDatabase();
+    _databaseInitFuture = future;
+    try {
+      final opened = await future;
+      _database = opened;
+      return opened;
+    } finally {
+      if (identical(_databaseInitFuture, future)) {
+        _databaseInitFuture = null;
+      }
+    }
   }
 
   /// 仅测试用：把单例指向内存库（传 `null` 复位）。
@@ -76,6 +91,7 @@ class DatabaseService {
   @visibleForTesting
   static void debugOverrideDatabase(Database? db) {
     _database = db;
+    _databaseInitFuture = null;
   }
 
   /// 仅测试用：统计 [getNotes] 这种整表读取被调用的次数。
@@ -98,7 +114,22 @@ class DatabaseService {
       onCreate: (Database db, int version) => createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) =>
           upgradeSchema(db, oldVersion: oldVersion, newVersion: newVersion),
+      onOpen: _ensureRuntimeIndexes,
     );
+  }
+
+  static const String createNotesRemoteIdIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_remote_id ON notes(remote_id)';
+
+  static const String createNotesReminderIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_reminder_time '
+      'ON notes(reminder_time) WHERE reminder_time IS NOT NULL';
+
+  /// 补齐新装漏建或运行期新增的二级索引（幂等，已存在时为毫秒级无操作）。
+  static Future<void> _ensureRuntimeIndexes(Database db) async {
+    await db.execute(createNotesRemoteIdIndexSql);
+    await db.execute(createNotesReminderIndexSql);
+    await db.execute(createEditHistoryIndexSql);
   }
 
   static const int schemaVersion = AppConfig.databaseVersion;
@@ -170,6 +201,8 @@ class DatabaseService {
     await db.execute('''
       CREATE INDEX idx_notes_is_synced ON notes(is_synced)
     ''');
+    await db.execute(createNotesRemoteIdIndexSql);
+    await db.execute(createNotesReminderIndexSql);
 
     // 软删过滤视图（v10）
     await db.execute(createActiveNotesViewSql);
@@ -179,6 +212,7 @@ class DatabaseService {
 
     // 编辑历史版本（v13）
     await db.execute(createEditHistorySql);
+    await db.execute(createEditHistoryIndexSql);
 
     // 洞察历史（v14）
     await db.execute(createInsightReportsSql);
@@ -602,26 +636,66 @@ class DatabaseService {
       'notes',
       columns: ['id', 'createdAt', 'updatedAt'],
     );
-    var fixed = 0;
+    final toFix = <(String, String)>[];
     for (final row in rows) {
       final created = DateTime.tryParse(row['createdAt']?.toString() ?? '');
       final updated = DateTime.tryParse(row['updatedAt']?.toString() ?? '');
       if (created == null || updated == null || !updated.isBefore(created)) {
         continue;
       }
-      await db.update(
+      final id = row['id']?.toString();
+      if (id != null && id.isNotEmpty) {
+        toFix.add((id, created.toIso8601String()));
+      }
+    }
+    if (toFix.isEmpty) {
+      return 0;
+    }
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final (id, iso) in toFix) {
+        batch.update(
+          'notes',
+          {'updatedAt': iso},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+    _bumpNotesRevision();
+    debugPrint(
+      'DatabaseService: 修正 ${toFix.length} 条笔记的 updatedAt（早于 createdAt）',
+    );
+    return toFix.length;
+  }
+
+  /// 按 ID 批量查询笔记（包含已软删行），供同步一致性校验避免全表扫描。
+  Future<List<Note>> getNotesByIdsIncludingDeleted(
+    Iterable<String> ids, {
+    DatabaseExecutor? executor,
+  }) async {
+    final uniqueIds = ids.where((id) => id.isNotEmpty).toSet().toList();
+    if (uniqueIds.isEmpty) {
+      return const <Note>[];
+    }
+    final db = executor ?? await database;
+    const chunkSize = 900;
+    final results = <Note>[];
+    for (var start = 0; start < uniqueIds.length; start += chunkSize) {
+      final end = (start + chunkSize > uniqueIds.length)
+          ? uniqueIds.length
+          : start + chunkSize;
+      final chunk = uniqueIds.sublist(start, end);
+      final placeholders = List<String>.filled(chunk.length, '?').join(',');
+      final rows = await db.query(
         'notes',
-        {'updatedAt': created.toIso8601String()},
-        where: 'id = ?',
-        whereArgs: [row['id']],
+        where: 'id IN ($placeholders)',
+        whereArgs: chunk,
       );
-      fixed++;
+      results.addAll(rows.map(Note.fromMap));
     }
-    if (fixed > 0) {
-      _bumpNotesRevision();
-      debugPrint('DatabaseService: 修正 $fixed 条笔记的 updatedAt（早于 createdAt）');
-    }
-    return fixed;
+    return results;
   }
 
   // 物理删除笔记（彻底删除，不可恢复）
@@ -1418,22 +1492,58 @@ class DatabaseService {
     DatabaseExecutor? executor,
   }) async {
     Future<(int, int, int)> runMerge(DatabaseExecutor txn) async {
+      if (notes.isEmpty) {
+        return (0, 0, 0);
+      }
+      final existingMeta = <String, ({String rowStatus, DateTime updatedAt})>{};
+      final uniqueIds = notes.map((n) => n.id).toSet().toList();
+      const chunkSize = 900;
+      for (var start = 0; start < uniqueIds.length; start += chunkSize) {
+        final end = (start + chunkSize > uniqueIds.length)
+            ? uniqueIds.length
+            : start + chunkSize;
+        final chunk = uniqueIds.sublist(start, end);
+        final placeholders = List<String>.filled(chunk.length, '?').join(',');
+        final rows = await txn.query(
+          'notes',
+          columns: ['id', 'rowStatus', 'createdAt', 'updatedAt'],
+          where: 'id IN ($placeholders)',
+          whereArgs: chunk,
+        );
+        for (final row in rows) {
+          final id = row['id']?.toString();
+          if (id == null || id.isEmpty) {
+            continue;
+          }
+          final created =
+              DateTime.tryParse(row['createdAt']?.toString() ?? '') ??
+                  DateTime.fromMillisecondsSinceEpoch(0);
+          final rawUpdated =
+              DateTime.tryParse(row['updatedAt']?.toString() ?? '') ?? created;
+          final clampedUpdated =
+              rawUpdated.isBefore(created) ? created : rawUpdated;
+          existingMeta[id] = (
+            rowStatus: row['rowStatus']?.toString() ?? 'NORMAL',
+            updatedAt: clampedUpdated,
+          );
+        }
+      }
+
       var inserted = 0;
       var updated = 0;
       var keptLocal = 0;
+      final batch = txn.batch();
       for (final note in notes) {
-        final rows = await txn.query(
-          'notes',
-          where: 'id = ?',
-          whereArgs: [note.id],
-          limit: 1,
-        );
-        if (rows.isEmpty) {
-          await txn.insert('notes', note.toMap());
+        final local = existingMeta[note.id];
+        if (local == null) {
+          batch.insert('notes', note.toMap());
+          existingMeta[note.id] = (
+            rowStatus: note.rowStatus,
+            updatedAt: note.updatedAt,
+          );
           inserted++;
           continue;
         }
-        final local = Note.fromMap(rows.first);
         final isLocalDeleted = local.rowStatus == 'DELETED';
         if (isLocalDeleted && !local.updatedAt.isBefore(note.updatedAt)) {
           // 本地删过、且删除发生在备份之后 → 尊重删除，不复活
@@ -1441,16 +1551,23 @@ class DatabaseService {
           continue;
         }
         if (note.updatedAt.isAfter(local.updatedAt)) {
-          await txn.update(
+          batch.update(
             'notes',
             note.toMap(),
             where: 'id = ?',
             whereArgs: [note.id],
           );
+          existingMeta[note.id] = (
+            rowStatus: note.rowStatus,
+            updatedAt: note.updatedAt,
+          );
           updated++;
         } else {
           keptLocal++;
         }
+      }
+      if (inserted > 0 || updated > 0) {
+        await batch.commit(noResult: true);
       }
       return (inserted, updated, keptLocal);
     }

@@ -35,15 +35,43 @@ class LivePhotoUtils {
   /// 保存在图片旁边的动态片段后缀：`image_123.jpg` → `image_123.mp4`。
   static const String videoSuffix = 'live';
 
+  static final RegExp _pathSeparatorPattern = RegExp(r'[/\\]');
+  static final RegExp _microVideoOffsetPattern =
+      RegExp(r'MicroVideoOffset="(\d+)"');
+  static final RegExp _presentationTimestampPattern = RegExp(
+    r'(?:MicroVideo|MotionPhoto)PresentationTimestampUs="(\d+)"',
+  );
+  static const int _maxHasLiveCacheEntries = 4096;
+  static final Map<String, bool> _hasLiveCache = <String, bool>{};
+
   /// 一张图片对应的动图文件路径（约定式，无需改数据模型）。
   static String videoPathFor(String imagePath) {
     final normalized = localPathFromFileUri(imagePath);
     final dot = normalized.lastIndexOf('.');
-    final separator = normalized.lastIndexOf(RegExp(r'[/\\]'));
+    final separator = normalized.lastIndexOf(_pathSeparatorPattern);
     if (dot <= separator) {
       return '$normalized.$videoSuffix.mp4';
     }
     return '${normalized.substring(0, dot)}.$videoSuffix.mp4';
+  }
+
+  /// 更新指定图片的动图存在缓存（提取 / 恢复 / 清理后调用）。
+  static void markLiveVideo(String imagePath, {required bool exists}) {
+    final videoPath = videoPathFor(imagePath);
+    if (_hasLiveCache.length >= _maxHasLiveCacheEntries &&
+        !_hasLiveCache.containsKey(videoPath)) {
+      _hasLiveCache.clear();
+    }
+    _hasLiveCache[videoPath] = exists;
+  }
+
+  /// 清空动图存在缓存（单条或全量）。
+  static void invalidateCache([String? imagePath]) {
+    if (imagePath == null) {
+      _hasLiveCache.clear();
+      return;
+    }
+    _hasLiveCache.remove(videoPathFor(imagePath));
   }
 
   /// 判断某个图片是否有配套的动图片段。
@@ -57,7 +85,19 @@ class LivePhotoUtils {
       return false;
     }
     try {
-      return File(videoPathFor(imagePath)).existsSync();
+      final videoPath = videoPathFor(imagePath);
+      final cached = _hasLiveCache[videoPath];
+      if (cached ?? false) {
+        return true;
+      }
+      final exists = File(videoPath).existsSync();
+      if (exists) {
+        if (_hasLiveCache.length >= _maxHasLiveCacheEntries) {
+          _hasLiveCache.clear();
+        }
+        _hasLiveCache[videoPath] = true;
+      }
+      return exists;
     } on Object {
       return false;
     }
@@ -94,6 +134,7 @@ class LivePhotoUtils {
       await File(
         videoPathFor(imagePath),
       ).writeAsBytes(data.videoBytes, flush: true);
+      markLiveVideo(imagePath, exists: true);
       return true;
     } on Object {
       return false;
@@ -132,11 +173,8 @@ class LivePhotoUtils {
     final header = _latin1(bytes, 0, headerLength);
 
     // 先按 XMP 里的经典偏移量切
-    final offset = _matchInt(header, RegExp(r'MicroVideoOffset="(\d+)"'));
-    final timestamp = _matchInt(
-      header,
-      RegExp(r'(?:MicroVideo|MotionPhoto)PresentationTimestampUs="(\d+)"'),
-    );
+    final offset = _matchInt(header, _microVideoOffsetPattern);
+    final timestamp = _matchInt(header, _presentationTimestampPattern);
 
     if (offset != null) {
       final start = bytes.length - offset;

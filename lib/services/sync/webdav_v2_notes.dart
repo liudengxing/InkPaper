@@ -440,6 +440,8 @@ class WebDavV2Notes {
       ? value.whereType<Map<String, dynamic>>().toList()
       : const [];
 
+  static final RegExp _pathSeparator = RegExp(r'[/\\]');
+
   static Future<List<Map<String, dynamic>>> _rewriteResources(
     List<Map<String, dynamic>> resources,
     Future<String> Function(String) rewritePath,
@@ -455,7 +457,7 @@ class WebDavV2Notes {
       }
       final filename = values['filename'];
       if (filename is String) {
-        values['filename'] = filename.split(RegExp(r'[/\\]')).last;
+        values['filename'] = filename.split(_pathSeparator).last;
       }
       rewritten.add(values);
     }

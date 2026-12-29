@@ -42,7 +42,9 @@ class WidgetStatNote {
   factory WidgetStatNote.fromRow(Map<String, Object?> row) {
     var resourceList = <Map<String, dynamic>>[];
     final resourceListJson = row['resourceList'] as String?;
-    if (resourceListJson != null && resourceListJson.isNotEmpty) {
+    if (resourceListJson != null &&
+        resourceListJson.isNotEmpty &&
+        resourceListJson != '[]') {
       try {
         resourceList = List<Map<String, dynamic>>.from(
           json.decode(resourceListJson) as List<dynamic>,

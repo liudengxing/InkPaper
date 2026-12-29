@@ -7,6 +7,22 @@ class MemosMarkdownConverter {
   MemosMarkdownConverter({this.serverUrl});
   final String? serverUrl;
 
+  static final RegExp _spoilerPattern =
+      RegExp('<span class="spoiler">([^<]+)</span>');
+  static final RegExp _superscriptPattern = RegExp(r'\^([^\^]+)\^');
+  static final RegExp _subscriptPattern = RegExp('~([^~]+)~');
+  static final RegExp _looseStrongPattern =
+      RegExp(r'\*\*([ \t]*)([^*\n]*?[^*\s])([ \t]*)\*\*');
+  static final RegExp _completedTodoPattern =
+      RegExp(r'^(\s*[-*+]\s+\[)[xX](\]\s+)(.+)$');
+  static final RegExp _inlineTagPattern = RegExp(
+    r'#([^\s\[\]\(\),，、;；:：！!？?\n#]+)',
+    unicode: true,
+  );
+  static final RegExp _markdownLinkPattern = RegExp(r'!?\[[^\]]*\]\([^\)]*\)');
+  static final RegExp _inlineUrlPattern = RegExp(r'[a-zA-Z]+://[^\s\)]*');
+  static final RegExp _invalidTagPrefixPattern = RegExp(r'[\w:/\[\(]');
+
   /// 转换Memos Markdown为标准Markdown
   String convert(String content) {
     var result = content;
@@ -15,11 +31,15 @@ class MemosMarkdownConverter {
 
     // 1.1 兼容导入/同步中常见的宽松 Markdown：如 **标题 **。
     // GFM 不会把结尾空格包在强调标记内的文本识别为粗体，这里只在渲染前归一化。
-    result = _normalizeLooseStrongDelimiters(result);
+    if (result.contains('**')) {
+      result = _normalizeLooseStrongDelimiters(result);
+    }
 
     // 1.2 紧贴正文的减号串会被 Markdown 当成标题下划线（setext），把整段正文
     // 升级成 h2 —— 用户看到的就是「莫名其妙被加粗」。统一降回分隔线。
-    result = demoteSetextHeadingUnderlines(result);
+    if (result.contains('-')) {
+      result = demoteSetextHeadingUnderlines(result);
+    }
 
     // 2. 处理高亮 ==text== → 保留原样，用flutter_markdown的builder处理
     // flutter_markdown支持自定义builder
@@ -29,28 +49,38 @@ class MemosMarkdownConverter {
 
     // 4. 处理Spoiler <span class="spoiler">text</span>
     // 转换为引用格式（近似效果）
-    result = result.replaceAllMapped(
-      RegExp('<span class="spoiler">([^<]+)</span>'),
-      (match) => '||${match.group(1)}||', // 使用Discord风格的spoiler
-    );
+    if (result.contains('<span class="spoiler">')) {
+      result = result.replaceAllMapped(
+        _spoilerPattern,
+        (match) => '||${match.group(1)}||', // 使用Discord风格的spoiler
+      );
+    }
 
     // 5. 处理上标 ^text^
-    result = result.replaceAllMapped(
-      RegExp(r'\^([^\^]+)\^'),
-      (match) => '<sup>${match.group(1)}</sup>',
-    );
+    if (result.contains('^')) {
+      result = result.replaceAllMapped(
+        _superscriptPattern,
+        (match) => '<sup>${match.group(1)}</sup>',
+      );
+    }
 
     // 6. 处理下标 ~text~
-    result = result.replaceAllMapped(
-      RegExp('~([^~]+)~'),
-      (match) => '<sub>${match.group(1)}</sub>',
-    );
+    if (result.contains('~')) {
+      result = result.replaceAllMapped(
+        _subscriptPattern,
+        (match) => '<sub>${match.group(1)}</sub>',
+      );
+    }
 
     // 🎯 0. 优先处理待办事项（为已完成的任务添加删除线）
-    result = _convertCompletedTodos(result);
+    if (result.contains('[x]') || result.contains('[X]')) {
+      result = _convertCompletedTodos(result);
+    }
 
     // 7. 标签 #tag 转成标准 Markdown 链接。显示文本不变，避免用独立组件破坏原排版。
-    result = _convertTagsToLinks(result);
+    if (result.contains('#')) {
+      result = _convertTagsToLinks(result);
+    }
 
     return result;
   }
@@ -122,7 +152,7 @@ class MemosMarkdownConverter {
 
       if (!inFence && !isFence && !lines[i].contains('`')) {
         lines[i] = lines[i].replaceAllMapped(
-          RegExp(r'\*\*([ \t]*)([^*\n]*?[^*\s])([ \t]*)\*\*'),
+          _looseStrongPattern,
           (match) {
             final leadingSpace = match.group(1) ?? '';
             final text = match.group(2) ?? '';
@@ -147,8 +177,7 @@ class MemosMarkdownConverter {
 
     for (final line in lines) {
       // 匹配已完成的待办事项：- [x] 或 - [X] 或 * [x] 等
-      final completedTodoRegex = RegExp(r'^(\s*[-*+]\s+\[)[xX](\]\s+)(.+)$');
-      final match = completedTodoRegex.firstMatch(line);
+      final match = _completedTodoPattern.firstMatch(line);
 
       if (match != null) {
         // 提取各部分
@@ -196,20 +225,23 @@ class MemosMarkdownConverter {
   }
 
   String _convertTagsInLine(String line) {
-    final tagRegex = RegExp(
-      r'#([^\s\[\]\(\),，、;；:：！!？?\n#]+)',
-      unicode: true,
-    );
-    final linkRanges = RegExp(r'!?\[[^\]]*\]\([^\)]*\)')
-        .allMatches(line)
-        .map((match) => [match.start, match.end])
-        .toList();
-    final urlRanges = RegExp(r'[a-zA-Z]+://[^\s\)]*')
-        .allMatches(line)
-        .map((match) => [match.start, match.end])
-        .toList();
+    if (!line.contains('#')) {
+      return line;
+    }
+    final linkRanges = line.contains('](')
+        ? _markdownLinkPattern
+            .allMatches(line)
+            .map((match) => [match.start, match.end])
+            .toList()
+        : const <List<int>>[];
+    final urlRanges = line.contains('://')
+        ? _inlineUrlPattern
+            .allMatches(line)
+            .map((match) => [match.start, match.end])
+            .toList()
+        : const <List<int>>[];
 
-    return line.replaceAllMapped(tagRegex, (match) {
+    return line.replaceAllMapped(_inlineTagPattern, (match) {
       final tag = match.group(1) ?? '';
       if (tag.isEmpty ||
           _hasInvalidTagPrefix(line, match.start) ||
@@ -229,7 +261,7 @@ class MemosMarkdownConverter {
     }
 
     final previous = line[index - 1];
-    return RegExp(r'[\w:/\[\(]').hasMatch(previous);
+    return _invalidTagPrefixPattern.hasMatch(previous);
   }
 
   bool _isInsideAnyRange(int index, List<List<int>> ranges) {

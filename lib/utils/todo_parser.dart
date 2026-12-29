@@ -147,14 +147,17 @@ class TodoParser {
   /// 正文里没有 `[` 的直接返回——待办一定要有方括号，这一步能挡掉绝大多数
   /// 笔记。本机 1500 条 × 60 行的样本：29~48ms → 6~8ms。
   static Map<String, int> countTodos(String content) {
-    if (!content.contains('[')) {
+    if (!content.contains('[ ]') &&
+        !content.contains('[x]') &&
+        !content.contains('[X]')) {
       return <String, int>{'total': 0, 'completed': 0, 'pending': 0};
     }
     var total = 0;
     var completed = 0;
-    final fence = MarkdownFence();
+    final hasFence = content.contains('```') || content.contains('~~~');
+    final fence = hasFence ? MarkdownFence() : null;
     for (final line in content.split('\n')) {
-      if (fence.consume(line)) {
+      if (fence != null && fence.consume(line)) {
         continue;
       }
       final match = _todoLine.firstMatch(line);

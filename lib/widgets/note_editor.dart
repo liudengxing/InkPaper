@@ -885,6 +885,7 @@ class _NoteEditorState extends State<NoteEditor>
         await File(
           LivePhotoUtils.videoPathFor(localImagePath),
         ).writeAsBytes(motionPhoto.videoBytes, flush: true);
+        LivePhotoUtils.markLiveVideo(localImagePath, exists: true);
         bytes = bytes.sublist(0, motionPhoto.imageLength);
       } on Object catch (e) {
         debugPrint('保存 Live 图视频片段失败: $e');

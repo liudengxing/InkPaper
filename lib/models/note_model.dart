@@ -35,7 +35,9 @@ class Note {
     // 处理resourceList
     var resourceList = <Map<String, dynamic>>[];
     final resourceListJson = map['resourceList'] as String?;
-    if (resourceListJson != null && resourceListJson.isNotEmpty) {
+    if (resourceListJson != null &&
+        resourceListJson.isNotEmpty &&
+        resourceListJson != '[]') {
       // if (kDebugMode) debugPrint('Note.fromMap: resourceList原始数据: ${map['resourceList']}');
       try {
         final decoded = json.decode(resourceListJson);
@@ -53,7 +55,9 @@ class Note {
     // 处理relations
     var relations = <Map<String, dynamic>>[];
     final relationsJson = map['relations'] as String?;
-    if (relationsJson != null && relationsJson.isNotEmpty) {
+    if (relationsJson != null &&
+        relationsJson.isNotEmpty &&
+        relationsJson != '[]') {
       try {
         final decoded = json.decode(relationsJson);
         relations = List<Map<String, dynamic>>.from(decoded);
@@ -465,30 +469,34 @@ class Note {
     return _extractTagsImproved(content);
   }
 
+  static final RegExp _tagRegex = RegExp(
+    r'(?<![\w:/])(?!##)#([^\s\[\],，、;；:：！!？?\n#]+)',
+    unicode: true,
+  );
+  static final RegExp _urlSchemeRegex = RegExp('[a-zA-Z]+://');
+  static final RegExp _urlRegex = RegExp(r'[a-zA-Z]+://[^\s\)]+');
+
   // 改进的标签提取逻辑（参考Obsidian/Notion/Logseq）
   static List<String> _extractTagsImproved(String content) {
-    // 🎯 改进的标签识别规则：
-    // - 排除URL中的#
-    // - 前缀要求：#前面不能是字母、数字、下划线、冒号、斜杠
-    // - 排除连续##（Markdown标题）
-    final tagRegex = RegExp(
-      r'(?<![\w:/])(?!##)#([^\s\[\],，、;；:：！!？?\n#]+)',
-      unicode: true,
-    );
+    if (!content.contains('#')) {
+      return <String>[];
+    }
 
     final tags = <String>[];
     final lines = content.split('\n');
 
     for (final line in lines) {
+      if (!line.contains('#')) {
+        continue;
+      }
       // 如果这行包含URL，需要排除URL中的#
-      if (line.contains(RegExp('[a-zA-Z]+://'))) {
+      if (line.contains('://') && _urlSchemeRegex.hasMatch(line)) {
         // 找出所有URL的位置范围
-        final urlRegex = RegExp(r'[a-zA-Z]+://[^\s\)]+');
-        final urlMatches = urlRegex.allMatches(line).toList();
+        final urlMatches = _urlRegex.allMatches(line).toList();
         final urlRanges = urlMatches.map((m) => [m.start, m.end]).toList();
 
         // 找出所有标签，但排除在URL范围内的
-        final tagMatches = tagRegex.allMatches(line);
+        final tagMatches = _tagRegex.allMatches(line);
         for (final match in tagMatches) {
           var inUrl = false;
           for (final range in urlRanges) {
@@ -504,7 +512,7 @@ class Note {
       } else {
         // 没有URL的行，直接提取所有标签
         tags.addAll(
-          tagRegex.allMatches(line).map((match) => match.group(1)!),
+          _tagRegex.allMatches(line).map((match) => match.group(1)!),
         );
       }
     }

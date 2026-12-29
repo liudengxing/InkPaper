@@ -1343,6 +1343,7 @@ class BackupArchiveService {
           targetFile,
           sidecar.file.content as List<int>,
         );
+        LivePhotoUtils.markLiveVideo(localImage, exists: true);
         createdPaths.add(target);
         restored[sidecar.originalPath] = 'file://$target';
         videoCount++;

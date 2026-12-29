@@ -557,7 +557,8 @@ class ThumbCache {
       if (_clearing != null || encoded.length > _diskLimit) {
         return null;
       }
-      await staging.writeAsBytes(encoded, flush: true);
+      // 缩略图属可重建缓存，无需每次强制 fsync；rename 仍保证落盘原子性。
+      await staging.writeAsBytes(encoded);
       await staging.rename(target.path);
       _known.add(name);
       _record(name, encoded.length, DateTime.now());

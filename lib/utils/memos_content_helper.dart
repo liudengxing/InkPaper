@@ -42,12 +42,13 @@ abstract final class MemosContentHelper {
           .where((path) => path.isNotEmpty)
           .toList();
 
+  static final RegExp _multiNewlineRegex = RegExp(r'\n{3,}');
+
   static String removeMarkdownImages(String content) {
-    var result = content;
-    for (final match in markdownImageRegex.allMatches(content)) {
-      result = result.replaceAll(match.group(0) ?? '', '');
+    if (!content.contains('![')) {
+      return content;
     }
-    return result;
+    return content.replaceAll(markdownImageRegex, '');
   }
 
   /// 仅测试用：完整 Markdown 解析被调用的次数。
@@ -75,7 +76,7 @@ abstract final class MemosContentHelper {
         .map(_visibleTextFromNode)
         .where((text) => text.trim().isNotEmpty)
         .join('\n')
-        .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+        .replaceAll(_multiNewlineRegex, '\n\n')
         .trimRight();
   }
 

@@ -86,11 +86,14 @@ final RegExp _localFileRefPattern = RegExp(
 final RegExp _noteHashPattern = RegExp(r'^[a-f0-9]{40}$');
 final RegExp _syncFileDigestPattern = RegExp(r'^[a-f0-9]{64}$');
 
+final RegExp _invalidPathSegmentPattern = RegExp(r'[/\\%?#\x00-\x20]');
+final RegExp _assetExtPattern = RegExp(r'^\.[a-z0-9]+$');
+
 bool _isPathSegment(String value) =>
     value.isNotEmpty &&
     value != '.' &&
     value != '..' &&
-    !RegExp(r'[/\\%?#\x00-\x20]').hasMatch(value);
+    !_invalidPathSegmentPattern.hasMatch(value);
 
 DateTime? _parseDate(Object? value) =>
     value is String ? DateTime.tryParse(value) : null;
@@ -453,6 +456,13 @@ class _LocalSnapshot {
   final bool deleted;
   final String hash;
   Note? _note;
+
+  _LocalSnapshot withNote(Note note) => _LocalSnapshot(
+        id: id,
+        deleted: deleted,
+        hash: hash,
+        note: note,
+      );
 
   Note? get cachedNote => _note;
 
@@ -1614,7 +1624,7 @@ class WebDavFolderSyncEngine {
       for (final note in page) {
         final snap = _LocalSnapshot.fromNote(note, retainNote: false);
         final needsNote = state.notes[note.id]?.baseHash != snap.hash;
-        local[note.id] = needsNote ? _LocalSnapshot.fromNote(note) : snap;
+        local[note.id] = needsNote ? snap.withNote(note) : snap;
       }
       if (page.length < pageSize) {
         break;
@@ -2935,9 +2945,7 @@ class _SyncSession {
 
   String _assetExtension(String path) {
     var ext = p.extension(path).toLowerCase();
-    if (ext.isEmpty ||
-        ext.length > 9 ||
-        !RegExp(r'^\.[a-z0-9]+$').hasMatch(ext)) {
+    if (ext.isEmpty || ext.length > 9 || !_assetExtPattern.hasMatch(ext)) {
       ext = '.bin';
     }
     return ext;
@@ -3371,17 +3379,10 @@ class _SyncSession {
       return const <String>[];
     }
     final fresh = <String, _LocalSnapshot>{};
-    for (final note in await database.getNotes()) {
-      final id = note.id;
-      if (touchedIds.contains(id)) {
-        fresh[id] = _LocalSnapshot.fromNote(note);
-      }
-    }
-    for (final note in await database.getDeletedNotes()) {
-      final id = note.id;
-      if (touchedIds.contains(id)) {
-        fresh[id] = _LocalSnapshot.fromNote(note);
-      }
+    for (final note in await database.getNotesByIdsIncludingDeleted(
+      touchedIds,
+    )) {
+      fresh[note.id] = _LocalSnapshot.fromNote(note);
     }
     final problems = <String>[];
     for (final id in touchedIds) {

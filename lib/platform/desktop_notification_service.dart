@@ -17,6 +17,8 @@
 // [DesktopNotificationService.onNotificationTap]。
 // ============================================================================
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:local_notifier/local_notifier.dart';
@@ -112,6 +114,7 @@ class DesktopNotificationService {
   final String _appName;
 
   bool _initialized = false;
+  Future<void>? _initFuture;
   String? _lastError;
   int _sequence = 0;
 
@@ -141,17 +144,29 @@ class DesktopNotificationService {
     this.onNotificationTap = onNotificationTap;
   }
 
-  /// 初始化通知插件：非 Windows 短路；重复调用幂等。
-  Future<void> ensureInitialized() async {
+  /// 初始化通知插件：非 Windows 短路；并发或重复调用幂等共享同一次初始化。
+  Future<void> ensureInitialized() {
     if (!_platformEnabled || _initialized) {
-      return;
+      return Future<void>.value();
     }
+    final inFlight = _initFuture;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = _doInitialize();
+    _initFuture = future;
+    return future;
+  }
+
+  Future<void> _doInitialize() async {
     try {
       await _adapter.setup(appName: _appName);
       _initialized = true;
       _lastError = null;
     } on Object catch (error) {
       _lastError = error.toString();
+    } finally {
+      _initFuture = null;
     }
   }
 
@@ -310,17 +325,30 @@ class LocalNotifierDesktopNotificationAdapter
       identifier: descriptor.identifier,
       title: descriptor.title,
       body: descriptor.body,
-    )
+    );
+    notification
       ..onClick = () {
-        _notifications.remove(descriptor.identifier);
+        // local_notifier 0.1.6 在 onClick 后仍会触发 onClose 且内部对通知句柄强解包，
+        // 此处不提前 destroy，留待 onClose 统一清理原生资源。
         descriptor.onClick?.call();
       }
       ..onClose = (LocalNotificationCloseReason _) {
         _notifications.remove(descriptor.identifier);
         descriptor.onClose?.call();
+        unawaited(
+          notification.destroy().catchError((Object _) {}),
+        );
       };
     _notifications[descriptor.identifier] = notification;
-    await notification.show();
+    try {
+      await notification.show();
+    } on Object {
+      _notifications.remove(descriptor.identifier);
+      unawaited(
+        notification.destroy().catchError((Object _) {}),
+      );
+      rethrow;
+    }
   }
 
   @override

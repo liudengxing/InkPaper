@@ -42,13 +42,16 @@ class FakeWindowAdapter implements DesktopWindowAdapter {
 
   final List<Rect> areas;
   Rect bounds = const Rect.fromLTWH(100, 100, 1360, 860);
+  Size? minimumSize;
   bool maximized = false;
+  bool minimized = false;
   bool preventedClose = false;
   bool destroyed = false;
 
   final List<String> calls = [];
   final List<DesktopWindowListener> listeners = [];
   Error? setBoundsError;
+  Error? waitUntilReadyError;
 
   @override
   Future<void> ensureInitialized() async {
@@ -58,6 +61,10 @@ class FakeWindowAdapter implements DesktopWindowAdapter {
   @override
   Future<void> waitUntilReadyToShow() async {
     calls.add('waitUntilReadyToShow');
+    final error = waitUntilReadyError;
+    if (error != null) {
+      throw error;
+    }
   }
 
   @override
@@ -76,7 +83,16 @@ class FakeWindowAdapter implements DesktopWindowAdapter {
   Future<void> setSize(Size size) async {}
 
   @override
+  Future<void> setMinimumSize(Size size) async {
+    minimumSize = size;
+    calls.add('setMinimumSize');
+  }
+
+  @override
   Future<bool> isMaximized() async => maximized;
+
+  @override
+  Future<bool> isMinimized() async => minimized;
 
   @override
   Future<void> maximize() async {
@@ -243,6 +259,43 @@ void main() {
 
       expect(adapter.calls, contains('show'));
       expect(adapter.calls, contains('focus'));
+    });
+
+    test(
+        'applyRestoredGeometry(showOnReady: true) 在 waitUntilReadyToShow 抛错时仍 show + focus',
+        () async {
+      final adapter = FakeWindowAdapter()
+        ..waitUntilReadyError = StateError('ready boom');
+      final service = _buildService(adapter: adapter);
+
+      await service.applyRestoredGeometry();
+
+      expect(adapter.calls, contains('show'));
+      expect(adapter.calls, contains('focus'));
+    });
+
+    test('applyRestoredGeometry 设置最小窗口尺寸 960×600，最小化时不覆写正常坐标', () async {
+      final store = FakeWindowStore()
+        ..doubles[DesktopWindowService.keyX] = 200
+        ..doubles[DesktopWindowService.keyY] = 120
+        ..doubles[DesktopWindowService.keyWidth] = 1200
+        ..doubles[DesktopWindowService.keyHeight] = 700;
+      final adapter = FakeWindowAdapter();
+      final service = _buildService(adapter: adapter, store: store);
+
+      await service.applyRestoredGeometry();
+      expect(adapter.minimumSize, DesktopWindowService.minimumWindowSize);
+
+      // 模拟最小化时 Windows 返回 (-32000, -32000)
+      adapter
+        ..minimized = true
+        ..bounds = const Rect.fromLTWH(-32000, -32000, 160, 28);
+      await service.persistCurrentGeometry();
+
+      expect(store.doubles[DesktopWindowService.keyX], 200);
+      expect(store.doubles[DesktopWindowService.keyY], 120);
+      expect(store.doubles[DesktopWindowService.keyWidth], 1200);
+      expect(store.doubles[DesktopWindowService.keyHeight], 700);
     });
 
     test('当前几何与最大化状态持久化后可被新实例 round-trip 恢复', () async {

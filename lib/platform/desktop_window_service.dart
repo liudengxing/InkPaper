@@ -156,7 +156,11 @@ abstract class DesktopWindowAdapter {
 
   Future<void> setSize(Size size);
 
+  Future<void> setMinimumSize(Size size);
+
   Future<bool> isMaximized();
+
+  Future<bool> isMinimized();
 
   Future<void> maximize();
 
@@ -210,7 +214,13 @@ class WindowManagerDesktopWindowAdapter implements DesktopWindowAdapter {
   Future<void> setSize(Size size) => windowManager.setSize(size);
 
   @override
+  Future<void> setMinimumSize(Size size) => windowManager.setMinimumSize(size);
+
+  @override
   Future<bool> isMaximized() => windowManager.isMaximized();
+
+  @override
+  Future<bool> isMinimized() => windowManager.isMinimized();
 
   @override
   Future<void> maximize() => windowManager.maximize();
@@ -401,21 +411,22 @@ class DesktopWindowService {
       displays: areas,
     );
 
-    await _adapter.waitUntilReadyToShow();
     // 自绘纸本标题栏：隐藏原生标题栏（仅改样式，不动 Win32 窗口类名与标题，
     // WP-03 的 FindWindowW 单实例唤起不受影响）。
     if (showOnReady) {
       _pendingMaximizeOnShow = false;
       var appliedMaximized = maximized;
       try {
+        await _adapter.waitUntilReadyToShow();
+        await _adapter.setMinimumSize(minimumWindowSize);
         await _adapter.setTitleBarStyleHidden();
         await _adapter.setBounds(resolved);
         if (maximized) {
           await _adapter.maximize();
         }
       } on Object {
-        // 即使隐藏标题栏 / 恢复边界 / 最大化任一步抛错，也要继续显示并聚焦窗口，
-        // 避免窗口永久停留在隐藏状态。
+        // 即使 waitUntilReadyToShow / 隐藏标题栏 / 恢复边界 / 最大化任一步抛错，
+        // 也要继续显示并聚焦窗口，避免窗口永久停留在隐藏状态。
         appliedMaximized = false;
       } finally {
         isMaximizedNotifier.value = appliedMaximized;
@@ -431,6 +442,8 @@ class DesktopWindowService {
         }
       }
     } else {
+      await _adapter.waitUntilReadyToShow();
+      await _adapter.setMinimumSize(minimumWindowSize);
       await _adapter.setTitleBarStyleHidden();
       await _adapter.setBounds(resolved);
       // 静默启动时不在 hide 之前触发 maximize，避免 Windows 上
@@ -609,23 +622,37 @@ class DesktopWindowService {
     }
   }
 
-  Future<({Rect bounds, bool maximized})?> _captureGeometry() async {
+  Future<({Rect bounds, bool maximized, bool minimized})?>
+      _captureGeometry() async {
     try {
       final bounds = await _adapter.getBounds();
       final maximized = await _adapter.isMaximized();
-      return (bounds: bounds, maximized: maximized);
+      final minimized = await _adapter.isMinimized();
+      return (bounds: bounds, maximized: maximized, minimized: minimized);
     } on Object {
       return null;
     }
   }
 
-  Future<void> _writeGeometry(({Rect bounds, bool maximized}) snapshot) async {
+  Future<void> _writeGeometry(
+    ({Rect bounds, bool maximized, bool minimized}) snapshot,
+  ) async {
     try {
+      // 最小化时 Windows 返回 (-32000, -32000) 坐标，绝不能覆写正常窗口位置；
+      // 最大化时若已有正常尺寸记录则仅保存 maximized 标记，保留还原前的正常边界。
+      final isMinimizedCoords = snapshot.minimized ||
+          snapshot.bounds.left <= -10000 ||
+          snapshot.bounds.top <= -10000;
+      final hasStoredBounds =
+          snapshot.maximized && (await _readStoredBounds()) != null;
+      final shouldWriteBounds = !isMinimizedCoords && !hasStoredBounds;
       await Future.wait<void>([
-        _store.writeDouble(keyX, snapshot.bounds.left),
-        _store.writeDouble(keyY, snapshot.bounds.top),
-        _store.writeDouble(keyWidth, snapshot.bounds.width),
-        _store.writeDouble(keyHeight, snapshot.bounds.height),
+        if (shouldWriteBounds) ...<Future<void>>[
+          _store.writeDouble(keyX, snapshot.bounds.left),
+          _store.writeDouble(keyY, snapshot.bounds.top),
+          _store.writeDouble(keyWidth, snapshot.bounds.width),
+          _store.writeDouble(keyHeight, snapshot.bounds.height),
+        ],
         _store.writeBool(keyMaximized, snapshot.maximized),
       ]);
     } on Object {

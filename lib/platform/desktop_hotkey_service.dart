@@ -15,6 +15,8 @@
 // 与 fake 存储可在纯 Dart 单测中驱动，不触碰真实平台通道。
 // ============================================================================
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
@@ -111,6 +113,14 @@ class DesktopHotkeyService {
   bool _registered = false;
   DesktopHotkeyStatus _status = DesktopHotkeyStatus.idle;
   String? _lastError;
+  Future<void>? _initFuture;
+  Future<void> _opChain = Future<void>.value();
+
+  Future<void> _serialize(Future<void> Function() action) {
+    final next = _opChain.then((_) => action());
+    _opChain = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
 
   /// 热键触发回调（主控接唤起窗口 + 新建速记 / 悬浮速记框）。
   VoidCallback? onQuickCapture;
@@ -134,34 +144,47 @@ class DesktopHotkeyService {
   HotKey get hotKey => _hotKey;
 
   /// 初始化：读取偏好，开启状态下注册热键；非 Windows 或偏好关闭短路。
-  Future<void> ensureInitialized() async {
+  /// 并发调用共享同一次初始化，且与 `setEnabled` / `dispose` 严格串行化。
+  Future<void> ensureInitialized() {
     if (!_platformEnabled) {
       _status = DesktopHotkeyStatus.disabled;
-      return;
+      return Future<void>.value();
     }
-    _preferenceEnabled = await _readPreference();
-    if (!_preferenceEnabled) {
-      _status = DesktopHotkeyStatus.disabled;
-      return;
+    final inFlight = _initFuture;
+    if (inFlight != null) {
+      return inFlight;
     }
-    await _register();
+    final future = _serialize(() async {
+      try {
+        _preferenceEnabled = await _readPreference();
+        if (!_preferenceEnabled) {
+          _status = DesktopHotkeyStatus.disabled;
+          return;
+        }
+        await _register();
+      } finally {
+        _initFuture = null;
+      }
+    });
+    _initFuture = future;
+    return future;
   }
 
   /// 开启 / 关闭速记热键：持久化偏好，并按需注册 / 注销。
-  Future<void> setEnabled(bool value) async {
-    _preferenceEnabled = value;
-    await _persistPreference(value);
-    if (!_platformEnabled) {
-      _status = DesktopHotkeyStatus.disabled;
-      return;
-    }
-    if (value) {
-      await _register();
-    } else {
-      await _unregister();
-      _status = DesktopHotkeyStatus.disabled;
-    }
-  }
+  Future<void> setEnabled(bool value) => _serialize(() async {
+        _preferenceEnabled = value;
+        await _persistPreference(value);
+        if (!_platformEnabled) {
+          _status = DesktopHotkeyStatus.disabled;
+          return;
+        }
+        if (value) {
+          await _register();
+        } else {
+          await _unregister();
+          _status = DesktopHotkeyStatus.disabled;
+        }
+      });
 
   /// 注入触发回调。
   void configureCallbacks({VoidCallback? onQuickCapture}) {
@@ -169,16 +192,16 @@ class DesktopHotkeyService {
   }
 
   /// 注销热键并释放适配器；退出应用前由主控调用。
-  Future<void> dispose() async {
-    await _unregister();
-    try {
-      await _adapter.unregisterAll();
-    } on Object {
-      // 释放阶段异常忽略。
-    }
-    _registered = false;
-    _status = DesktopHotkeyStatus.idle;
-  }
+  Future<void> dispose() => _serialize(() async {
+        await _unregister();
+        try {
+          await _adapter.unregisterAll();
+        } on Object {
+          // 释放阶段异常忽略。
+        }
+        _registered = false;
+        _status = DesktopHotkeyStatus.idle;
+      });
 
   // ── 内部 ────────────────────────────────────────────────────────────────
 
@@ -207,12 +230,14 @@ class DesktopHotkeyService {
     if (!_registered) {
       return;
     }
+    // 在 await 原生 unregister 之前先复位标志，防止重复注销命中
+    // hotkey_manager_windows C++ map::at 抛出 std::out_of_range 终止进程。
+    _registered = false;
     try {
       await _adapter.unregister(_hotKey);
     } on Object {
       // 注销失败忽略。
     }
-    _registered = false;
   }
 
   Future<bool> _readPreference() async {

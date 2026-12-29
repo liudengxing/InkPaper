@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:inkpaper/platform/desktop_clipboard_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -189,6 +190,33 @@ void main() {
 
       await service.hasImage();
       expect(fake.readCount, 2);
+    });
+
+    test('Windows BMP 剪贴板图片落盘前自动转码为真实 PNG（PNG 魔数）', () async {
+      final tmp = await Directory.systemTemp.createTemp('wp05-clip-bmp');
+      addTearDown(() => tmp.delete(recursive: true));
+
+      final source = img.Image(width: 4, height: 4);
+      final bmpBytes = Uint8List.fromList(img.encodeBmp(source));
+      expect(isBmpImageBytes(bmpBytes), isTrue);
+
+      final fake = _FakeAdapter(bmpBytes);
+      final service = DesktopClipboardService(
+        adapter: fake,
+        imagesDirResolver: () async => tmp,
+      );
+
+      final markdown = await service.readAndPersistClipboardImage();
+      expect(markdown, isNotNull);
+
+      final written = tmp.listSync().single as File;
+      final savedBytes = written.readAsBytesSync();
+      // PNG magic: 89 50 4E 47 0D 0A 1A 0A
+      expect(
+        savedBytes.take(8).toList(),
+        <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+      );
+      expect(img.decodePng(savedBytes), isNotNull);
     });
   });
 }

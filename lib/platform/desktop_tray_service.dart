@@ -128,6 +128,7 @@ class DesktopTrayService {
   String _tooltip;
   bool _initialized = false;
   bool _visible = false;
+  Future<void>? _initFuture;
 
   Future<void> Function()? onShowWindow;
   Future<void> Function()? onNewNote;
@@ -160,18 +161,32 @@ class DesktopTrayService {
     this.onExit = onExit;
   }
 
-  /// 初始化托盘：非 Windows 短路；重复调用幂等。
-  Future<void> ensureInitialized() async {
+  /// 初始化托盘：非 Windows 短路；并发或重复调用幂等共享同一次初始化。
+  Future<void> ensureInitialized() {
     if (!_platformEnabled || _initialized) {
-      return;
+      return Future<void>.value();
     }
-    await _adapter.ensureInitialized();
-    await _adapter.setIcon(_iconAssetPath);
-    await _adapter.setToolTip(_tooltip);
-    await _rebuildContextMenu();
-    _adapter.addListener(_internalListener);
-    _initialized = true;
-    await show();
+    final inFlight = _initFuture;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final future = _doInitialize();
+    _initFuture = future;
+    return future;
+  }
+
+  Future<void> _doInitialize() async {
+    try {
+      await _adapter.ensureInitialized();
+      await _adapter.setIcon(_iconAssetPath);
+      await _adapter.setToolTip(_tooltip);
+      await _rebuildContextMenu();
+      _adapter.addListener(_internalListener);
+      _initialized = true;
+      await show();
+    } finally {
+      _initFuture = null;
+    }
   }
 
   /// 启用 / 禁用托盘。禁用时移除托盘图标；重新启用后重新初始化驻留。
@@ -220,6 +235,14 @@ class DesktopTrayService {
 
   /// 释放托盘：移除监听并销毁托盘图标。
   Future<void> dispose() async {
+    final inFlight = _initFuture;
+    if (inFlight != null) {
+      try {
+        await inFlight;
+      } on Object {
+        // 初始化失败不影响释放。
+      }
+    }
     if (!_initialized) {
       return;
     }
@@ -389,7 +412,9 @@ class TrayManagerDesktopTrayAdapter implements DesktopTrayAdapter {
 
   @override
   void addListener(DesktopTrayListener listener) {
-    _listeners.add(listener);
+    if (!_listeners.contains(listener)) {
+      _listeners.add(listener);
+    }
     _ensureDelegate();
   }
 

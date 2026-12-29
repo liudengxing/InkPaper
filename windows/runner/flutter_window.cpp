@@ -6,9 +6,7 @@
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
                              bool start_hidden)
-    : project_(project), start_hidden_(start_hidden) {
-  (void)start_hidden_;
-}
+    : project_(project), start_hidden_(start_hidden) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -40,10 +38,20 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  if (!start_hidden_ && GetHandle() != nullptr) {
+    fallback_timer_armed_ =
+        SetTimer(GetHandle(), kStartupShowFallbackTimerId,
+                 kStartupShowFallbackMs, nullptr) != 0;
+  }
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  if (fallback_timer_armed_ && GetHandle() != nullptr) {
+    KillTimer(GetHandle(), kStartupShowFallbackTimerId);
+    fallback_timer_armed_ = false;
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -66,6 +74,22 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SHOWWINDOW:
+      if (wparam == TRUE && fallback_timer_armed_) {
+        KillTimer(hwnd, kStartupShowFallbackTimerId);
+        fallback_timer_armed_ = false;
+      }
+      break;
+    case WM_TIMER:
+      if (wparam == kStartupShowFallbackTimerId) {
+        KillTimer(hwnd, kStartupShowFallbackTimerId);
+        fallback_timer_armed_ = false;
+        if (!start_hidden_ && !IsWindowVisible(hwnd)) {
+          this->Show();
+        }
+        return 0;
+      }
+      break;
     case WM_FONTCHANGE:
       if (flutter_controller_ && flutter_controller_->engine()) {
         flutter_controller_->engine()->ReloadSystemFonts();

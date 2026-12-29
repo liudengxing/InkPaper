@@ -30,6 +30,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -705,6 +706,11 @@ class DesktopUpdateService {
       return DesktopUpdateDownloadResult(ok: false, error: _lastError);
     }
 
+    if (_status == DesktopUpdateStatus.downloading ||
+        _status == DesktopUpdateStatus.verifying) {
+      return const DesktopUpdateDownloadResult(ok: false, error: '已有下载任务正在进行中');
+    }
+
     final String fileName;
     try {
       validateDesktopUpdateUrl(url);
@@ -1039,21 +1045,30 @@ class HttpDesktopUpdateAdapter implements DesktopUpdateHttpClient {
           ? responseLength
           : (expectedBytes != null && expectedBytes > 0 ? expectedBytes : null);
 
-      final sink = partial.openWrite();
+      final raf = await partial.open(mode: FileMode.write);
       var received = 0;
+      var lastProgressMs = 0;
       try {
-        await for (final chunk in response.stream) {
-          sink.add(chunk);
+        await for (final chunk
+            in response.stream.timeout(const Duration(seconds: 30))) {
+          await raf.writeFrom(chunk);
           received += chunk.length;
-          onProgress?.call(received, expectedLength ?? responseLength);
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          final total = expectedLength ?? responseLength;
+          if (nowMs - lastProgressMs >= 100 ||
+              (total != null && received >= total)) {
+            lastProgressMs = nowMs;
+            onProgress?.call(received, total);
+          }
         }
-        await sink.flush();
-        await sink.close();
+        onProgress?.call(received, expectedLength ?? responseLength);
+        await raf.flush();
+        await raf.close();
       } on Object {
         try {
-          await sink.close();
+          await raf.close();
         } on Object {
-          // sink 已失效，关闭失败不影响后续清理。
+          // 句柄已失效，关闭失败不影响后续清理。
         }
         rethrow;
       }
@@ -1112,10 +1127,8 @@ class LocalDesktopUpdateFileAdapter implements DesktopUpdateFileAdapter {
   }
 
   @override
-  Future<String> sha256HexOf(String path) async {
-    final digest = await sha256.bind(File(path).openRead()).first;
-    return digest.toString();
-  }
+  Future<String> sha256HexOf(String path) =>
+      Isolate.run(() => _computeFileSha256Hex(path));
 
   @override
   Future<void> deleteQuietly(String path) async {
@@ -1142,4 +1155,9 @@ class LocalDesktopUpdateProcessAdapter {
     );
     return true;
   }
+}
+
+Future<String> _computeFileSha256Hex(String path) async {
+  final digest = await sha256.bind(File(path).openRead()).first;
+  return digest.toString();
 }

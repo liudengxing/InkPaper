@@ -24,6 +24,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:inkpaper/platform/app_storage.dart';
@@ -186,10 +187,12 @@ class IoDiagnosticsAdapter implements DiagnosticsAdapter {
     return null;
   }
 
+  static const int _maxSyncStateBytes = 16 * 1024 * 1024;
+
   static Future<String> _readTailUtf8(File file, int maxBytes) async {
     final length = await file.length();
     if (length <= maxBytes) {
-      return file.readAsString();
+      return utf8.decode(await file.readAsBytes(), allowMalformed: true);
     }
     final raf = await file.open();
     try {
@@ -209,7 +212,12 @@ class IoDiagnosticsAdapter implements DiagnosticsAdapter {
     if (!await file.exists()) {
       return null;
     }
-    final decoded = jsonDecode(await file.readAsString());
+    if (await file.length() > _maxSyncStateBytes) {
+      return '[... sync/state.json 超过 16 MB，已跳过解析冲突列表 ...]';
+    }
+    final decoded = jsonDecode(
+      utf8.decode(await file.readAsBytes(), allowMalformed: true),
+    );
     if (decoded is! Map<String, dynamic>) {
       return null;
     }
@@ -283,15 +291,41 @@ class DesktopDiagnosticsService {
 
   // ---- 纯函数：脱敏（可在单测中直接调用） ----------------------------------
 
+  static final RegExp _winUserPathRegExp =
+      RegExp(r'([A-Za-z]:[\\/]Users)([\\/])[^\\/]+');
+  static final RegExp _posixUserPathRegExp = RegExp('(/home/|/Users/)[^/]+');
+  static final RegExp _urlUserInfoRegExp =
+      RegExp(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@?#]+@');
+  static final RegExp _authHeaderRegExp = RegExp(
+    r'(Authorization\s*:\s*(?:[A-Za-z]+\s+)?)\S+',
+    caseSensitive: false,
+  );
+  static final RegExp _userEnvRegExp =
+      RegExp(r'^\s*(USERNAME|USER|LOGNAME)\s*[:=]\s*.*$', multiLine: true);
+  static final RegExp _jsonSecretRegExp = RegExp(
+    '("(?:${_secretKeyRegExp.pattern})"\\s*:\\s*)"[^"]*"',
+    caseSensitive: false,
+  );
+  static final RegExp _kvSecretRegExp = RegExp(
+    '((?:^|[\\s,&?{(;\\[])(?:${_secretKeyValueRegExp.pattern})\\s*[:=]\\s*)'
+    r'[^\s,&});\]]+',
+    multiLine: true,
+    caseSensitive: false,
+  );
+  static final RegExp _bareSkTokenRegExp = RegExp(r'\bsk-[A-Za-z0-9_-]{16,}');
+  static final RegExp _bareNtnTokenRegExp = RegExp(r'\bntn_[A-Za-z0-9_-]+');
+  static final RegExp _bareSecretTokenRegExp =
+      RegExp(r'\bsecret_[A-Za-z0-9_-]+');
+
   /// 抹掉路径里的用户段：Windows `C:\Users\<name>`、POSIX `/home/<name>`、
   /// `/Users/<name>`，统一替换为 `<user>`。
   static String sanitizePath(String input) {
     var output = input.replaceAllMapped(
-      RegExp(r'([A-Za-z]:[\\/]Users)([\\/])[^\\/]+'),
+      _winUserPathRegExp,
       (match) => '${match.group(1)}${match.group(2)}<user>',
     );
     output = output.replaceAllMapped(
-      RegExp('(/home/|/Users/)[^/]+'),
+      _posixUserPathRegExp,
       (match) => '${match.group(1)}<user>',
     );
     return output;
@@ -332,51 +366,38 @@ class DesktopDiagnosticsService {
 
     // URL userinfo：scheme://user:pass@host → scheme://<redacted>@host。
     output = output.replaceAllMapped(
-      RegExp(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@?#]+@'),
+      _urlUserInfoRegExp,
       (match) => '${match.group(1)}<redacted>@',
     );
 
     // Authorization: <Scheme> <credential>（或无 scheme），保留方案名并抹掉凭证。
     output = output.replaceAllMapped(
-      RegExp(
-        r'(Authorization\s*:\s*(?:[A-Za-z]+\s+)?)\S+',
-        caseSensitive: false,
-      ),
+      _authHeaderRegExp,
       (match) => '${match.group(1)}<redacted>',
     );
 
     // 用户名环境变量值（USERNAME / USER / LOGNAME）。
     output = output.replaceAllMapped(
-      RegExp(r'^\s*(USERNAME|USER|LOGNAME)\s*[:=]\s*.*$', multiLine: true),
+      _userEnvRegExp,
       (match) => '${match.group(1)}=<redacted>',
     );
 
     // JSON 形态："aiApiKey": "xxxx" / "webdavPassword": "xxxx"。
     output = output.replaceAllMapped(
-      RegExp(
-        '("(?:${_secretKeyRegExp.pattern})"\\s*:\\s*)"[^"]*"',
-        caseSensitive: false,
-      ),
+      _jsonSecretRegExp,
       (match) => '${match.group(1)}"<redacted>"',
     );
 
     // 键值对形态：token=xxxx / {token: xxxx} / (password: xxxx) / URL query。
     output = output.replaceAllMapped(
-      RegExp(
-        '((?:^|[\\s,&?{(;\\[])(?:${_secretKeyValueRegExp.pattern})\\s*[:=]\\s*)'
-        r'[^\s,&});\]]+',
-        multiLine: true,
-        caseSensitive: false,
-      ),
+      _kvSecretRegExp,
       (match) => '${match.group(1)}<redacted>',
     );
 
     // 常见裸令牌格式兜底（无键名上下文时仍脱敏）。
-    output =
-        output.replaceAll(RegExp(r'\bsk-[A-Za-z0-9_-]{16,}'), '<redacted>');
-    output = output.replaceAll(RegExp(r'\bntn_[A-Za-z0-9_-]+'), '<redacted>');
-    output =
-        output.replaceAll(RegExp(r'\bsecret_[A-Za-z0-9_-]+'), '<redacted>');
+    output = output.replaceAll(_bareSkTokenRegExp, '<redacted>');
+    output = output.replaceAll(_bareNtnTokenRegExp, '<redacted>');
+    output = output.replaceAll(_bareSecretTokenRegExp, '<redacted>');
 
     return output;
   }
@@ -435,12 +456,21 @@ class DesktopDiagnosticsService {
     });
     env['exportedAt'] = _clock().toUtc().toIso8601String();
 
-    final errorLog = redactSensitiveText(
-      (await _safeReadErrorLog()) ?? _noErrorLogText,
-    );
-    final syncConflictLog = redactSensitiveText(
-      (await _safeReadSyncConflictLog()) ?? _noConflictText,
-    );
+    final rawErrorLog = (await _safeReadErrorLog()) ?? _noErrorLogText;
+    final rawSyncConflictLog =
+        (await _safeReadSyncConflictLog()) ?? _noConflictText;
+    final String errorLog;
+    final String syncConflictLog;
+    if (rawErrorLog.length + rawSyncConflictLog.length > 64 * 1024) {
+      final redacted = await Isolate.run(
+        () => _redactDiagnosticsPair((rawErrorLog, rawSyncConflictLog)),
+      );
+      errorLog = redacted.$1;
+      syncConflictLog = redacted.$2;
+    } else {
+      errorLog = redactSensitiveText(rawErrorLog);
+      syncConflictLog = redactSensitiveText(rawSyncConflictLog);
+    }
 
     const includedFiles = <String>[
       _environmentEntryName,
@@ -484,7 +514,9 @@ class DesktopDiagnosticsService {
       ];
       entries[_manifestEntryName] = utf8.encode(manifestLines.join('\n'));
 
-      final zipBytes = _adapter.encodeZip(entries);
+      final zipBytes = _adapter is IoDiagnosticsAdapter
+          ? await Isolate.run(() => _encodeDiagnosticsZip(entries))
+          : _adapter.encodeZip(entries);
       if (zipBytes.isEmpty) {
         return const DesktopDiagnosticsResult(
           success: false,
@@ -517,4 +549,17 @@ class DesktopDiagnosticsService {
 
   /// 释放资源（当前无后台资源，预留供主控在销毁时调用）。
   void dispose() {}
+}
+
+(String, String) _redactDiagnosticsPair((String, String) pair) => (
+      DesktopDiagnosticsService.redactSensitiveText(pair.$1),
+      DesktopDiagnosticsService.redactSensitiveText(pair.$2),
+    );
+
+List<int> _encodeDiagnosticsZip(Map<String, List<int>> entries) {
+  final archive = Archive();
+  entries.forEach((name, bytes) {
+    archive.addFile(ArchiveFile(name, bytes.length, bytes));
+  });
+  return ZipEncoder().encode(archive) ?? const <int>[];
 }

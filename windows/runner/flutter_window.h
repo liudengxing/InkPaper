@@ -32,6 +32,12 @@ class FlutterWindow : public Win32Window {
   // Whether to keep the window hidden on the first frame (--minimized).
   bool start_hidden_ = false;
 
+  // Failsafe timer that reveals the window if Dart startup stalls before
+  // DesktopWindowService.applyRestoredGeometry invokes show().
+  static constexpr UINT_PTR kStartupShowFallbackTimerId = 1;
+  static constexpr UINT kStartupShowFallbackMs = 6000;
+  bool fallback_timer_armed_ = false;
+
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
 };

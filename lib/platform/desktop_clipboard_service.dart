@@ -20,8 +20,10 @@
 //   目录解析器可注入，默认走 [getAppImagesDirectory]。
 
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:image/image.dart' as img;
 import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:pasteboard/pasteboard.dart';
@@ -41,6 +43,23 @@ String stableHashHex(Uint8List bytes) {
     hash = (hash ^ byte) * _fnvPrime & _mask32;
   }
   return hash.toRadixString(16).padLeft(8, '0');
+}
+
+/// 判断字节流是否为 Windows BMP 位图（`BM` 魔数）。
+bool isBmpImageBytes(Uint8List bytes) =>
+    bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D;
+
+({Uint8List bytes, String hash}) _prepareClipboardImagePayload(
+  Uint8List rawBytes,
+) {
+  var output = rawBytes;
+  if (isBmpImageBytes(rawBytes)) {
+    final decoded = img.decodeBmp(rawBytes);
+    if (decoded != null) {
+      output = Uint8List.fromList(img.encodePng(decoded));
+    }
+  }
+  return (bytes: output, hash: stableHashHex(output));
 }
 
 /// 生成图片落盘文件名：`img_<毫秒时间戳>_<6位内容hash>.png`。
@@ -121,25 +140,45 @@ class DesktopClipboardService {
   DesktopClipboardService({
     DesktopClipboardAdapter? adapter,
     Future<Directory> Function()? imagesDirResolver,
+    Duration cacheTtl = const Duration(seconds: 5),
+    DateTime Function()? clock,
   })  : _adapter = adapter ?? const PasteboardClipboardAdapter(),
-        _imagesDirResolver = imagesDirResolver ?? getAppImagesDirectory;
+        _imagesDirResolver = imagesDirResolver ?? getAppImagesDirectory,
+        _cacheTtl = cacheTtl,
+        _clock = clock ?? DateTime.now;
 
   final DesktopClipboardAdapter _adapter;
   final Future<Directory> Function() _imagesDirResolver;
+  final Duration _cacheTtl;
+  final DateTime Function() _clock;
 
-  /// 首次读取后的内存缓存：Windows 上 pasteboard 读完即删临时图，重复读取会丢图。
-  /// 只缓存「确实读到图片」的结果；落盘后立刻清空，下一次粘贴重新读剪贴板，
-  /// 避免首次粘贴纯文本（无图）后把 null 永久缓存住。
+  /// 首次读取后的短时内存缓存：Windows 上 pasteboard 读完即删临时图，同一次
+  /// `hasImage() → readAndPersistClipboardImage()` 复用同一份字节；超过
+  /// `_cacheTtl` 自动失效，避免未完成粘贴时把数十 MB 位图长期钉在内存里。
   Uint8List? _cachedImage;
+  DateTime? _cachedImageAt;
+
+  /// 主动清空剪贴板图片内存缓存。
+  void clearCache() {
+    _cachedImage = null;
+    _cachedImageAt = null;
+  }
 
   /// 读取剪贴板图片字节；无图片返回 `null`。有图时在同一次粘贴流程内复用缓存。
   Future<Uint8List?> readImageBytes() async {
     final cached = _cachedImage;
-    if (cached != null) {
+    final cachedAt = _cachedImageAt;
+    if (cached != null &&
+        cachedAt != null &&
+        _clock().difference(cachedAt) < _cacheTtl) {
       return cached;
     }
+    clearCache();
     final bytes = await _adapter.readImageBytes();
-    _cachedImage = (bytes != null && bytes.isNotEmpty) ? bytes : null;
+    if (bytes != null && bytes.isNotEmpty) {
+      _cachedImage = bytes;
+      _cachedImageAt = _clock();
+    }
     return _cachedImage;
   }
 
@@ -151,27 +190,30 @@ class DesktopClipboardService {
 
   /// 读取剪贴板图片并落盘到图片目录，返回 Markdown 图片语法；无图片返回 `null`。
   ///
+  /// Windows `pasteboard` 返回原始 BMP（单张截图可达 15–33MB）：此处在后台
+  /// Isolate 转码为真正的 PNG 并计算摘要，既不阻塞 UI 又把体积压缩 10 倍以上。
   /// [altText] 为图片链接文字（正文显示用），默认「图片」。
   Future<String?> readAndPersistClipboardImage({String altText = '图片'}) async {
     final bytes = await readImageBytes();
     // 落盘（或确认无图）后释放缓存：下一次粘贴要重新读取系统剪贴板。
-    _cachedImage = null;
+    clearCache();
     if (bytes == null || bytes.isEmpty) {
       return null;
     }
+    final prepared = isBmpImageBytes(bytes) || bytes.length > 256 * 1024
+        ? await Isolate.run(() => _prepareClipboardImagePayload(bytes))
+        : (bytes: bytes, hash: stableHashHex(bytes));
     final imagesDir = await _imagesDirResolver();
-    final fileName = buildImageFileName(
-      bytes,
-      DateTime.now().millisecondsSinceEpoch,
-    );
+    final timestampMs = _clock().millisecondsSinceEpoch;
+    final fileName = 'img_${timestampMs}_${prepared.hash.substring(0, 6)}.png';
     final destPath = p.join(imagesDir.path, fileName);
-    await File(destPath).writeAsBytes(bytes, flush: true);
+    await File(destPath).writeAsBytes(prepared.bytes, flush: true);
     return buildImageMarkdown(destPath, alt: altText);
   }
 
   /// 把图片字节复制到系统剪贴板（灯箱「复制图片」使用）。
   Future<void> copyImageToClipboard(Uint8List bytes) async {
-    _cachedImage = null;
+    clearCache();
     await _adapter.writeImageBytes(bytes);
   }
 }

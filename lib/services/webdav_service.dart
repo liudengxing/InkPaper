@@ -133,7 +133,18 @@ Duration? _parseRetryAfter(Object cause, Duration maxDelay) {
   return parsed > maxDelay ? maxDelay : parsed;
 }
 
-/// 执行 WebDAV 请求，仅在可重试的瞬态 HTTP 状态码（429/502/503/504）下退避重试。
+bool _isTransientNetworkError(Object cause) {
+  if (cause is WebDavException) {
+    return _isTransientNetworkError(cause.cause);
+  }
+  return cause is SocketException ||
+      cause is HttpException ||
+      cause is TimeoutException ||
+      cause is HandshakeException;
+}
+
+/// 执行 WebDAV 请求，在可重试的瞬态 HTTP 状态码（429/502/503/504）下退避重试；
+/// 对幂等读请求（[retryOnNetworkError] 为 true）同时容忍保活连接断开/超时重试。
 ///
 /// 优先尊重响应头里的数值型 `Retry-After`（秒），并限制在 [maxDelay] 内；
 /// 其余情况按指数退避（`initialDelay * 2^(attempt-1)`）等待。
@@ -142,6 +153,7 @@ Future<T> runWebDavWithRetry<T>(
   int maxAttempts = 5,
   Duration initialDelay = const Duration(seconds: 1),
   Duration maxDelay = const Duration(seconds: 16),
+  bool retryOnNetworkError = false,
   Future<void> Function(Duration)? sleep,
 }) async {
   assert(maxAttempts >= 1, 'maxAttempts must be at least 1');
@@ -153,9 +165,10 @@ Future<T> runWebDavWithRetry<T>(
       return await action();
     } on Object catch (e) {
       final statusCode = _responseStatusCode(e);
-      final isTransient = statusCode != null &&
+      final isTransientStatus = statusCode != null &&
           _transientWebDavStatusCodes.contains(statusCode);
-      if (!isTransient || attempt >= maxAttempts) {
+      final isTransientNet = retryOnNetworkError && _isTransientNetworkError(e);
+      if ((!isTransientStatus && !isTransientNet) || attempt >= maxAttempts) {
         rethrow;
       }
 
@@ -245,9 +258,10 @@ final Uint8List _propfindBodyBytes =
     Uint8List.fromList(utf8.encode(_propfindBody));
 
 const Duration _connectTimeout = Duration(seconds: 30);
-const Duration _receiveTimeout = Duration(minutes: 5);
+const Duration _headerTimeout = Duration(seconds: 30);
+const Duration _chunkIdleTimeout = Duration(seconds: 45);
 const Duration _streamUploadTimeout = Duration(minutes: 15);
-const int _maxSameOriginRedirects = 3;
+const int _maxRedirects = 5;
 
 /// WebDAV 客户端服务
 ///
@@ -331,10 +345,11 @@ class WebDavService {
   void _applyCommonHeaders(
     HttpClientRequest request, {
     Map<String, String>? headers,
+    bool includeAuth = true,
   }) {
     request.followRedirects = false;
     final auth = _authorization;
-    if (auth != null) {
+    if (includeAuth && auth != null) {
       request.headers.set(HttpHeaders.authorizationHeader, auth);
     }
     if (headers != null) {
@@ -345,6 +360,7 @@ class WebDavService {
   static bool _isRedirectStatus(int statusCode) =>
       statusCode == HttpStatus.movedPermanently ||
       statusCode == HttpStatus.found ||
+      statusCode == HttpStatus.seeOther ||
       statusCode == HttpStatus.temporaryRedirect ||
       statusCode == HttpStatus.permanentRedirect;
 
@@ -353,30 +369,35 @@ class WebDavService {
     Uri initialUri, {
     Map<String, String>? headers,
     Uint8List? bodyBytes,
-    Duration timeout = _receiveTimeout,
+    Duration timeout = _headerTimeout,
   }) async {
     final client = _requireClient();
     var uri = initialUri;
+    final allowCrossOriginRedirect = method == 'GET' || method == 'HEAD';
 
-    for (var hop = 0; hop <= _maxSameOriginRedirects; hop++) {
+    for (var hop = 0; hop <= _maxRedirects; hop++) {
       final request =
           await client.openUrl(method, uri).timeout(_connectTimeout);
-      _applyCommonHeaders(request, headers: headers);
+      final sameOrigin = _isSameOrigin(uri);
+      _applyCommonHeaders(
+        request,
+        headers: headers,
+        includeAuth: sameOrigin,
+      );
       if (bodyBytes != null) {
         request.contentLength = bodyBytes.length;
         request.add(bodyBytes);
-      } else {
+      } else if (method != 'GET' && method != 'HEAD' && method != 'DELETE') {
         request.contentLength = 0;
       }
 
       final response = await request.close().timeout(timeout);
-      if (_isRedirectStatus(response.statusCode) &&
-          hop < _maxSameOriginRedirects) {
+      if (_isRedirectStatus(response.statusCode) && hop < _maxRedirects) {
         final location = response.headers.value(HttpHeaders.locationHeader);
         await response.drain<void>();
         if (location != null && location.trim().isNotEmpty) {
           final nextUri = uri.resolve(location.trim());
-          if (_isSameOrigin(nextUri)) {
+          if (_isSameOrigin(nextUri) || allowCrossOriginRedirect) {
             uri = nextUri;
             continue;
           }
@@ -404,7 +425,7 @@ class WebDavService {
 
   Future<Uint8List> _readResponseBytes(
     HttpClientResponse response, {
-    Duration timeout = _receiveTimeout,
+    Duration timeout = _chunkIdleTimeout,
   }) async {
     final builder = BytesBuilder(copy: false);
     await for (final chunk in response.timeout(timeout)) {
@@ -724,20 +745,24 @@ class WebDavService {
 
   Future<Uint8List> _getBytes(String remotePath) async {
     final uri = _resolveUri(remotePath);
-    return runWebDavWithRetry<Uint8List>(() async {
-      final response = await _openAndSend('GET', uri);
-      final status = response.statusCode;
-      if (status >= 200 && status < 300) {
-        return _readResponseBytes(response);
-      }
-      await response.drain<void>();
-      _throwForResponse('GET', response);
-    });
+    return runWebDavWithRetry<Uint8List>(
+      () async {
+        final response = await _openAndSend('GET', uri);
+        final status = response.statusCode;
+        if (status >= 200 && status < 300) {
+          return _readResponseBytes(response);
+        }
+        await response.drain<void>();
+        _throwForResponse('GET', response);
+      },
+      retryOnNetworkError: true,
+    );
   }
 
-  /// 流式下载二进制文件到本地路径（视频等大文件）。
+  /// 流式下载二进制文件到本地路径（图片 / 视频 / 录音）。
   ///
-  /// 写入临时文件后再原子改名到目标路径，避免半截文件污染缓存。
+  /// 写入临时文件后再原子改名到目标路径，避免半截文件污染缓存；使用
+  /// [RandomAccessFile] 逐块背压落盘，避免 `IOSink` 异步打开失败时泄漏未捕获异常。
   Future<void> downloadFileToPath(
     String remotePath,
     String localPath,
@@ -748,43 +773,46 @@ class WebDavService {
       final target = File(localPath);
       await target.parent.create(recursive: true);
 
-      await runWebDavWithRetry<void>(() async {
-        final response = await _openAndSend('GET', uri);
-        final status = response.statusCode;
-        if (status < 200 || status >= 300) {
-          await response.drain<void>();
-          _throwForResponse('GET', response);
-        }
+      await runWebDavWithRetry<void>(
+        () async {
+          final response = await _openAndSend('GET', uri);
+          final status = response.statusCode;
+          if (status < 200 || status >= 300) {
+            await response.drain<void>();
+            _throwForResponse('GET', response);
+          }
 
-        final tmp = File(
-          '$localPath.part.${DateTime.now().microsecondsSinceEpoch}',
-        );
-        IOSink? sink;
-        try {
-          sink = tmp.openWrite();
-          await for (final chunk in response.timeout(_receiveTimeout)) {
-            sink.add(chunk);
-          }
-          await sink.flush();
-          await sink.close();
-          sink = null;
-          await tmp.rename(localPath);
-        } on Object {
+          final tmp = File(
+            '$localPath.part.${DateTime.now().microsecondsSinceEpoch}',
+          );
+          RandomAccessFile? raf;
           try {
-            await sink?.close();
-          } on Object {
-            // 忽略清理异常，保留原始错误。
-          }
-          try {
-            if (await tmp.exists()) {
-              await tmp.delete();
+            raf = await tmp.open(mode: FileMode.write);
+            await for (final chunk in response.timeout(_chunkIdleTimeout)) {
+              await raf.writeFrom(chunk);
             }
+            await raf.flush();
+            await raf.close();
+            raf = null;
+            await tmp.rename(localPath);
           } on Object {
-            // 忽略临时文件清理异常。
+            try {
+              await raf?.close();
+            } on Object {
+              // 忽略清理异常，保留原始错误。
+            }
+            try {
+              if (await tmp.exists()) {
+                await tmp.delete();
+              }
+            } on Object {
+              // 忽略临时文件清理异常。
+            }
+            rethrow;
           }
-          rethrow;
-        }
-      });
+        },
+        retryOnNetworkError: true,
+      );
     } on Object catch (e) {
       throw WebDavException('下载', remotePath, e);
     }

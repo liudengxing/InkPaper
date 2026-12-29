@@ -1745,10 +1745,13 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
                 final errorInfo = stats.errors > 0
                     ? '\n${l10n?.errorsCount(stats.errors) ?? 'Errors: ${stats.errors}'}'
                     : '';
+                final rateLimitInfo = stats.rateLimited
+                    ? '\nWebDAV 服务端触发限流（如坚果云 503），已保留已下载内容；请等待片刻后再次点击恢复，已落盘附件会自动跳过。'
+                    : '';
                 final message =
                     '${l10n?.restoreCompleted ?? 'Restore completed'}\n'
                     '${l10n?.restoredNotesCount(stats.downloaded) ?? 'Restored: ${stats.downloaded} notes'}'
-                    '$videoInfo$deferredInfo$recordingInfo$errorInfo';
+                    '$videoInfo$deferredInfo$recordingInfo$errorInfo$rateLimitInfo';
                 // 恢复结果同样常驻显示在下方卡片里
                 if (stats.errors > 0) {
                   SnackBarUtils.showWarning(

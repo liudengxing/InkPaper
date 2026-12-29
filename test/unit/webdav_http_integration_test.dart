@@ -767,4 +767,57 @@ void main() {
     final idleRequests = server.requests.sublist(requestsBefore);
     expect(idleRequests, <String>['PROPFIND /InkPaper/sync/manifest.json']);
   });
+
+  test(
+      'HTTP-07 downloadFileToPath 跟随跨源 302 下载且剥离 Authorization，GET 不带 Content-Length',
+      () async {
+    String? cdnAuthHeader;
+    int? cdnContentLength;
+    final cdnServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async => cdnServer.close(force: true));
+    final payload = List<int>.generate(4096, (i) => i % 251);
+    cdnServer.listen((HttpRequest req) async {
+      cdnAuthHeader = req.headers.value(HttpHeaders.authorizationHeader);
+      cdnContentLength = req.headers.contentLength;
+      req.response.statusCode = HttpStatus.ok;
+      req.response.headers.contentLength = payload.length;
+      req.response.add(payload);
+      await req.response.close();
+    });
+
+    final originServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async => originServer.close(force: true));
+    int? originGetContentLength;
+    originServer.listen((HttpRequest req) async {
+      originGetContentLength = req.headers.contentLength;
+      req.response.statusCode = HttpStatus.found;
+      req.response.headers.set(
+        HttpHeaders.locationHeader,
+        'http://${cdnServer.address.address}:${cdnServer.port}/signed/img.jpg',
+      );
+      await req.response.close();
+    });
+
+    final client = WebDavService();
+    addTearDown(client.dispose);
+    await client.initialize(
+      WebDavConfig(
+        serverUrl:
+            'http://${originServer.address.address}:${originServer.port}',
+        username: 'alice',
+        password: 'secret-password',
+      ),
+    );
+
+    final outFile = File(p.join(rootA.path, 'redirected.jpg'));
+    await client.downloadFileToPath(
+      '/InkPaper/resources/img.jpg',
+      outFile.path,
+    );
+
+    expect(outFile.readAsBytesSync(), payload);
+    expect(originGetContentLength, -1, reason: 'GET 请求不应携带 Content-Length: 0');
+    expect(cdnContentLength, -1, reason: '跨源重定向后的 GET 不应携带 Content-Length');
+    expect(cdnAuthHeader, isNull, reason: '跨源重定向必须剥离 Basic Authorization');
+  });
 }

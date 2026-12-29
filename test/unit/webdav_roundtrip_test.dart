@@ -134,8 +134,21 @@ class _FakeWebDavService implements WebDavService {
     return List<int>.from(bytes);
   }
 
+  int downloadToPathAttempts = 0;
+  int? failDownloadToPathAfter;
+
   @override
   Future<void> downloadFileToPath(String remotePath, String localPath) async {
+    downloadToPathAttempts++;
+    final limit = failDownloadToPathAfter;
+    if (limit != null && downloadToPathAttempts > limit) {
+      throw WebDavException(
+        '下载',
+        remotePath,
+        'GET HTTP 503 Service Unavailable',
+        statusCode: HttpStatus.serviceUnavailable,
+      );
+    }
     final bytes = files[remotePath];
     if (bytes == null) {
       throw Exception('远程文件不存在：$remotePath');
@@ -529,5 +542,235 @@ void main() {
         restoredPath,
       );
     }
+  });
+
+  test('WEBDAV-08 恢复附件遇到 HTTP 503 限流立即熔断，不再死磕剩余文件且保留已恢复内容', () async {
+    useMachine(rootA, dbA);
+    final dirA = Directory(p.join(rootA.path, 'images'))
+      ..createSync(recursive: true);
+    for (var i = 0; i < 4; i++) {
+      final f = File(p.join(dirA.path, 'img_$i.png'))
+        ..writeAsBytesSync(<int>[..._tinyPng, i]);
+      await DatabaseService().saveNote(
+        Note(
+          id: 'note-rl-$i',
+          content: '图 $i ![](${_asFileUri(f.path)})',
+          createdAt: DateTime(2026, 2, i + 1),
+          updatedAt: DateTime(2026, 2, i + 1),
+        ),
+      );
+    }
+
+    final backupStats = await WebDavSyncEngine(dav, DatabaseService()).backup();
+    expect(backupStats.resourceUploaded, 4);
+
+    useMachine(rootB, dbB);
+    dav.downloadToPathAttempts = 0;
+    dav.failDownloadToPathAfter = 1; // 第 1 张成功，第 2 张触发 503 限流
+
+    final restoreStats =
+        await WebDavSyncEngine(dav, DatabaseService()).restore();
+    expect(restoreStats.rateLimited, isTrue);
+    expect(restoreStats.resourceRestored, 1);
+    expect(restoreStats.errors, 3, reason: '剩余 3 张计入未完成错误，但立刻熔断');
+    expect(
+      dav.downloadToPathAttempts,
+      2,
+      reason: '第 2 张触发 503 后必须立即熔断，不得继续请求第 3/4 张',
+    );
+    // 笔记本身仍成功合并落库
+    expect((await DatabaseService().getNotes()).length, 4);
+  });
+
+  test('WEBDAV-09 达到阈值时图片打包进不可变 ZIP 分包，换机恢复整包下载解压且校验 SHA-1', () async {
+    useMachine(rootA, dbA);
+    final dirA = Directory(p.join(rootA.path, 'images'))
+      ..createSync(recursive: true);
+    final expectedByNoteId = <String, List<int>>{};
+    for (var i = 0; i < 4; i++) {
+      final payload = <int>[..._tinyPng, 0x10 + i, 0x20 + i];
+      final f = File(p.join(dirA.path, 'bundle_$i.png'))
+        ..writeAsBytesSync(payload);
+      final noteId = 'note-bundle-$i';
+      expectedByNoteId[noteId] = payload;
+      await DatabaseService().saveNote(
+        Note(
+          id: noteId,
+          content: '分包图 $i ![](${_asFileUri(f.path)})',
+          createdAt: DateTime(2026, 3, i + 1),
+          updatedAt: DateTime(2026, 3, i + 1),
+        ),
+      );
+    }
+
+    final engineA = WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 3,
+    );
+    final backupStats = await engineA.backup();
+    expect(backupStats.resourceUploaded, 4);
+    expect(backupStats.errors, 0);
+
+    final bundleUploads = dav.uploads
+        .where((u) => u.contains('/resources/bundles/bundle_'))
+        .toList();
+    final singleResourceUploads = dav.uploads
+        .where(
+          (u) =>
+              u.contains('/resources/') && !u.contains('/resources/bundles/'),
+        )
+        .toList();
+    expect(bundleUploads.length, 1, reason: '4 张小图应合并为 1 次 ZIP 分包上传');
+    expect(singleResourceUploads, isEmpty);
+
+    // 换机恢复：仅 1 次 downloadFileToPath（整包 ZIP）即可还原全部 4 张图
+    useMachine(rootB, dbB);
+    dav.downloadToPathAttempts = 0;
+    dav.failDownloadToPathAfter = null;
+    final restoreStats = await WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 3,
+    ).restore();
+    expect(restoreStats.resourceRestored, 4);
+    expect(restoreStats.errors, 0);
+    expect(dav.downloadToPathAttempts, 1, reason: '恢复 4 张打包图片只需下载 1 个 ZIP');
+
+    for (final entry in expectedByNoteId.entries) {
+      final restored = await DatabaseService().getNoteById(entry.key);
+      expect(restored, isNotNull);
+      final localPath = _localPathFromContent(restored!.content);
+      expect(p.isWithin(rootB.path, localPath), isTrue);
+      expect(File(localPath).readAsBytesSync(), entry.value);
+    }
+  });
+
+  test('WEBDAV-10 后续增量新增少量图片复用旧不可变分包，仅单文件上传新图', () async {
+    useMachine(rootA, dbA);
+    final dirA = Directory(p.join(rootA.path, 'images'))
+      ..createSync(recursive: true);
+    for (var i = 0; i < 3; i++) {
+      final f = File(p.join(dirA.path, 'init_$i.png'))
+        ..writeAsBytesSync(<int>[..._tinyPng, 0x30 + i]);
+      await DatabaseService().saveNote(
+        Note(
+          id: 'note-inc-$i',
+          content: '初批 $i ![](${_asFileUri(f.path)})',
+          createdAt: DateTime(2026, 4, i + 1),
+          updatedAt: DateTime(2026, 4, i + 1),
+        ),
+      );
+    }
+
+    final engine1 = WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 3,
+    );
+    expect((await engine1.backup()).errors, 0);
+    final uploadsAfterFirst = dav.uploads.length;
+
+    // 增量新增 1 张新图（低于阈值 3）：不重打旧包，只单文件上传新图 + 更新 notes.json
+    final addedFile = File(p.join(dirA.path, 'delta_new.png'))
+      ..writeAsBytesSync(<int>[..._tinyPng, 0x99]);
+    await DatabaseService().saveNote(
+      Note(
+        id: 'note-inc-new',
+        content: '增量新图 ![](${_asFileUri(addedFile.path)})',
+        createdAt: DateTime(2026, 4, 10),
+        updatedAt: DateTime(2026, 4, 10),
+      ),
+    );
+
+    final engine2 = WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 3,
+    );
+    final secondStats = await engine2.backup();
+    expect(secondStats.errors, 0);
+    expect(secondStats.resourceSkipped, 3, reason: '旧分包里的 3 张图必须直接复用跳过');
+    expect(secondStats.resourceUploaded, 1, reason: '只上传 1 张新增图片');
+
+    final secondUploads = dav.uploads.sublist(uploadsAfterFirst);
+    expect(
+      secondUploads.where((u) => u.contains('/resources/bundles/')),
+      isEmpty,
+      reason: '已有不可变分包不得重新打包或重传',
+    );
+    expect(
+      secondUploads.where((u) => u.contains('/resources/')).length,
+      1,
+    );
+
+    // 换机恢复：1 次 ZIP 分包 + 1 次增量单文件，全部 4 张图完整还原
+    useMachine(rootB, dbB);
+    dav.downloadToPathAttempts = 0;
+    final restoreStats = await WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 3,
+    ).restore();
+    expect(restoreStats.resourceRestored, 4);
+    expect(restoreStats.errors, 0);
+    expect(dav.downloadToPathAttempts, 2);
+  });
+
+  test('WEBDAV-11 旧单文件备份无 bundle 字段仍完全兼容，超阈值大图与视频走独立文件', () async {
+    useMachine(rootA, dbA);
+    final dirA = Directory(p.join(rootA.path, 'images'))
+      ..createSync(recursive: true);
+    final small1 = File(p.join(dirA.path, 's1.png'))
+      ..writeAsBytesSync(<int>[..._tinyPng, 1]);
+    final small2 = File(p.join(dirA.path, 's2.png'))
+      ..writeAsBytesSync(<int>[..._tinyPng, 2]);
+    final largeImg = File(p.join(dirA.path, 'big.png'))
+      ..writeAsBytesSync(List<int>.filled(2048, 7));
+
+    await DatabaseService().saveNote(
+      Note(
+        id: 'note-mix',
+        content:
+            '![](${_asFileUri(small1.path)})\n![](${_asFileUri(small2.path)})\n![](${_asFileUri(largeImg.path)})',
+        createdAt: DateTime(2026, 5),
+        updatedAt: DateTime(2026, 5),
+      ),
+    );
+
+    final engine = WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 2,
+      maxBundledSingleAssetBytes: 1024, // 大于 1KB 走独立文件
+    );
+    final stats = await engine.backup();
+    expect(stats.resourceUploaded, 3);
+    expect(
+      dav.uploads.where((u) => u.contains('/resources/bundles/')).length,
+      1,
+    );
+    expect(
+      dav.uploads
+          .where(
+            (u) =>
+                u.contains('/resources/') && !u.contains('/resources/bundles/'),
+          )
+          .length,
+      1,
+      reason: '超过单文件上限的大图应走独立文件上传',
+    );
+
+    useMachine(rootB, dbB);
+    dav.downloadToPathAttempts = 0;
+    final restored = await WebDavSyncEngine(
+      dav,
+      DatabaseService(),
+      assetBundleThreshold: 2,
+      maxBundledSingleAssetBytes: 1024,
+    ).restore();
+    expect(restored.resourceRestored, 3);
+    expect(restored.errors, 0);
+    expect(dav.downloadToPathAttempts, 2, reason: '1 个 ZIP 包 + 1 个独立大图');
   });
 }

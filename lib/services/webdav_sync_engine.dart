@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -139,6 +141,80 @@ class SyncStats {
       '删除: $deleted, 冲突: $conflicts, 错误: $errors)';
 }
 
+final RegExp _backupBundleNamePattern = RegExp(r'^bundle_[a-f0-9]{16}\.zip$');
+final RegExp _backupBundleEntryPattern =
+    RegExp(r'^[a-f0-9]{40}\.[a-z0-9]{1,8}$');
+
+Uint8List _encodeBackupResourceBundleZip(
+  List<({String entryName, String localPath})> items,
+) {
+  final archive = Archive();
+  for (final item in items) {
+    final bytes = File(item.localPath).readAsBytesSync();
+    archive.addFile(
+      ArchiveFile.noCompress(item.entryName, bytes.length, bytes),
+    );
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+}
+
+Set<String> _extractBackupResourceBundleToTargets(
+  ({
+    String zipPath,
+    Map<String, List<String>> entryTargets,
+    int maxEntryBytes,
+  }) input,
+) {
+  final zipBytes = File(input.zipPath).readAsBytesSync();
+  final archive = ZipDecoder().decodeBytes(zipBytes);
+  final extractedTargets = <String>{};
+  for (final file in archive) {
+    if (!file.isFile) {
+      continue;
+    }
+    final entryName = p.basename(file.name);
+    if (!_backupBundleEntryPattern.hasMatch(entryName)) {
+      continue;
+    }
+    final targets = input.entryTargets[entryName];
+    if (targets == null || targets.isEmpty) {
+      continue;
+    }
+    final raw = file.content as List<int>;
+    if (raw.isEmpty || raw.length > input.maxEntryBytes) {
+      continue;
+    }
+    final expectedDigest = entryName.substring(0, 40);
+    if (sha1.convert(raw).toString() != expectedDigest) {
+      continue;
+    }
+    for (final targetPath in targets) {
+      final targetFile = File(targetPath);
+      if (!targetFile.existsSync() || targetFile.lengthSync() != raw.length) {
+        targetFile.parent.createSync(recursive: true);
+        final tmp = File(
+          '$targetPath.tmp.${DateTime.now().microsecondsSinceEpoch}',
+        );
+        try {
+          tmp.writeAsBytesSync(raw, flush: true);
+          tmp.renameSync(targetPath);
+        } on Object {
+          try {
+            if (tmp.existsSync()) {
+              tmp.deleteSync();
+            }
+          } on Object {
+            // 忽略临时文件清理失败。
+          }
+          rethrow;
+        }
+      }
+      extractedTargets.add(targetPath);
+    }
+  }
+  return extractedTargets;
+}
+
 class _WebDavResourceRecord {
   const _WebDavResourceRecord({
     required this.originalPath,
@@ -147,6 +223,8 @@ class _WebDavResourceRecord {
     required this.source,
     this.isVideo = false,
     this.sizeBytes = 0,
+    this.bundle,
+    this.bundleEntry,
   });
 
   factory _WebDavResourceRecord.fromJson(Map<String, dynamic> json) =>
@@ -159,6 +237,8 @@ class _WebDavResourceRecord {
         // sizeBytes 为 0 时界面不展示体积。
         isVideo: json['isVideo'] as bool? ?? false,
         sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
+        bundle: json['bundle']?.toString(),
+        bundleEntry: json['bundleEntry']?.toString(),
       );
 
   final String originalPath;
@@ -172,6 +252,12 @@ class _WebDavResourceRecord {
   /// 文件字节数；0 表示旧备份未记录。
   final int sizeBytes;
 
+  /// 可选：批量备份时归属的不可变 ZIP 分包名（位于 `resources/bundles/`）。
+  final String? bundle;
+
+  /// 可选：在 [bundle] ZIP 内的内容寻址条目名（`<sha1>.<ext>`）。
+  final String? bundleEntry;
+
   Map<String, dynamic> toJson() => {
         'originalPath': originalPath,
         'webdavPath': webdavPath,
@@ -179,9 +265,18 @@ class _WebDavResourceRecord {
         'source': source,
         'isVideo': isVideo,
         'sizeBytes': sizeBytes,
+        if (bundle != null && bundle!.isNotEmpty) 'bundle': bundle,
+        if (bundleEntry != null && bundleEntry!.isNotEmpty)
+          'bundleEntry': bundleEntry,
       };
 
   bool get isValid => originalPath.isNotEmpty && webdavPath.isNotEmpty;
+
+  bool get hasValidBundle =>
+      bundle != null &&
+      bundleEntry != null &&
+      _backupBundleNamePattern.hasMatch(bundle!) &&
+      _backupBundleEntryPattern.hasMatch(bundleEntry!);
 
   /// 是否是视频资源：新记录看标记，旧记录按扩展名兜底。
   bool get videoLike => MediaPaths.isVideoAttachment(
@@ -189,6 +284,38 @@ class _WebDavResourceRecord {
         filename: filename,
         markedVideo: isVideo,
       );
+}
+
+class _PendingBundleMedia {
+  const _PendingBundleMedia({
+    required this.originalPath,
+    required this.remoteName,
+    required this.remotePath,
+    required this.filename,
+    required this.source,
+    required this.sizeBytes,
+    required this.local,
+  });
+
+  final String originalPath;
+  final String remoteName;
+  final String remotePath;
+  final String filename;
+  final String source;
+  final int sizeBytes;
+  final _LocalMediaFile local;
+}
+
+class _PendingRestoreResource {
+  const _PendingRestoreResource({
+    required this.record,
+    required this.action,
+    required this.targetPath,
+  });
+
+  final _WebDavResourceRecord record;
+  final RestoreAttachmentAction action;
+  final String targetPath;
 }
 
 /// 一次备份里资源的来源与体积。
@@ -352,10 +479,19 @@ class WebDavSyncEngine {
     this._databaseService, {
     String? memosBaseUrl,
     String? memosToken,
+    int assetBundleThreshold = 10,
+    int maxAssetBundleBytes = 16 * 1024 * 1024,
+    int maxBundledSingleAssetBytes = 2 * 1024 * 1024,
   })  : _memosBaseUrl = memosBaseUrl,
-        _memosToken = memosToken;
+        _memosToken = memosToken,
+        _assetBundleThreshold = assetBundleThreshold,
+        _maxAssetBundleBytes = maxAssetBundleBytes,
+        _maxBundledSingleAssetBytes = maxBundledSingleAssetBytes;
   final WebDavService _webdavService;
   final DatabaseService _databaseService;
+  final int _assetBundleThreshold;
+  final int _maxAssetBundleBytes;
+  final int _maxBundledSingleAssetBytes;
 
   /// Memos 服务器地址与 token，用于把服务端附件取回来一起备份。
   ///
@@ -680,11 +816,44 @@ class WebDavSyncEngine {
     return deduped.notes;
   }
 
+  /// 读取远端既有 `notes.json` 中仍然有效的分包归属映射（`bundleEntry -> bundleName`），
+  /// 使已打进不可变 ZIP 包的图片在后续备份里直接复用，无需拆包或重传。
+  Future<Map<String, String>> _loadExistingBundledEntries(
+    String notesPath,
+    Set<String> existingBundleNames,
+  ) async {
+    if (existingBundleNames.isEmpty) {
+      return const <String, String>{};
+    }
+    try {
+      final raw = await _webdavService.downloadFile(notesPath);
+      if (raw.isEmpty) {
+        return const <String, String>{};
+      }
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) {
+        return const <String, String>{};
+      }
+      final records = _parseResourceManifest(decoded['resourceManifest']);
+      final map = <String, String>{};
+      for (final record in records) {
+        if (record.hasValidBundle &&
+            existingBundleNames.contains(record.bundle)) {
+          map.putIfAbsent(record.bundleEntry!, () => record.bundle!);
+        }
+      }
+      return map;
+    } on Object {
+      return const <String, String>{};
+    }
+  }
+
   /// 同步图片与视频资源，返回可恢复的资源清单。
   ///
   /// 视频和图片走同一条内容寻址通道：本地有副本就流式算 sha1，远端同名即
-  /// 同内容 → 本次直接跳过。因此「超过 Memos 32MB 上限、传不上服务器」的
-  /// 视频照样能进 WebDAV 备份，第二次备份也不会重传。
+  /// 同内容 → 本次直接跳过。新增的小图片数量达到 [_assetBundleThreshold] 时，
+  /// 按 [_maxAssetBundleBytes]（默认 16MB）打成不可变 ZIP 包上传到
+  /// `resources/bundles/`，大幅减少 WebDAV 请求次数、降低限流概率。
   Future<List<_WebDavResourceRecord>> _syncResources(List<Note> notes) async {
     final config = _webdavService.config;
     if (config == null) {
@@ -695,60 +864,219 @@ class WebDavSyncEngine {
     }
 
     final resourcesPath = '${config.fullSyncPath}resources/';
+    final bundlesPath = '${resourcesPath}bundles/';
+    final notesPath = '${config.fullSyncPath}notes.json';
     final counters = _ResourceSyncCounters();
     final manifest = <String, _WebDavResourceRecord>{};
+    final pendingBundle = <_PendingBundleMedia>[];
+    var rateLimited = false;
 
     // 每次备份重新扫描本地图片目录，避免用到过期的文件索引
     _localImageNameIndex = null;
     _digestCache.clear();
 
-    // 先把远端 resources/ 目录列一次，后续靠内存集合判断「是否已备份过」。
-    // 逐个调 exists() 会让每张图都 readDir 一次父目录，几十张图就能把备份
-    // 卡住好几分钟（坚果云这类服务单次目录请求很慢）。
+    // 先把远端 resources/ 与 resources/bundles/ 目录各列一次，后续靠内存集合去重。
     final existingResourceNames = await _listResourceNames(resourcesPath);
+    final existingBundleNames = await _listResourceNames(bundlesPath);
+    final existingBundledEntries = await _loadExistingBundledEntries(
+      notesPath,
+      existingBundleNames,
+    );
 
     // 服务端资源路径（`/o/r/<uid>`）没有扩展名，靠 resourceList 里的真实
     // 文件名把扩展名补齐：否则同一段 mov 视频会因正文通道猜成 mp4 而存成两份。
     final resourceFileNames = _resourceFileNameIndex(notes);
 
-    for (final note in notes) {
-      for (final resource in note.resourceList) {
-        final resourcePath = _resourcePathFromResource(resource);
-        if (resourcePath == null ||
-            resourcePath.isEmpty ||
-            manifest.containsKey(resourcePath)) {
-          continue;
+    try {
+      for (final note in notes) {
+        if (rateLimited) {
+          break;
         }
-        final record = await _backupMedia(
-          originalPath: resourcePath,
-          filename: resource['filename']?.toString(),
-          isVideo: MemosContentHelper.isVideoResource(resource) ||
-              MediaPaths.isVideoPath(resourcePath),
-          source: 'resourceList',
-          resourcesPath: resourcesPath,
-          existingNames: existingResourceNames,
-          counters: counters,
-        );
-        if (record != null) {
-          manifest.putIfAbsent(resourcePath, () => record);
+        for (final resource in note.resourceList) {
+          if (rateLimited) {
+            break;
+          }
+          final resourcePath = _resourcePathFromResource(resource);
+          if (resourcePath == null ||
+              resourcePath.isEmpty ||
+              manifest.containsKey(resourcePath)) {
+            continue;
+          }
+          final record = await _backupMedia(
+            originalPath: resourcePath,
+            filename: resource['filename']?.toString(),
+            isVideo: MemosContentHelper.isVideoResource(resource) ||
+                MediaPaths.isVideoPath(resourcePath),
+            source: 'resourceList',
+            resourcesPath: resourcesPath,
+            existingNames: existingResourceNames,
+            existingBundledEntries: existingBundledEntries,
+            pendingBundle: pendingBundle,
+            counters: counters,
+            onRateLimited: () => rateLimited = true,
+          );
+          if (record != null) {
+            manifest.putIfAbsent(resourcePath, () => record);
+          }
+        }
+
+        for (final media in _extractMarkdownMedia(note.content)) {
+          if (rateLimited) {
+            break;
+          }
+          if (manifest.containsKey(media.path)) {
+            continue;
+          }
+          final record = await _backupMedia(
+            originalPath: media.path,
+            filename: resourceFileNames[media.path],
+            isVideo: media.isVideo,
+            source: 'markdown',
+            resourcesPath: resourcesPath,
+            existingNames: existingResourceNames,
+            existingBundledEntries: existingBundledEntries,
+            pendingBundle: pendingBundle,
+            counters: counters,
+            onRateLimited: () => rateLimited = true,
+          );
+          if (record != null) {
+            manifest.putIfAbsent(media.path, () => record);
+          }
         }
       }
 
-      for (final media in _extractMarkdownMedia(note.content)) {
-        if (manifest.containsKey(media.path)) {
-          continue;
+      if (pendingBundle.isNotEmpty && !rateLimited) {
+        // 按内容寻址名去重：多条笔记引用同一张图时，ZIP 内只打包一份。
+        final uniqueByRemoteName = <String, _PendingBundleMedia>{};
+        for (final item in pendingBundle) {
+          uniqueByRemoteName.putIfAbsent(item.remoteName, () => item);
         }
-        final record = await _backupMedia(
-          originalPath: media.path,
-          filename: resourceFileNames[media.path],
-          isVideo: media.isVideo,
-          source: 'markdown',
-          resourcesPath: resourcesPath,
-          existingNames: existingResourceNames,
-          counters: counters,
-        );
-        if (record != null) {
-          manifest.putIfAbsent(media.path, () => record);
+
+        if (uniqueByRemoteName.length >= _assetBundleThreshold) {
+          // 达到分包阈值：按 maxAssetBundleBytes 切分成不可变 ZIP 包上传。
+          final chunks = <List<_PendingBundleMedia>>[];
+          var currentChunk = <_PendingBundleMedia>[];
+          var currentBytes = 0;
+          for (final item in uniqueByRemoteName.values) {
+            if (currentChunk.isNotEmpty &&
+                currentBytes + item.sizeBytes > _maxAssetBundleBytes) {
+              chunks.add(currentChunk);
+              currentChunk = <_PendingBundleMedia>[];
+              currentBytes = 0;
+            }
+            currentChunk.add(item);
+            currentBytes += item.sizeBytes;
+          }
+          if (currentChunk.isNotEmpty) {
+            chunks.add(currentChunk);
+          }
+
+          final uploadedBundleByEntry = <String, String>{};
+          for (final chunk in chunks) {
+            if (rateLimited) {
+              break;
+            }
+            final sortedNames = chunk.map((e) => e.remoteName).toList()..sort();
+            final bundleHash = sha1
+                .convert(utf8.encode(sortedNames.join('\n')))
+                .toString()
+                .substring(0, 16);
+            final bundleName = 'bundle_$bundleHash.zip';
+            final bundleRemotePath = '$bundlesPath$bundleName';
+            try {
+              if (!existingBundleNames.contains(bundleName)) {
+                final encodeInput = <({String entryName, String localPath})>[
+                  for (final item in chunk)
+                    (
+                      entryName: item.remoteName,
+                      localPath: item.local.file.path,
+                    ),
+                ];
+                final zipBytes = await Isolate.run(
+                  () => _encodeBackupResourceBundleZip(encodeInput),
+                );
+                await _webdavService.uploadBinaryFile(
+                  bundleRemotePath,
+                  zipBytes,
+                );
+                existingBundleNames.add(bundleName);
+              }
+              for (final item in chunk) {
+                uploadedBundleByEntry[item.remoteName] = bundleName;
+              }
+            } on Object catch (e) {
+              if (_isRateLimitException(e)) {
+                rateLimited = true;
+              }
+              counters.recordError('附件包上传失败 $bundleName: $e');
+            }
+          }
+
+          for (final item in pendingBundle) {
+            final bundleName = uploadedBundleByEntry[item.remoteName];
+            if (bundleName == null) {
+              continue;
+            }
+            manifest.putIfAbsent(
+              item.originalPath,
+              () => _WebDavResourceRecord(
+                originalPath: item.originalPath,
+                webdavPath: item.remotePath,
+                filename: item.filename,
+                source: item.source,
+                sizeBytes: item.sizeBytes,
+                bundle: bundleName,
+                bundleEntry: item.remoteName,
+              ),
+            );
+            counters.recordUpload(isVideo: false);
+          }
+        } else {
+          // 少量新增图片不打新包，直接增量上传独立文件。
+          for (final item in pendingBundle) {
+            if (rateLimited) {
+              break;
+            }
+            try {
+              if (!existingResourceNames.contains(item.remoteName)) {
+                await _webdavService.uploadFileFromPath(
+                  item.remotePath,
+                  item.local.file.path,
+                );
+                existingResourceNames.add(item.remoteName);
+                counters.recordUpload(isVideo: false);
+              } else {
+                counters.recordSkip(isVideo: false);
+              }
+              manifest.putIfAbsent(
+                item.originalPath,
+                () => _WebDavResourceRecord(
+                  originalPath: item.originalPath,
+                  webdavPath: item.remotePath,
+                  filename: item.filename,
+                  source: item.source,
+                  sizeBytes: item.sizeBytes,
+                ),
+              );
+            } on Object catch (e) {
+              if (_isRateLimitException(e)) {
+                rateLimited = true;
+              }
+              counters.recordError('图片上传失败 ${item.originalPath}: $e');
+            }
+          }
+        }
+      }
+    } finally {
+      for (final item in pendingBundle) {
+        if (item.local.temporary) {
+          try {
+            if (await item.local.file.exists()) {
+              await item.local.file.delete();
+            }
+          } on Object {
+            // 临时文件清理失败不影响结果。
+          }
         }
       }
     }
@@ -762,6 +1090,7 @@ class WebDavSyncEngine {
       errorSamples: [..._stats.errorSamples, ...counters.errorSamples],
       videoUploaded: _stats.videoUploaded + counters.videoUploaded,
       videoSkipped: _stats.videoSkipped + counters.videoSkipped,
+      rateLimited: _stats.rateLimited || rateLimited,
     );
 
     return manifest.values.where((record) => record.isValid).toList();
@@ -923,6 +1252,18 @@ class WebDavSyncEngine {
         );
         restored++;
       } on Object catch (e) {
+        if (_isRateLimitException(e)) {
+          final remaining = manifest.length - i;
+          _stats = _stats.copyWith(
+            errors: _stats.errors + remaining,
+            rateLimited: true,
+            errorSamples: [
+              ..._stats.errorSamples,
+              'WebDAV 限流，已暂停剩余 $remaining 段录音恢复',
+            ],
+          );
+          break;
+        }
         _stats = _stats.copyWith(
           errors: _stats.errors + 1,
           errorSamples: [
@@ -946,11 +1287,8 @@ class WebDavSyncEngine {
     return digest.toString();
   }
 
-  /// 备份单个媒体（图片或视频）并返回它在恢复清单里的记录。
-  ///
-  /// 全程按「文件」处理而不是「字节」：视频几百 MB，整块读进内存会直接把
-  /// App 撑崩。内容寻址名也用流式 sha1 计算，和 [contentAddressedAttachmentName]
-  /// 产出的名字一致，所以图片与视频在远端是同一个命名空间、同一套去重。
+  /// 备份单个媒体（图片或视频）并返回它在恢复清单里的记录；
+  /// 若该文件为待批量打包的新增小图片，则暂存到 [pendingBundle] 并返回 `null`。
   Future<_WebDavResourceRecord?> _backupMedia({
     required String originalPath,
     required String? filename,
@@ -958,9 +1296,13 @@ class WebDavSyncEngine {
     required String source,
     required String resourcesPath,
     required Set<String> existingNames,
+    required Map<String, String> existingBundledEntries,
+    required List<_PendingBundleMedia> pendingBundle,
     required _ResourceSyncCounters counters,
+    VoidCallback? onRateLimited,
   }) async {
     _LocalMediaFile? local;
+    var ownedByPendingBundle = false;
     try {
       local = await _materializeMedia(originalPath, isVideo: isVideo);
       if (local == null) {
@@ -985,34 +1327,78 @@ class WebDavSyncEngine {
         extension,
       );
       final remotePath = '$resourcesPath$remoteName';
-      final record = _WebDavResourceRecord(
-        originalPath: originalPath,
-        webdavPath: remotePath,
-        filename: filename?.isNotEmpty ?? false ? filename! : remoteName,
-        source: source,
-        isVideo: isVideo,
-        sizeBytes: size,
-      );
+      final resolvedFilename =
+          filename?.isNotEmpty ?? false ? filename! : remoteName;
 
-      // 内容寻址后，远端同名即同内容，已经备份过就跳过（增量就靠这一步）
+      // 1. 远端独立文件已存在：直接跳过上传（增量去重）。
       if (existingNames.contains(remoteName)) {
         counters.recordSkip(isVideo: isVideo);
-        return record;
+        return _WebDavResourceRecord(
+          originalPath: originalPath,
+          webdavPath: remotePath,
+          filename: resolvedFilename,
+          source: source,
+          isVideo: isVideo,
+          sizeBytes: size,
+        );
+      }
+
+      // 2. 已归属远端某个现存不可变 ZIP 分包：直接复用旧包，无需重打重传。
+      final existingBundle = existingBundledEntries[remoteName];
+      if (existingBundle != null) {
+        counters.recordSkip(isVideo: isVideo);
+        return _WebDavResourceRecord(
+          originalPath: originalPath,
+          webdavPath: remotePath,
+          filename: resolvedFilename,
+          source: source,
+          isVideo: isVideo,
+          sizeBytes: size,
+          bundle: existingBundle,
+          bundleEntry: remoteName,
+        );
+      }
+
+      // 3. 新增小图片先进入批量分包候选队列（视频与超大文件仍走独立流式上传）。
+      if (!isVideo && size > 0 && size <= _maxBundledSingleAssetBytes) {
+        pendingBundle.add(
+          _PendingBundleMedia(
+            originalPath: originalPath,
+            remoteName: remoteName,
+            remotePath: remotePath,
+            filename: resolvedFilename,
+            source: source,
+            sizeBytes: size,
+            local: local,
+          ),
+        );
+        ownedByPendingBundle = true;
+        return null;
       }
 
       await _webdavService.uploadFileFromPath(remotePath, local.file.path);
       existingNames.add(remoteName);
       counters.recordUpload(isVideo: isVideo);
-      return record;
+      return _WebDavResourceRecord(
+        originalPath: originalPath,
+        webdavPath: remotePath,
+        filename: resolvedFilename,
+        source: source,
+        isVideo: isVideo,
+        sizeBytes: size,
+      );
     } on Object catch (e) {
+      if (_isRateLimitException(e)) {
+        onRateLimited?.call();
+      }
       counters.recordError(
         '${isVideo ? '视频' : '图片'}上传失败 $originalPath: $e',
       );
       return null;
     } finally {
-      // 只为这一趟上传临时落盘的文件，结束就删，不占用户空间
+      // 只为这一趟上传临时落盘的文件，结束就删；已交给分包队列的由队列统一清理。
       final temporary = local;
-      if (temporary != null && temporary.temporary) {
+      if (!ownedByPendingBundle && temporary != null && temporary.temporary) {
         try {
           if (await temporary.file.exists()) {
             await temporary.file.delete();
@@ -1475,6 +1861,14 @@ class WebDavSyncEngine {
         .toList();
   }
 
+  static bool _isRateLimitException(Object error) {
+    if (error is WebDavException) {
+      return error.statusCode == HttpStatus.tooManyRequests ||
+          error.statusCode == HttpStatus.serviceUnavailable;
+    }
+    return false;
+  }
+
   Future<
       ({
         Map<String, String> pathMap,
@@ -1485,81 +1879,230 @@ class WebDavSyncEngine {
     void Function(double progress, String message)? onProgress,
   }) async {
     final appDir = await getAppDataDirectory();
-    final imagesDir = Directory('${appDir.path}/images');
+    final imagesDir = Directory(p.join(appDir.path, 'images'));
     if (!await imagesDir.exists()) {
       await imagesDir.create(recursive: true);
     }
 
+    final config = _webdavService.config;
+    final bundlesPath =
+        config == null ? null : '${config.fullSyncPath}resources/bundles/';
     final restoredPathMap = <String, String>{};
+    final errorSamples = <String>[];
     var errorCount = 0;
     var videoRestored = 0;
     var resourceRestored = 0;
+    var rateLimited = false;
+    var completed = 0;
+    final total = manifest.length;
 
-    for (var i = 0; i < manifest.length; i++) {
-      final record = manifest[i];
-      try {
-        final action = restoreActionFor(record.originalPath);
-        if (action == RestoreAttachmentAction.skipExternal) {
-          // 外链图（非本服务器附件）保持 URL 原样，不落地成本地路径，
-          // 否则正文会和其它设备不一致。
-          continue;
-        }
-        if (action == RestoreAttachmentAction.cacheServerCopy) {
-          // 服务端视频不落离线副本：正文里仍是 `/o/r/<uid>`，播放直接流式
-          // 拉服务器；落一份几十 MB 的副本既不会被播放器用到，又白占空间。
-          // 真正需要经 WebDAV 恢复的是「传不上服务器」的本地视频（下面这支）。
-          if (record.videoLike) {
-            continue;
-          }
-          // 服务器上的图/视频：正文保持 `/file/attachments/...` 不变，只把二进制
-          // 落到附件缓存目录（`images/memos_*`）。渲染时 AttachmentCache 优先
-          // 读本地副本，服务器不可达也能看图；正文与服务端保持一致，
-          // 多设备同步不会互相污染。
-          final cacheFile = File(
-            '${imagesDir.path}/${localFileNameForAttachment(record.originalPath)}',
-          );
-          if (!await cacheFile.exists()) {
-            // 流式落盘：视频几十上百 MB，整块 read 会直接吃光内存
-            await _webdavService.downloadFileToPath(
-              record.webdavPath,
-              cacheFile.path,
-            );
-            unawaited(ThumbCache.instance.ensure(cacheFile.path));
-          }
-          resourceRestored++;
-          if (record.videoLike) {
-            videoRestored++;
-          }
-        } else {
-          final localName = _restoredLocalFileName(record);
-          final localFile = File('${imagesDir.path}/$localName');
-          if (!await localFile.exists() || await localFile.length() == 0) {
-            await _webdavService.downloadFileToPath(
-              record.webdavPath,
-              localFile.path,
-            );
-            // 视频也在这里生首帧：落地后信息流/详情页直接有封面
-            unawaited(ThumbCache.instance.ensure(localFile.path));
-          }
-          restoredPathMap[record.originalPath] = toLocalFileUri(localFile.path);
-          resourceRestored++;
-          if (record.videoLike) {
-            videoRestored++;
-          }
-        }
-      } on Object catch (e) {
-        errorCount++;
-        debugPrint('WebDAV 恢复：附件失败 ${record.originalPath} [$e]');
+    void markSuccess(_PendingRestoreResource item, {required bool isNew}) {
+      if (item.action == RestoreAttachmentAction.materialize) {
+        restoredPathMap[item.record.originalPath] =
+            toLocalFileUri(item.targetPath);
       }
-
-      onProgress?.call(
-        manifest.isEmpty ? 1 : (i + 1) / manifest.length,
-        '恢复附件 ${i + 1}/${manifest.length}',
-      );
+      resourceRestored++;
+      if (item.record.videoLike) {
+        videoRestored++;
+      }
+      if (isNew) {
+        unawaited(ThumbCache.instance.ensure(item.targetPath));
+      }
     }
 
-    if (errorCount > 0) {
-      _stats = _stats.copyWith(errors: _stats.errors + errorCount);
+    // 1. 预扫清单：外链 / 服务端视频直接跳过，本地已落盘的非空文件零网络跳过；
+    //    剩余待下载项按「归属分包」与「独立单文件」分流。
+    final bundledGroups = <String, List<_PendingRestoreResource>>{};
+    final standaloneItems = <_PendingRestoreResource>[];
+
+    for (final record in manifest) {
+      final action = restoreActionFor(record.originalPath);
+      if (action == RestoreAttachmentAction.skipExternal ||
+          (action == RestoreAttachmentAction.cacheServerCopy &&
+              record.videoLike)) {
+        completed++;
+        continue;
+      }
+
+      final targetPath = action == RestoreAttachmentAction.cacheServerCopy
+          ? p.join(
+              imagesDir.path,
+              localFileNameForAttachment(record.originalPath),
+            )
+          : p.join(imagesDir.path, _restoredLocalFileName(record));
+
+      final targetFile = File(targetPath);
+      final pending = _PendingRestoreResource(
+        record: record,
+        action: action,
+        targetPath: targetPath,
+      );
+      if (await targetFile.exists() && await targetFile.length() > 0) {
+        markSuccess(pending, isNew: false);
+        completed++;
+        continue;
+      }
+
+      if (bundlesPath != null && record.hasValidBundle) {
+        bundledGroups
+            .putIfAbsent(record.bundle!, () => <_PendingRestoreResource>[])
+            .add(pending);
+      } else {
+        standaloneItems.add(pending);
+      }
+    }
+
+    if (completed > 0 && total > 0) {
+      onProgress?.call(completed / total, '恢复附件 $completed/$total');
+    }
+
+    // 2. 优先按不可变 ZIP 分包批量恢复：1 次 GET 可在后台 Isolate 校验并解压几十张图。
+    if (bundledGroups.isNotEmpty && bundlesPath != null) {
+      final tempDir = await getTemporaryDirectory();
+      var bundleIdx = 0;
+      final bundleEntries = bundledGroups.entries.toList();
+
+      for (var g = 0; g < bundleEntries.length; g++) {
+        final bundleName = bundleEntries[g].key;
+        final group = bundleEntries[g].value;
+        bundleIdx++;
+        onProgress?.call(
+          total == 0 ? 1 : completed / total,
+          '下载附件包 $bundleIdx/${bundleEntries.length}（${group.length} 个文件）…',
+        );
+
+        final zipFile = File(
+          p.join(
+            tempDir.path,
+            'webdav_restore_${DateTime.now().microsecondsSinceEpoch}_$bundleName',
+          ),
+        );
+        try {
+          await _webdavService.downloadFileToPath(
+            '$bundlesPath$bundleName',
+            zipFile.path,
+          );
+          final entryTargets = <String, List<String>>{};
+          for (final item in group) {
+            entryTargets
+                .putIfAbsent(item.record.bundleEntry!, () => <String>[])
+                .add(item.targetPath);
+          }
+          final maxEntryBytes = _maxBundledSingleAssetBytes * 4;
+          final extracted = await Isolate.run(
+            () => _extractBackupResourceBundleToTargets(
+              (
+                zipPath: zipFile.path,
+                entryTargets: entryTargets,
+                maxEntryBytes: maxEntryBytes,
+              ),
+            ),
+          );
+          for (final item in group) {
+            if (extracted.contains(item.targetPath)) {
+              markSuccess(item, isNew: true);
+              completed++;
+            } else {
+              // 分包内缺失或校验未通过时，降级回退单文件下载兜底。
+              standaloneItems.add(item);
+            }
+          }
+          onProgress?.call(
+            total == 0 ? 1 : completed / total,
+            '恢复附件 $completed/$total',
+          );
+        } on Object catch (e) {
+          if (_isRateLimitException(e)) {
+            var remaining = standaloneItems.length;
+            for (var rest = g; rest < bundleEntries.length; rest++) {
+              remaining += bundleEntries[rest].value.length;
+            }
+            errorCount += remaining;
+            rateLimited = true;
+            errorSamples.add(
+              'WebDAV 限流（HTTP ${(e as WebDavException).statusCode}），'
+              '已暂停剩余 $remaining 个附件恢复，稍后重试会自动续传未下载文件',
+            );
+            debugPrint('WebDAV 恢复：下载附件包触发限流，熔断剩余 $remaining 个附件 [$e]');
+            onProgress?.call(
+              1,
+              'WebDAV 触发限流，已暂停剩余 $remaining 个附件恢复',
+            );
+            break;
+          }
+          // 若分包本身 404（例如远端只保留单文件副本），回退单文件下载；否则记错。
+          if (e is WebDavException && e.statusCode == HttpStatus.notFound) {
+            standaloneItems.addAll(group);
+          } else {
+            errorCount += group.length;
+            completed += group.length;
+            if (errorSamples.length < 5) {
+              errorSamples.add('$e');
+            }
+            debugPrint('WebDAV 恢复：附件包失败 $bundleName [$e]');
+          }
+        } finally {
+          try {
+            if (await zipFile.exists()) {
+              await zipFile.delete();
+            }
+          } on Object {
+            // 忽略临时 zip 清理失败。
+          }
+        }
+      }
+    }
+
+    // 3. 下载未打包的独立附件（旧备份、少量增量图片或大图/视频）。
+    if (!rateLimited) {
+      for (var i = 0; i < standaloneItems.length; i++) {
+        final item = standaloneItems[i];
+        onProgress?.call(
+          total == 0 ? 1 : completed / total,
+          '恢复附件 ${completed + 1}/$total…',
+        );
+        try {
+          await _webdavService.downloadFileToPath(
+            item.record.webdavPath,
+            item.targetPath,
+          );
+          markSuccess(item, isNew: true);
+        } on Object catch (e) {
+          if (_isRateLimitException(e)) {
+            final remaining = standaloneItems.length - i;
+            errorCount += remaining;
+            rateLimited = true;
+            errorSamples.add(
+              'WebDAV 限流（HTTP ${(e as WebDavException).statusCode}），'
+              '已暂停剩余 $remaining 个附件恢复，稍后重试会自动续传未下载文件',
+            );
+            debugPrint('WebDAV 恢复：触发服务端限流，熔断剩余 $remaining 个附件 [$e]');
+            onProgress?.call(
+              1,
+              'WebDAV 触发限流，已暂停剩余 $remaining 个附件恢复',
+            );
+            break;
+          }
+          errorCount++;
+          if (errorSamples.length < 5) {
+            errorSamples.add('$e');
+          }
+          debugPrint('WebDAV 恢复：附件失败 ${item.record.originalPath} [$e]');
+        }
+        completed++;
+        onProgress?.call(
+          total == 0 ? 1 : completed / total,
+          '恢复附件 $completed/$total',
+        );
+      }
+    }
+
+    if (errorCount > 0 || rateLimited) {
+      _stats = _stats.copyWith(
+        errors: _stats.errors + errorCount,
+        rateLimited: _stats.rateLimited || rateLimited,
+        errorSamples: [..._stats.errorSamples, ...errorSamples],
+      );
     }
     return (
       pathMap: restoredPathMap,
@@ -1778,8 +2321,8 @@ class WebDavSyncEngine {
       AttachmentCache.instance.invalidate();
       _stats = _stats.copyWith(downloaded: inserted + updated);
 
-      // 5. 恢复录音（方案 6.3「包含录音」的恢复侧；旧备份没有该清单 → 跳过）
-      if (recordingManifest.isNotEmpty) {
+      // 5. 恢复录音（方案 6.3「包含录音」的恢复侧；旧备份没有该清单或已限流 → 跳过）
+      if (recordingManifest.isNotEmpty && !_stats.rateLimited) {
         _syncMessage = '恢复录音...';
         await _restoreRecordings(recordingManifest, onProgress: onProgress);
       }

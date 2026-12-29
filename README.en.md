@@ -15,24 +15,22 @@ InkPaper is a local-first note-taking app for **Android and Windows desktop**, s
 
 `1.2.0`
 
-The current source has passed Android device installation checks. See the release page for public downloads.
+Android and Windows desktop installers are published on the release pages. Ongoing editor polish and cross-platform performance optimizations on `main` are queued for the next release.
 
 ## Features
 
-- Local notes that stay offline by default, plus "Import from Memos" for migrating old notes.
+- Local notes that stay offline by default, plus one-way import from **Obsidian, Flomo, WeRead**, and **Memos**.
 - Attachments downloaded during import work offline; ordinary external links in note content still need a network connection.
-- Markdown rendering, todos, links, images, and tags.
-- Hierarchical tags such as `#work/projectA`.
-- Full-text search, pinning, reminders, and random review.
+- Markdown rendering, todos, links, images, videos, audio recordings, and hierarchical tags such as `#work/projectA`.
+- **Offline voice notes**: on-device streaming/offline speech-to-text with downloadable Chinese and multilingual models, pause/resume, audio playback, re-transcription, and backup inclusion.
+- Full-text search, pinning, reminders, App Lock (PIN / pattern / biometrics), and random review.
 - Random Walk follows related notes offline, lets you go back a step, and summarizes your path.
 - Swipe left on a home card to find related notes offline and see what connects them.
-- Image upload, preview, saving, and multi-image browsing with WeChat Moments-style **dynamic image grids** (4 images as `2×2`, 3 as `1×3`, 5+ as a 9-grid across Android and Windows).
-- **WebDAV bidirectional sync**: 16-shard gzip snapshot initialization, per-note delta sync, batched zip packing for small assets, dual-version conflict preservation, delete propagation with remote trash archiving, Jianguoyun low-request mode, and 25-minute silent cooldown auto-resume after rate limiting. Both Android and Windows share the engine and run scheduled bidirectional sync while keeping legacy one-way backup/restore (`notes.json`). See [WebDAV Bidirectional Sync Design (Chinese)](docs/sync/WEBDAV_SYNC_DESIGN.md).
-- **Windows desktop**: three-theme light-card workbench (Pure White / Warm Paper / Ink Night), single-canvas Live Preview Markdown editor, paper-left block handles with drag & `Alt+↑/↓` reordering, edit history snapshots, custom fonts, and refined title-bar logo & taskbar icon rendering.
-- Import from Flomo, WeRead, and other sources, plus "Import from Memos".
-- Android system share targets.
-- Quick-note and random-review widgets.
-- AI-assisted writing, custom prompts, and six AI Insight lenses with an optional analysis summary.
+- Image upload, preview, saving, Live Photo playback, and multi-image browsing with WeChat Moments-style **dynamic image grids** (4 images as `2×2`, 3 as `1×3`, 5+ as a 9-grid across Android and Windows).
+- **WebDAV bidirectional sync**: 16-shard gzip snapshot initialization, per-note delta sync, batched zip packing for small assets, dual-version conflict preservation with diff resolution, delete propagation with remote trash archiving, Jianguoyun low-request mode, and 25-minute silent cooldown auto-resume after rate limiting. Both Android and Windows share the engine and run scheduled bidirectional sync while keeping legacy one-way backup/restore (`notes.json`). See [WebDAV Bidirectional Sync Design (Chinese)](docs/sync/WEBDAV_SYNC_DESIGN.md).
+- **Windows desktop**: three-theme light-card workbench (Pure White / Warm Paper / Ink Night), single-canvas Live Preview Markdown editor, paper-left block handles with drag & `Alt+↑/↓` reordering, multi-tabs, command palette, system tray & global hotkeys, edit history snapshots, and custom fonts.
+- Android system share targets, plus quick-note, activity-trend, and random-review widgets.
+- AI-assisted writing, Ask Notes, seasonal **Annual Letter** (with file export), custom prompts, and six AI Insight lenses with an optional analysis summary.
 - Chinese and English UI.
 - Android releases ship as APK and AAB; Windows desktop ships as Setup EXE and Portable ZIP.
 
@@ -42,16 +40,15 @@ Pull down at the top of the home feed to open **AI Insights, Random Walk, or Ran
 
 To see the interface and feature overview first, open the [InkPaper landing page](https://liudengxing.github.io/InkPaper/) — it has screenshots and links to every download channel.
 
-Release assets are published on [Gitee Releases](https://gitee.com/liudengxing233/ink-paper/releases) (recommended from mainland China) and mirrored to [GitHub Releases](https://github.com/liudengxing/InkPaper/releases); both carry the same files.
+Release assets are published on [GitHub Releases](https://github.com/liudengxing/InkPaper/releases) (Android APK/AAB and Windows Setup EXE / Portable ZIP) and mirrored to [Gitee Releases](https://gitee.com/liudengxing233/ink-paper/releases) (recommended from mainland China) as well as Quark Drive.
 
-CI mirrors the repository, tags, and release notes to Gitee. The release machine uploads the APK afterwards, and GitHub carries the AAB. The app checks Gitee first and falls back to GitHub. The update dialog offers Quark Drive, Gitee, and GitHub for downloads. Use the command below to clone from the Gitee mirror.
+Repository commits, tags, release notes, and Android APKs are synced to Gitee via local release scripts, while GitHub Actions builds and publishes both Android and Windows release artifacts. The app checks Gitee first and falls back to GitHub. The update dialog offers Quark Drive, Gitee, and GitHub for downloads. Use the command below to clone from the Gitee mirror.
 
 ```bash
 git clone https://gitee.com/liudengxing233/ink-paper.git
 ```
 
-Android APKs on GitHub Releases are for manual installation and test distribution; Google Play submission uses the signed AAB generated by the release workflow.
-Windows desktop source is included in this repository and supports local builds.
+Android APKs on GitHub Releases are for manual installation and test distribution; Google Play submission uses the signed AAB generated by the release workflow. Windows users can install with Setup EXE or extract and run Portable ZIP directly.
 
 ## Development
 

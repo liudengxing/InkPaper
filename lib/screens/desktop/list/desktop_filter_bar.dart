@@ -168,18 +168,18 @@ bool matchesFilter(
     return false;
   }
   if (filter.hasImage &&
-      MemosContentHelper.extractNoteImagePaths(note).isEmpty) {
+      (!note.content.contains('![') && note.resourceList.isEmpty ||
+          MemosContentHelper.extractNoteImagePaths(note).isEmpty)) {
     return false;
   }
-  if (filter.hasTodo) {
-    final todos = TodoParser.countTodos(note.content);
-    if ((todos['total'] ?? 0) <= 0) {
+  if (filter.hasTodo && !TodoParser.hasAnyTodo(note.content)) {
+    return false;
+  }
+  if (filter.dateRange.kind != DesktopDateRangeKind.all) {
+    final referenceTime = note.updatedAt;
+    if (!filter.dateRange.matches(referenceTime, now ?? DateTime.now())) {
       return false;
     }
-  }
-  final referenceTime = note.updatedAt;
-  if (!filter.dateRange.matches(referenceTime, now ?? DateTime.now())) {
-    return false;
   }
   return true;
 }
@@ -193,10 +193,37 @@ List<Note> applyNoteFilter(
   if (filter.isEmpty) {
     return List<Note>.of(notes);
   }
-  return notes.where((note) => matchesFilter(note, filter, now: now)).toList();
+  final resolvedNow = now ?? DateTime.now();
+  return notes
+      .where((note) => matchesFilter(note, filter, now: resolvedNow))
+      .toList();
 }
 
 // ── 搜索词高亮工具 ───────────────────────────────────────────────────────────
+
+final RegExp _searchTermSplitRegex = RegExp(r'\s+');
+final Map<String, List<RegExp>> _highlightRegexCache = <String, List<RegExp>>{};
+
+List<RegExp> _compiledHighlightRegexes(String trimmedQuery) {
+  final cached = _highlightRegexCache[trimmedQuery];
+  if (cached != null) {
+    return cached;
+  }
+  final tokens = trimmedQuery
+      .split(_searchTermSplitRegex)
+      .map((token) => token.trim().toLowerCase())
+      .where((token) => token.isNotEmpty)
+      .toSet();
+  final compiled = <RegExp>[
+    for (final token in tokens)
+      RegExp(RegExp.escape(token), caseSensitive: false),
+  ];
+  if (_highlightRegexCache.length >= 16) {
+    _highlightRegexCache.remove(_highlightRegexCache.keys.first);
+  }
+  _highlightRegexCache[trimmedQuery] = compiled;
+  return compiled;
+}
 
 /// 把 [text] 按 [query] 分词高亮，返回可直接拼进 [RichText] / [TextSpan] 的
 /// span 列表。
@@ -218,28 +245,26 @@ List<InlineSpan> highlightSearchTerms(
     return <InlineSpan>[TextSpan(text: text, style: baseStyle)];
   }
 
-  final tokens = trimmed
-      .split(RegExp(r'\s+'))
-      .map((token) => token.trim().toLowerCase())
-      .where((token) => token.isNotEmpty)
-      .toSet();
-  if (tokens.isEmpty) {
+  final regexes = _compiledHighlightRegexes(trimmed);
+  if (regexes.isEmpty) {
     return <InlineSpan>[TextSpan(text: text, style: baseStyle)];
   }
 
   final intervals = <List<int>>[];
-  for (final token in tokens) {
-    final escaped = RegExp.escape(token);
-    final regex = RegExp(escaped, caseSensitive: false);
+  for (final regex in regexes) {
     for (final match in regex.allMatches(text)) {
-      intervals.add(<int>[match.start, match.end]);
+      if (match.end > match.start) {
+        intervals.add(<int>[match.start, match.end]);
+      }
     }
   }
   if (intervals.isEmpty) {
     return <InlineSpan>[TextSpan(text: text, style: baseStyle)];
   }
 
-  intervals.sort((a, b) => a[0] - b[0]);
+  if (regexes.length > 1) {
+    intervals.sort((a, b) => a[0] - b[0]);
+  }
   final merged = <List<int>>[];
   for (final interval in intervals) {
     if (merged.isEmpty || interval[0] > merged.last[1]) {

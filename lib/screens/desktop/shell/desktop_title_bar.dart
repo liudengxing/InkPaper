@@ -85,6 +85,7 @@ class DesktopTitleBar extends StatelessWidget {
     this.onToggleNav,
     this.onBack,
     this.onOpenCommandPalette,
+    this.onSyncTap,
     this.onMinimize,
     this.onMaximizeToggle,
     this.onClose,
@@ -128,6 +129,9 @@ class DesktopTitleBar extends StatelessWidget {
 
   /// 打开命令面板回调。
   final VoidCallback? onOpenCommandPalette;
+
+  /// 点击顶栏同步状态点回调（如出错态点击重试同步）。
+  final VoidCallback? onSyncTap;
 
   /// 最小化窗口回调。
   final VoidCallback? onMinimize;
@@ -275,7 +279,7 @@ class DesktopTitleBar extends StatelessWidget {
               ),
               if (syncState != DesktopTitleSyncState.idle) ...<Widget>[
                 const SizedBox(width: 4),
-                _SyncDot(state: syncState),
+                _SyncDot(state: syncState, onTap: onSyncTap),
               ],
             ],
           ),
@@ -368,10 +372,9 @@ class DesktopTitleBar extends StatelessWidget {
           tooltip: '最小化',
           semantics: '最小化窗口',
           onTap: onMinimize,
-          child: SettingsIcon(
+          child: const SettingsIcon(
             SettingsGlyph.captionMinimize,
             size: 16,
-            color: DesktopTokens.icon(context),
           ),
         ),
         _CaptionButton(
@@ -383,7 +386,6 @@ class DesktopTitleBar extends StatelessWidget {
                 ? SettingsGlyph.captionRestore
                 : SettingsGlyph.captionMaximize,
             size: 16,
-            color: DesktopTokens.icon(context),
           ),
         ),
         _CaptionButton(
@@ -391,10 +393,9 @@ class DesktopTitleBar extends StatelessWidget {
           semantics: '关闭窗口',
           danger: true,
           onTap: onClose,
-          child: SettingsIcon(
+          child: const SettingsIcon(
             SettingsGlyph.close,
             size: 16,
-            color: DesktopTokens.icon(context),
           ),
         ),
       ],
@@ -495,9 +496,10 @@ class _KeyCap extends StatelessWidget {
 
 /// 同步微状态点。
 class _SyncDot extends StatelessWidget {
-  const _SyncDot({required this.state});
+  const _SyncDot({required this.state, this.onTap});
 
   final DesktopTitleSyncState state;
+  final VoidCallback? onTap;
 
   Color _color(BuildContext context) {
     switch (state) {
@@ -523,21 +525,33 @@ class _SyncDot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dot = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Container(
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: _color(context),
+        ),
+      ),
+    );
+    final interactive = onTap != null && state == DesktopTitleSyncState.error;
     return Tooltip(
       message: _tooltip(),
       child: Semantics(
         label: _tooltip(),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: _color(context),
-            ),
-          ),
-        ),
+        button: interactive,
+        child: interactive
+            ? MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onTap,
+                  child: dot,
+                ),
+              )
+            : dot,
       ),
     );
   }
@@ -672,8 +686,9 @@ class _CaptionButtonState extends State<_CaptionButton> {
             ? DesktopTokens.danger(context)
             : DesktopTokens.hover(context))
         : Colors.transparent;
-    final contentColor =
-        widget.danger && _hovered ? DesktopTokens.onAccent(context) : null;
+    final contentColor = widget.danger && _hovered
+        ? DesktopTokens.onAccent(context)
+        : DesktopTokens.icon(context);
 
     return Tooltip(
       message: widget.tooltip,
@@ -692,12 +707,10 @@ class _CaptionButtonState extends State<_CaptionButton> {
               height: kDesktopTitleBarHeight,
               color: background,
               child: Center(
-                child: contentColor == null
-                    ? widget.child
-                    : IconTheme(
-                        data: IconThemeData(color: contentColor),
-                        child: widget.child,
-                      ),
+                child: IconTheme(
+                  data: IconThemeData(color: contentColor),
+                  child: widget.child,
+                ),
               ),
             ),
           ),

@@ -309,5 +309,91 @@ void main() {
       );
       expect(result, isNull);
     });
+
+    test('以换行开头的文本在 offset 0 按 Enter/Tab 不抛 RangeError', () {
+      const logic = MarkdownSmartEditing();
+      expect(
+        logic.handleEnter('\n- item', const TextSelection.collapsed(offset: 0)),
+        isNull,
+      );
+      final tabbed = logic.handleTab(
+        '\nabc',
+        const TextSelection.collapsed(offset: 0),
+        shift: false,
+      );
+      expect(tabbed, isNotNull);
+      expect(tabbed!.text, '  \nabc');
+    });
+
+    test('非对称成对符号允许嵌套闭合：((|)) 与 [[|]]', () {
+      const logic = MarkdownSmartEditing();
+      final nestedParen = logic.handleCharacter(
+        '()',
+        const TextSelection.collapsed(offset: 1),
+        '(',
+      );
+      expect(nestedParen!.text, '(())');
+      expect(nestedParen.selection, const TextSelection.collapsed(offset: 2));
+
+      final wikiLink = logic.handleCharacter(
+        '[]',
+        const TextSelection.collapsed(offset: 1),
+        '[',
+      );
+      expect(wikiLink!.text, '[[]]');
+      expect(wikiLink.selection, const TextSelection.collapsed(offset: 2));
+    });
+
+    test('连续三个反引号围栏不自动补第四个反引号', () {
+      const logic = MarkdownSmartEditing();
+      final third = logic.handleCharacter(
+        '``',
+        const TextSelection.collapsed(offset: 2),
+        '`',
+      );
+      expect(third, isNull);
+    });
+
+    test('多行 Tab 缩进时 baseOffset 仅按首行增量偏移', () {
+      const logic = MarkdownSmartEditing();
+      final res = logic.handleTab(
+        '第一行\n第二行',
+        const TextSelection(baseOffset: 0, extentOffset: 7),
+        shift: false,
+      );
+      expect(res!.text, '  第一行\n  第二行');
+      expect(res.selection.baseOffset, 2);
+      expect(res.selection.extentOffset, 11);
+    });
+
+    test('MarkdownPairCloserFormatter 支持选区包裹且在 IME 组合态放行', () {
+      const formatter = MarkdownPairCloserFormatter();
+      final wrapped = formatter.formatEditUpdate(
+        const TextEditingValue(
+          text: '文字',
+          selection: TextSelection(baseOffset: 0, extentOffset: 2),
+        ),
+        const TextEditingValue(
+          text: '(',
+          selection: TextSelection.collapsed(offset: 1),
+        ),
+      );
+      expect(wrapped.text, '(文字)');
+      expect(
+        wrapped.selection,
+        const TextSelection(baseOffset: 1, extentOffset: 3),
+      );
+
+      const composingValue = TextEditingValue(
+        text: '(',
+        selection: TextSelection.collapsed(offset: 1),
+        composing: TextRange(start: 0, end: 1),
+      );
+      final imeResult = formatter.formatEditUpdate(
+        TextEditingValue.empty,
+        composingValue,
+      );
+      expect(imeResult, composingValue);
+    });
   });
 }

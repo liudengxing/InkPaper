@@ -148,4 +148,42 @@ void main() {
     expect(find.text('全局'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('在二级路由中打开并关闭快捷键弹窗时不会二次 pop 底层路由', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _theme(),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => ElevatedButton(
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (secondContext) => Scaffold(
+                    body: ElevatedButton(
+                      onPressed: () =>
+                          showDesktopShortcutsDialog(secondContext),
+                      child: const Text('二级页打开速查表'),
+                    ),
+                  ),
+                ),
+              ),
+              child: const Text('进入二级页'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('进入二级页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('二级页打开速查表'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DesktopShortcutsDialog), findsOneWidget);
+
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DesktopShortcutsDialog), findsNothing);
+    expect(find.text('二级页打开速查表'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

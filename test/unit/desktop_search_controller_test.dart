@@ -162,5 +162,35 @@ void main() {
       expect(controller.loading, isFalse);
       expect(controller.searchSeq, greaterThan(seqBefore));
     });
+
+    testWidgets('results 返回稳定快照引用，尾随空格不触发重复搜索', (tester) async {
+      final controller = DesktopSearchController(
+        debounceDuration: const Duration(milliseconds: 1),
+      );
+      addTearDown(controller.dispose);
+      var calls = 0;
+      Future<NoteSearchPage> fetcher(
+        String query, {
+        String? afterCreatedAt,
+        String? afterId,
+      }) async {
+        calls++;
+        return _page([_note('x', '命中')]);
+      }
+
+      controller.onChanged('kw', fetcher: fetcher);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      expect(calls, 1);
+
+      final snap1 = controller.results;
+      final snap2 = controller.results;
+      expect(identical(snap1, snap2), isTrue);
+
+      controller.onChanged('kw   ', fetcher: fetcher);
+      await tester.pump(const Duration(milliseconds: 5));
+      expect(calls, 1);
+      expect(identical(controller.results, snap1), isTrue);
+    });
   });
 }

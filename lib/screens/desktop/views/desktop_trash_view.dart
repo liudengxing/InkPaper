@@ -107,6 +107,9 @@ class _DesktopTrashViewState extends State<DesktopTrashView> {
   @override
   void didUpdateWidget(covariant DesktopTrashView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_selected.isEmpty || identical(oldWidget.items, widget.items)) {
+      return;
+    }
     // 数据刷新后清掉已不存在的选中项，避免批量操作落到过期快照上。
     final alive = widget.items.map((item) => item.id).toSet();
     _selected.retainWhere(alive.contains);

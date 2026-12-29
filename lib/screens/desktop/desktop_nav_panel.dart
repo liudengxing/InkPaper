@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
@@ -80,8 +81,49 @@ class DesktopNavPanel extends StatefulWidget {
   State<DesktopNavPanel> createState() => _DesktopNavPanelState();
 }
 
+class _FlatTagRow {
+  const _FlatTagRow({
+    required this.node,
+    required this.depth,
+    required this.expanded,
+  });
+
+  final DesktopTagNode node;
+  final int depth;
+  final bool expanded;
+}
+
 class _DesktopNavPanelState extends State<DesktopNavPanel> {
   bool _tagsExpanded = true;
+  List<DesktopTagNode>? _cachedTagTree;
+  Set<String> _cachedExpandedTags = const <String>{};
+  List<_FlatTagRow> _flatTagRows = const <_FlatTagRow>[];
+
+  List<_FlatTagRow> _resolveFlatTagRows() {
+    if (identical(_cachedTagTree, widget.tagTree) &&
+        setEquals(_cachedExpandedTags, widget.expandedTags)) {
+      return _flatTagRows;
+    }
+    _cachedTagTree = widget.tagTree;
+    _cachedExpandedTags = Set<String>.of(widget.expandedTags);
+    final rows = <_FlatTagRow>[];
+    void visit(DesktopTagNode node, int depth) {
+      final hasChildren = node.children.isNotEmpty;
+      final expanded = hasChildren && widget.expandedTags.contains(node.path);
+      rows.add(_FlatTagRow(node: node, depth: depth, expanded: expanded));
+      if (expanded) {
+        for (final child in node.sortedChildren) {
+          visit(child, depth + 1);
+        }
+      }
+    }
+
+    for (final root in widget.tagTree) {
+      visit(root, 0);
+    }
+    _flatTagRows = rows;
+    return rows;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -106,124 +148,150 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
           else
             const SizedBox(height: 10),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              children: [
-                _NavItem(
-                  glyph: SettingsGlyph.book,
-                  label: '全部笔记',
-                  collapsed: collapsed,
-                  selected: view == DesktopWorkspaceView.notes &&
-                      section == DesktopSection.all,
-                  trailing: totalNotes > 0 ? '$totalNotes' : null,
-                  tooltip: '全部笔记 (Ctrl+1)',
-                  onTap: () => onSelectSection(DesktopSection.all),
-                ),
-                _NavItem(
-                  glyph: SettingsGlyph.clock,
-                  label: '最近笔记',
-                  collapsed: collapsed,
-                  selected: view == DesktopWorkspaceView.notes &&
-                      section == DesktopSection.recent,
-                  tooltip: '最近笔记 (Ctrl+2)',
-                  onTap: () => onSelectSection(DesktopSection.recent),
-                ),
-                _NavItem(
-                  glyph: SettingsGlyph.pin,
-                  label: '置顶笔记',
-                  collapsed: collapsed,
-                  selected: view == DesktopWorkspaceView.notes &&
-                      section == DesktopSection.pinned,
-                  tooltip: '置顶笔记 (Ctrl+3)',
-                  onTap: () => onSelectSection(DesktopSection.pinned),
-                ),
-                _NavItem(
-                  glyph: SettingsGlyph.checklist,
-                  label: '待办事项',
-                  collapsed: collapsed,
-                  selected: view == DesktopWorkspaceView.todo,
-                  tooltip: '待办事项 (Ctrl+4)',
-                  onTap: () => onSelectView(DesktopWorkspaceView.todo),
-                ),
-                _NavItem(
-                  glyph: SettingsGlyph.trash,
-                  label: '最近删除',
-                  collapsed: collapsed,
-                  selected: view == DesktopWorkspaceView.trash,
-                  trailing: trashCount > 0 ? '$trashCount' : null,
-                  tooltip: '最近删除',
-                  onTap: () => onSelectView(DesktopWorkspaceView.trash),
-                ),
-                if (!collapsed) ...[
-                  const SizedBox(height: 14),
-                  MouseRegion(
-                    cursor: SystemMouseCursors.click,
-                    child: Material(
-                      color: Colors.transparent,
-                      borderRadius: BorderRadius.circular(6),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        key: const ValueKey('desktop-nav-tags-header'),
-                        onTap: () =>
-                            setState(() => _tagsExpanded = !_tagsExpanded),
-                        hoverColor: DesktopTokens.hover(context),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                          child: Row(
-                            children: [
-                              SettingsIcon(
-                                _tagsExpanded
-                                    ? SettingsGlyph.chevronDown
-                                    : SettingsGlyph.chevronRight,
-                                size: 13,
-                                color: DesktopTokens.faint(context),
+            child: Builder(
+              builder: (context) {
+                final flatTagRows = (!collapsed && _tagsExpanded)
+                    ? _resolveFlatTagRows()
+                    : const <_FlatTagRow>[];
+                return CustomScrollView(
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
+                      sliver: SliverList.list(
+                        children: [
+                          _NavItem(
+                            glyph: SettingsGlyph.book,
+                            label: '全部笔记',
+                            collapsed: collapsed,
+                            selected: view == DesktopWorkspaceView.notes &&
+                                section == DesktopSection.all,
+                            trailing: totalNotes > 0 ? '$totalNotes' : null,
+                            tooltip: '全部笔记 (Ctrl+1)',
+                            onTap: () => onSelectSection(DesktopSection.all),
+                          ),
+                          _NavItem(
+                            glyph: SettingsGlyph.clock,
+                            label: '最近笔记',
+                            collapsed: collapsed,
+                            selected: view == DesktopWorkspaceView.notes &&
+                                section == DesktopSection.recent,
+                            tooltip: '最近笔记 (Ctrl+2)',
+                            onTap: () => onSelectSection(DesktopSection.recent),
+                          ),
+                          _NavItem(
+                            glyph: SettingsGlyph.pin,
+                            label: '置顶笔记',
+                            collapsed: collapsed,
+                            selected: view == DesktopWorkspaceView.notes &&
+                                section == DesktopSection.pinned,
+                            tooltip: '置顶笔记 (Ctrl+3)',
+                            onTap: () => onSelectSection(DesktopSection.pinned),
+                          ),
+                          _NavItem(
+                            glyph: SettingsGlyph.checklist,
+                            label: '待办事项',
+                            collapsed: collapsed,
+                            selected: view == DesktopWorkspaceView.todo,
+                            tooltip: '待办事项 (Ctrl+4)',
+                            onTap: () =>
+                                onSelectView(DesktopWorkspaceView.todo),
+                          ),
+                          _NavItem(
+                            glyph: SettingsGlyph.trash,
+                            label: '最近删除',
+                            collapsed: collapsed,
+                            selected: view == DesktopWorkspaceView.trash,
+                            trailing: trashCount > 0 ? '$trashCount' : null,
+                            tooltip: '最近删除',
+                            onTap: () =>
+                                onSelectView(DesktopWorkspaceView.trash),
+                          ),
+                          if (!collapsed) ...[
+                            const SizedBox(height: 14),
+                            MouseRegion(
+                              cursor: SystemMouseCursors.click,
+                              child: Material(
+                                color: Colors.transparent,
+                                borderRadius: BorderRadius.circular(6),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  key:
+                                      const ValueKey('desktop-nav-tags-header'),
+                                  onTap: () => setState(
+                                    () => _tagsExpanded = !_tagsExpanded,
+                                  ),
+                                  hoverColor: DesktopTokens.hover(context),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                                    child: Row(
+                                      children: [
+                                        SettingsIcon(
+                                          _tagsExpanded
+                                              ? SettingsGlyph.chevronDown
+                                              : SettingsGlyph.chevronRight,
+                                          size: 13,
+                                          color: DesktopTokens.faint(context),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          '标签',
+                                          style:
+                                              DesktopText.sectionLabel(context),
+                                        ),
+                                        const Spacer(),
+                                        if (tagTree.isNotEmpty)
+                                          Tooltip(
+                                            message: '在「全部笔记」中管理标签',
+                                            child: SettingsIcon(
+                                              SettingsGlyph.tag,
+                                              size: 14,
+                                              color:
+                                                  DesktopTokens.faint(context),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '标签',
-                                style: DesktopText.sectionLabel(context),
-                              ),
-                              const Spacer(),
-                              if (tagTree.isNotEmpty)
-                                Tooltip(
-                                  message: '在「全部笔记」中管理标签',
-                                  child: SettingsIcon(
-                                    SettingsGlyph.tag,
-                                    size: 14,
-                                    color: DesktopTokens.faint(context),
+                            ),
+                            if (_tagsExpanded) ...[
+                              const SizedBox(height: 2),
+                              if (tagTree.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 4,
+                                  ),
+                                  child: Text(
+                                    '还没有标签，在笔记里输入 #标签',
+                                    style: DesktopText.meta(context),
                                   ),
                                 ),
                             ],
-                          ),
-                        ),
+                          ],
+                        ],
                       ),
                     ),
-                  ),
-                  if (_tagsExpanded) ...[
-                    const SizedBox(height: 2),
-                    if (tagTree.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          '还没有标签，在笔记里输入 #标签',
-                          style: DesktopText.meta(context),
+                    if (flatTagRows.isNotEmpty)
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                        sliver: SliverList.builder(
+                          itemCount: flatTagRows.length,
+                          itemBuilder: (context, index) => _buildTagRow(
+                            context,
+                            flatTagRows[index],
+                            activeTag: activeTag,
+                          ),
                         ),
                       )
                     else
-                      for (final node in tagTree)
-                        ..._buildTagRows(
-                          context,
-                          node,
-                          0,
-                          activeTag: activeTag,
-                        ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 8)),
                   ],
-                ],
-              ],
+                );
+              },
             ),
           ),
           DesktopTokens.hairlineDivider(context),
@@ -323,21 +391,21 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
     );
   }
 
-  List<Widget> _buildTagRows(
+  Widget _buildTagRow(
     BuildContext context,
-    DesktopTagNode node,
-    int depth, {
+    _FlatTagRow entry, {
     required String? activeTag,
   }) {
-    final rows = <Widget>[];
+    final node = entry.node;
+    final depth = entry.depth;
     final hasChildren = node.children.isNotEmpty;
-    final expanded = widget.expandedTags.contains(node.path);
+    final expanded = entry.expanded;
     final selected = widget.view == DesktopWorkspaceView.notes &&
         widget.section == DesktopSection.tag &&
         activeTag == node.path;
     final accent = DesktopTokens.accent(context);
 
-    final row = MouseRegion(
+    return MouseRegion(
       cursor: SystemMouseCursors.click,
       child: Material(
         color:
@@ -432,20 +500,6 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
         ),
       ),
     );
-    rows.add(row);
-    if (hasChildren && expanded) {
-      for (final child in node.sortedChildren) {
-        rows.addAll(
-          _buildTagRows(
-            context,
-            child,
-            depth + 1,
-            activeTag: activeTag,
-          ),
-        );
-      }
-    }
-    return rows;
   }
 
   Widget _buildSyncCard(BuildContext context) {

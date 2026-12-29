@@ -13,6 +13,8 @@ abstract final class DesktopTagActions {
   /// 子标签路径里不允许出现的字符（遇到即视为标签结束）。
   static const String _subPathStop = r'\s#，。；、,.!?！？：:）)\]】>';
 
+  static final RegExp _multiHorizontalSpace = RegExp(r'[ \t]{2,}');
+
   /// 把 [content] 里的 `#oldTag`（含子标签 `#oldTag/...`）改写为 `#newTag`。
   ///
   /// 只匹配完整标签记号：`#oldTag2`、`#oldTag_x` 不会被误伤。
@@ -26,7 +28,10 @@ abstract final class DesktopTagActions {
     if (from.isEmpty || to.isEmpty || from == to) {
       return content;
     }
-    final pattern = RegExp('#${RegExp.escape(from)}(?=/|$_boundaries|\$)');
+    final pattern = RegExp(
+      '#${RegExp.escape(from)}(?=/|[$_boundaries]|\$)',
+      multiLine: true,
+    );
     return content.replaceAll(pattern, '#$to');
   }
 
@@ -37,7 +42,7 @@ abstract final class DesktopTagActions {
       return content;
     }
     final pattern = RegExp(
-      '#${RegExp.escape(target)}(?:/[$_subPathStop]*)?'
+      '#${RegExp.escape(target)}(?:/[^$_subPathStop]*)?'
       '(?=\$|[$_boundaries])',
       multiLine: true,
     );
@@ -46,7 +51,7 @@ abstract final class DesktopTagActions {
     }
     var updated = content.replaceAll(pattern, '');
     // 删除后可能留下「文字  #另一个」式的双空格：折叠为单空格，不动换行。
-    updated = updated.replaceAll(RegExp(r'[ \t]{2,}'), ' ');
+    updated = updated.replaceAll(_multiHorizontalSpace, ' ');
     return updated;
   }
 

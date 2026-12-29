@@ -36,6 +36,7 @@ class DesktopSearchController extends ChangeNotifier {
 
   String _query = '';
   List<Note> _results = const [];
+  List<Note> _resultsSnapshot = const [];
   bool _hasMore = false;
   bool _loading = false;
   String? _nextCreatedAt;
@@ -50,8 +51,8 @@ class DesktopSearchController extends ChangeNotifier {
   /// 是否处于搜索态（关键词非空）。
   bool get isSearching => _query.trim().isNotEmpty;
 
-  /// 当前搜索结果（不可变视图）。
-  List<Note> get results => List<Note>.unmodifiable(_results);
+  /// 当前搜索结果（不可变视图；仅在结果变更时重建快照以保持引用稳定）。
+  List<Note> get results => _resultsSnapshot;
 
   /// 是否还有下一页。
   bool get hasMore => _hasMore;
@@ -65,22 +66,31 @@ class DesktopSearchController extends ChangeNotifier {
   /// 输入框变更回调：防抖 220ms 后触发 [runSearch]。
   void onChanged(String value, {required DesktopSearchFetcher fetcher}) {
     final query = value.trim();
-    _debounce?.cancel();
     if (query.isEmpty) {
-      _clearResults();
-      _safeNotify();
+      _debounce?.cancel();
+      _searchSeq++;
+      if (_query.isNotEmpty || _results.isNotEmpty || _loading || _hasMore) {
+        _clearResults();
+        _safeNotify();
+      }
       return;
     }
-    if (query != _query) {
-      // 旧关键词还在飞的查询结果必须作废；只靠 runSearch 自增序号的话，
-      // 防抖窗口里返回的旧结果会被当成新关键词的结果写进列表。
-      _query = query;
-      _searchSeq++;
-      _loading = true;
-      // 关键词一变立即通知：防抖窗口内 UI 先反映新关键词与 loading 态，
-      // 结果仍保留旧值，直到 Timer 触发 runSearch 后再更新。
-      _safeNotify();
+    if (query == _query) {
+      // 仅增删尾随空白时有效关键词未变，不取消正在进行的防抖也不重复查询。
+      return;
     }
+    _debounce?.cancel();
+    // 旧关键词还在飞的查询结果必须作废；只靠 runSearch 自增序号的话，
+    // 防抖窗口里返回的旧结果会被当成新关键词的结果写进列表。
+    _query = query;
+    _searchSeq++;
+    _loading = true;
+    _hasMore = false;
+    _nextCreatedAt = null;
+    _nextId = null;
+    // 关键词一变立即通知：防抖窗口内 UI 先反映新关键词与 loading 态，
+    // 结果仍保留旧值，直到 Timer 触发 runSearch 后再更新。
+    _safeNotify();
     _debounce = Timer(
       debounceDuration,
       () => unawaited(runSearch(reset: true, fetcher: fetcher)),
@@ -118,6 +128,7 @@ class DesktopSearchController extends ChangeNotifier {
         return;
       }
       _results = reset ? page.notes : [..._results, ...page.notes];
+      _resultsSnapshot = List<Note>.unmodifiable(_results);
       _hasMore = page.hasMore;
       _nextCreatedAt = page.nextCreatedAt;
       _nextId = page.nextId;
@@ -142,6 +153,7 @@ class DesktopSearchController extends ChangeNotifier {
   void _clearResults() {
     _query = '';
     _results = const [];
+    _resultsSnapshot = const [];
     _hasMore = false;
     _loading = false;
     _nextCreatedAt = null;

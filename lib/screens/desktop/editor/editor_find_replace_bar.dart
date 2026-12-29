@@ -231,6 +231,19 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
   }
 
   @override
+  void didUpdateWidget(covariant EditorFindReplaceBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onTextChanged);
+      widget.controller.addListener(_onTextChanged);
+      _lastText = widget.controller.text;
+      _rebuild();
+    } else if (oldWidget.caseSensitive != widget.caseSensitive) {
+      _rebuild();
+    }
+  }
+
+  @override
   void dispose() {
     widget.controller.removeListener(_onTextChanged);
     _searchController.removeListener(_onSearchChanged);
@@ -281,14 +294,20 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
 
   void _replaceCurrent() {
     final result = _engine.replaceCurrent(_replaceController.text);
+    final before = _lastText;
     widget.onReplaceApplied?.call(result);
-    _rebuild();
+    if (_lastText == before) {
+      _rebuild();
+    }
   }
 
   void _replaceAll() {
     final result = _engine.replaceAll(_replaceController.text);
+    final before = _lastText;
     widget.onReplaceApplied?.call(result);
-    _rebuild();
+    if (_lastText == before) {
+      _rebuild();
+    }
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {

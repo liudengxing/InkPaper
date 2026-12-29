@@ -99,9 +99,16 @@ class RemoteTrashEntry {
   final int? sizeBytes;
 }
 
+final RegExp _remoteTrashJsonFileRegex = RegExp(r'^(.+)\.json$');
+final RegExp _remoteTrashHeadingPrefixRegex = RegExp(r'^#+\s*');
+final RegExp _remoteTrashListPrefixRegex = RegExp(r'^[-*+]\s+');
+final RegExp _remoteTrashQuotePrefixRegex = RegExp(r'^>\s*');
+final RegExp _remoteTrashImagePrefixRegex = RegExp(r'^!\[.*?\]\(.*?\)');
+final RegExp _remoteTrashTagRegex = RegExp(r'#([^\s#]+)');
+
 /// 从归档文件名 `<id>.json` 解析笔记 ID；不匹配时返回 null。
 String? remoteTrashNoteIdFromFileName(String fileName) {
-  final match = RegExp(r'^(.+)\.json$').firstMatch(fileName);
+  final match = _remoteTrashJsonFileRegex.firstMatch(fileName);
   return match?.group(1);
 }
 
@@ -113,10 +120,10 @@ String remoteTrashTitleFromContent(String content) {
     if (title.isEmpty) {
       continue;
     }
-    title = title.replaceAll(RegExp(r'^#+\s*'), '');
-    title = title.replaceAll(RegExp(r'^[-*+]\s+'), '');
-    title = title.replaceAll(RegExp(r'^>\s*'), '');
-    title = title.replaceAll(RegExp(r'^!\[.*?\]\(.*?\)'), '');
+    title = title.replaceAll(_remoteTrashHeadingPrefixRegex, '');
+    title = title.replaceAll(_remoteTrashListPrefixRegex, '');
+    title = title.replaceAll(_remoteTrashQuotePrefixRegex, '');
+    title = title.replaceAll(_remoteTrashImagePrefixRegex, '');
     title = title.trim();
     if (title.isEmpty) {
       continue;
@@ -127,8 +134,11 @@ String remoteTrashTitleFromContent(String content) {
 }
 
 List<String> _tagsFromContent(String content) {
+  if (!content.contains('#')) {
+    return const <String>[];
+  }
   final tags = <String>{};
-  for (final match in RegExp(r'#([^\s#]+)').allMatches(content)) {
+  for (final match in _remoteTrashTagRegex.allMatches(content)) {
     final tag = match.group(1);
     if (tag != null && tag.isNotEmpty) {
       tags.add(tag);
@@ -163,6 +173,8 @@ class DesktopRemoteTrashView extends StatefulWidget {
 
 class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
   bool _loading = true;
+  bool _batchRestoring = false;
+  int _loadSeq = 0;
   List<RemoteTrashEntry> _entries = <RemoteTrashEntry>[];
   String? _error;
   final Set<String> _restoring = <String>{};
@@ -175,13 +187,14 @@ class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
   }
 
   Future<void> _reload() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final entries = await widget.onLoad();
-      if (!mounted) {
+      if (!mounted || seq != _loadSeq) {
         return;
       }
       setState(() {
@@ -190,7 +203,7 @@ class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
         _selected.clear();
       });
     } on Object catch (error) {
-      if (!mounted) {
+      if (!mounted || seq != _loadSeq) {
         return;
       }
       setState(() {
@@ -201,7 +214,7 @@ class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
   }
 
   Future<void> _restoreOne(RemoteTrashEntry entry) async {
-    if (_restoring.contains(entry.noteId)) {
+    if (!mounted || _restoring.contains(entry.noteId)) {
       return;
     }
     setState(() => _restoring.add(entry.noteId));
@@ -227,31 +240,43 @@ class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
   }
 
   Future<void> _restoreSelected() async {
+    if (_batchRestoring) {
+      return;
+    }
     final selected =
         _entries.where((e) => _selected.contains(e.noteId)).toList();
     if (selected.isEmpty) {
       return;
     }
-    final batch = widget.onRestoreBatch;
-    if (batch != null) {
-      try {
+    setState(() => _batchRestoring = true);
+    try {
+      final batch = widget.onRestoreBatch;
+      if (batch != null) {
+        final selectedIds = <String>{for (final e in selected) e.noteId};
         await batch(selected);
         if (!mounted) {
           return;
         }
         setState(() {
-          _entries.removeWhere((e) => _selected.contains(e.noteId));
-          _selected.clear();
+          _entries.removeWhere((e) => selectedIds.contains(e.noteId));
+          _selected.removeAll(selectedIds);
         });
-      } on Object catch (error) {
-        if (!mounted) {
-          return;
+      } else {
+        for (final entry in selected) {
+          if (!mounted) {
+            break;
+          }
+          await _restoreOne(entry);
         }
-        setState(() => _error = error.toString());
       }
-    } else {
-      for (final entry in selected) {
-        await _restoreOne(entry);
+    } on Object catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _batchRestoring = false);
       }
     }
   }
@@ -284,7 +309,7 @@ class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
         _TrashHeader(
           count: _entries.length,
           loading: _loading,
-          onRefresh: _reload,
+          onRefresh: _loading ? null : _reload,
         ),
         if (_error != null)
           _ErrorBar(
@@ -342,8 +367,9 @@ class _DesktopRemoteTrashViewState extends State<DesktopRemoteTrashView> {
         if (_selected.isNotEmpty)
           _BatchBar(
             count: _selected.length,
-            onRestore: _restoreSelected,
-            onClear: () => setState(_selected.clear),
+            restoring: _batchRestoring,
+            onRestore: _batchRestoring ? null : _restoreSelected,
+            onClear: _batchRestoring ? null : () => setState(_selected.clear),
           ),
       ],
     );
@@ -361,7 +387,7 @@ class _TrashHeader extends StatelessWidget {
 
   final int count;
   final bool loading;
-  final VoidCallback onRefresh;
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -457,11 +483,13 @@ class _BatchBar extends StatelessWidget {
     required this.count,
     required this.onRestore,
     required this.onClear,
+    this.restoring = false,
   });
 
   final int count;
-  final VoidCallback onRestore;
-  final VoidCallback onClear;
+  final VoidCallback? onRestore;
+  final VoidCallback? onClear;
+  final bool restoring;
 
   @override
   Widget build(BuildContext context) {
@@ -485,12 +513,12 @@ class _BatchBar extends StatelessWidget {
           child: Row(
             children: [
               Text(
-                '已选 $count 条',
+                restoring ? '正在恢复 $count 条…' : '已选 $count 条',
                 style: DesktopText.meta(context),
               ),
               const Spacer(),
               _BatchButton(
-                label: '恢复选中',
+                label: restoring ? '恢复中…' : '恢复选中',
                 tooltip: '把选中的 $count 条归档恢复到本机',
                 onTap: onRestore,
               ),
@@ -537,11 +565,12 @@ class _BatchButton extends StatelessWidget {
 
   final String label;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final onAccent = DesktopTokens.onAccent(context);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
@@ -549,7 +578,7 @@ class _BatchButton extends StatelessWidget {
         button: true,
         label: tooltip,
         child: Material(
-          color: accent,
+          color: onTap == null ? accent.withValues(alpha: 0.55) : accent,
           borderRadius: BorderRadius.circular(6),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -559,8 +588,10 @@ class _BatchButton extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
               child: Text(
                 label,
-                style: DesktopText.navItem(context, selected: true)
-                    .copyWith(fontSize: 13),
+                style: DesktopText.navItem(context, selected: true).copyWith(
+                  fontSize: 13,
+                  color: onAccent,
+                ),
               ),
             ),
           ),

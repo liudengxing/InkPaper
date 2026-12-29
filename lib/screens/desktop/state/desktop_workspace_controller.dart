@@ -47,16 +47,30 @@ class DesktopWorkspaceController extends ChangeNotifier {
   String? _draftSeed;
   int _draftRevision = 0;
   final Set<String> _multiSelectIds = <String>{};
+  Set<String> _multiSelectSnapshot = const <String>{};
   bool _settingsOpen = false;
   String _settingsLocation = '/preferences';
   DesktopWorkspaceView _view = DesktopWorkspaceView.notes;
   final List<String> _openTabs = <String>[];
+  List<String> _openTabsSnapshot = const <String>[];
+
+  void _syncOpenTabsSnapshot() {
+    _openTabsSnapshot = _openTabs.isEmpty
+        ? const <String>[]
+        : List<String>.unmodifiable(_openTabs);
+  }
+
+  void _syncMultiSelectSnapshot() {
+    _multiSelectSnapshot = _multiSelectIds.isEmpty
+        ? const <String>{}
+        : Set<String>.unmodifiable(_multiSelectIds);
+  }
 
   /// 当前右侧主工作区展示的视图。
   DesktopWorkspaceView get view => _view;
 
-  /// 编辑区多标签页（按打开顺序排列的笔记 id）。
-  List<String> get openTabs => List<String>.unmodifiable(_openTabs);
+  /// 编辑区多标签页（按打开顺序排列的笔记 id；引用稳定，仅在变更时更新快照）。
+  List<String> get openTabs => _openTabsSnapshot;
 
   /// 切换到指定主工作区视图（待办中心 / 回收站 / 内嵌工作区等）。
   void setView(DesktopWorkspaceView view) {
@@ -88,8 +102,8 @@ class DesktopWorkspaceController extends ChangeNotifier {
   /// 草稿会话版本号：每次 [startNewNote] 递增，用于连续新建草稿时重置编辑器。
   int get draftRevision => _draftRevision;
 
-  /// 多选集合占位（WP-09 批量操作接入；当前为空）。
-  Set<String> get multiSelectIds => Set<String>.unmodifiable(_multiSelectIds);
+  /// 多选集合占位（WP-09 批量操作接入；引用稳定，仅在变更时更新快照）。
+  Set<String> get multiSelectIds => _multiSelectSnapshot;
 
   /// 设置工作区是否打开（打开后替换三栏 body）。
   bool get settingsOpen => _settingsOpen;
@@ -125,6 +139,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _tabNotes[note.id] = note;
     if (!_openTabs.contains(note.id)) {
       _openTabs.add(note.id);
+      _syncOpenTabsSnapshot();
     }
     notifyListeners();
   }
@@ -136,6 +151,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _view = DesktopWorkspaceView.notes;
     if (!_openTabs.contains(noteId)) {
       _openTabs.add(noteId);
+      _syncOpenTabsSnapshot();
     }
     _selectedNoteId = noteId;
     if (note != null && note.id == noteId) {
@@ -155,6 +171,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     }
     final wasActive = _selectedNoteId == noteId;
     _openTabs.removeAt(index);
+    _syncOpenTabsSnapshot();
     _tabNotes.remove(noteId);
     if (wasActive) {
       if (_openTabs.isEmpty) {
@@ -179,6 +196,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _openTabs
       ..clear()
       ..add(keepId);
+    _syncOpenTabsSnapshot();
     _tabNotes.removeWhere((id, _) => id != keepId);
     if (_selectedNoteId != keepId) {
       _selectedNoteId = keepId;
@@ -193,6 +211,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
       return;
     }
     _openTabs.clear();
+    _syncOpenTabsSnapshot();
     _tabNotes.clear();
     _selectedNoteId = null;
     _cachedSelectedNote = null;
@@ -227,6 +246,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _view = DesktopWorkspaceView.notes;
     if (!_openTabs.contains(note.id)) {
       _openTabs.add(note.id);
+      _syncOpenTabsSnapshot();
     }
     notifyListeners();
   }
@@ -250,6 +270,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     final beforeLen = _openTabs.length;
     _openTabs.removeWhere(ids.contains);
     if (_openTabs.length != beforeLen) {
+      _syncOpenTabsSnapshot();
       changed = true;
     }
     for (final id in ids) {
@@ -326,6 +347,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     if (!_multiSelectIds.remove(noteId)) {
       _multiSelectIds.add(noteId);
     }
+    _syncMultiSelectSnapshot();
     notifyListeners();
   }
 
@@ -335,6 +357,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
       return;
     }
     _multiSelectIds.clear();
+    _syncMultiSelectSnapshot();
     notifyListeners();
   }
 
@@ -345,6 +368,7 @@ class DesktopWorkspaceController extends ChangeNotifier {
     _multiSelectIds
       ..clear()
       ..addAll(ids);
+    _syncMultiSelectSnapshot();
     notifyListeners();
   }
 

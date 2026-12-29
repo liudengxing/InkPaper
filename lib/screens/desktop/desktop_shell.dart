@@ -1209,6 +1209,7 @@ class _DesktopShellState extends State<DesktopShell>
                                       onExitZenMode: _toggleZenMode,
                                       onOpenCommandPalette: () =>
                                           unawaited(_openCommandPalette()),
+                                      onSyncTap: () => unawaited(_syncNow()),
                                       onMinimize: () =>
                                           unawaited(window.minimizeWindow()),
                                       onMaximizeToggle: () => unawaited(

@@ -2348,40 +2348,73 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
   /// 从「最近删除」恢复到笔记列表。
   Future<bool> restoreRecentlyDeletedNote(String id) async {
+    return (await restoreRecentlyDeletedNotes(<String>[id])) > 0;
+  }
+
+  /// 批量从「最近删除」恢复多条笔记，只触发一次本地重加载。
+  Future<int> restoreRecentlyDeletedNotes(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) {
+      return 0;
+    }
+    var restored = 0;
     try {
-      await _databaseService.restoreDeletedNote(id);
-      _localMutationRevision++;
-      // 刚删掉的那条也在「最近删除」里：撤销窗口的标记和快照要一起清掉，
-      // 否则 [loadNotesFromLocal] 会把它当成「正在删除」继续过滤掉，
-      // 表现为恢复了但列表里看不到。
-      _notesStore.pendingDeleteIds.remove(id);
-      if (_notesStore.lastDeletedNote?.id == id) {
-        _notesStore.pendingDeleteCommitTimer?.cancel();
-        _notesStore.pendingDeleteCommitTimer = null;
-        _notesStore.lastDeletedNote = null;
-        _notesStore.lastDeletedIndex = null;
+      for (final id in targetIds) {
+        await _databaseService.restoreDeletedNote(id);
+        restored++;
+        _notesStore.pendingDeleteIds.remove(id);
+        if (_notesStore.lastDeletedNote?.id == id) {
+          _notesStore.pendingDeleteCommitTimer?.cancel();
+          _notesStore.pendingDeleteCommitTimer = null;
+          _notesStore.lastDeletedNote = null;
+          _notesStore.lastDeletedIndex = null;
+        }
       }
-      await loadNotesFromLocal(reset: true);
-      return true;
+      if (restored > 0) {
+        _localMutationRevision++;
+        await loadNotesFromLocal(reset: true);
+      }
+      return restored;
     } on Object catch (e) {
-      debugPrint('AppProvider: 恢复已删除笔记失败: $e');
-      return false;
+      debugPrint('AppProvider: 批量恢复已删除笔记失败: $e');
+      if (restored > 0) {
+        _localMutationRevision++;
+        await loadNotesFromLocal(reset: true);
+      }
+      return restored;
     }
   }
 
   /// 彻底删除「最近删除」里的一条笔记。
   Future<bool> purgeRecentlyDeletedNote(String id) async {
+    return (await purgeRecentlyDeletedNotes(<String>[id])) > 0;
+  }
+
+  /// 批量彻底删除「最近删除」里的多条笔记。
+  Future<int> purgeRecentlyDeletedNotes(Iterable<String> ids) async {
+    final targetIds = ids.toSet();
+    if (targetIds.isEmpty) {
+      return 0;
+    }
+    final purgedIds = <String>[];
     try {
-      await _databaseService.purgeDeletedNote(id);
-      _localMutationRevision++;
-      // 笔记行没了，历史版本也一并清掉
-      unawaited(NoteEditHistoryService.instance.clearForNote(id));
-      // 录音（关联行 + 物理文件）跟着这条笔记一起彻底清掉（6.2 第 5 条）。
-      unawaited(RecordingCleanupService().purgeForNotes([id]));
-      return true;
+      for (final id in targetIds) {
+        await _databaseService.purgeDeletedNote(id);
+        purgedIds.add(id);
+        unawaited(NoteEditHistoryService.instance.clearForNote(id));
+      }
+      if (purgedIds.isNotEmpty) {
+        _localMutationRevision++;
+        unawaited(RecordingCleanupService().purgeForNotes(purgedIds));
+      }
+      return purgedIds.length;
     } on Object catch (e) {
-      debugPrint('AppProvider: 彻底删除笔记失败: $e');
-      return false;
+      debugPrint('AppProvider: 批量彻底删除笔记失败: $e');
+      if (purgedIds.isNotEmpty) {
+        _localMutationRevision++;
+        unawaited(RecordingCleanupService().purgeForNotes(purgedIds));
+      }
+      return purgedIds.length;
     }
   }
 

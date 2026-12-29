@@ -170,33 +170,78 @@ class _DesktopTodoViewState extends State<DesktopTodoView> {
   DesktopTodoStatusFilter _status = DesktopTodoStatusFilter.all;
   String? _selectedTag;
 
-  List<String> get _availableTags {
+  List<String> _availableTags = const <String>[];
+  int _pendingCount = 0;
+  List<DesktopTodoEntry> _filtered = const <DesktopTodoEntry>[];
+  List<DesktopTodoGroup> _groups = const <DesktopTodoGroup>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _recomputeFromEntries();
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopTodoView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.entries, widget.entries)) {
+      _recomputeFromEntries();
+    }
+  }
+
+  void _recomputeFromEntries() {
     final tags = <String>{};
+    var pending = 0;
     for (final entry in widget.entries) {
       tags.addAll(entry.tagLabels);
+      if (!entry.checked) {
+        pending++;
+      }
     }
-    return tags.toList()..sort();
+    _availableTags = tags.toList()..sort();
+    _pendingCount = pending;
+    if (_selectedTag != null && !tags.contains(_selectedTag)) {
+      _selectedTag = null;
+    }
+    _recomputeFiltered();
+  }
+
+  void _recomputeFiltered() {
+    _filtered = applyTodoFilters(widget.entries, _status, _selectedTag);
+    _groups = groupTodosByNote(_filtered);
   }
 
   @override
   Widget build(BuildContext context) {
-    final filtered = applyTodoFilters(widget.entries, _status, _selectedTag);
-    final groups = groupTodosByNote(filtered);
-    final pending = widget.entries.where((e) => !e.checked).length;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _TodoHeader(
           totalCount: widget.entries.length,
-          pendingCount: pending,
+          pendingCount: _pendingCount,
           status: _status,
           selectedTag: _selectedTag,
           availableTags: _availableTags,
-          onStatusChanged: (value) => setState(() => _status = value),
-          onTagChanged: (tag) => setState(() => _selectedTag = tag),
+          onStatusChanged: (value) {
+            if (_status == value) {
+              return;
+            }
+            setState(() {
+              _status = value;
+              _recomputeFiltered();
+            });
+          },
+          onTagChanged: (tag) {
+            if (_selectedTag == tag) {
+              return;
+            }
+            setState(() {
+              _selectedTag = tag;
+              _recomputeFiltered();
+            });
+          },
         ),
-        Expanded(child: _buildBody(context, groups, filtered.isEmpty)),
+        Expanded(child: _buildBody(context, _groups, _filtered.isEmpty)),
       ],
     );
   }

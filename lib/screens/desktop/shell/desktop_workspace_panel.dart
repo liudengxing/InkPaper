@@ -37,7 +37,10 @@ class DesktopWorkspacePanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final view = context.watch<DesktopWorkspaceController>().view;
+    final view =
+        context.select<DesktopWorkspaceController, DesktopWorkspaceView>(
+      (c) => c.view,
+    );
     switch (view) {
       case DesktopWorkspaceView.notes:
         return const SizedBox.shrink();
@@ -111,7 +114,8 @@ class _TodoWorkspace extends StatefulWidget {
 
 class _TodoWorkspaceState extends State<_TodoWorkspace> {
   List<DesktopTodoEntry> _entries = const <DesktopTodoEntry>[];
-  List<Note> _notes = const <Note>[];
+  final Map<String, Note> _notesById = <String, Note>{};
+  final Map<String, Future<void>> _toggleQueues = <String, Future<void>>{};
   bool _loading = true;
   String? _error;
 
@@ -119,6 +123,26 @@ class _TodoWorkspaceState extends State<_TodoWorkspace> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_reload()));
+  }
+
+  static List<DesktopTodoEntry> _entriesForNote(Note note) {
+    final todos = TodoParser.parseTodos(note.content);
+    if (todos.isEmpty) {
+      return const <DesktopTodoEntry>[];
+    }
+    final title = DesktopNoteText.titleOf(note.content).trim();
+    final noteTitle = title.isEmpty ? '无标题笔记' : title;
+    return <DesktopTodoEntry>[
+      for (final item in todos)
+        DesktopTodoEntry(
+          noteId: note.id,
+          noteTitle: noteTitle,
+          todoText: item.text,
+          lineIndex: item.lineNumber,
+          checked: item.checked,
+          tagLabels: note.tags,
+        ),
+    ];
   }
 
   Future<void> _reload() async {
@@ -129,31 +153,22 @@ class _TodoWorkspaceState extends State<_TodoWorkspace> {
       final provider = context.read<AppProvider>();
       final notes = await provider.getAllVisibleNotes();
       final entries = <DesktopTodoEntry>[];
+      final notesById = <String, Note>{};
       for (final note in notes) {
-        final todos = TodoParser.parseTodos(note.content);
-        if (todos.isEmpty) {
+        final noteEntries = _entriesForNote(note);
+        if (noteEntries.isEmpty) {
           continue;
         }
-        final title = DesktopNoteText.titleOf(note.content).trim();
-        final noteTitle = title.isEmpty ? '无标题笔记' : title;
-        for (final item in todos) {
-          entries.add(
-            DesktopTodoEntry(
-              noteId: note.id,
-              noteTitle: noteTitle,
-              todoText: item.text,
-              lineIndex: item.lineNumber,
-              checked: item.checked,
-              tagLabels: note.tags,
-            ),
-          );
-        }
+        notesById[note.id] = note;
+        entries.addAll(noteEntries);
       }
       if (!mounted) {
         return;
       }
       setState(() {
-        _notes = notes;
+        _notesById
+          ..clear()
+          ..addAll(notesById);
         _entries = entries;
         _loading = false;
         _error = null;
@@ -169,28 +184,62 @@ class _TodoWorkspaceState extends State<_TodoWorkspace> {
     }
   }
 
-  Future<void> _toggle(DesktopTodoToggle toggle) async {
-    final provider = context.read<AppProvider>();
-    Note? note;
-    for (final n in _notes) {
-      if (n.id == toggle.noteId) {
-        note = n;
-        break;
+  Future<void> _toggle(DesktopTodoToggle toggle) {
+    // 同一笔记内的连续勾选串行执行，避免读到旧正文彼此覆盖；成功后原地刷新该笔记条目，免全库重载。
+    final previous = _toggleQueues[toggle.noteId] ?? Future<void>.value();
+    final next = previous.then((_) => _runSingleToggle(toggle));
+    _toggleQueues[toggle.noteId] = next.whenComplete(() {
+      if (identical(_toggleQueues[toggle.noteId], next)) {
+        _toggleQueues.remove(toggle.noteId);
       }
+    });
+    return next;
+  }
+
+  Future<void> _runSingleToggle(DesktopTodoToggle toggle) async {
+    if (!mounted) {
+      return;
     }
-    note ??= provider.getNoteById(toggle.noteId);
+    final provider = context.read<AppProvider>();
+    final note =
+        _notesById[toggle.noteId] ?? provider.getNoteById(toggle.noteId);
     if (note == null) {
       return;
     }
-    final updated = TodoParser.toggleTodoAtLine(
+    final updatedContent = TodoParser.toggleTodoAtLine(
       note.content,
       toggle.lineIndex,
     );
-    final ok = await provider.updateNote(note, updated);
-    if (ok) {
-      await _reload();
-      widget.onLocalMutation?.call();
+    if (updatedContent == note.content) {
+      return;
     }
+    final ok = await provider.updateNote(note, updatedContent);
+    if (!ok || !mounted) {
+      return;
+    }
+    final freshNote = provider.getNoteById(toggle.noteId) ??
+        note.copyWith(content: updatedContent, updatedAt: DateTime.now());
+    _notesById[toggle.noteId] = freshNote;
+    final replacement = _entriesForNote(freshNote);
+    final updatedEntries = <DesktopTodoEntry>[];
+    var inserted = false;
+    for (final entry in _entries) {
+      if (entry.noteId == toggle.noteId) {
+        if (!inserted) {
+          updatedEntries.addAll(replacement);
+          inserted = true;
+        }
+      } else {
+        updatedEntries.add(entry);
+      }
+    }
+    if (!inserted) {
+      updatedEntries.addAll(replacement);
+    }
+    setState(() {
+      _entries = updatedEntries;
+    });
+    widget.onLocalMutation?.call();
   }
 
   @override
@@ -286,9 +335,7 @@ class _TrashWorkspaceState extends State<_TrashWorkspace> {
 
   Future<void> _restoreMany(Set<String> ids) async {
     final provider = context.read<AppProvider>();
-    for (final id in ids) {
-      await provider.restoreRecentlyDeletedNote(id);
-    }
+    await provider.restoreRecentlyDeletedNotes(ids);
     await _reload();
     widget.onLocalMutation?.call();
   }
@@ -302,9 +349,7 @@ class _TrashWorkspaceState extends State<_TrashWorkspace> {
 
   Future<void> _purgeMany(Set<String> ids) async {
     final provider = context.read<AppProvider>();
-    for (final id in ids) {
-      await provider.purgeRecentlyDeletedNote(id);
-    }
+    await provider.purgeRecentlyDeletedNotes(ids);
     await _reload();
     widget.onLocalMutation?.call();
   }
@@ -398,6 +443,29 @@ class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
     final provider = context.read<AppProvider>();
     try {
       final records = await provider.readDesktopSyncConflictLog();
+      final missingIds = <String>{};
+      for (final record in records) {
+        final noteId = record['noteId']?.toString() ?? '';
+        if (noteId.isEmpty) {
+          continue;
+        }
+        if (provider.getNoteById(noteId) == null) {
+          missingIds.add(noteId);
+        }
+        final rawCopyId = record['conflictCopyId']?.toString();
+        if (rawCopyId != null &&
+            rawCopyId.isNotEmpty &&
+            provider.getNoteById(rawCopyId) == null) {
+          missingIds.add(rawCopyId);
+        }
+      }
+      final fetchedList = missingIds.isEmpty
+          ? const <Note>[]
+          : await provider.databaseService.getNotesByIds(missingIds);
+      final fetchedById = <String, Note>{
+        for (final note in fetchedList) note.id: note,
+      };
+
       final entries = <SyncConflictEntry>[];
       final contexts = <String, _ConflictContext>{};
       for (var i = 0; i < records.length; i++) {
@@ -409,11 +477,10 @@ class _SyncConflictWorkspaceState extends State<_SyncConflictWorkspace> {
         final rawCopyId = record['conflictCopyId']?.toString();
         final copyId =
             (rawCopyId == null || rawCopyId.isEmpty) ? null : rawCopyId;
-        final localNote = provider.getNoteById(noteId) ??
-            await provider.databaseService.getNoteById(noteId);
+        final localNote = provider.getNoteById(noteId) ?? fetchedById[noteId];
         final copyNote = copyId == null
             ? null
-            : await provider.databaseService.getNoteById(copyId);
+            : (provider.getNoteById(copyId) ?? fetchedById[copyId]);
         final hasRemoteCopy = copyNote != null;
         final remoteContent =
             copyNote == null ? '' : stripConflictBanner(copyNote.content);

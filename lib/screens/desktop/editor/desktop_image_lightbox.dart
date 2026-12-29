@@ -23,7 +23,6 @@ import 'package:inkpaper/platform/app_storage.dart';
 import 'package:inkpaper/platform/desktop_clipboard_service.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_live_editor.dart';
-import 'package:inkpaper/screens/desktop/editor/desktop_media_import.dart';
 import 'package:inkpaper/utils/attachment_cache.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -125,9 +124,10 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
     super.dispose();
   }
 
-  /// 全局键盘回调：不依赖控件焦点，Esc 关闭灯箱。
+  /// 全局键盘回调：不依赖控件焦点，Esc 关闭灯箱（仅当灯箱本身位于栈顶）。
   bool _onKeyEvent(KeyEvent event) {
     if (mounted &&
+        (ModalRoute.of(context)?.isCurrent ?? true) &&
         event is KeyDownEvent &&
         event.logicalKey == LogicalKeyboardKey.escape) {
       _close();
@@ -211,17 +211,26 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
 
     return Scaffold(
       backgroundColor: scheme.surface.withValues(alpha: 0.97),
-      body: Stack(
-        children: [
-          // 遮罩层：点击空白处关闭；图片区域自行吞掉点击。
-          GestureDetector(
-            onTap: _close,
-            child: const SizedBox.expand(),
-          ),
-          _buildImageArea(context),
-          _buildTopBar(context, title),
-          _buildToolbar(context),
-        ],
+      body: Listener(
+        onPointerSignal: (event) {
+          if (_bytes != null && event is PointerScrollEvent) {
+            final factor = math.exp(-event.scrollDelta.dy / 180);
+            _zoomBy(factor);
+          }
+        },
+        child: Stack(
+          children: [
+            // 遮罩层：点击空白处关闭；图片区域自行吞掉点击。
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _close,
+              child: const SizedBox.expand(),
+            ),
+            _buildImageArea(context),
+            _buildTopBar(context, title),
+            _buildToolbar(context),
+          ],
+        ),
       ),
     );
   }
@@ -249,21 +258,13 @@ class DesktopImageLightboxState extends State<DesktopImageLightbox> {
     }
 
     return Center(
-      child: Listener(
-        onPointerSignal: (event) {
-          if (event is PointerScrollEvent) {
-            final factor = math.exp(-event.scrollDelta.dy / 180);
-            _zoomBy(factor);
-          }
-        },
-        child: GestureDetector(
-          onTap: () {},
-          child: Transform.rotate(
-            angle: _rotationTurns * math.pi / 2,
-            child: Transform.scale(
-              scale: _scale,
-              child: Image.memory(bytes, fit: BoxFit.contain),
-            ),
+      child: GestureDetector(
+        onTap: () {},
+        child: Transform.rotate(
+          angle: _rotationTurns * math.pi / 2,
+          child: Transform.scale(
+            scale: _scale,
+            child: Image.memory(bytes, fit: BoxFit.contain),
           ),
         ),
       ),
@@ -476,11 +477,14 @@ Future<void> _defaultSaveAs(String localPath) async {
     if (!await exportsDir.exists()) {
       await exportsDir.create(recursive: true);
     }
-    final dest = resolveDuplicateDestPath(
-      directory: exportsDir.path,
-      fileName: p.basename(localPath),
-      exists: (path) => File(path).existsSync(),
-    );
+    final baseName = p.basenameWithoutExtension(localPath);
+    final ext = p.extension(localPath);
+    var dest = p.join(exportsDir.path, p.basename(localPath));
+    var suffix = 1;
+    while (await File(dest).exists()) {
+      dest = p.join(exportsDir.path, '${baseName}_$suffix$ext');
+      suffix++;
+    }
     await File(localPath).copy(dest);
   } on Object catch (_) {
     // 另存为失败由宿主后续接入文件选择器；这里静默兜底。

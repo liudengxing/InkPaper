@@ -134,9 +134,24 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
   InlineAiAction? _activeAction;
   String? _result;
   String? _error;
+  int _requestSeq = 0;
+
+  @override
+  void didUpdateWidget(covariant EditorInlineAiBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedText != oldWidget.selectedText ||
+        widget.continueWrite != oldWidget.continueWrite) {
+      _requestSeq++;
+      _state = InlineAiState.idle;
+      _activeAction = null;
+      _result = null;
+      _error = null;
+    }
+  }
 
   @override
   void dispose() {
+    _requestSeq++;
     _focusNode.dispose();
     super.dispose();
   }
@@ -145,6 +160,7 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
     if (_state == InlineAiState.loading) {
       return;
     }
+    final seq = ++_requestSeq;
     setState(() {
       _state = InlineAiState.loading;
       _activeAction = action;
@@ -157,7 +173,7 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
         widget.selectedText,
         context: context,
       );
-      if (!mounted) {
+      if (!mounted || seq != _requestSeq) {
         return;
       }
       if (result.trim().isEmpty) {
@@ -172,7 +188,7 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
         _state = InlineAiState.result;
       });
     } on Object catch (error) {
-      if (!mounted) {
+      if (!mounted || seq != _requestSeq) {
         return;
       }
       setState(() {
@@ -341,18 +357,23 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            SettingsIcon(SettingsGlyph.warning, size: 15, color: danger),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _error ?? '生成失败，请重试',
-                style: DesktopText.meta(context).copyWith(color: danger),
-              ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 120),
+          child: SingleChildScrollView(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SettingsIcon(SettingsGlyph.warning, size: 15, color: danger),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _error ?? '生成失败，请重试',
+                    style: DesktopText.meta(context).copyWith(color: danger),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
         const SizedBox(height: 10),
         Row(

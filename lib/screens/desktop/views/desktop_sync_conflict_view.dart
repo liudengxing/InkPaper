@@ -116,102 +116,168 @@ List<String> _splitLines(String text) {
 
 /// 行级 Diff：以 LCS 为骨架做对齐编辑脚本，相邻的「本机删除 + 远端新增」
 /// 配对为「修改」行；未配对的保留删除 / 新增语义。
+///
+/// 先剥离首尾公共未变行，仅对真正发生变化的中间区间跑 LCS；若极端大文档
+/// 变化区间超过 `maxLcsCells`，回退到线性对比避免 UI 线程卡顿或内存飙升。
 List<DiffRow> computeLineDiff(String localText, String remoteText) {
+  const maxLcsCells = 250000;
   final a = _splitLines(localText);
   final b = _splitLines(remoteText);
   final n = a.length;
   final m = b.length;
 
-  final dp = List<List<int>>.generate(
-    n + 1,
-    (_) => List<int>.filled(m + 1, 0),
-  );
-  for (var i = n - 1; i >= 0; i -= 1) {
-    for (var j = m - 1; j >= 0; j -= 1) {
-      dp[i][j] = a[i] == b[j]
-          ? dp[i + 1][j + 1] + 1
-          : (dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1]);
-    }
+  var prefix = 0;
+  while (prefix < n && prefix < m && a[prefix] == b[prefix]) {
+    prefix += 1;
+  }
+  var suffix = 0;
+  while (suffix < n - prefix &&
+      suffix < m - prefix &&
+      a[n - 1 - suffix] == b[m - 1 - suffix]) {
+    suffix += 1;
   }
 
-  final raw = <DiffRow>[];
-  var i = 0;
-  var j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && a[i] == b[j]) {
-      raw.add(
-        DiffRow(
-          kind: DiffLineKind.unchanged,
-          localText: a[i],
-          remoteText: b[j],
-          localLineNo: i + 1,
-          remoteLineNo: j + 1,
-        ),
+  final rows = <DiffRow>[
+    for (var p = 0; p < prefix; p += 1)
+      DiffRow(
+        kind: DiffLineKind.unchanged,
+        localText: a[p],
+        remoteText: b[p],
+        localLineNo: p + 1,
+        remoteLineNo: p + 1,
+      ),
+  ];
+
+  final midN = n - prefix - suffix;
+  final midM = m - prefix - suffix;
+  if (midN > 0 || midM > 0) {
+    final raw = <DiffRow>[];
+    if (midN * midM <= maxLcsCells) {
+      final dp = List<List<int>>.generate(
+        midN + 1,
+        (_) => List<int>.filled(midM + 1, 0),
       );
-      i += 1;
-      j += 1;
-    } else if (j == m || (i < n && dp[i + 1][j] >= dp[i][j + 1])) {
-      raw.add(
-        DiffRow(
-          kind: DiffLineKind.removed,
-          localText: a[i],
-          localLineNo: i + 1,
-        ),
-      );
-      i += 1;
+      for (var i = midN - 1; i >= 0; i -= 1) {
+        for (var j = midM - 1; j >= 0; j -= 1) {
+          dp[i][j] = a[prefix + i] == b[prefix + j]
+              ? dp[i + 1][j + 1] + 1
+              : (dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1]);
+        }
+      }
+
+      var i = 0;
+      var j = 0;
+      while (i < midN || j < midM) {
+        if (i < midN && j < midM && a[prefix + i] == b[prefix + j]) {
+          raw.add(
+            DiffRow(
+              kind: DiffLineKind.unchanged,
+              localText: a[prefix + i],
+              remoteText: b[prefix + j],
+              localLineNo: prefix + i + 1,
+              remoteLineNo: prefix + j + 1,
+            ),
+          );
+          i += 1;
+          j += 1;
+        } else if (j == midM || (i < midN && dp[i + 1][j] >= dp[i][j + 1])) {
+          raw.add(
+            DiffRow(
+              kind: DiffLineKind.removed,
+              localText: a[prefix + i],
+              localLineNo: prefix + i + 1,
+            ),
+          );
+          i += 1;
+        } else {
+          raw.add(
+            DiffRow(
+              kind: DiffLineKind.added,
+              remoteText: b[prefix + j],
+              remoteLineNo: prefix + j + 1,
+            ),
+          );
+          j += 1;
+        }
+      }
     } else {
-      raw.add(
-        DiffRow(
-          kind: DiffLineKind.added,
-          remoteText: b[j],
-          remoteLineNo: j + 1,
-        ),
-      );
-      j += 1;
+      // 超长冲突文档变化区间过大时走线性降级，避免 O(N*M) 内存与主线程阻塞。
+      for (var i = 0; i < midN; i += 1) {
+        raw.add(
+          DiffRow(
+            kind: DiffLineKind.removed,
+            localText: a[prefix + i],
+            localLineNo: prefix + i + 1,
+          ),
+        );
+      }
+      for (var j = 0; j < midM; j += 1) {
+        raw.add(
+          DiffRow(
+            kind: DiffLineKind.added,
+            remoteText: b[prefix + j],
+            remoteLineNo: prefix + j + 1,
+          ),
+        );
+      }
+    }
+
+    // 相邻的 removed / added 配对为 modified。
+    var k = 0;
+    while (k < raw.length) {
+      if (raw[k].kind != DiffLineKind.removed) {
+        rows.add(raw[k]);
+        k += 1;
+        continue;
+      }
+      var removedEnd = k;
+      while (removedEnd < raw.length &&
+          raw[removedEnd].kind == DiffLineKind.removed) {
+        removedEnd += 1;
+      }
+      var addedEnd = removedEnd;
+      while (
+          addedEnd < raw.length && raw[addedEnd].kind == DiffLineKind.added) {
+        addedEnd += 1;
+      }
+      final removedRun = raw.sublist(k, removedEnd);
+      final addedRun = raw.sublist(removedEnd, addedEnd);
+      final pairs = removedRun.length < addedRun.length
+          ? removedRun.length
+          : addedRun.length;
+      for (var p = 0; p < pairs; p += 1) {
+        rows.add(
+          DiffRow(
+            kind: DiffLineKind.modified,
+            localText: removedRun[p].localText,
+            remoteText: addedRun[p].remoteText,
+            localLineNo: removedRun[p].localLineNo,
+            remoteLineNo: addedRun[p].remoteLineNo,
+          ),
+        );
+      }
+      for (var p = pairs; p < removedRun.length; p += 1) {
+        rows.add(removedRun[p]);
+      }
+      for (var p = pairs; p < addedRun.length; p += 1) {
+        rows.add(addedRun[p]);
+      }
+      k = addedEnd;
     }
   }
 
-  // 相邻的 removed / added 配对为 modified。
-  final rows = <DiffRow>[];
-  var k = 0;
-  while (k < raw.length) {
-    if (raw[k].kind != DiffLineKind.removed) {
-      rows.add(raw[k]);
-      k += 1;
-      continue;
-    }
-    var removedEnd = k;
-    while (removedEnd < raw.length &&
-        raw[removedEnd].kind == DiffLineKind.removed) {
-      removedEnd += 1;
-    }
-    var addedEnd = removedEnd;
-    while (addedEnd < raw.length && raw[addedEnd].kind == DiffLineKind.added) {
-      addedEnd += 1;
-    }
-    final removedRun = raw.sublist(k, removedEnd);
-    final addedRun = raw.sublist(removedEnd, addedEnd);
-    final pairs = removedRun.length < addedRun.length
-        ? removedRun.length
-        : addedRun.length;
-    for (var p = 0; p < pairs; p += 1) {
-      rows.add(
-        DiffRow(
-          kind: DiffLineKind.modified,
-          localText: removedRun[p].localText,
-          remoteText: addedRun[p].remoteText,
-          localLineNo: removedRun[p].localLineNo,
-          remoteLineNo: addedRun[p].remoteLineNo,
-        ),
-      );
-    }
-    for (var p = pairs; p < removedRun.length; p += 1) {
-      rows.add(removedRun[p]);
-    }
-    for (var p = pairs; p < addedRun.length; p += 1) {
-      rows.add(addedRun[p]);
-    }
-    k = addedEnd;
+  for (var s = 0; s < suffix; s += 1) {
+    final ai = n - suffix + s;
+    final bi = m - suffix + s;
+    rows.add(
+      DiffRow(
+        kind: DiffLineKind.unchanged,
+        localText: a[ai],
+        remoteText: b[bi],
+        localLineNo: ai + 1,
+        remoteLineNo: bi + 1,
+      ),
+    );
   }
   return rows;
 }

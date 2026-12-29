@@ -52,37 +52,53 @@ class _DesktopRemoteTrashSectionState extends State<DesktopRemoteTrashSection> {
     }
     final trashDir = _resolveTrashDir(service.config?.fullSyncPath);
     final files = await service.listFiles(trashDir);
+    final jsonFiles = files.where((file) {
+      final name = file.name;
+      return name != null &&
+          !(file.isDir ?? false) &&
+          name.toLowerCase().endsWith('.json');
+    }).toList(growable: false);
+
     final entries = <RemoteTrashEntry>[];
     final parsedMeta = <String, _ArchiveMeta>{};
-    for (final file in files) {
-      final name = file.name;
-      if (name == null ||
-          (file.isDir ?? false) ||
-          !name.toLowerCase().endsWith('.json')) {
-        continue;
-      }
-      try {
-        final raw = await service.downloadFile('$trashDir$name');
-        final decoded = jsonDecode(raw);
-        if (decoded is! Map) {
-          continue;
+    var cursor = 0;
+    const maxConcurrency = 5;
+    final workerCount =
+        jsonFiles.length < maxConcurrency ? jsonFiles.length : maxConcurrency;
+
+    Future<void> worker() async {
+      while (cursor < jsonFiles.length) {
+        final file = jsonFiles[cursor++];
+        final name = file.name!;
+        try {
+          final raw = await service.downloadFile('$trashDir$name');
+          final decoded = jsonDecode(raw);
+          if (decoded is! Map) {
+            continue;
+          }
+          final map = Map<String, dynamic>.from(decoded);
+          final entry = RemoteTrashEntry.fromArchive(
+            fileName: name,
+            json: map,
+            sizeBytes: file.size,
+          );
+          parsedMeta[name] = _ArchiveMeta(
+            createdAt: DateTime.tryParse(map['createdAt']?.toString() ?? ''),
+            isPinned: map['isPinned'] == true,
+            reminderTime:
+                DateTime.tryParse(map['reminderTime']?.toString() ?? ''),
+          );
+          entries.add(entry);
+        } on Object {
+          // 单个归档损坏/下载失败不影响其余条目展示。
         }
-        final map = Map<String, dynamic>.from(decoded);
-        final entry = RemoteTrashEntry.fromArchive(
-          fileName: name,
-          json: map,
-          sizeBytes: file.size,
-        );
-        parsedMeta[name] = _ArchiveMeta(
-          createdAt: DateTime.tryParse(map['createdAt']?.toString() ?? ''),
-          isPinned: map['isPinned'] == true,
-          reminderTime:
-              DateTime.tryParse(map['reminderTime']?.toString() ?? ''),
-        );
-        entries.add(entry);
-      } on Object {
-        // 单个归档损坏/下载失败不影响其余条目展示。
       }
+    }
+
+    if (workerCount > 0) {
+      await Future.wait(
+        List<Future<void>>.generate(workerCount, (_) => worker()),
+      );
     }
     _archiveMeta
       ..clear()

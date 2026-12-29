@@ -58,7 +58,7 @@ class DesktopEditorTab {
 enum _EditorTabMenuAction { closeOthers, closeAll }
 
 /// 编辑区多标签栏。
-class DesktopEditorTabs extends StatelessWidget {
+class DesktopEditorTabs extends StatefulWidget {
   const DesktopEditorTabs({
     required this.tabs,
     required this.activeId,
@@ -87,7 +87,15 @@ class DesktopEditorTabs extends StatelessWidget {
   /// 「关闭全部」回调。
   final VoidCallback? onCloseAll;
 
-  bool get _hasOverflowMenu => onCloseOthers != null || onCloseAll != null;
+  @override
+  State<DesktopEditorTabs> createState() => _DesktopEditorTabsState();
+}
+
+class _DesktopEditorTabsState extends State<DesktopEditorTabs> {
+  final ScrollController _scrollController = ScrollController();
+
+  bool get _hasOverflowMenu =>
+      widget.onCloseOthers != null || widget.onCloseAll != null;
 
   static const List<DesktopPaperMenuEntry<_EditorTabMenuAction>> _menuEntries =
       <DesktopPaperMenuEntry<_EditorTabMenuAction>>[
@@ -105,8 +113,31 @@ class DesktopEditorTabs extends StatelessWidget {
   ];
 
   @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _handleWheelScroll(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_scrollController.hasClients) {
+      return;
+    }
+    final delta =
+        event.scrollDelta.dy != 0 ? event.scrollDelta.dy : event.scrollDelta.dx;
+    if (delta == 0) {
+      return;
+    }
+    final position = _scrollController.position;
+    final target = (position.pixels + delta)
+        .clamp(position.minScrollExtent, position.maxScrollExtent);
+    if (target != position.pixels) {
+      _scrollController.jumpTo(target);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (tabs.length < 2) {
+    if (widget.tabs.length < 2) {
       return const SizedBox.shrink();
     }
     return SizedBox(
@@ -122,24 +153,28 @@ class DesktopEditorTabs extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: <Widget>[
-                    for (final tab in tabs)
-                      _EditorTabTile(
-                        tab: tab,
-                        active: tab.id == activeId,
-                        onSelect: () => onSelect(tab.id),
-                        onClose: () => onClose(tab.id),
-                        onOpenMenu: (anchorContext, globalPosition) =>
-                            _openOverflowMenu(
-                          anchorContext,
-                          globalPosition,
-                          tab.id,
+              child: Listener(
+                onPointerSignal: _handleWheelScroll,
+                child: SingleChildScrollView(
+                  controller: _scrollController,
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (final tab in widget.tabs)
+                        _EditorTabTile(
+                          tab: tab,
+                          active: tab.id == widget.activeId,
+                          onSelect: () => widget.onSelect(tab.id),
+                          onClose: () => widget.onClose(tab.id),
+                          onOpenMenu: (anchorContext, globalPosition) =>
+                              _openOverflowMenu(
+                            anchorContext,
+                            globalPosition,
+                            tab.id,
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -164,12 +199,12 @@ class DesktopEditorTabs extends StatelessWidget {
   void _handleMenuAction(_EditorTabMenuAction action, {String? targetId}) {
     switch (action) {
       case _EditorTabMenuAction.closeOthers:
-        final keepId = targetId ?? activeId;
+        final keepId = targetId ?? widget.activeId;
         if (keepId != null) {
-          onCloseOthers?.call(keepId);
+          widget.onCloseOthers?.call(keepId);
         }
       case _EditorTabMenuAction.closeAll:
-        onCloseAll?.call();
+        widget.onCloseAll?.call();
     }
   }
 
@@ -227,52 +262,56 @@ class _EditorTabTile extends StatelessWidget {
           onOpenMenu(context, event.position);
         }
       },
-      child: InkWell(
-        onTap: onSelect,
-        hoverColor: DesktopTokens.hover(context),
-        child: Container(
-          constraints: const BoxConstraints(
-            minWidth: 96,
-            maxWidth: 180,
-            minHeight: 34,
-            maxHeight: 34,
+      child: Container(
+        constraints: const BoxConstraints(
+          minWidth: 96,
+          maxWidth: 180,
+          minHeight: 34,
+          maxHeight: 34,
+        ),
+        decoration: BoxDecoration(
+          color: active
+              ? DesktopTokens.paperSurface(context)
+              : DesktopTokens.listSurface(context),
+          border: Border(
+            right: borderSide,
+            bottom:
+                active ? BorderSide(color: accent, width: 2) : BorderSide.none,
           ),
-          decoration: BoxDecoration(
-            color: active
-                ? DesktopTokens.paperSurface(context)
-                : DesktopTokens.listSurface(context),
-            border: Border(
-              right: borderSide,
-              bottom: active
-                  ? BorderSide(color: accent, width: 2)
-                  : BorderSide.none,
-            ),
-          ),
-          padding: const EdgeInsets.only(left: 10, right: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (tab.isDirty)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: _DirtyDot(active: active),
-                ),
-              Flexible(
-                child: Text(
-                  tab.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      DesktopText.navItem(context, selected: active).copyWith(
-                    fontSize: 13,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    color: textColor,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onSelect,
+            hoverColor: DesktopTokens.hover(context),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 10, right: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (tab.isDirty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _DirtyDot(active: active),
+                    ),
+                  Flexible(
+                    child: Text(
+                      tab.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: DesktopText.navItem(context, selected: active)
+                          .copyWith(
+                        fontSize: 13,
+                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                        color: textColor,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 2),
+                  _TabCloseButton(onClose: onClose),
+                ],
               ),
-              const SizedBox(width: 2),
-              _TabCloseButton(onClose: onClose),
-            ],
+            ),
           ),
         ),
       ),

@@ -373,7 +373,11 @@ class _DesktopShortcutsDialogState extends State<DesktopShortcutsDialog> {
   }
 
   void _close() {
-    widget.onClose?.call();
+    final onClose = widget.onClose;
+    if (onClose != null) {
+      onClose();
+      return;
+    }
     if (mounted) {
       Navigator.of(context).maybePop();
     }

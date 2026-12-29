@@ -201,30 +201,76 @@ class _AutocompletePanel extends StatefulWidget {
 }
 
 class _AutocompletePanelState extends State<_AutocompletePanel> {
+  static const double _estimatedRowExtent = 34;
+
   final FocusNode _focusNode = FocusNode();
-  late int _selected = widget.selectedIndex;
+  final ScrollController _scrollController = ScrollController();
+  late int _selected = _clampIndex(widget.selectedIndex, widget.itemCount);
+
+  static int _clampIndex(int index, int count) {
+    if (count <= 0) {
+      return -1;
+    }
+    if (index < 0) {
+      return 0;
+    }
+    if (index >= count) {
+      return count - 1;
+    }
+    return index;
+  }
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.itemCount == 0) {
-      _selected = -1;
+  void didUpdateWidget(covariant _AutocompletePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.itemCount != oldWidget.itemCount ||
+        widget.selectedIndex != oldWidget.selectedIndex) {
+      _selected = _clampIndex(
+        widget.autofocus ? _selected : widget.selectedIndex,
+        widget.itemCount,
+      );
+      _scrollActiveIntoView();
     }
   }
 
   @override
   void dispose() {
     _focusNode.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollActiveIntoView() {
+    final index = widget.autofocus ? _selected : widget.selectedIndex;
+    if (index < 0 ||
+        index >= widget.itemCount ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final position = _scrollController.position;
+    final itemTop = index * _estimatedRowExtent;
+    final itemBottom = itemTop + _estimatedRowExtent;
+    if (itemTop < position.pixels) {
+      _scrollController.jumpTo(
+        itemTop.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+    } else if (itemBottom > position.pixels + position.viewportDimension) {
+      final target = itemBottom - position.viewportDimension;
+      _scrollController.jumpTo(
+        target.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+    }
   }
 
   void _move(int delta) {
     if (widget.itemCount == 0) {
       return;
     }
-    final next = (_selected + delta) % widget.itemCount;
+    final base = _selected < 0 ? 0 : _selected;
+    final next = (base + delta) % widget.itemCount;
     setState(() => _selected = next);
     widget.onHighlightChanged?.call(next);
+    _scrollActiveIntoView();
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
@@ -241,7 +287,7 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.numpadEnter:
       case LogicalKeyboardKey.tab:
-        if (_selected >= 0) {
+        if (_selected >= 0 && _selected < widget.itemCount) {
           widget.onAcceptIndex(_selected);
         }
         return KeyEventResult.handled;
@@ -287,6 +333,7 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
         child: widget.itemCount == 0
             ? _EmptyBody(message: widget.emptyMessage)
             : ListView.separated(
+                controller: _scrollController,
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 shrinkWrap: true,
                 physics: const ClampingScrollPhysics(),
@@ -394,13 +441,17 @@ class _TagRow extends StatelessWidget {
                     matchedIndexes: suggestion.matchedIndexes,
                   ),
                 ),
-                if (suggestion.depth > 0)
-                  Text(
-                    suggestion.fullPath,
-                    style: DesktopText.meta(context).copyWith(color: muted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                if (suggestion.depth > 0) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      suggestion.fullPath,
+                      style: DesktopText.meta(context).copyWith(color: muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
+                ],
               ],
             ),
           ),
@@ -427,22 +478,34 @@ class _HighlightedLabel extends StatelessWidget {
     final accent = DesktopTokens.accent(context);
     final base =
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.86);
+    if (text.isEmpty || matchedIndexes.isEmpty) {
+      return Text(
+        text,
+        style: TextStyle(color: base, fontWeight: FontWeight.w400),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
     final highlight = matchedIndexes.toSet();
-    // 命中下标指向 fullPath；仅当下标落在末级标签段内时才高亮对应字符。
+    final baseStyle = TextStyle(color: base, fontWeight: FontWeight.w400);
+    final hitStyle = TextStyle(color: accent, fontWeight: FontWeight.w600);
+    // 命中下标指向 fullPath；仅当下标落在末级标签段内时才高亮对应字符，连续同态合并为单段。
     final prefixLength = fullPath.length - text.length;
     final spans = <TextSpan>[];
-    for (var i = 0; i < text.length; i++) {
-      final globalIndex = prefixLength + i;
-      final isHit = highlight.contains(globalIndex);
-      spans.add(
-        TextSpan(
-          text: text[i],
-          style: TextStyle(
-            color: isHit ? accent : base,
-            fontWeight: isHit ? FontWeight.w600 : FontWeight.w400,
+    var runStart = 0;
+    var runHit = highlight.contains(prefixLength);
+    for (var i = 1; i <= text.length; i++) {
+      final isHit = i < text.length && highlight.contains(prefixLength + i);
+      if (i == text.length || isHit != runHit) {
+        spans.add(
+          TextSpan(
+            text: text.substring(runStart, i),
+            style: runHit ? hitStyle : baseStyle,
           ),
-        ),
-      );
+        );
+        runStart = i;
+        runHit = isHit;
+      }
     }
     return Text.rich(
       TextSpan(children: spans),

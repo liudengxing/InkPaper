@@ -103,6 +103,11 @@ class MarkdownSmartEditing {
     '`': '`',
   };
 
+  static final RegExp _todoPrefixRegex = RegExp(r'^(\s*)([-*]) \[([ xX])\] ');
+  static final RegExp _bulletPrefixRegex = RegExp(r'^(\s*)([-*+]) ');
+  static final RegExp _orderedPrefixRegex = RegExp(r'^(\s*)(\d+)\. ');
+  static final RegExp _quotePrefixRegex = RegExp(r'^(\s*)> ');
+
   // ── 回车续行 ────────────────────────────────────────────────────────────
 
   /// 在光标处按 Enter：续行列表 / 待办 / 引用，有序列表自动递增编号；
@@ -115,7 +120,7 @@ class MarkdownSmartEditing {
     if (pos < 0 || pos > text.length) {
       return null;
     }
-    final lineStart = text.lastIndexOf('\n', pos == 0 ? 0 : pos - 1) + 1;
+    final lineStart = pos == 0 ? 0 : text.lastIndexOf('\n', pos - 1) + 1;
     var lineEnd = text.indexOf('\n', pos);
     if (lineEnd == -1) {
       lineEnd = text.length;
@@ -153,7 +158,7 @@ class MarkdownSmartEditing {
   }
 
   _LinePrefix? _parseLinePrefix(String line) {
-    final todo = RegExp(r'^(\s*)([-*]) \[([ xX])\] ').firstMatch(line);
+    final todo = _todoPrefixRegex.firstMatch(line);
     if (todo != null) {
       return _LinePrefix(
         indent: todo.group(1)!,
@@ -162,7 +167,7 @@ class MarkdownSmartEditing {
         kind: _PrefixKind.todo,
       );
     }
-    final bullet = RegExp(r'^(\s*)([-*+]) ').firstMatch(line);
+    final bullet = _bulletPrefixRegex.firstMatch(line);
     if (bullet != null) {
       return _LinePrefix(
         indent: bullet.group(1)!,
@@ -171,7 +176,7 @@ class MarkdownSmartEditing {
         kind: _PrefixKind.bullet,
       );
     }
-    final ordered = RegExp(r'^(\s*)(\d+)\. ').firstMatch(line);
+    final ordered = _orderedPrefixRegex.firstMatch(line);
     if (ordered != null) {
       return _LinePrefix(
         indent: ordered.group(1)!,
@@ -181,7 +186,7 @@ class MarkdownSmartEditing {
         number: int.parse(ordered.group(2)!),
       );
     }
-    final quote = RegExp(r'^(\s*)> ').firstMatch(line);
+    final quote = _quotePrefixRegex.firstMatch(line);
     if (quote != null) {
       return _LinePrefix(
         indent: quote.group(1)!,
@@ -218,9 +223,9 @@ class MarkdownSmartEditing {
     if (selection.start < 0 || selection.end > text.length) {
       return null;
     }
-    final firstLineStart =
-        text.lastIndexOf('\n', selection.start == 0 ? 0 : selection.start - 1) +
-            1;
+    final firstLineStart = selection.start == 0
+        ? 0
+        : text.lastIndexOf('\n', selection.start - 1) + 1;
     var lastLineEnd = text.indexOf('\n', selection.end);
     if (lastLineEnd == -1) {
       lastLineEnd = text.length;
@@ -232,14 +237,19 @@ class MarkdownSmartEditing {
         .toList(growable: false);
     final newBlock = transformed.join('\n');
     final newText = text.replaceRange(firstLineStart, lastLineEnd, newBlock);
-    final delta = newBlock.length - block.length;
-    final base =
-        (selection.start + delta).clamp(firstLineStart, newText.length);
-    final extent =
-        (selection.end + delta).clamp(firstLineStart, newText.length);
+    final firstLineDelta = transformed.first.length - lines.first.length;
+    final totalDelta = newBlock.length - block.length;
+    final nextStart = (selection.start + firstLineDelta)
+        .clamp(firstLineStart, newText.length);
+    final nextEnd =
+        (selection.end + totalDelta).clamp(firstLineStart, newText.length);
+    final reversed = selection.baseOffset > selection.extentOffset;
     return MarkdownEditingResult(
       newText,
-      TextSelection(baseOffset: base, extentOffset: extent),
+      TextSelection(
+        baseOffset: reversed ? nextEnd : nextStart,
+        extentOffset: reversed ? nextStart : nextEnd,
+      ),
     );
   }
 
@@ -393,12 +403,19 @@ class MarkdownSmartEditing {
           TextSelection.collapsed(offset: start + 1),
         );
       }
-      // 右侧已经是右半符号：跳过，不重复插入。
-      if (close != null && next == close) {
+      // 仅对称引号/反引号在右侧已是同一符号时跳过；非对称括号 `((|))` / `[[|]]` 正常嵌套闭合。
+      if (close != null && char == close && next == close) {
         return MarkdownEditingResult(
           text,
           TextSelection.collapsed(offset: start + 1),
         );
+      }
+      // 输入第三个反引号开启代码块围栏（`` + ` -> ```）时不自动补第四个反引号。
+      if (char == '`' &&
+          start >= 2 &&
+          text.codeUnitAt(start - 1) == 0x60 &&
+          text.codeUnitAt(start - 2) == 0x60) {
+        return null;
       }
       if (close == null) {
         return null;
@@ -441,21 +458,27 @@ class MarkdownPairCloserFormatter extends TextInputFormatter {
     TextEditingValue oldValue,
     TextEditingValue newValue,
   ) {
-    if (!autoClosePairs) {
+    if (!autoClosePairs || newValue.composing.isValid) {
       return newValue;
     }
-    final insertedLength = newValue.text.length - oldValue.text.length;
-    if (insertedLength != 1 || !newValue.selection.isCollapsed) {
+    final oldSelection = oldValue.selection;
+    if (!oldSelection.isValid || !newValue.selection.isCollapsed) {
+      return newValue;
+    }
+    final replacedLength = oldSelection.end - oldSelection.start;
+    final expectedLength = oldValue.text.length - replacedLength + 1;
+    if (newValue.text.length != expectedLength) {
       return newValue;
     }
     final insertAt = newValue.selection.start - 1;
-    if (insertAt < 0 || insertAt >= newValue.text.length) {
+    if (insertAt != oldSelection.start ||
+        insertAt < 0 ||
+        insertAt >= newValue.text.length) {
       return newValue;
     }
     final inserted = newValue.text[insertAt];
     final logic = MarkdownSmartEditing(autoClosePairs: autoClosePairs);
-    final result =
-        logic.handleCharacter(oldValue.text, oldValue.selection, inserted);
+    final result = logic.handleCharacter(oldValue.text, oldSelection, inserted);
     if (result == null) {
       return newValue;
     }

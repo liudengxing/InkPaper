@@ -202,8 +202,9 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
 
   /// 查看器实际使用的解码宽度（屏幕宽 ×1.5，封顶 [_maxViewerDecodeWidth]）。
   static int viewerDecodeWidth(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final screenPixels = (media.size.width * media.devicePixelRatio).round();
+    final screenPixels = (MediaQuery.sizeOf(context).width *
+            MediaQuery.devicePixelRatioOf(context))
+        .round();
     final target = (screenPixels * 1.5).round();
     return target > _maxViewerDecodeWidth ? _maxViewerDecodeWidth : target;
   }
@@ -1296,21 +1297,35 @@ class _PhotoPageState extends State<_PhotoPage> {
       }
       return;
     }
-    if (_liveFailed) {
+    if (_liveFailed || _liveLoading) {
       return;
     }
 
+    final path = widget.imagePath;
     var controller = _liveController;
     if (controller == null) {
       setState(() => _liveLoading = true);
       final created = VideoPlayerController.file(
-        File(LivePhotoUtils.videoPathFor(widget.imagePath)),
+        File(LivePhotoUtils.videoPathFor(path)),
       );
       try {
         await created.initialize();
+        if (!mounted || !widget.isActive || path != widget.imagePath) {
+          unawaited(created.dispose());
+          if (mounted) {
+            setState(() => _liveLoading = false);
+          }
+          return;
+        }
         // Live 图是「播一遍就停」：循环播放在自动播放时像 GIF，还费电
         await created.setLooping(false);
-        await created.setVolume(silent ? 0 : 1);
+        if (!mounted || !widget.isActive || path != widget.imagePath) {
+          unawaited(created.dispose());
+          if (mounted) {
+            setState(() => _liveLoading = false);
+          }
+          return;
+        }
         created.addListener(_handleLiveTick);
         _liveController = created;
         controller = created;
@@ -1330,6 +1345,15 @@ class _PhotoPageState extends State<_PhotoPage> {
     try {
       await controller.setVolume(silent ? 0 : 1);
       await controller.seekTo(Duration.zero);
+      if (!mounted ||
+          !widget.isActive ||
+          path != widget.imagePath ||
+          !identical(controller, _liveController)) {
+        if (mounted) {
+          setState(() => _liveLoading = false);
+        }
+        return;
+      }
       await controller.play();
     } on Object catch (e) {
       debugPrint('LivePhoto: 播放失败: $e');
@@ -1341,12 +1365,20 @@ class _PhotoPageState extends State<_PhotoPage> {
       }
       return;
     }
-    if (mounted) {
-      setState(() {
-        _livePlaying = true;
-        _liveLoading = false;
-      });
+    if (!mounted || !widget.isActive || path != widget.imagePath) {
+      unawaited(controller.pause());
+      if (mounted) {
+        setState(() {
+          _livePlaying = false;
+          _liveLoading = false;
+        });
+      }
+      return;
     }
+    setState(() {
+      _livePlaying = true;
+      _liveLoading = false;
+    });
   }
 
   Widget _buildLiveBadge() {

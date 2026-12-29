@@ -341,9 +341,8 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
 
     // 九宫格模式：图片从正文里摘出来，正文只留文字，图片统一排在下方
     final gridImagePaths = widget.gridImages
-        ? (widget.imagePaths?.isNotEmpty ?? false
-            ? widget.imagePaths!
-            : (widget.note != null
+        ? (widget.imagePaths ??
+            (widget.note != null
                 ? MemosContentHelper.extractNoteImagePaths(widget.note!)
                 : MemosContentHelper.extractMarkdownImagePaths(rawContent)))
         : const <String>[];

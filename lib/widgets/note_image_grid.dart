@@ -66,6 +66,18 @@ class _NoteImageGridState extends State<NoteImageGrid> {
 
   Timer? _decodeTimer;
   bool _imagesReady = false;
+  final Map<String, bool> _liveBadgeCache = <String, bool>{};
+
+  bool _shouldShowLiveBadge(String path) =>
+      _liveBadgeCache.putIfAbsent(path, () => LivePhotoBadge.shouldShow(path));
+
+  @override
+  void didUpdateWidget(covariant NoteImageGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.imagePaths, widget.imagePaths)) {
+      _liveBadgeCache.clear();
+    }
+  }
 
   List<String> get imagePaths => widget.imagePaths;
   int get crossAxisCount => widget.crossAxisCount;
@@ -107,7 +119,9 @@ class _NoteImageGridState extends State<NoteImageGrid> {
       final contentWidth = _estimateDetailContentWidth(context);
       final count = imagePaths.length;
       final providers = <ImageProvider>[];
-      for (final path in imagePaths) {
+      // 与 precacheNoteImages 对齐：只校验首屏预取的前 _maxPrecacheCount 张，
+      // 避免多图笔记因为后几张未预取而每次白等 90ms。
+      for (final path in imagePaths.take(_maxPrecacheCount)) {
         final int decodeWidth;
         if (count == 1) {
           decodeWidth = bucketedDecodeWidth(contentWidth, dpr);
@@ -194,7 +208,7 @@ class _NoteImageGridState extends State<NoteImageGrid> {
               ),
             ),
             // 单图铺满宽度，角标跟着放大一档，缩略图上才看得清
-            if (LivePhotoBadge.shouldShow(imagePaths.first))
+            if (_shouldShowLiveBadge(imagePaths.first))
               const Positioned(
                 right: 8,
                 top: 8,
@@ -313,7 +327,7 @@ class _NoteImageGridState extends State<NoteImageGrid> {
                 borderRadius: BorderRadius.circular(borderRadius),
                 child: _buildImage(context, path, decodeWidth),
               ),
-              if (LivePhotoBadge.shouldShow(path))
+              if (_shouldShowLiveBadge(path))
                 const Positioned(
                   right: 5,
                   top: 5,
@@ -396,7 +410,7 @@ class _NoteImageGridState extends State<NoteImageGrid> {
   /// 就会解出两份缓存，等于白解一次还更慢。
   static double _estimateDetailContentWidth(BuildContext context) {
     final screenWidth = MediaQuery.sizeOf(context).width;
-    final maxWidth = screenWidth;
+    final maxWidth = screenWidth > 900 ? 900.0 : screenWidth;
     final contentWidth = maxWidth - 72;
     return contentWidth < 160 ? 160 : contentWidth;
   }

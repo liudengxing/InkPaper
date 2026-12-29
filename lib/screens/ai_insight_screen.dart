@@ -80,12 +80,45 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   _InsightRange _range = _InsightRange.all;
 
   bool _generating = false;
+  int _generationEpoch = 0;
   AiInsightResult? _result;
   InsightLens? _activeLens;
   String? _error;
 
   InsightLiveOutputController? _liveOutput;
   final InsightRefRecognizers _refRecognizers = InsightRefRecognizers();
+
+  String? _cachedSpansText;
+  Color? _cachedSpansPrimary;
+  double? _cachedSpansFontSize;
+  Brightness? _cachedSpansBrightness;
+  List<InlineSpan>? _cachedBodySpans;
+
+  List<InlineSpan> _bodySpansFor(
+    AiInsightResult result,
+    ThemeData theme,
+    ColorScheme colorScheme,
+  ) {
+    final style = _bodyStyle(theme);
+    if (_cachedBodySpans != null &&
+        _cachedSpansText == result.text &&
+        _cachedSpansPrimary == colorScheme.primary &&
+        _cachedSpansFontSize == style.fontSize &&
+        _cachedSpansBrightness == theme.brightness) {
+      return _cachedBodySpans!;
+    }
+    _cachedSpansText = result.text;
+    _cachedSpansPrimary = colorScheme.primary;
+    _cachedSpansFontSize = style.fontSize;
+    _cachedSpansBrightness = theme.brightness;
+    return _cachedBodySpans = buildInsightSpans(
+      result.text,
+      style,
+      colorScheme,
+      recognizers: _refRecognizers,
+      onTapRef: (index) => _showSource(result, index),
+    );
+  }
 
   @override
   void initState() {
@@ -129,8 +162,10 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
     final appProvider = context.read<AppProvider>();
     // 取在 await 之前：后面要跨 async gap 用 l10n，不能再用 context。
     final l10n = AppLocalizationsSimple.of(context);
+    final epoch = ++_generationEpoch;
     final liveOutput = InsightLiveOutputController();
     _liveOutput?.dispose();
+    _cachedBodySpans = null;
     setState(() {
       _generating = true;
       _liveOutput = liveOutput;
@@ -144,6 +179,10 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
     try {
       // 首页的 notes 是分页的，洞察要看全量，所以直接查库。
       final all = await appProvider.databaseService.getNotes();
+      if (!mounted || epoch != _generationEpoch) {
+        liveOutput.stop();
+        return;
+      }
       final scoped = _filterNotes(all);
       final result = await _service.generate(
         config: appProvider.appConfig,
@@ -151,18 +190,19 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
         notes: scoped,
         scopeLabel: _range.label(l10n),
         onProgress: (delta, {required reasoning}) {
-          if (mounted) {
+          if (mounted && epoch == _generationEpoch) {
             liveOutput.append(delta, reasoning: reasoning);
           }
         },
         onStatus: (message) {
-          if (!mounted) {
+          if (!mounted || epoch != _generationEpoch) {
             return;
           }
           liveOutput.updateStatus(message);
         },
       );
-      if (!mounted) {
+      if (!mounted || epoch != _generationEpoch) {
+        liveOutput.stop();
         return;
       }
       liveOutput.stop();
@@ -197,7 +237,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       }
     } on Object catch (e) {
       liveOutput.stop();
-      if (!mounted) {
+      if (!mounted || epoch != _generationEpoch) {
         return;
       }
       setState(() {
@@ -208,7 +248,11 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
   }
 
   void _backToPicker() {
+    _generationEpoch++;
+    _liveOutput?.stop();
+    _cachedBodySpans = null;
     setState(() {
+      _generating = false;
       _result = null;
       _error = null;
       _activeLens = null;
@@ -303,7 +347,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
         backgroundColor: backgroundColor,
         drawer: widget.embedded ? null : const Sidebar(),
         drawerEdgeDragWidth:
-            widget.embedded ? null : MediaQuery.of(context).size.width * 0.2,
+            widget.embedded ? null : MediaQuery.sizeOf(context).width * 0.2,
         appBar: widget.embedded
             ? null
             : AppBar(
@@ -992,13 +1036,7 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       // 不参与点击分发，角标就点不开了。复制全文有下面的按钮兼顾。
       Text.rich(
         TextSpan(
-          children: buildInsightSpans(
-            result.text,
-            _bodyStyle(theme),
-            colorScheme,
-            recognizers: _refRecognizers,
-            onTapRef: (index) => _showSource(result, index),
-          ),
+          children: _bodySpansFor(result, theme, colorScheme),
         ),
         style: _bodyStyle(theme),
       ),
@@ -1151,136 +1189,14 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
     AppLocalizationsSimple? l10n, {
     InsightLens? lens,
   }) async {
-    final isNew = lens == null;
-    final canRename = isNew || !lens.builtIn;
-    final nameController = TextEditingController(text: lens?.name ?? '');
-    final descController = TextEditingController(text: lens?.description ?? '');
-    final promptController = TextEditingController(text: lens?.prompt ?? '');
-    var saving = false;
-
     final saved = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(
-            isNew ? (l10n?.aiInsightNewLens ?? '新建视角') : '编辑视角',
-          ),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: nameController,
-                    enabled: canRename,
-                    maxLength: 12,
-                    decoration: const InputDecoration(
-                      labelText: '名称',
-                      counterText: '',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: descController,
-                    enabled: canRename,
-                    maxLength: 40,
-                    decoration: const InputDecoration(
-                      labelText: '一句话描述',
-                      counterText: '',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: promptController,
-                    minLines: 8,
-                    maxLines: 14,
-                    style: const TextStyle(fontSize: 13, height: 1.5),
-                    decoration: const InputDecoration(
-                      labelText: '提示词',
-                      alignLabelWithHint: true,
-                      helperText: '写「怎么分析」，不用写格式和引用规则，那些是固定的。',
-                    ),
-                  ),
-                  if (!isNew && lens.builtIn)
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: () async {
-                          final original = builtInInsightLenses.firstWhere(
-                            (item) => item.id == lens.id,
-                          );
-                          promptController.text = original.prompt;
-                        },
-                        child: const Text('恢复默认提示词'),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed:
-                  saving ? null : () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                      final prompt = promptController.text.trim();
-                      if (prompt.length < 20) {
-                        SnackBarUtils.showWarning(
-                          context,
-                          '提示词太短了，至少写 20 个字',
-                        );
-                        return;
-                      }
-                      setDialogState(() => saving = true);
-                      if (isNew) {
-                        if (nameController.text.trim().isEmpty) {
-                          setDialogState(() => saving = false);
-                          SnackBarUtils.showWarning(context, '给它起个名字');
-                          return;
-                        }
-                        await _store.addCustom(
-                          name: nameController.text,
-                          description: descController.text,
-                          prompt: prompt,
-                        );
-                      } else if (lens.builtIn) {
-                        await _store.saveBuiltInPrompt(lens.id, prompt);
-                      } else {
-                        await _store.updateCustom(
-                          lens.copyWith(
-                            name: nameController.text.trim(),
-                            description: descController.text.trim(),
-                            prompt: prompt,
-                          ),
-                        );
-                      }
-                      if (dialogContext.mounted) {
-                        Navigator.of(dialogContext).pop(true);
-                      }
-                    },
-              child: saving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('保存'),
-            ),
-          ],
-        ),
+      builder: (_) => _EditLensDialog(
+        l10n: l10n,
+        lens: lens,
+        store: _store,
       ),
     );
-
-    nameController.dispose();
-    descController.dispose();
-    promptController.dispose();
 
     if (saved ?? false) {
       await _loadLenses();
@@ -1289,5 +1205,163 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       }
       SnackBarUtils.showSuccess(context, '已保存');
     }
+  }
+}
+
+class _EditLensDialog extends StatefulWidget {
+  const _EditLensDialog({
+    required this.l10n,
+    required this.lens,
+    required this.store,
+  });
+
+  final AppLocalizationsSimple? l10n;
+  final InsightLens? lens;
+  final InsightLensStore store;
+
+  @override
+  State<_EditLensDialog> createState() => _EditLensDialogState();
+}
+
+class _EditLensDialogState extends State<_EditLensDialog> {
+  late final TextEditingController _nameController =
+      TextEditingController(text: widget.lens?.name ?? '');
+  late final TextEditingController _descController =
+      TextEditingController(text: widget.lens?.description ?? '');
+  late final TextEditingController _promptController =
+      TextEditingController(text: widget.lens?.prompt ?? '');
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _descController.dispose();
+    _promptController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final lens = widget.lens;
+    final isNew = lens == null;
+    final prompt = _promptController.text.trim();
+    if (prompt.length < 20) {
+      SnackBarUtils.showWarning(context, '提示词太短了，至少写 20 个字');
+      return;
+    }
+    if (isNew && _nameController.text.trim().isEmpty) {
+      SnackBarUtils.showWarning(context, '给它起个名字');
+      return;
+    }
+    setState(() => _saving = true);
+    try {
+      if (isNew) {
+        await widget.store.addCustom(
+          name: _nameController.text,
+          description: _descController.text,
+          prompt: prompt,
+        );
+      } else if (lens.builtIn) {
+        await widget.store.saveBuiltInPrompt(lens.id, prompt);
+      } else {
+        await widget.store.updateCustom(
+          lens.copyWith(
+            name: _nameController.text.trim(),
+            description: _descController.text.trim(),
+            prompt: prompt,
+          ),
+        );
+      }
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } on Object catch (e) {
+      if (mounted) {
+        setState(() => _saving = false);
+        SnackBarUtils.showError(context, '保存失败：$e');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lens = widget.lens;
+    final isNew = lens == null;
+    final canRename = isNew || !lens.builtIn;
+    return AlertDialog(
+      title: Text(
+        isNew ? (widget.l10n?.aiInsightNewLens ?? '新建视角') : '编辑视角',
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                enabled: canRename,
+                maxLength: 12,
+                decoration: const InputDecoration(
+                  labelText: '名称',
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _descController,
+                enabled: canRename,
+                maxLength: 40,
+                decoration: const InputDecoration(
+                  labelText: '一句话描述',
+                  counterText: '',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _promptController,
+                minLines: 8,
+                maxLines: 14,
+                style: const TextStyle(fontSize: 13, height: 1.5),
+                decoration: const InputDecoration(
+                  labelText: '提示词',
+                  alignLabelWithHint: true,
+                  helperText: '写「怎么分析」，不用写格式和引用规则，那些是固定的。',
+                ),
+              ),
+              if (!isNew && lens.builtIn)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () {
+                      final original = builtInInsightLenses.firstWhere(
+                        (item) => item.id == lens.id,
+                      );
+                      _promptController.text = original.prompt;
+                    },
+                    child: const Text('恢复默认提示词'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _saving ? null : _save,
+          child: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('保存'),
+        ),
+      ],
+    );
   }
 }

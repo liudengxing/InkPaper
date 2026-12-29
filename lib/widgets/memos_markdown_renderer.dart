@@ -44,7 +44,7 @@ class MemosMarkdownRenderer extends StatelessWidget {
     this.onImageTap,
     bool appendResourceImages = true,
   })  : note = note,
-        content = appendResourceImages
+        content = (appendResourceImages && !gridImages)
             ? MemosContentHelper.contentWithResourceImages(note)
             : note.content;
 

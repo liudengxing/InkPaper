@@ -22,7 +22,12 @@ class RecentlyDeletedScreen extends StatefulWidget {
 }
 
 class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
+  static final RegExp _headingPrefixRegex = RegExp(r'^#{1,6}\s*');
+
   bool _isLoading = true;
+  bool _purgedExpiredOnce = false;
+  bool _purgingAll = false;
+  final Set<String> _busyIds = <String>{};
   List<Note> _notes = const [];
 
   @override
@@ -33,20 +38,25 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
 
   Future<void> _load() async {
     final provider = context.read<AppProvider>();
-    setState(() => _isLoading = true);
+    if (_notes.isEmpty) {
+      setState(() => _isLoading = true);
+    }
 
-    // 过期回收站数据在进入本页时惰性清理，避免启动路径多一次写库
-    try {
-      final db = DatabaseService();
-      // 先记下要到期的 id，删完笔记行后把它们的录音一起清掉（6.2 第 5 条）。
-      final expiredIds =
-          await db.getDeletedNoteIdsOlderThan(RecentlyDeletedScreen.retention);
-      await db.purgeDeletedNotesOlderThan(RecentlyDeletedScreen.retention);
-      if (expiredIds.isNotEmpty) {
-        await RecordingCleanupService().purgeForNotes(expiredIds);
+    // 过期回收站数据只在首次进入本页时惰性清理一次，避免刷新/单条操作反复写库。
+    if (!_purgedExpiredOnce) {
+      _purgedExpiredOnce = true;
+      try {
+        final db = DatabaseService();
+        // 先记下要到期的 id，删完笔记行后把它们的录音一起清掉（6.2 第 5 条）。
+        final expiredIds = await db
+            .getDeletedNoteIdsOlderThan(RecentlyDeletedScreen.retention);
+        await db.purgeDeletedNotesOlderThan(RecentlyDeletedScreen.retention);
+        if (expiredIds.isNotEmpty) {
+          await RecordingCleanupService().purgeForNotes(expiredIds);
+        }
+      } on Object catch (e) {
+        debugPrint('最近删除: 过期清理失败: $e');
       }
-    } on Object catch (e) {
-      debugPrint('最近删除: 过期清理失败: $e');
     }
 
     final notes = await provider.loadRecentlyDeletedNotes();
@@ -61,24 +71,39 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
   }
 
   Future<void> _restore(Note note) async {
-    final l10n = AppLocalizationsSimple.of(context);
-    final provider = context.read<AppProvider>();
-    final restored = await provider.restoreRecentlyDeletedNote(note.id);
-    if (!mounted) {
+    if (_purgingAll || _busyIds.contains(note.id)) {
       return;
     }
-    if (restored) {
-      SnackBarUtils.showSuccess(context, l10n?.noteRestored ?? '笔记已恢复');
-    } else {
-      SnackBarUtils.showError(
-        context,
-        l10n?.restoreFailedRetry ?? '恢复失败，请重试',
-      );
+    setState(() => _busyIds.add(note.id));
+    try {
+      final l10n = AppLocalizationsSimple.of(context);
+      final provider = context.read<AppProvider>();
+      final restored = await provider.restoreRecentlyDeletedNote(note.id);
+      if (!mounted) {
+        return;
+      }
+      if (restored) {
+        setState(() {
+          _notes = _notes.where((n) => n.id != note.id).toList(growable: false);
+        });
+        SnackBarUtils.showSuccess(context, l10n?.noteRestored ?? '笔记已恢复');
+      } else {
+        SnackBarUtils.showError(
+          context,
+          l10n?.restoreFailedRetry ?? '恢复失败，请重试',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyIds.remove(note.id));
+      }
     }
-    await _load();
   }
 
   Future<void> _purge(Note note) async {
+    if (_purgingAll || _busyIds.contains(note.id)) {
+      return;
+    }
     final l10n = AppLocalizationsSimple.of(context);
     final confirmed = await _confirm(
       title: l10n?.purgeForever ?? '彻底删除',
@@ -89,23 +114,35 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
       return;
     }
 
-    final purged =
-        await context.read<AppProvider>().purgeRecentlyDeletedNote(note.id);
-    if (!mounted) {
-      return;
+    setState(() => _busyIds.add(note.id));
+    try {
+      final purged =
+          await context.read<AppProvider>().purgeRecentlyDeletedNote(note.id);
+      if (!mounted) {
+        return;
+      }
+      if (purged) {
+        setState(() {
+          _notes = _notes.where((n) => n.id != note.id).toList(growable: false);
+        });
+        SnackBarUtils.showSuccess(context, l10n?.notePurged ?? '已彻底删除');
+      } else {
+        SnackBarUtils.showError(
+          context,
+          l10n?.deleteFailedRetry ?? '删除失败，请重试',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyIds.remove(note.id));
+      }
     }
-    if (purged) {
-      SnackBarUtils.showSuccess(context, l10n?.notePurged ?? '已彻底删除');
-    } else {
-      SnackBarUtils.showError(
-        context,
-        l10n?.deleteFailedRetry ?? '删除失败，请重试',
-      );
-    }
-    await _load();
   }
 
   Future<void> _purgeAll() async {
+    if (_purgingAll) {
+      return;
+    }
     final l10n = AppLocalizationsSimple.of(context);
     final confirmed = await _confirm(
       title: l10n?.purgeAllTitle ?? '清空最近删除',
@@ -117,16 +154,23 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
       return;
     }
 
-    final removed =
-        await context.read<AppProvider>().purgeAllRecentlyDeletedNotes();
-    if (!mounted) {
-      return;
+    setState(() => _purgingAll = true);
+    try {
+      final removed =
+          await context.read<AppProvider>().purgeAllRecentlyDeletedNotes();
+      if (!mounted) {
+        return;
+      }
+      setState(() => _notes = const []);
+      SnackBarUtils.showSuccess(
+        context,
+        l10n?.purgeAllSuccess(removed) ?? '已彻底删除 $removed 条笔记',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _purgingAll = false);
+      }
     }
-    SnackBarUtils.showSuccess(
-      context,
-      l10n?.purgeAllSuccess(removed) ?? '已彻底删除 $removed 条笔记',
-    );
-    await _load();
   }
 
   Future<bool?> _confirm({
@@ -313,7 +357,9 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
               SettingsGlyph.history,
               color: SettingsPalette.icon(context),
             ),
-            onPressed: () => _restore(note),
+            onPressed: _purgingAll || _busyIds.contains(note.id)
+                ? null
+                : () => _restore(note),
           ),
           IconButton(
             tooltip: l10n?.purgeForever ?? '彻底删除',
@@ -322,7 +368,9 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
               SettingsGlyph.trash,
               color: errorColor,
             ),
-            onPressed: () => _purge(note),
+            onPressed: _purgingAll || _busyIds.contains(note.id)
+                ? null
+                : () => _purge(note),
           ),
         ],
       ),
@@ -335,7 +383,7 @@ class _RecentlyDeletedScreenState extends State<RecentlyDeletedScreen> {
       if (trimmed.isEmpty) {
         continue;
       }
-      return trimmed.replaceFirst(RegExp(r'^#{1,6}\s*'), '');
+      return trimmed.replaceFirst(_headingPrefixRegex, '');
     }
     return '';
   }

@@ -134,9 +134,11 @@ class Sidebar extends StatefulWidget {
 }
 
 class _SidebarState extends State<Sidebar> {
+  static bool? _drawerAnimatedOnce;
+  static bool? _panelAnimatedOnce;
+
   // 🎯 热力图显示状态现在从AppConfig读取（统一管理）
-  bool _isLoading = true; // 是否正在加载偏好设置
-  bool _animationsEnabled = true;
+  late bool _animationsEnabled;
   bool _blurEnabled = false;
   bool _tagsExpanded = false;
   // 「有图片 / 有视频」是「全部笔记」的下级菜单，默认收起。抽屉每次重建
@@ -147,6 +149,7 @@ class _SidebarState extends State<Sidebar> {
   Future<Map<String, dynamic>>? _tagTreeFuture;
   String? _tagTreeSignature;
   String? _tagTreeNotesSignature;
+  List<Note>? _lastTagTreeNotesRef;
   List<Map<String, dynamic>> _cachedTagTreeNotesJson = const [];
   int _cachedTagCount = 0;
   String? _lastSelectedTagPath;
@@ -159,33 +162,38 @@ class _SidebarState extends State<Sidebar> {
   @override
   void initState() {
     super.initState();
-    // 🎯 不再需要单独加载热力图偏好，直接从AppConfig读取
+    final cachedAnimated =
+        widget.isDrawer ? _drawerAnimatedOnce : _panelAnimatedOnce;
+    // 已播放过级联动画时首帧直接关闭，避免第 2 帧读完 SharedPreferences 后才切态闪烁。
+    _animationsEnabled = cachedAnimated != null && !cachedAnimated;
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        setState(() {
-          _isLoading = false;
-        });
         unawaited(_loadPinnedTags());
       }
     });
 
-    // 侧边栏菜单的级联动画只在首次打开时播放一次。
-    // 否则每次路由变化（context.go）都会重建 Sidebar，导致动画反复执行，体感“卡顿”。
-    SharedPreferences.getInstance().then((prefs) {
-      final key = widget.isDrawer
-          ? 'sidebar_animated_once_drawer'
-          : 'sidebar_animated_once_panel';
-      final already = prefs.getBool(key) ?? false;
-      if (!already) {
-        prefs.setBool(key, true);
-        return;
-      }
-      if (mounted) {
-        setState(() {
-          _animationsEnabled = false;
-        });
-      }
-    });
+    if (cachedAnimated == null) {
+      SharedPreferences.getInstance().then((prefs) {
+        final key = widget.isDrawer
+            ? 'sidebar_animated_once_drawer'
+            : 'sidebar_animated_once_panel';
+        final already = prefs.getBool(key) ?? false;
+        if (widget.isDrawer) {
+          _drawerAnimatedOnce = true;
+        } else {
+          _panelAnimatedOnce = true;
+        }
+        if (!already) {
+          unawaited(prefs.setBool(key, true));
+          if (mounted) {
+            setState(() {
+              _animationsEnabled = true;
+            });
+          }
+        }
+      });
+    }
 
     // BackdropFilter 在低端机/抽屉切换场景非常容易造成掉帧。
     // 这里默认关闭模糊（保留半透明背景），后续如需可做成设置开关。
@@ -1094,7 +1102,10 @@ class _SidebarState extends State<Sidebar> {
   Future<Map<String, dynamic>> _getTagTreeFuture(
     List<Map<String, dynamic>> notesJson,
   ) {
-    final signature = _tagTreeSignatureFor(notesJson);
+    final signature = identical(notesJson, _cachedTagTreeNotesJson) &&
+            _tagTreeNotesSignature != null
+        ? _tagTreeNotesSignature!
+        : _tagTreeSignatureFor(notesJson);
     if (_tagTreeFuture == null || _tagTreeSignature != signature) {
       _tagTreeSignature = signature;
       _tagTreeFuture = compute(buildTagTreePayloadFromNoteJson, notesJson);
@@ -1103,7 +1114,12 @@ class _SidebarState extends State<Sidebar> {
   }
 
   List<Map<String, dynamic>> _tagTreeNotesJsonFor(List<Note> notes) {
+    if (identical(notes, _lastTagTreeNotesRef) &&
+        _tagTreeNotesSignature != null) {
+      return _cachedTagTreeNotesJson;
+    }
     final signature = _tagTreeSignatureForNotes(notes);
+    _lastTagTreeNotesRef = notes;
     if (_tagTreeNotesSignature == signature) {
       return _cachedTagTreeNotesJson;
     }
@@ -1640,130 +1656,127 @@ class _SidebarState extends State<Sidebar> {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     // 账号体系已退役，侧边栏不再有个人中心卡片；顶部直接进热力图。
 
+    final heatmapSection = sidebarConfig.showHeatmap
+        ? Padding(
+            // flomo 风格：热力图不再套卡片方框，直接铺在抽屉背景上
+            // 没有个人中心卡片时顶部留一点呼吸空间，否则贴着状态栏
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    SettingsIcon(
+                      SettingsGlyph.activity,
+                      size: 15,
+                      color: isDarkMode
+                          ? AppTheme.primaryLightColor
+                          : AppTheme.primaryColor,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        AppLocalizationsSimple.of(context)?.activityLog ??
+                            '活动记录',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.75,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withValues(alpha: 0.55),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                // 热力图
+                const SizedBox(height: 8),
+                RepaintBoundary(
+                  child: Heatmap(
+                    notes: notes,
+                    totalNotes: totalNotes,
+                    // 26 列小方格下 grid 颜色太淡会糊成一片，
+                    // 无活动格调深一档保证点阵可读
+                    cellColor: isDarkMode
+                        ? const Color(0xFF3A3A3C)
+                        : const Color(0xFFE6E8EB),
+                    activeColor: isDarkMode
+                        ? AppTheme.primaryLightColor.withValues(alpha: 0.9)
+                        : AppTheme.primaryColor.withValues(alpha: 0.9),
+                  ),
+                ),
+              ],
+            ),
+          )
+        : null;
+
+    final menuHeader = Padding(
+      // 与菜单块内容左对齐（margin 10 + 内边距 14）
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 6),
+      child: Text(
+        AppLocalizationsSimple.of(context)?.functionMenu ?? '功能菜单',
+        style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.75,
+          color:
+              Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.55),
+        ),
+      ),
+    );
+
+    final body = SafeArea(
+      child: RepaintBoundary(
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              // 热力图 - 极简版（参考GitHub/Notion设计）- 整体控制显示/隐藏
+              if (heatmapSection != null)
+                if (_animationsEnabled)
+                  AnimatedMenuWidget(index: 1, child: heatmapSection)
+                else
+                  heatmapSection,
+
+              // 分类标题
+              if (_animationsEnabled)
+                AnimatedMenuWidget(index: 2, child: menuHeader)
+              else
+                menuHeader,
+
+              // 🎯 动态菜单区（根据用户配置生成）
+              // 参考Apple/Notion：允许用户自定义侧边栏显示
+              ..._buildDynamicMenuItems(
+                context,
+                currentPath,
+                sidebarConfig,
+                notes,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
     return Drawer(
       // 🔥 大厂标准：侧边栏宽度
       // - 手机：屏幕宽度的 80%
       // - 最大不超过 360dp（Material Design 3 规范）
-      width: min(MediaQuery.of(context).size.width * 0.8, 360),
+      width: min(MediaQuery.sizeOf(context).width * 0.8, 360),
       backgroundColor: Theme.of(context).colorScheme.surface,
       elevation: 0,
       shape: const RoundedRectangleBorder(),
-      child: ClipRRect(
-        child: BackdropFilter(
-          // 模糊很吃性能：默认关闭，用 0 达到“无模糊但结构不改”
-          filter: _blurEnabled
-              ? ImageFilter.blur(sigmaX: 8, sigmaY: 8)
-              : ImageFilter.blur(),
-          child: SafeArea(
-            child: RepaintBoundary(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // 热力图 - 极简版（参考GitHub/Notion设计）- 整体控制显示/隐藏
-                    if (!_isLoading && sidebarConfig.showHeatmap)
-                      AnimatedMenuWidget(
-                        index: 1,
-                        child: Padding(
-                          // flomo 风格：热力图不再套卡片方框，直接铺在抽屉背景上
-                          // 没有个人中心卡片时顶部留一点呼吸空间，否则贴着状态栏
-                          padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  SettingsIcon(
-                                    SettingsGlyph.activity,
-                                    size: 15,
-                                    color: isDarkMode
-                                        ? AppTheme.primaryLightColor
-                                        : AppTheme.primaryColor,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      AppLocalizationsSimple.of(context)
-                                              ?.activityLog ??
-                                          '活动记录',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.75,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurface
-                                            .withValues(alpha: 0.55),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              // 热力图
-                              const SizedBox(height: 8),
-                              RepaintBoundary(
-                                child: Heatmap(
-                                  notes: notes,
-                                  totalNotes: totalNotes,
-                                  // 26 列小方格下 grid 颜色太淡会糊成一片，
-                                  // 无活动格调深一档保证点阵可读
-                                  cellColor: isDarkMode
-                                      ? const Color(0xFF3A3A3C)
-                                      : const Color(0xFFE6E8EB),
-                                  activeColor: isDarkMode
-                                      ? AppTheme.primaryLightColor
-                                          .withValues(alpha: 0.9)
-                                      : AppTheme.primaryColor
-                                          .withValues(alpha: 0.9),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    // 分类标题
-                    AnimatedMenuWidget(
-                      index: 2,
-                      child: Padding(
-                        // 与菜单块内容左对齐（margin 10 + 内边距 14）
-                        padding: const EdgeInsets.fromLTRB(
-                          20,
-                          22,
-                          20,
-                          6,
-                        ),
-                        child: Text(
-                          AppLocalizationsSimple.of(context)?.functionMenu ??
-                              '功能菜单',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: 0.75,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.55),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // 🎯 动态菜单区（根据用户配置生成）
-                    // 参考Apple/Notion：允许用户自定义侧边栏显示
-                    ..._buildDynamicMenuItems(
-                      context,
-                      currentPath,
-                      sidebarConfig,
-                      notes,
-                    ),
-                  ],
-                ),
+      // 未启用模糊时跳过 ClipRRect + BackdropFilter，避免每帧无谓的离屏 saveLayer。
+      child: _blurEnabled
+          ? ClipRRect(
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                child: body,
               ),
-            ),
-          ),
-        ),
-      ),
+            )
+          : body,
     );
   }
 }

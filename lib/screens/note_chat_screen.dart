@@ -95,11 +95,11 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   /// 是否排除从实验室「微信读书同步」导入的数据（年终来信模式默认开启）。
   late bool _excludeWeReadSync = widget.annualLetterMode;
 
-  /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器
+  /// 小鲸鱼挂件：按压 Q 弹动画 + 音效播放器（惰性创建，首次点击鲸鱼时才建立原生音频通道）
   /// 按压音 Ya1(264ms) 与松开音 Ya2(144ms) 用两个独立播放器，模拟 DSH 的「先播 Ya1、
   /// 结束前 40ms 叠上 Ya2」的连贯手感，不会被互相打断。
-  final AudioPlayer _pressPlayer = AudioPlayer();
-  final AudioPlayer _releasePlayer = AudioPlayer();
+  AudioPlayer? _pressPlayer;
+  AudioPlayer? _releasePlayer;
   bool _whalePressed = false;
 
   /// 连点计数：连点两次后冒气泡
@@ -150,8 +150,8 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     _inputController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
-    _pressPlayer.dispose();
-    _releasePlayer.dispose();
+    unawaited(_pressPlayer?.dispose());
+    unawaited(_releasePlayer?.dispose());
     _whaleTapResetTimer?.cancel();
     _whaleBubbleTimer?.cancel();
     super.dispose();
@@ -159,6 +159,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
 
   /// 预取全量笔记：首页列表是分页的，直接用 provider.notes 只能拿到几十条
   Future<void> _preloadNotes() async {
+    if (!mounted) {
+      return;
+    }
     final provider = Provider.of<AppProvider>(context, listen: false);
     final notes = await provider.loadAllNotesSnapshot();
     if (!mounted) {
@@ -313,9 +316,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   /// 小鲸鱼按压：按压音 Ya1 完整播放，结束前 40ms 叠上松开音 Ya2（同 DSH 手感）
   Future<void> _onWhaleTap() async {
     // 按压音 Ya1：从头播放且不打断
+    final pressPlayer = _pressPlayer ??= AudioPlayer();
     try {
-      await _pressPlayer.stop();
-      await _pressPlayer.play(AssetSource('audio/duck_press.mp3'));
+      await pressPlayer.stop();
+      await pressPlayer.play(AssetSource('audio/duck_press.mp3'));
     } on Exception {
       // 音效失败不影响交互
     }
@@ -329,9 +333,10 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     if (!mounted) {
       return;
     }
+    final releasePlayer = _releasePlayer ??= AudioPlayer();
     try {
-      await _releasePlayer.stop();
-      await _releasePlayer.play(AssetSource('audio/duck_release.mp3'));
+      await releasePlayer.stop();
+      await releasePlayer.play(AssetSource('audio/duck_release.mp3'));
     } on Exception {
       // 音效失败不影响交互
     }
@@ -403,6 +408,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     _scrollToBottom();
 
     final notes = _allNotesSnapshot ?? await provider.loadAllNotesSnapshot();
+    if (!mounted) {
+      return;
+    }
     if (_allNotesSnapshot != notes) {
       _allNotesSnapshot = notes;
       _invalidateScopedCache();
@@ -510,6 +518,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final l10n = AppLocalizationsSimple.of(context);
     final provider = Provider.of<AppProvider>(context, listen: false);
     final notes = _allNotesSnapshot ?? await provider.loadAllNotesSnapshot();
+    if (!mounted) {
+      return;
+    }
     if (_allNotesSnapshot != notes) {
       _allNotesSnapshot = notes;
       _invalidateScopedCache();
@@ -718,8 +729,11 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                 // 消息区下边就是输入面板上边，自动跟随安全区、键盘和输入高度。
                 // 年终来信模式隐藏右下角悬浮鲸鱼娘，避免遮挡阅读或破坏书信氛围。
                 if (!widget.annualLetterMode &&
-                    Provider.of<AppProvider>(context).appConfig.aiApiPreset ==
-                        AppConfig.AI_PRESET_DEEPSEEK)
+                    context.select<AppProvider, bool>(
+                      (p) =>
+                          p.appConfig.aiApiPreset ==
+                          AppConfig.AI_PRESET_DEEPSEEK,
+                    ))
                   _buildWhaleOverlay(isDarkMode),
               ],
             ),

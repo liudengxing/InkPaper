@@ -30,10 +30,37 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
   final _invalid = <String>{};
   final _path = <_WalkStep>[];
   List<WalkConnection> _choices = const [];
+  final Map<String, Note> _prefetchedChoiceNotes = <String, Note>{};
+  List<WalkNote> _graphNotes = const [];
+  List<WalkConnection> _graphEdges = const [];
+  List<String> _graphPath = const [];
   RandomWalkIndex? _index;
   var _loading = true;
+  var _starting = false;
   var _busy = false;
   var _failed = false;
+
+  void _rebuildGraphSnapshot() {
+    final index = _index;
+    if (index == null) {
+      _graphNotes = const [];
+      _graphEdges = const [];
+      _graphPath = const [];
+      return;
+    }
+    _graphNotes = <WalkNote>[
+      for (final step in _path)
+        if (index.note(step.note.id) case final n?) n,
+      for (final choice in _choices)
+        if (index.note(choice.$2) case final n?) n,
+    ];
+    _graphEdges = <WalkConnection>[
+      for (final step in _path)
+        if (step.via case final edge?) edge,
+      ..._choices,
+    ];
+    _graphPath = <String>[for (final step in _path) step.note.id];
+  }
 
   AppProvider get _provider => context.read<AppProvider>();
 
@@ -50,6 +77,10 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
   }
 
   Future<void> _start() async {
+    if (_starting) {
+      return;
+    }
+    _starting = true;
     setState(() {
       _loading = true;
       _failed = false;
@@ -75,6 +106,7 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
           _path.add((note: seed, via: null));
         }
         _choices = choices;
+        _rebuildGraphSnapshot();
         _loading = false;
       });
     } on Object catch (error) {
@@ -85,6 +117,8 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
           _failed = true;
         });
       }
+    } finally {
+      _starting = false;
     }
   }
 
@@ -115,10 +149,13 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
       choices.map((edge) => provider.loadRandomWalkNote(edge.$2)),
     );
     final available = <WalkConnection>[];
+    _prefetchedChoiceNotes.clear();
     for (var i = 0; i < choices.length; i++) {
-      if (notes[i] == null) {
+      final note = notes[i];
+      if (note == null) {
         _invalid.add(choices[i].$2);
       } else {
+        _prefetchedChoiceNotes[choices[i].$2] = note;
         available.add(choices[i]);
       }
     }
@@ -146,6 +183,7 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
       setState(() {
         _path.add((note: note, via: via));
         _choices = choices;
+        _rebuildGraphSnapshot();
       });
     }
   }
@@ -160,15 +198,17 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
       return;
     }
     _perform(() async {
-      final note = await _provider.loadRandomWalkNote(id);
+      final note =
+          _prefetchedChoiceNotes[id] ?? await _provider.loadRandomWalkNote(id);
       if (!mounted) {
         return;
       }
       if (note == null) {
         _invalid.add(id);
-        setState(
-          () => _choices = _choices.where((edge) => edge.$2 != id).toList(),
-        );
+        setState(() {
+          _choices = _choices.where((edge) => edge.$2 != id).toList();
+          _rebuildGraphSnapshot();
+        });
         _message(_l10n.randomWalkMissing);
         return;
       }
@@ -196,6 +236,7 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
               ..removeRange(i, _path.length)
               ..add((note: note, via: step.via));
             _choices = choices;
+            _rebuildGraphSnapshot();
           });
         }
         return;
@@ -206,6 +247,7 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
           _path
             ..clear()
             ..add((note: current, via: null));
+          _rebuildGraphSnapshot();
         });
         _message(_l10n.randomWalkMissing);
       }
@@ -228,7 +270,9 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
 
   Future<void> _showRecap({bool closing = false}) async {
     if (_path.isEmpty || (closing && _path.length == 1)) {
-      Navigator.of(context).maybePop();
+      if (!widget.embedded) {
+        await Navigator.of(context).maybePop();
+      }
       return;
     }
     final notes = _path.map((step) => step.note).toList();
@@ -239,7 +283,7 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
       showDragHandle: true,
       builder: (context) => RandomWalkRecapSheet(notes: notes),
     );
-    if (mounted && (exit ?? false)) {
+    if (mounted && (exit ?? false) && !widget.embedded) {
       Navigator.of(context).pop();
     }
   }
@@ -290,16 +334,9 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
             ),
           ),
         (final note?, _, _) => RandomWalkCanvas(
-            notes: [
-              for (final step in _path) _index!.note(step.note.id)!,
-              for (final choice in _choices) _index!.note(choice.$2)!,
-            ],
-            edges: [
-              for (final step in _path)
-                if (step.via case final edge?) edge,
-              ..._choices,
-            ],
-            path: pathIds.toList(),
+            notes: _graphNotes,
+            edges: _graphEdges,
+            path: _graphPath,
             current: note,
             onSelect: _select,
             action: TextButton.icon(

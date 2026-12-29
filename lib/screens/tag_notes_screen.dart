@@ -5,7 +5,9 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/themes/app_typography.dart';
 import 'package:inkpaper/utils/note_sorting_helper.dart';
@@ -42,6 +44,14 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
   bool _reloading = false;
   bool _dirty = false;
   AppProvider? _listenedProvider;
+  int _lastLoadedRevision = -1;
+  List<Note>? _lastProviderNotes;
+
+  List<Note>? _cachedSourceNotes;
+  SortOrder? _cachedSortOrder;
+  String? _cachedTagName;
+  List<Note> _cachedTagNotes = const <Note>[];
+  int _cachedChildCount = 0;
 
   @override
   void initState() {
@@ -67,11 +77,18 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
   }
 
   void _onProviderChanged() {
+    final provider = _listenedProvider;
+    if (provider != null &&
+        _allNotes != null &&
+        DatabaseService.notesRevision == _lastLoadedRevision &&
+        identical(provider.notes, _lastProviderNotes)) {
+      return;
+    }
     // 防抖合并通知风暴（同步/分页加载时会连发通知），
     // 全量查库本身很快（<10ms），卡顿来自整页重建。
     _reloadDebounce ??= Timer(const Duration(milliseconds: 250), () {
       _reloadDebounce = null;
-      _reload();
+      unawaited(_reload());
     });
   }
 
@@ -82,10 +99,15 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
     }
     _reloading = true;
     try {
-      final all = await context.read<AppProvider>().getAllVisibleNotes();
+      final provider = context.read<AppProvider>();
+      final revision = DatabaseService.notesRevision;
+      final providerNotes = provider.notes;
+      final all = await provider.getAllVisibleNotes();
       if (!mounted) {
         return;
       }
+      _lastLoadedRevision = revision;
+      _lastProviderNotes = providerNotes;
       setState(() => _allNotes = all);
     } finally {
       _reloading = false;
@@ -136,7 +158,9 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
     final backgroundColor =
         isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
 
-    final appProvider = context.watch<AppProvider>();
+    final sortOrder = context.select<AppProvider, SortOrder>(
+      (p) => p.sortOrder,
+    );
     final allVisibleNotes = _allNotes;
     if (allVisibleNotes == null) {
       // 首次全量查询（SQLite <10ms），转圈代替闪空态
@@ -153,18 +177,11 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
         body: const Center(child: CircularProgressIndicator()),
       );
     }
-    final currentNotes = _notesForCurrentTag(appProvider, allVisibleNotes);
-    final childCount = currentNotes
-        .where(
-          (note) => note.tags.any(
-            (tag) {
-              final normalizedTag = normalizeIncomingTagPath(tag);
-              return normalizedTag != null &&
-                  normalizedTag.startsWith('$tagName/');
-            },
-          ),
-        )
-        .length;
+    final (currentNotes, childCount) = _resolveTagNotes(
+      allVisibleNotes,
+      sortOrder,
+      tagName,
+    );
     final notesCount = currentNotes.length;
 
     return Scaffold(
@@ -207,22 +224,13 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
       ),
       body: currentNotes.isEmpty
           ? _buildEmptyState(context)
-          : ResponsiveLayout(
-              mobile: _buildNotesList(
-                context,
-                currentNotes,
-              ),
-              tablet: _buildNotesGrid(
-                context,
-                currentNotes,
-                crossAxisCount: 2,
-              ),
-              desktop: _buildNotesGrid(
-                context,
-                currentNotes,
-                crossAxisCount: 3,
-              ),
-            ),
+          : switch (ResponsiveUtils.getScreenType(context)) {
+              ScreenType.mobile => _buildNotesList(context, currentNotes),
+              ScreenType.tablet =>
+                _buildNotesGrid(context, currentNotes, crossAxisCount: 2),
+              ScreenType.desktop =>
+                _buildNotesGrid(context, currentNotes, crossAxisCount: 3),
+            },
       // 🎯 右下角添加按钮，默认带当前标签
       floatingActionButton: FloatingActionButton(
         onPressed: () {
@@ -241,34 +249,58 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
   String get _normalizedTagName =>
       normalizeIncomingTagPath(widget.tagName) ?? '';
 
-  List<Note> _notesForCurrentTag(
-    AppProvider appProvider,
+  (List<Note>, int) _resolveTagNotes(
     List<Note> allVisibleNotes,
-  ) =>
-      allVisibleNotes.where((note) {
-        return note.tags.any(
-          (tag) => tagPathMatches(tag, _normalizedTagName),
-        );
-      }).toList()
-        ..sort(noteComparator(appProvider.sortOrder));
+    SortOrder sortOrder,
+    String tagName,
+  ) {
+    if (identical(_cachedSourceNotes, allVisibleNotes) &&
+        _cachedSortOrder == sortOrder &&
+        _cachedTagName == tagName) {
+      return (_cachedTagNotes, _cachedChildCount);
+    }
+    final filtered = allVisibleNotes.where((note) {
+      return note.tags.any((tag) => tagPathMatches(tag, tagName));
+    }).toList()
+      ..sort(noteComparator(sortOrder));
+    final prefix = '$tagName/';
+    var childCount = 0;
+    for (final note in filtered) {
+      final hasChild = note.tags.any((tag) {
+        final normalizedTag = normalizeIncomingTagPath(tag);
+        return normalizedTag != null && normalizedTag.startsWith(prefix);
+      });
+      if (hasChild) {
+        childCount++;
+      }
+    }
+    _cachedSourceNotes = allVisibleNotes;
+    _cachedSortOrder = sortOrder;
+    _cachedTagName = tagName;
+    _cachedTagNotes = filtered;
+    _cachedChildCount = childCount;
+    return (filtered, childCount);
+  }
 
   // 🎯 显示添加笔记对话框，默认带当前标签
-  void _showAddNoteDialog(BuildContext context) {
+  void _showAddNoteDialog(BuildContext hostContext) {
     showModalBottomSheet(
-      context: context,
+      context: hostContext,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => NoteEditor(
+      builder: (sheetContext) => NoteEditor(
         initialContent: '#$_normalizedTagName ', // 🎯 预填充当前标签
         onSave: (content) async {
           if (content.trim().isNotEmpty) {
             try {
               final appProvider =
-                  Provider.of<AppProvider>(context, listen: false);
+                  Provider.of<AppProvider>(hostContext, listen: false);
               final created = await appProvider.createNote(content);
 
-              if (mounted && context.mounted) {
-                Navigator.pop(context); // 关闭编辑器
+              if (sheetContext.mounted) {
+                Navigator.pop(sheetContext); // 关闭编辑器
+              }
+              if (mounted) {
                 SnackBarUtils.showSuccess(
                   context,
                   AppLocalizationsSimple.of(context)?.noteCreatedSuccess ??
@@ -277,7 +309,7 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
               }
               return created.id;
             } on Object catch (e) {
-              if (mounted && context.mounted) {
+              if (mounted) {
                 SnackBarUtils.showError(
                   context,
                   '${AppLocalizationsSimple.of(context)?.createFailed ?? '创建失败'}: $e',
@@ -285,6 +317,7 @@ class _TagNotesScreenState extends State<TagNotesScreen> {
               }
             }
           }
+          return null;
         },
       ),
     );

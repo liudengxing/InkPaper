@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -10,7 +11,7 @@ import 'package:inkpaper/utils/thumb_cache.dart';
 ///
 /// 信息流、详情页、编辑器三处共用。封面走 [ThumbCache] 里视频首帧那份
 /// 文件，和图片缩略图共用同一套命中逻辑，所以列表滚动时不会现解原视频。
-class NoteVideoCard extends StatelessWidget {
+class NoteVideoCard extends StatefulWidget {
   const NoteVideoCard({
     required this.videoPath,
     super.key,
@@ -45,15 +46,73 @@ class NoteVideoCard extends StatelessWidget {
     return ThumbCache.instance.lookup(cached);
   }
 
+  static String? _resolvableSourcePath(String path) {
+    if (path.isEmpty ||
+        path.startsWith('http://') ||
+        path.startsWith('https://')) {
+      return null;
+    }
+    if (path.startsWith('file://')) {
+      return localPathFromFileUri(path);
+    }
+    final cached = AttachmentCache.instance.pathFor(path);
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+    return path;
+  }
+
+  @override
+  State<NoteVideoCard> createState() => _NoteVideoCardState();
+}
+
+class _NoteVideoCardState extends State<NoteVideoCard> {
+  File? _cover;
+  int _ensureSeq = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCover();
+  }
+
+  @override
+  void didUpdateWidget(covariant NoteVideoCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.videoPath != widget.videoPath) {
+      _syncCover();
+    }
+  }
+
+  void _syncCover() {
+    final seq = ++_ensureSeq;
+    _cover = NoteVideoCard.coverFileFor(widget.videoPath);
+    if (_cover != null) {
+      return;
+    }
+    final source = NoteVideoCard._resolvableSourcePath(widget.videoPath);
+    if (source == null || source.isEmpty) {
+      return;
+    }
+    unawaited(
+      ThumbCache.instance.ensure(source).then((file) {
+        if (!mounted || seq != _ensureSeq || file == null) {
+          return;
+        }
+        setState(() => _cover = file);
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final cover = coverFileFor(videoPath);
+    final cover = _cover;
 
     return SizedBox(
-      height: height,
+      height: widget.height,
       width: double.infinity,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(borderRadius),
+        borderRadius: BorderRadius.circular(widget.borderRadius),
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -61,7 +120,11 @@ class NoteVideoCard extends StatelessWidget {
               Image.file(
                 cover,
                 fit: BoxFit.cover,
+                cacheWidth: ThumbCache.defaultWidth,
+                filterQuality: FilterQuality.low,
                 gaplessPlayback: true,
+                errorBuilder: (_, __, ___) =>
+                    const ColoredBox(color: Color(0xFF1C1C1E)),
               )
             else
               const ColoredBox(color: Color(0xFF1C1C1E)),
@@ -92,7 +155,7 @@ class NoteVideoCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (label != null)
+            if (widget.label != null)
               Positioned(
                 left: 0,
                 right: 0,
@@ -108,7 +171,7 @@ class NoteVideoCard extends StatelessWidget {
                       ),
                     ),
                     child: Text(
-                      label!,
+                      widget.label!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -126,12 +189,12 @@ class NoteVideoCard extends StatelessWidget {
                 child: InkWell(
                   onTap: () => VideoPlayerScreen.open(
                     context,
-                    path: videoPath,
+                    path: widget.videoPath,
                   ),
                 ),
               ),
             ),
-            if (onRemove != null)
+            if (widget.onRemove != null)
               Positioned(
                 top: 6,
                 right: 6,
@@ -140,7 +203,7 @@ class NoteVideoCard extends StatelessWidget {
                   shape: const CircleBorder(),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
-                    onTap: onRemove,
+                    onTap: widget.onRemove,
                     child: const SizedBox(
                       width: 30,
                       height: 30,

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/random_review_selector_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -37,6 +38,9 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
   final Random _random = Random();
 
   List<Note> _reviewNotes = [];
+  List<Note>? _cachedNormalNotes;
+  int _cachedNotesRevision = -1;
+  bool _onThisDayLoaded = false;
 
   /// 正在播放退场动效的行：确认删除后先滑出去，播完再真删。
   final Set<String> _leavingNoteIds = <String>{};
@@ -122,28 +126,34 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
   }) async {
     final appProvider = Provider.of<AppProvider>(context, listen: false);
 
-    // 必须查库拿全量。
-    //
-    // 首页的 appProvider.notes 是 50 条一页的**分页缓存**，没滑到过的老笔记
-    // 根本不在内存里；只从它里面抽，「时间范围 365 天」和「全部」没区别，
-    // 抽出来的永远是最近那一批——用户反馈的「怎么看都是最近的」就是这个。
+    // 必须查库拿全量，并按数据库 revision 缓存，换一批时不再反复全表扫库。
     // active_notes 视图已排除软删，这里再按 isNormal 去掉归档。
+    final currentRevision = DatabaseService.notesRevision;
     List<Note> allNotes;
-    try {
-      allNotes = (await appProvider.databaseService.getNotes())
-          .where((note) => note.isNormal)
-          .toList();
-    } on Object catch (e) {
-      debugPrint('RandomReview: 全量查询失败，退回已加载的缓存: $e');
-      allNotes = appProvider.notes;
+    if (_cachedNormalNotes != null && _cachedNotesRevision == currentRevision) {
+      allNotes = _cachedNormalNotes!;
+    } else {
+      try {
+        allNotes = (await appProvider.databaseService.getNotes())
+            .where((note) => note.isNormal)
+            .toList(growable: false);
+        _cachedNormalNotes = allNotes;
+        _cachedNotesRevision = DatabaseService.notesRevision;
+      } on Object catch (e) {
+        debugPrint('RandomReview: 全量查询失败，退回已加载的缓存: $e');
+        allNotes = appProvider.notes;
+      }
     }
 
     // 🕰️ 往年同月同日的笔记：独立成顶部的「那年今日」卡片，不占用本批名额
-    var onThisDayNotes = const <Note>[];
-    try {
-      onThisDayNotes = await appProvider.loadNotesOnThisDay();
-    } on Object catch (e) {
-      debugPrint('RandomReview: 加载那年今日失败: $e');
+    var onThisDayNotes = _onThisDayNotes;
+    if (!_onThisDayLoaded || _cachedNotesRevision != currentRevision) {
+      try {
+        onThisDayNotes = await appProvider.loadNotesOnThisDay();
+        _onThisDayLoaded = true;
+      } on Object catch (e) {
+        debugPrint('RandomReview: 加载那年今日失败: $e');
+      }
     }
     if (!mounted) {
       return;
@@ -213,11 +223,8 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
     _noteExitCompleters.remove(noteId)?.complete();
   }
 
-  /// 把某条笔记在 provider 里的最新对象换回本批。
-  ///
-  /// 本批存的是抽签那一刻的 Note 快照，编辑、置顶、勾待办之后 provider 里
-  /// 已经是新对象了，不换回来卡片会一直显示旧内容。
-  void _syncNoteFromProvider(String id) {
+  /// 把某条笔记的最新对象换回本批（兼容首页分页窗口之外的老笔记）。
+  Future<void> _syncNoteFromProvider(String id) async {
     if (!mounted) {
       return;
     }
@@ -226,13 +233,18 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
       return;
     }
     final provider = Provider.of<AppProvider>(context, listen: false);
-    final freshIndex = provider.notes.indexWhere((note) => note.id == id);
-    if (freshIndex == -1) {
+    final fresh = provider.getNoteById(id) ??
+        await provider.databaseService.getNoteById(id);
+    if (fresh == null || !mounted) {
       return;
     }
-    final fresh = provider.notes[freshIndex];
+    final updatedIndex = _reviewNotes.indexWhere((note) => note.id == id);
+    if (updatedIndex == -1) {
+      return;
+    }
+    _cachedNormalNotes = null;
     setState(() {
-      _reviewNotes[batchIndex] = fresh;
+      _reviewNotes[updatedIndex] = fresh;
     });
   }
 
@@ -266,7 +278,8 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
   /// 排序直接用编辑器那套「最近 + 最常用」加权分（utils/tag_input_helper），
   /// 不另立一套字典序。
   List<String> _getRankedTags() {
-    final notes = Provider.of<AppProvider>(context, listen: false).notes;
+    final notes = _cachedNormalNotes ??
+        Provider.of<AppProvider>(context, listen: false).notes;
     final entries = <TagUsageEntry>[];
     for (final note in notes) {
       final tags = <String>{
@@ -299,7 +312,7 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
           }
           // 改完原地换掉这一条，不重新抽签：整批换掉会让用户刚写的
           // 那一段从眼前消失
-          _syncNoteFromProvider(note.id);
+          await _syncNoteFromProvider(note.id);
         } on Object catch (e) {
           if (mounted && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -501,7 +514,7 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
       key: _scaffoldKey,
       backgroundColor: backgroundColor,
       drawer: const Sidebar(),
-      drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.2,
+      drawerEdgeDragWidth: MediaQuery.sizeOf(context).width * 0.2,
       appBar: AppBar(
         backgroundColor: backgroundColor,
         elevation: 0,
@@ -534,9 +547,10 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
           const SizedBox(width: 12),
         ],
       ),
-      body: Consumer<AppProvider>(
-        builder: (context, appProvider, _) {
-          if (appProvider.isLoading) {
+      body: Selector<AppProvider, bool>(
+        selector: (_, provider) => provider.isLoading,
+        builder: (context, isLoading, _) {
+          if (isLoading) {
             return const Center(
               child: CircularProgressIndicator(),
             );
@@ -590,70 +604,87 @@ class _RandomReviewScreenState extends State<RandomReviewScreen> {
           }
 
           // 信息流：和首页同一套卡片（NoteCard，12dp 圆角、左右 12、间距 8），
-          // 一屏一批，下拉整批换。
+          // 使用 ListView.builder 按需构建，避免大批量抽签首帧全量实例化。
+          final hasBatchHeader = _reviewNotes.isNotEmpty;
+          final headerOffset =
+              (hasBatchHeader ? 1 : 0) + (hasOnThisDay ? 1 : 0);
           return RefreshIndicator(
             onRefresh: _shuffleBatch,
             color: AppTheme.primaryColor,
-            child: ListView(
+            child: ListView.builder(
               physics: const PullRefreshPhysics(
                 parent: AlwaysScrollableScrollPhysics(),
               ),
               padding: const EdgeInsets.only(top: 4, bottom: 96),
-              children: [
-                if (_reviewNotes.isNotEmpty) _buildBatchHeader(context),
-                if (hasOnThisDay)
-                  OnThisDayCard(
-                    notes: _onThisDayNotes,
-                    onClose: _dismissOnThisDay,
-                    onOpenNote: (note) => context.push('/note/${note.id}'),
+              itemCount: headerOffset + _reviewNotes.length,
+              itemBuilder: (context, index) {
+                var cursor = 0;
+                if (hasBatchHeader) {
+                  if (index == cursor) {
+                    return _buildBatchHeader(context);
+                  }
+                  cursor++;
+                }
+                if (hasOnThisDay) {
+                  if (index == cursor) {
+                    return OnThisDayCard(
+                      notes: _onThisDayNotes,
+                      onClose: _dismissOnThisDay,
+                      onOpenNote: (note) => context.push('/note/${note.id}'),
+                    );
+                  }
+                  cursor++;
+                }
+                final note = _reviewNotes[index - cursor];
+                return SlideOutRow(
+                  key: ValueKey('review_exit_${note.id}'),
+                  leaving: _leavingNoteIds.contains(note.id),
+                  onExited: () => _handleNoteExitFinished(note.id),
+                  child: NoteCard(
+                    key: ValueKey('review_${note.id}'),
+                    note: note,
+                    playDeleteExit: () => _playNoteExit(note.id),
+                    onEdit: () => _showEditNoteForm(note),
+                    // 卡片内的编辑/置顶不重新抽签，只把这一个对象换成新的，
+                    // 否则刚改完的内容会被下一批顶掉
+                    onNoteUpdated: () =>
+                        unawaited(_syncNoteFromProvider(note.id)),
+                    onDelete: () {
+                      // 与首页、详情页同一条删除路径：二次确认 + 行退出
+                      NoteActionsUi.deleteNote(
+                        context: context,
+                        note: note,
+                        playExit: () => _playNoteExit(note.id),
+                        onDeleted: () {
+                          _cachedNormalNotes = null;
+                          setState(() {
+                            _reviewNotes.removeWhere((n) => n.id == note.id);
+                            _leavingNoteIds.remove(note.id);
+                            _noteExitCompleters.remove(note.id)?.complete();
+                          });
+                        },
+                      );
+                    },
+                    onPin: () async {
+                      final appProvider = context.read<AppProvider>();
+                      final willPin = !note.isPinned;
+                      await appProvider.togglePinStatus(note);
+                      await _syncNoteFromProvider(note.id);
+                      if (!context.mounted) {
+                        return;
+                      }
+                      SnackBarUtils.showSuccess(
+                        context,
+                        willPin
+                            ? (AppLocalizationsSimple.of(context)?.pinned ??
+                                '已置顶')
+                            : (AppLocalizationsSimple.of(context)?.unpinned ??
+                                '已取消置顶'),
+                      );
+                    },
                   ),
-                for (final note in _reviewNotes)
-                  SlideOutRow(
-                    key: ValueKey('review_exit_${note.id}'),
-                    leaving: _leavingNoteIds.contains(note.id),
-                    onExited: () => _handleNoteExitFinished(note.id),
-                    child: NoteCard(
-                      key: ValueKey('review_${note.id}'),
-                      note: note,
-                      playDeleteExit: () => _playNoteExit(note.id),
-                      onEdit: () => _showEditNoteForm(note),
-                      // 卡片内的编辑/置顶不重新抽签，只把这一个对象换成新的，
-                      // 否则刚改完的内容会被下一批顶掉
-                      onNoteUpdated: () => _syncNoteFromProvider(note.id),
-                      onDelete: () {
-                        // 与首页、详情页同一条删除路径：二次确认 + 行退出
-                        NoteActionsUi.deleteNote(
-                          context: context,
-                          note: note,
-                          playExit: () => _playNoteExit(note.id),
-                          onDeleted: () {
-                            setState(() {
-                              _reviewNotes.removeWhere((n) => n.id == note.id);
-                              _leavingNoteIds.remove(note.id);
-                              _noteExitCompleters.remove(note.id)?.complete();
-                            });
-                          },
-                        );
-                      },
-                      onPin: () async {
-                        final willPin = !note.isPinned;
-                        await appProvider.togglePinStatus(note);
-                        _syncNoteFromProvider(note.id);
-                        if (!context.mounted) {
-                          return;
-                        }
-                        SnackBarUtils.showSuccess(
-                          context,
-                          willPin
-                              ? (AppLocalizationsSimple.of(context)?.pinned ??
-                                  '已置顶')
-                              : (AppLocalizationsSimple.of(context)?.unpinned ??
-                                  '已取消置顶'),
-                        );
-                      },
-                    ),
-                  ),
-              ],
+                );
+              },
             ),
           );
         },

@@ -115,6 +115,10 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   StreamSubscription<double>? _levelSub;
   Timer? _clockTimer;
   int _elapsedMs = 0;
+  final ValueNotifier<int> _elapsedSeconds = ValueNotifier<int>(0);
+  Object? _startCancelToken;
+  bool _stopping = false;
+  bool _saved = false;
   bool _writeQueueClosed = false;
   Future<void> _writeChain = Future<void>.value();
   String? _errorMessage;
@@ -135,12 +139,22 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
 
   @override
   void dispose() {
-    _freeSpeechSession();
+    final token = _startCancelToken;
+    _startCancelToken = null;
+    if (token != null) {
+      _recordingService.cancelStart(token);
+    }
+    if (!_saved) {
+      unawaited(_cleanupTempRecording());
+    } else {
+      _freeSpeechSession();
+      _clockTimer?.cancel();
+      _chunkSub?.cancel();
+      _levelSub?.cancel();
+    }
     _waveTicker.dispose();
     _waveRepaint.dispose();
-    _clockTimer?.cancel();
-    _chunkSub?.cancel();
-    _levelSub?.cancel();
+    _elapsedSeconds.dispose();
     super.dispose();
   }
 
@@ -173,22 +187,27 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     String? voiceModelId,
   ) async {
     if (!localSpeechEnabled) {
+      _speechFeedClosed = true;
+      _pendingPcmForSpeech.clear();
       return;
     }
     try {
       final service = LocalVoiceInputService.sharedFor(voiceModelId);
       if (!service.isEngineLoaded) {
+        _speechFeedClosed = true;
         _pendingPcmForSpeech.clear();
         return;
       }
       final engine = await service.ensureEngine();
       if (engine == null || _speechFeedClosed || !mounted) {
+        _speechFeedClosed = true;
         _pendingPcmForSpeech.clear();
         return;
       }
       final session = engine.beginSession();
       if (_speechFeedClosed || !mounted) {
         session.free();
+        _speechFeedClosed = true;
         _pendingPcmForSpeech.clear();
         return;
       }
@@ -202,6 +221,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
       _pendingPcmForSpeech.clear();
     } on Object catch (e) {
       debugPrint('VoiceNoteRecorderSheet: 同步流式识别预热跳过 $e');
+      _speechFeedClosed = true;
       _pendingPcmForSpeech.clear();
     }
   }
@@ -257,13 +277,16 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     final config = Provider.of<AppProvider>(context, listen: false).appConfig;
     try {
       var perm = await Permission.microphone.status;
+      if (!mounted) {
+        return;
+      }
       if (!perm.isGranted) {
         perm = await Permission.microphone.request();
       }
+      if (!mounted) {
+        return;
+      }
       if (!perm.isGranted) {
-        if (!mounted) {
-          return;
-        }
         setState(() {
           _errorMessage = '需要麦克风权限才能录制语音笔记';
         });
@@ -272,6 +295,9 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
 
       final id = 'rec-${DateTime.now().microsecondsSinceEpoch}';
       final file = await _storage.newRecordingFile(id);
+      if (!mounted) {
+        return;
+      }
       final writer = RecordingWriter(
         file: file,
         sampleRate: RecordingService.sampleRate,
@@ -283,6 +309,15 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         setState(() {
           _errorMessage = '无法创建录音文件';
         });
+        return;
+      }
+      if (!mounted) {
+        await writer.abort();
+        try {
+          if (await file.exists()) {
+            await file.delete();
+          }
+        } on Object catch (_) {}
         return;
       }
 
@@ -327,7 +362,16 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         _targetLevel = _normalizeAudioLevel(level);
       });
 
-      final session = await _recordingService.start();
+      final startToken = Object();
+      _startCancelToken = startToken;
+      final session = await _recordingService.startWithToken(startToken);
+      if (identical(_startCancelToken, startToken)) {
+        _startCancelToken = null;
+      }
+      if (!mounted) {
+        await _cleanupTempRecording();
+        return;
+      }
       if (session == null) {
         await _cleanupTempRecording();
         if (!mounted) {
@@ -343,9 +387,11 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         if (!mounted || _phase != _RecorderPhase.recording) {
           return;
         }
-        setState(() {
-          _elapsedMs = _recordingService.elapsed.inMilliseconds;
-        });
+        _elapsedMs = _recordingService.elapsed.inMilliseconds;
+        final nextSec = _elapsedMs ~/ 1000;
+        if (_elapsedSeconds.value != nextSec) {
+          _elapsedSeconds.value = nextSec;
+        }
       });
 
       if (!mounted) {
@@ -380,8 +426,9 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         _waveTicker.stop();
       }
       _lastTick = null;
+      _elapsedMs = _recordingService.elapsed.inMilliseconds;
+      _elapsedSeconds.value = _elapsedMs ~/ 1000;
       setState(() {
-        _elapsedMs = _recordingService.elapsed.inMilliseconds;
         _phase = _RecorderPhase.paused;
       });
     } else if (_phase == _RecorderPhase.paused) {
@@ -397,60 +444,68 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
   }
 
   Future<void> _stopToConfirm() async {
-    if (_phase != _RecorderPhase.recording && _phase != _RecorderPhase.paused) {
+    if (_stopping ||
+        (_phase != _RecorderPhase.recording &&
+            _phase != _RecorderPhase.paused)) {
       return;
     }
-    if (_waveTicker.isActive) {
-      _waveTicker.stop();
-    }
-    _lastTick = null;
-    _clockTimer?.cancel();
-    _elapsedMs = _recordingService.elapsed.inMilliseconds;
-    await _recordingService.stop();
-    await _chunkSub?.cancel();
-    _chunkSub = null;
-    await _levelSub?.cancel();
-    _levelSub = null;
-    await _writeChain;
-    _writeQueueClosed = true;
-    await _writer?.finish();
-    final actualDurationMs = _writer?.duration.inMilliseconds ?? _elapsedMs;
-    if (actualDurationMs > 0) {
-      _elapsedMs = actualDurationMs;
-    }
-    // 若流式会话已就绪，在这里完成最后几十毫秒收尾，点 ✓ 时即可直接秒出字。
-    _speechFeedClosed = true;
-    _pendingPcmForSpeech.clear();
-    final session = _speechSession;
-    _speechSession = null;
-    if (session != null) {
-      try {
-        session.inputFinished();
-        final tail = session.takeFinalAndReset().trim();
-        if (tail.isNotEmpty) {
-          _committedSpeechText.write(tail);
-        } else {
-          final remaining = session.text.trim();
-          if (remaining.isNotEmpty) {
-            _committedSpeechText.write(remaining);
-          }
-        }
-        _preTranscribedText = _committedSpeechText.toString().trim();
-      } on Object catch (e) {
-        debugPrint('VoiceNoteRecorderSheet: 流式收尾失败 $e');
-        _preTranscribedText = null;
-      } finally {
-        try {
-          session.free();
-        } on Object catch (_) {}
+    _stopping = true;
+    try {
+      if (_waveTicker.isActive) {
+        _waveTicker.stop();
       }
+      _lastTick = null;
+      _clockTimer?.cancel();
+      _elapsedMs = _recordingService.elapsed.inMilliseconds;
+      await _recordingService.stop();
+      await _chunkSub?.cancel();
+      _chunkSub = null;
+      await _levelSub?.cancel();
+      _levelSub = null;
+      await _writeChain;
+      _writeQueueClosed = true;
+      await _writer?.finish();
+      final actualDurationMs = _writer?.duration.inMilliseconds ?? _elapsedMs;
+      if (actualDurationMs > 0) {
+        _elapsedMs = actualDurationMs;
+      }
+      _elapsedSeconds.value = _elapsedMs ~/ 1000;
+      // 若流式会话已就绪，在这里完成最后几十毫秒收尾，点 ✓ 时即可直接秒出字。
+      _speechFeedClosed = true;
+      _pendingPcmForSpeech.clear();
+      final session = _speechSession;
+      _speechSession = null;
+      if (session != null) {
+        try {
+          session.inputFinished();
+          final tail = session.takeFinalAndReset().trim();
+          if (tail.isNotEmpty) {
+            _committedSpeechText.write(tail);
+          } else {
+            final remaining = session.text.trim();
+            if (remaining.isNotEmpty) {
+              _committedSpeechText.write(remaining);
+            }
+          }
+          _preTranscribedText = _committedSpeechText.toString().trim();
+        } on Object catch (e) {
+          debugPrint('VoiceNoteRecorderSheet: 流式收尾失败 $e');
+          _preTranscribedText = null;
+        } finally {
+          try {
+            session.free();
+          } on Object catch (_) {}
+        }
+      }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _phase = _RecorderPhase.confirming;
+      });
+    } finally {
+      _stopping = false;
     }
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _phase = _RecorderPhase.confirming;
-    });
   }
 
   Future<void> _discardAndClose() async {
@@ -497,27 +552,46 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     }
     final id = _recordingId;
     final file = _wavFile;
-    if (id == null || file == null || !await file.exists()) {
+    if (id == null || file == null) {
       await _discardAndClose();
       return;
     }
+    // 同步进入 saving，防止连点 ✓ 并发两次 pop。
     setState(() {
       _phase = _RecorderPhase.saving;
     });
 
-    final byteLength = await file.length();
-    final sha256 = await _storage.sha256Of(file);
-    final result = VoiceNoteRecorderResult(
-      recordingId: id,
-      relativePath: RecordingStorageService.relativePathFor(id),
-      wavPath: file.path,
-      durationMs: _elapsedMs > 0 ? _elapsedMs : 1000,
-      byteLength: byteLength,
-      sha256: sha256,
-      preTranscribedText: _preTranscribedText,
-    );
-    if (mounted) {
-      Navigator.of(context).pop(result);
+    try {
+      if (!await file.exists()) {
+        if (mounted) {
+          setState(() => _phase = _RecorderPhase.confirming);
+          await _discardAndClose();
+        }
+        return;
+      }
+      final byteLength = await file.length();
+      final sha256 = await _storage.sha256Of(file);
+      final result = VoiceNoteRecorderResult(
+        recordingId: id,
+        relativePath: RecordingStorageService.relativePathFor(id),
+        wavPath: file.path,
+        durationMs: _elapsedMs > 0 ? _elapsedMs : 1000,
+        byteLength: byteLength,
+        sha256: sha256,
+        preTranscribedText: _preTranscribedText,
+      );
+      _saved = true;
+      if (mounted) {
+        Navigator.of(context).pop(result);
+      }
+    } on Object catch (e) {
+      debugPrint('VoiceNoteRecorderSheet: 保存录音失败 $e');
+      if (mounted) {
+        setState(() {
+          _phase = _RecorderPhase.confirming;
+          _errorMessage = '保存录音失败：$e';
+        });
+      }
     }
   }
 
@@ -528,8 +602,7 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
     return '$y-$m-$d';
   }
 
-  String _formatClock(int ms) {
-    final sec = (ms / 1000).floor();
+  String _formatClockSeconds(int sec) {
     final m = (sec ~/ 60).toString().padLeft(2, '0');
     final s = (sec % 60).toString().padLeft(2, '0');
     return '$m:$s';
@@ -556,14 +629,16 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
         type: MaterialType.transparency,
         child: Stack(
           children: [
-            // 毛玻璃全屏遮罩
+            // 毛玻璃全屏遮罩（独立成层，避免波形/计时更新连带重建全屏模糊）
             Positioned.fill(
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                child: Container(
-                  color: isDark
-                      ? Colors.black.withValues(alpha: 0.45)
-                      : Colors.white.withValues(alpha: 0.55),
+              child: RepaintBoundary(
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                  child: Container(
+                    color: isDark
+                        ? Colors.black.withValues(alpha: 0.45)
+                        : Colors.white.withValues(alpha: 0.55),
+                  ),
                 ),
               ),
             ),
@@ -710,14 +785,17 @@ class _VoiceNoteRecorderSheetState extends State<VoiceNoteRecorderSheet>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    _formatClock(_elapsedMs),
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: 38,
-                      fontWeight: FontWeight.w700,
-                      height: 1.05,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                  ValueListenableBuilder<int>(
+                    valueListenable: _elapsedSeconds,
+                    builder: (_, sec, __) => Text(
+                      _formatClockSeconds(sec),
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: 38,
+                        fontWeight: FontWeight.w700,
+                        height: 1.05,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -917,5 +995,9 @@ class _ScrollingWavePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ScrollingWavePainter oldDelegate) => false;
+  bool shouldRepaint(covariant _ScrollingWavePainter oldDelegate) =>
+      oldDelegate.barColor != barColor ||
+      oldDelegate.placeholderColor != placeholderColor ||
+      oldDelegate.cursorColor != cursorColor ||
+      !identical(oldDelegate.samples, samples);
 }

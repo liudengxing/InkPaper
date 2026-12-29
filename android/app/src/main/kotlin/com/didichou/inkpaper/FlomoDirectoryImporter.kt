@@ -57,12 +57,13 @@ class FlomoDirectoryImporter(
     private val copyExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
     init {
-        // 进程启动时清掉上一次运行留下的暂存目录：只作用于本功能自己的
-        // flomo_import 根目录，不碰正式附件和用户原目录。
-        try {
-            stagingRoot().listFiles()?.forEach { it.deleteRecursively() }
-        } catch (_: Exception) {
-            // 清理失败不影响本次导入，残留目录会在下次启动再清。
+        // 后台异步清理上次进程残留的暂存目录，避免在 UI 线程同步 deleteRecursively。
+        copyExecutor.execute {
+            try {
+                stagingRoot().listFiles()?.forEach { it.deleteRecursively() }
+            } catch (_: Exception) {
+                // 清理失败不影响本次导入，残留目录会在下次启动再清。
+            }
         }
     }
 
@@ -256,7 +257,7 @@ class FlomoDirectoryImporter(
         try {
             session.snapshot?.deleteRecursively()
             session.snapshot = null
-            stagingRoot().resolve(session.id)?.deleteRecursively()
+            stagingRoot().resolve(session.id).deleteRecursively()
         } catch (e: Exception) {
             // 删除失败不影响页面，残留目录会在下次启动统一清理。
         }
@@ -306,8 +307,14 @@ class FlomoDirectoryImporter(
         if (!snapshot.mkdirs()) {
             throw IOException("无法创建暂存目录")
         }
-        val canonicalRoot = root.canonicalFile
-        if (!snapshot.canonicalFile.toPath().startsWith(canonicalRoot.toPath())) {
+        val canonicalRoot = root.canonicalPath
+        val canonicalSnapshot = snapshot.canonicalPath
+        val rootPrefix = if (canonicalRoot.endsWith(File.separator)) {
+            canonicalRoot
+        } else {
+            canonicalRoot + File.separator
+        }
+        if (canonicalSnapshot != canonicalRoot && !canonicalSnapshot.startsWith(rootPrefix)) {
             throw IOException("暂存目录越界")
         }
         return snapshot
@@ -341,14 +348,24 @@ interface FlomoDocumentTree {
  */
 object FlomoDirectoryCopier {
     private const val BUFFER = 64 * 1024
+    private const val MAX_FILES = 5000
+    private const val MAX_TOTAL_BYTES = 1024L * 1024L * 1024L // 1 GB
+    private const val MIN_FREE_SPACE_RESERVE = 100L * 1024L * 1024L // 100 MB
+
+    private class CopyState(
+        val buffer: ByteArray = ByteArray(BUFFER),
+        var fileCount: Int = 0,
+        var writtenBytes: Long = 0L,
+    )
 
     @Throws(IOException::class)
     fun copy(tree: FlomoDocumentTree, rootDocumentId: String, target: File) {
         if (!target.exists() && !target.mkdirs()) {
             throw IOException("无法创建目标目录")
         }
+        val state = CopyState()
         try {
-            copyDocument(tree, rootDocumentId, target, depth = 0)
+            copyDocument(tree, rootDocumentId, target, depth = 0, state = state, rootTarget = target)
         } catch (e: Exception) {
             target.deleteRecursively()
             throw e
@@ -360,6 +377,8 @@ object FlomoDirectoryCopier {
         documentId: String,
         target: File,
         depth: Int,
+        state: CopyState,
+        rootTarget: File,
     ) {
         if (depth > 32) {
             throw IOException("目录层级过深")
@@ -370,12 +389,29 @@ object FlomoDirectoryCopier {
                 if (!child.exists() && !child.mkdirs()) {
                     throw IOException("无法创建目录：${entry.displayName}")
                 }
-                copyDocument(tree, entry.documentId, child, depth + 1)
+                copyDocument(tree, entry.documentId, child, depth + 1, state, rootTarget)
             } else {
+                state.fileCount += 1
+                if (state.fileCount > MAX_FILES) {
+                    throw IOException("来源目录文件数量超过上限（$MAX_FILES 个）")
+                }
+                if (rootTarget.usableSpace < MIN_FREE_SPACE_RESERVE) {
+                    throw IOException("设备存储空间不足，无法复制导入目录")
+                }
                 child.parentFile?.mkdirs()
                 tree.openInput(entry.documentId).use { input ->
                     child.outputStream().use { output ->
-                        input.copyTo(output, BUFFER)
+                        while (true) {
+                            val read = input.read(state.buffer)
+                            if (read < 0) {
+                                break
+                            }
+                            output.write(state.buffer, 0, read)
+                            state.writtenBytes += read
+                            if (state.writtenBytes > MAX_TOTAL_BYTES) {
+                                throw IOException("来源目录总大小超过上限（1 GB）")
+                            }
+                        }
                     }
                 }
             }

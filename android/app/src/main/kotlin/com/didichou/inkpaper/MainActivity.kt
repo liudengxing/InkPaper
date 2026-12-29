@@ -234,15 +234,13 @@ class MainActivity: FlutterFragmentActivity() {
                     result.success(drained)
                 }
                 "getInitialReminderSave" -> {
-                    // 冷启动的保存事件：先置位再取缓存，期间新响的闹钟走推送分支。
+                    // 冷启动的保存事件：先置位再取缓存（合并内存队列与 AlarmPersistence 持久化队列）。
                     saveReady = true
-                    val drained = if (pendingReminderSaves.isEmpty()) {
-                        null
-                    } else {
-                        pendingReminderSaves.toList()
-                    }
+                    val combined = mutableListOf<Map<String, Any>>()
+                    combined.addAll(AlarmPersistence.drainPendingSaves(applicationContext))
+                    combined.addAll(pendingReminderSaves)
                     pendingReminderSaves.clear()
-                    result.success(drained)
+                    result.success(if (combined.isEmpty()) null else combined)
                 }
                 "saveWidgetSnapshot" -> {
                     val key = call.argument<String>("key") ?: "inkpaper_widget_snapshot"
@@ -278,16 +276,13 @@ class MainActivity: FlutterFragmentActivity() {
             }
         }
         
-        // flomo 导入：Android 的目录选择给的是 SAF 文档树，转普通路径读不到，
-        // 必须按授权树复制到私有暂存区。这里只接通道与 Activity 结果，具体
-        // 会话管理在 FlomoDirectoryImporter 里。
-        val directoryImporter = FlomoDirectoryImporter(this, mainHandler)
-        flomoDirectoryImporter = directoryImporter
+        // flomo 导入：惰性构造，仅在用户实际打开导入功能时创建线程池和暂存目录。
         flomoImportChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             FlomoDirectoryImporter.CHANNEL_NAME,
         )
         flomoImportChannel?.setMethodCallHandler { call, result ->
+            val directoryImporter = getOrCreateFlomoImporter()
             when (call.method) {
                 "pickDirectory" -> directoryImporter.pickDirectory(this, result)
                 "refreshDirectory" -> directoryImporter.refreshDirectory(
@@ -302,15 +297,13 @@ class MainActivity: FlutterFragmentActivity() {
             }
         }
 
-        // Obsidian 导入：同样是 SAF 文档树，但只收 Markdown 与本地图片，暂存根
-        // 和错误语义独立，不能和上面 flomo 的通道混用。
-        val vaultImporter = ObsidianVaultImporter(this, mainHandler)
-        obsidianVaultImporter = vaultImporter
+        // Obsidian 导入：同样惰性构造，避免冷启动做无谓的目录扫描与线程创建。
         obsidianImportChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             ObsidianVaultImporter.CHANNEL_NAME,
         )
         obsidianImportChannel?.setMethodCallHandler { call, result ->
+            val vaultImporter = getOrCreateObsidianImporter()
             when (call.method) {
                 "pickVault" -> vaultImporter.pickVault(this, result)
                 "refreshVault" -> vaultImporter.refreshVault(
@@ -356,13 +349,49 @@ class MainActivity: FlutterFragmentActivity() {
             }
         }
 
+        // 注册进程内提醒保存投递器：主进程存活且通道就绪时实时直推 Flutter，无需后台拉起 Activity。
+        AlarmPersistence.activeSaveDeliverer = { payload ->
+            if (!isFinishing && !isDestroyed && saveReady && methodChannel != null) {
+                mainHandler.post {
+                    if (!isFinishing && !isDestroyed && saveReady) {
+                        try {
+                            methodChannel?.invokeMethod("saveReminderNotification", payload)
+                        } catch (e: Exception) {
+                            AlarmPersistence.enqueuePendingSave(applicationContext, payload)
+                            ReleaseLog.e("MainActivity", "直推提醒保存失败，已回落持久化队列: ${e.message}")
+                        }
+                    } else {
+                        AlarmPersistence.enqueuePendingSave(applicationContext, payload)
+                    }
+                }
+                true
+            } else {
+                false
+            }
+        }
+
         // 🔥 处理从通知点击进入的情况
         handleIntent(intent)
 
-        // 🧩 前台预热小部件玻璃背景：部分系统（如 HyperOS）只允许前台
-        // 尝试读壁纸。预热成功则烘焙缓存落盘，widget 更新时直接读缓存；
-        // 系统拒绝（如 HyperOS 静默返回 null）时小部件保持手绘玻璃兜底。
-        Thread { WallpaperGlass.warmUp(this) }.start()
+        // 🧩 仅当桌面实际添加了小组件时才后台预热壁纸玻璃背景，使用 applicationContext 避免泄漏 Activity。
+        val appCtx = applicationContext
+        shareExecutor.execute {
+            if (hasAnyInkPaperWidget(appCtx)) {
+                WallpaperGlass.warmUp(appCtx)
+            }
+        }
+    }
+
+    private fun getOrCreateFlomoImporter(): FlomoDirectoryImporter {
+        return flomoDirectoryImporter ?: FlomoDirectoryImporter(applicationContext, mainHandler).also {
+            flomoDirectoryImporter = it
+        }
+    }
+
+    private fun getOrCreateObsidianImporter(): ObsidianVaultImporter {
+        return obsidianVaultImporter ?: ObsidianVaultImporter(applicationContext, mainHandler).also {
+            obsidianVaultImporter = it
+        }
     }
 
     private fun saveBackupFile(path: String, result: MethodChannel.Result) {
@@ -451,6 +480,16 @@ class MainActivity: FlutterFragmentActivity() {
 
             secureChannel?.setMethodCallHandler(null)
             secureChannel = null
+
+            methodChannel?.setMethodCallHandler(null)
+            methodChannel = null
+            thumbnailChannel?.setMethodCallHandler(null)
+            thumbnailChannel = null
+            appLockCryptoChannel?.setMethodCallHandler(null)
+            appLockCryptoChannel = null
+
+            AlarmPersistence.activeSaveDeliverer = null
+            shareExecutor.shutdown()
         }
         super.onDestroy()
     }
@@ -1006,8 +1045,11 @@ class MainActivity: FlutterFragmentActivity() {
                     val index = it.getColumnIndex(android.provider.MediaStore.Images.ImageColumns.DATA)
                     if (index != -1) {
                         val path = it.getString(index)
-                        if (path != null && File(path).exists()) {
-                            return path
+                        if (path != null) {
+                            val file = File(path)
+                            if (file.exists() && file.canRead()) {
+                                return path
+                            }
                         }
                     }
                 }
@@ -1039,11 +1081,15 @@ class MainActivity: FlutterFragmentActivity() {
                 ?: "shared"
             val destFile = File(cacheDir, "${safeName}_${UUID.randomUUID()}.$extension")
             
-            // 复制文件
-            contentResolver.openInputStream(uri)?.use { input ->
+            // 复制文件：输入流不可用时明确返回 null，不返回不存在的空路径。
+            val input = contentResolver.openInputStream(uri) ?: return null
+            input.use { stream ->
                 destFile.outputStream().use { output ->
-                    input.copyTo(output)
+                    stream.copyTo(output)
                 }
+            }
+            if (!destFile.exists()) {
+                return null
             }
             
             ReleaseLog.e("MainActivity", "✅ 文件已复制到: ${destFile.absolutePath}")
@@ -1182,70 +1228,40 @@ class MainActivity: FlutterFragmentActivity() {
         body: String,
         triggerTime: Long
     ): Boolean {
-        return try {
-            val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            
-            val intent = Intent(this, AlarmReceiver::class.java).apply {
-                putExtra("noteId", noteId)
-                // 字符串笔记 ID 存进闹钟 Intent，闹钟触发时再写进通知点击 Intent，
-                // 这样进程重启后仍能定位原笔记。
-                if (noteIdString != null) {
-                    putExtra("noteIdString", noteIdString)
-                }
-                putExtra("title", title)
-                putExtra("body", body)
-            }
-            
-            val pendingIntent = PendingIntent.getBroadcast(
-                this,
-                noteId,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val scheduled = AlarmPersistence.scheduleAlarmOnSystem(
+            context = applicationContext,
+            noteId = noteId,
+            noteIdString = noteIdString,
+            title = title,
+            body = body,
+            triggerTime = triggerTime,
+        )
+        if (scheduled) {
+            AlarmPersistence.saveScheduledAlarm(
+                context = applicationContext,
+                noteId = noteId,
+                noteIdString = noteIdString,
+                title = title,
+                body = body,
+                triggerTime = triggerTime,
             )
-
-            // Android 12+ 若用户未授予精确闹钟权限，使用普通系统闹钟兜底。
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                if (alarmManager.canScheduleExactAlarms()) {
-                    alarmManager.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerTime,
-                        pendingIntent
-                    )
-                } else {
-                    // 如果没有精确闹钟权限，使用普通闹钟
-                    alarmManager.setAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        triggerTime,
-                        pendingIntent
-                    )
-                }
-            } else {
-                alarmManager.setAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    triggerTime,
-                    pendingIntent
-                )
-            }
-            
-            true
-        } catch (e: Exception) {
-            ReleaseLog.printStackTrace(e)
-            false
         }
+        return scheduled
     }
 
     private fun cancelAlarm(noteId: Int) {
         try {
             val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(this, AlarmReceiver::class.java)
+            val intent = Intent(applicationContext, AlarmReceiver::class.java)
             val pendingIntent = PendingIntent.getBroadcast(
-                this,
+                applicationContext,
                 noteId,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             alarmManager.cancel(pendingIntent)
             pendingIntent.cancel()
+            AlarmPersistence.removeScheduledAlarm(applicationContext, noteId)
         } catch (e: Exception) {
             ReleaseLog.printStackTrace(e)
         }

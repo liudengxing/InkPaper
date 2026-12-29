@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:inkpaper/services/voice_engine_worker.dart';
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
 /// 本地识别引擎的抽象：把 PCM16 音频喂进来，产出文字。
@@ -271,11 +272,16 @@ class LocalRecognitionEvent {
 
 /// 本地识别驱动：绑定一个 PCM16 音频块流，逐段产出识别事件。
 class LocalRecognitionController {
-  LocalRecognitionController({required LocalSpeechEngine engine})
-      : _engine = engine;
+  LocalRecognitionController({
+    required LocalSpeechEngine engine,
+    bool ownsEngine = true,
+  })  : _engine = engine,
+        _ownsEngine = ownsEngine;
 
   final LocalSpeechEngine _engine;
+  final bool _ownsEngine;
   LocalSpeechEngineSession? _session;
+  VoiceIsolateSession? _asyncSession;
   bool _sessionTracked = false;
 
   String? _sessionId;
@@ -288,17 +294,49 @@ class LocalRecognitionController {
   /// 识别事件流。
   Stream<LocalRecognitionEvent> get events => _events.stream;
 
-  bool get isActive => _session != null;
+  bool get isActive => _session != null || _asyncSession != null;
 
   /// 开始收听指定 sessionId 的音频块（调用方负责订阅并转发）。
   void begin(String sessionId) {
     _releaseSession();
-    _session = _engine.beginSession();
-    _sessionTracked = true;
-    speechEngineSessionStarted(_engine);
     _sessionId = sessionId;
     _segmentId = 0;
     _revision = 0;
+    final engine = _engine;
+    if (engine is VoiceIsolateSpeechEngine) {
+      _asyncSession = engine.beginAsyncSession(
+        onResult: (text, isFinal) {
+          if (_sessionId != sessionId || _events.isClosed || text.isEmpty) {
+            return;
+          }
+          _events.add(
+            LocalRecognitionEvent(
+              sessionId: sessionId,
+              segmentId: _segmentId,
+              revision: ++_revision,
+              text: text,
+              isFinal: isFinal,
+            ),
+          );
+          if (isFinal) {
+            _segmentId++;
+          }
+        },
+        onError: (error) {
+          debugPrint('LocalRecognitionController: 后台识别失败 $error');
+          if (_sessionId == sessionId) {
+            _releaseSession();
+            _sessionId = null;
+          }
+        },
+      );
+      _sessionTracked = true;
+      speechEngineSessionStarted(_engine);
+      return;
+    }
+    _session = engine.beginSession();
+    _sessionTracked = true;
+    speechEngineSessionStarted(_engine);
   }
 
   /// 释放当前识别会话（不产出事件，幂等）。
@@ -311,12 +349,15 @@ class LocalRecognitionController {
 
   void _releaseSession() {
     final s = _session;
+    final asyncSession = _asyncSession;
     _session = null;
-    if (s == null) {
+    _asyncSession = null;
+    if (s == null && asyncSession == null) {
       return;
     }
     try {
-      s.free();
+      s?.free();
+      asyncSession?.cancel();
     } on Object catch (e) {
       debugPrint('LocalRecognitionController: 释放识别会话失败 $e');
     } finally {
@@ -329,6 +370,11 @@ class LocalRecognitionController {
 
   /// 喂一块 PCM16。
   void feed(Uint8List pcm16) {
+    final asyncSession = _asyncSession;
+    if (asyncSession != null) {
+      asyncSession.feed(pcm16);
+      return;
+    }
     final session = _session;
     if (session == null) {
       return;
@@ -348,11 +394,41 @@ class LocalRecognitionController {
     }
   }
 
+  /// 异步停止并收尾：兼容后台 Isolate 引擎（等待尾部静音 flush 产出末段文字）与同步假引擎。
+  Future<void> endAsync() async {
+    final asyncSession = _asyncSession;
+    if (asyncSession != null) {
+      final sessionId = _sessionId ?? '';
+      try {
+        final text = await asyncSession.finish();
+        if (text.isNotEmpty && !_events.isClosed) {
+          _events.add(
+            LocalRecognitionEvent(
+              sessionId: sessionId,
+              segmentId: _segmentId,
+              revision: ++_revision,
+              text: text,
+              isFinal: true,
+            ),
+          );
+        }
+      } finally {
+        _releaseSession();
+      }
+      return;
+    }
+    end();
+  }
+
   /// 停止并收尾：inputFinished → 取最终文字 → 产出 final。
   ///
   /// 无论 inputFinished/takeFinal 是否抛异常，都必须在 finally 释放会话
   /// （修复 10：正常结束路径也不能把原生 VAD 留在引擎里）。
   void end() {
+    if (_asyncSession != null) {
+      unawaited(endAsync());
+      return;
+    }
     final session = _session;
     if (session == null) {
       return;
@@ -362,7 +438,7 @@ class LocalRecognitionController {
       session.inputFinished();
       _emitPartial();
       final text = session.takeFinalAndReset();
-      if (text.isNotEmpty) {
+      if (text.isNotEmpty && !_events.isClosed) {
         _events.add(
           LocalRecognitionEvent(
             sessionId: sessionId,
@@ -380,7 +456,7 @@ class LocalRecognitionController {
 
   void _emitPartial() {
     final session = _session;
-    if (session == null) {
+    if (session == null || _events.isClosed) {
       return;
     }
     final text = session.text;
@@ -401,7 +477,7 @@ class LocalRecognitionController {
   void _finalizeSegment() {
     final session = _session!;
     final text = session.takeFinalAndReset();
-    if (text.isNotEmpty) {
+    if (text.isNotEmpty && !_events.isClosed) {
       _events.add(
         LocalRecognitionEvent(
           sessionId: _sessionId ?? '',
@@ -415,10 +491,12 @@ class LocalRecognitionController {
     _segmentId++;
   }
 
-  /// 释放（不产出事件）。
+  /// 释放（不产出事件）；仅在构造参数 `ownsEngine` 为 true 时销毁底层引擎。
   Future<void> dispose() async {
     cancel();
-    _engine.dispose();
+    if (_ownsEngine) {
+      _engine.dispose();
+    }
     await _events.close();
   }
 }

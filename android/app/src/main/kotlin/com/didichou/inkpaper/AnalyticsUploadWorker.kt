@@ -19,6 +19,8 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 匿名统计的后台补报任务。
@@ -45,8 +47,11 @@ class AnalyticsUploadWorker(
         const val PERIODIC_WORK_NAME = "inkpaper_analytics_upload_periodic"
         const val ONE_SHOT_WORK_NAME = "inkpaper_analytics_upload_oneshot"
 
-        /** 周期任务的最短间隔（WorkManager 下限 15 分钟）。 */
-        private const val PERIODIC_MINUTES = 15L
+        /** 周期任务间隔（60 分钟，降低后台无谓唤醒频率）。 */
+        private const val PERIODIC_MINUTES = 60L
+
+        /** 进程级互斥锁：防止周期任务与一次性补报同时拉起两个 headless FlutterEngine。 */
+        private val runMutex = Mutex()
 
         /** 等 Dart 回调的最长时间；超时按失败处理，下次再试。 */
         private const val RESULT_TIMEOUT_SECONDS = 90L
@@ -128,7 +133,7 @@ class AnalyticsUploadWorker(
     private val mainDispatcher: CoroutineDispatcher =
         Executor { command -> mainHandler.post(command) }.asCoroutineDispatcher()
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = runMutex.withLock {
         // Dart 入口名由 Dart 侧通过 inputData 传入，方便以后改名而不必重发 APK。
         val entrypoint = inputData.getString("entrypoint") ?: DEFAULT_ENTRYPOINT
         val engine =
@@ -138,7 +143,7 @@ class AnalyticsUploadWorker(
             resultTimeoutMillis = TimeUnit.SECONDS.toMillis(RESULT_TIMEOUT_SECONDS),
             engine = engine,
         )
-        return try {
+        return@withLock try {
             if (runner.run(entrypoint)) Result.success() else Result.retry()
         } catch (e: CancellationException) {
             // WorkManager 主动取消时不要把 CancellationException 当成失败去 retry。

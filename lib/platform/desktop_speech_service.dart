@@ -26,6 +26,7 @@ import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
 import 'package:inkpaper/services/recording_service.dart';
+import 'package:inkpaper/services/voice_engine_worker.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
 import 'package:inkpaper/services/voice_vad_store.dart';
 import 'package:record/record.dart';
@@ -131,6 +132,16 @@ abstract class DesktopAsrSession {
 
   /// 释放会话级资源。
   void dispose();
+}
+
+/// 后台 Isolate 异步识别会话扩展接口（生产路径走非阻塞解码，单测仍可用同步 [DesktopAsrSession]）。
+abstract class AsyncDesktopAsrSession implements DesktopAsrSession {
+  void attachCallbacks({
+    required void Function(String text, bool isFinal) onResult,
+    required void Function(Object error) onError,
+  });
+
+  Future<String> finishAndTakeFinal();
 }
 
 /// ASR 引擎适配器抽象：加载本地离线模型并按需开出识别会话。
@@ -267,12 +278,92 @@ class LocalVoiceDesktopSpeechEngineAdapter
     if (engine == null) {
       return null;
     }
+    if (engine is VoiceIsolateSpeechEngine) {
+      return _IsolateDesktopAsrSession(engine);
+    }
     return _LocalAsrSessionAdapter(engine, engine.beginSession());
   }
 
   @override
   Future<void> dispose() async {
     _service.dispose();
+  }
+}
+
+/// 把后台 Isolate [VoiceIsolateSpeechEngine] 适配到 [AsyncDesktopAsrSession]。
+class _IsolateDesktopAsrSession implements AsyncDesktopAsrSession {
+  _IsolateDesktopAsrSession(this._engine) {
+    speechEngineSessionStarted(_engine);
+  }
+
+  final VoiceIsolateSpeechEngine _engine;
+  VoiceIsolateSession? _session;
+  void Function(String text, bool isFinal)? _onResult;
+  void Function(Object error)? _onError;
+  bool _disposed = false;
+
+  VoiceIsolateSession _ensureSession() {
+    return _session ??= _engine.beginAsyncSession(
+      onResult: (text, isFinal) => _onResult?.call(text, isFinal),
+      onError: (error) => _onError?.call(error),
+    );
+  }
+
+  @override
+  void attachCallbacks({
+    required void Function(String text, bool isFinal) onResult,
+    required void Function(Object error) onError,
+  }) {
+    _onResult = onResult;
+    _onError = onError;
+    if (!_disposed) {
+      _ensureSession();
+    }
+  }
+
+  @override
+  void acceptPcm16(Uint8List data) {
+    if (_disposed) {
+      return;
+    }
+    _ensureSession().feed(data);
+  }
+
+  @override
+  String get partialText => '';
+
+  @override
+  bool get isEndpoint => false;
+
+  @override
+  void finishInput() {}
+
+  @override
+  String takeFinal() => '';
+
+  @override
+  Future<String> finishAndTakeFinal() async {
+    final s = _session;
+    if (s == null || _disposed) {
+      return '';
+    }
+    return s.finish();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    _onResult = null;
+    _onError = null;
+    try {
+      _session?.cancel();
+      _session = null;
+    } finally {
+      speechEngineSessionReleased(_engine);
+    }
   }
 }
 
@@ -667,6 +758,43 @@ class DesktopSpeechService {
       }
 
       _asrSession = session;
+      if (session is AsyncDesktopAsrSession) {
+        session.attachCallbacks(
+          onResult: (text, isFinal) {
+            if (gen != _sessionGeneration ||
+                (_state != DesktopSpeechState.recording &&
+                    _state != DesktopSpeechState.transcribing)) {
+              return;
+            }
+            if (isFinal) {
+              if (text.trim().isNotEmpty) {
+                _finalText = _appendSegment(_finalText, text);
+                if (!_finalController.isClosed) {
+                  _finalController.add(_finalText);
+                }
+              }
+              _partialText = '';
+              _notifyListeners();
+            } else if (text != _partialText) {
+              _partialText = text;
+              if (!_partialController.isClosed) {
+                _partialController.add(_partialText);
+              }
+              _notifyListeners();
+            }
+          },
+          onError: (error) {
+            if (gen != _sessionGeneration) {
+              return;
+            }
+            _fail(
+              '识别失败：$error',
+              DesktopSpeechAvailability.modelMissing,
+              expectedGeneration: gen,
+            );
+          },
+        );
+      }
       _clock
         ..reset()
         ..start();
@@ -712,9 +840,17 @@ class DesktopSpeechService {
     return _runSerialized<String>(() async {
       final session = _asrSession;
       _asrSession = null;
+      await _stopRecorder();
       try {
-        session?.finishInput();
-        final tail = session?.takeFinal() ?? '';
+        final String tail;
+        if (session is AsyncDesktopAsrSession) {
+          tail = await session
+              .finishAndTakeFinal()
+              .timeout(const Duration(seconds: 10), onTimeout: () => '');
+        } else {
+          session?.finishInput();
+          tail = session?.takeFinal() ?? '';
+        }
         if (tail.trim().isNotEmpty) {
           _finalText = _appendSegment(_finalText, tail);
         }
@@ -723,7 +859,6 @@ class DesktopSpeechService {
       }
       session?.dispose();
 
-      await _stopRecorder();
       _clock.stop();
       _partialText = '';
       if (gen == _sessionGeneration) {
@@ -798,6 +933,9 @@ class DesktopSpeechService {
       final level = RecordingService.computeSoundLevel(data);
       if (!_levelController.isClosed) {
         _levelController.add(level);
+      }
+      if (session is AsyncDesktopAsrSession) {
+        return;
       }
 
       final partial = session.partialText;

@@ -13,6 +13,9 @@ import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import org.json.JSONObject
+import java.util.concurrent.Executors
+
+internal val inkPaperWidgetExecutor = Executors.newSingleThreadExecutor()
 
 abstract class BaseInkPaperWidgetProvider : AppWidgetProvider() {
     final override fun onUpdate(
@@ -20,8 +23,17 @@ abstract class BaseInkPaperWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
-        for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+        val appContext = context.applicationContext
+        val ids = appWidgetIds.copyOf()
+        val pendingResult = goAsync()
+        inkPaperWidgetExecutor.execute {
+            try {
+                for (appWidgetId in ids) {
+                    updateWidget(appContext, appWidgetManager, appWidgetId)
+                }
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 
@@ -186,15 +198,31 @@ class InkPaperQuickNoteWidgetProvider : BaseInkPaperWidgetProvider() {
 open class InkPaperRandomReviewWidgetProvider : BaseInkPaperWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action == ACTION_RANDOM_REVIEW_TICK) {
-            updateAllReviewWidgets(context)
-            scheduleReviewUpdate(context)
+            val appContext = context.applicationContext
+            val pendingResult = goAsync()
+            inkPaperWidgetExecutor.execute {
+                try {
+                    updateAllReviewWidgets(appContext)
+                    scheduleReviewUpdate(appContext)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
             return
         }
         // 「换一条」：偏移 +1 后立刻重画。不重新调度定时器，手动换不该
         // 打乱原有的刷新节奏。
         if (intent?.action == ACTION_SHUFFLE_REVIEW) {
-            bumpReviewOffset(context)
-            updateAllReviewWidgets(context)
+            val appContext = context.applicationContext
+            val pendingResult = goAsync()
+            inkPaperWidgetExecutor.execute {
+                try {
+                    bumpReviewOffset(appContext)
+                    updateAllReviewWidgets(appContext)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
             return
         }
         super.onReceive(context, intent)
@@ -234,6 +262,7 @@ open class InkPaperRandomReviewWidgetProvider : BaseInkPaperWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetId: Int,
         layoutRes: Int,
+        isLargeVariant: Boolean = largeVariant,
     ) {
         val snapshot = snapshot(context)
         val views = RemoteViews(context.packageName, layoutRes)
@@ -258,7 +287,7 @@ open class InkPaperRandomReviewWidgetProvider : BaseInkPaperWidgetProvider() {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
                 putExtra(InkPaperReviewListService.EXTRA_REVIEW_ID, review?.optString("id").orEmpty())
                 // 4×4 大卡用更大的字号与更长的正文，行布局跟着换
-                putExtra(InkPaperReviewListService.EXTRA_LARGE_ROW, largeVariant)
+                putExtra(InkPaperReviewListService.EXTRA_LARGE_ROW, isLargeVariant)
                 data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
             }
         views.setRemoteAdapter(R.id.inkpaper_widget_review_list, adapterIntent)
@@ -388,13 +417,37 @@ open class InkPaperRandomReviewWidgetProvider : BaseInkPaperWidgetProvider() {
         ComponentName(context, InkPaperRandomReviewLargeWidgetProvider::class.java),
     )
 
+    /// 刷新三种变体时分别使用各自对应的布局资源与大卡标记，避免把 2×2 / 4×4 覆盖成 4×2 布局。
     private fun updateAllReviewWidgets(context: Context) {
         val appWidgetManager = AppWidgetManager.getInstance(context)
-        val widgetIds = reviewComponents(context).flatMap { component ->
-            appWidgetManager.getAppWidgetIds(component).toList()
-        }
-        for (appWidgetId in widgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+        val variants = listOf(
+            Triple(
+                ComponentName(context, InkPaperRandomReviewWidgetProvider::class.java),
+                R.layout.inkpaper_random_review_widget,
+                false,
+            ),
+            Triple(
+                ComponentName(context, InkPaperRandomReviewCompactWidgetProvider::class.java),
+                R.layout.inkpaper_random_review_widget_compact,
+                false,
+            ),
+            Triple(
+                ComponentName(context, InkPaperRandomReviewLargeWidgetProvider::class.java),
+                R.layout.inkpaper_random_review_widget_large,
+                true,
+            ),
+        )
+        for ((component, layoutRes, isLarge) in variants) {
+            val ids = appWidgetManager.getAppWidgetIds(component)
+            for (appWidgetId in ids) {
+                updateReviewWidget(
+                    context = context,
+                    appWidgetManager = appWidgetManager,
+                    appWidgetId = appWidgetId,
+                    layoutRes = layoutRes,
+                    isLargeVariant = isLarge,
+                )
+            }
         }
     }
 
@@ -620,6 +673,14 @@ internal val inkPaperWidgetProviders: List<Class<out BaseInkPaperWidgetProvider>
     InkPaperQuickRecordWidgetProvider::class.java,
     InkPaperQuickRecordBarWidgetProvider::class.java,
 )
+
+/// 检查桌面是否至少安装了一个小组件（供冷启动跳过无谓的壁纸预热）。
+internal fun hasAnyInkPaperWidget(context: Context): Boolean {
+    val manager = AppWidgetManager.getInstance(context)
+    return inkPaperWidgetProviders.any { provider ->
+        manager.getAppWidgetIds(ComponentName(context, provider)).isNotEmpty()
+    }
+}
 
 /// 快照更新后重绘所有桌面组件。桌面上没有实例的组件直接跳过，不发无谓广播。
 internal fun updateAllInkPaperWidgets(context: Context) {

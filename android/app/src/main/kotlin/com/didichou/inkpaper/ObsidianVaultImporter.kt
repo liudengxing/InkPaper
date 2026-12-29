@@ -58,12 +58,13 @@ class ObsidianVaultImporter(
     private var pendingPick: MethodChannel.Result? = null
 
     init {
-        // 进程启动时清掉上一次运行留下的 Obsidian 暂存目录：只作用于本功能
-        // 自己的 obsidian_vault 根目录，不碰正式附件和用户 vault。
-        try {
-            stagingRoot.listFiles()?.forEach { it.deleteRecursively() }
-        } catch (_: Exception) {
-            // 清理失败不影响本次导入，残留目录在下次启动再清。
+        // 后台异步清掉上次运行残留的 Obsidian 暂存目录，避免在 UI 线程同步遍历删除。
+        copyExecutor.execute {
+            try {
+                stagingRoot.listFiles()?.forEach { it.deleteRecursively() }
+            } catch (_: Exception) {
+                // 清理失败不影响本次导入，残留目录在下次启动再清。
+            }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.didichou.inkpaper
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -8,6 +9,223 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+/**
+ * 原生闹钟持久化与离线保存队列：
+ * 1. 触发时把提醒记录持久化到 SharedPreferences（经由 goAsync() 后台线程写入），
+ *    彻底移除被 Android 10+ BAL 拦截的后台 startActivity/PendingIntent.send()；
+ * 2. 记录已调度的闹钟并在设备重启（BOOT_COMPLETED）或应用升级后自动重新调度。
+ */
+internal object AlarmPersistence {
+    private const val PREFS_NAME = "inkpaper_alarm_store"
+    private const val KEY_PENDING_SAVES = "pending_reminder_saves"
+    private const val KEY_SCHEDULED_ALARMS = "scheduled_alarms"
+    private const val MAX_PENDING_SAVES = 100
+
+    private val lock = Any()
+    private val executor = Executors.newSingleThreadExecutor()
+
+    /**
+     * 主 Activity 存活且保存通道已就绪时的进程内回调；返回 true 表示已实时推送到 Flutter，
+     * 无需写入离线持久化队列。
+     */
+    @Volatile
+    var activeSaveDeliverer: ((Map<String, Any>) -> Boolean)? = null
+
+    fun runAsync(task: () -> Unit) {
+        executor.execute(task)
+    }
+
+    fun enqueuePendingSave(context: Context, payload: Map<String, Any>) {
+        synchronized(lock) {
+            val prefs = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = runCatching {
+                JSONArray(prefs.getString(KEY_PENDING_SAVES, "[]") ?: "[]")
+            }.getOrElse { JSONArray() }
+
+            val item = JSONObject().apply {
+                put("noteId", payload["noteId"] as? Int ?: 0)
+                (payload["noteIdString"] as? String)?.let { put("noteIdString", it) }
+                (payload["saveToken"] as? String)?.let { put("saveToken", it) }
+                put("title", payload["title"] as? String ?: "")
+                put("body", payload["body"] as? String ?: "")
+                put("triggerTime", payload["triggerTime"] as? Long ?: 0L)
+            }
+            existing.put(item)
+
+            // 限制队列长度，避免极端情况下无限增长。
+            val trimmed = if (existing.length() > MAX_PENDING_SAVES) {
+                JSONArray().apply {
+                    for (i in (existing.length() - MAX_PENDING_SAVES) until existing.length()) {
+                        put(existing.get(i))
+                    }
+                }
+            } else {
+                existing
+            }
+            prefs.edit().putString(KEY_PENDING_SAVES, trimmed.toString()).commit()
+        }
+    }
+
+    fun drainPendingSaves(context: Context): List<Map<String, Any>> {
+        synchronized(lock) {
+            val prefs = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_PENDING_SAVES, null) ?: return emptyList()
+            prefs.edit().remove(KEY_PENDING_SAVES).apply()
+            val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+            val result = ArrayList<Map<String, Any>>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val map = mutableMapOf<String, Any>(
+                    "noteId" to obj.optInt("noteId", 0),
+                    "title" to obj.optString("title", ""),
+                    "body" to obj.optString("body", ""),
+                    "triggerTime" to obj.optLong("triggerTime", 0L),
+                )
+                obj.optString("noteIdString", "").takeIf { it.isNotEmpty() }?.let {
+                    map["noteIdString"] = it
+                }
+                obj.optString("saveToken", "").takeIf { it.isNotEmpty() }?.let {
+                    map["saveToken"] = it
+                }
+                result.add(map)
+            }
+            return result
+        }
+    }
+
+    fun saveScheduledAlarm(
+        context: Context,
+        noteId: Int,
+        noteIdString: String?,
+        title: String,
+        body: String,
+        triggerTime: Long,
+    ) {
+        synchronized(lock) {
+            val prefs = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val root = runCatching {
+                JSONObject(prefs.getString(KEY_SCHEDULED_ALARMS, "{}") ?: "{}")
+            }.getOrElse { JSONObject() }
+            val entry = JSONObject().apply {
+                put("noteId", noteId)
+                if (noteIdString != null) {
+                    put("noteIdString", noteIdString)
+                }
+                put("title", title)
+                put("body", body)
+                put("triggerTime", triggerTime)
+            }
+            root.put(noteId.toString(), entry)
+            prefs.edit().putString(KEY_SCHEDULED_ALARMS, root.toString()).apply()
+        }
+    }
+
+    fun removeScheduledAlarm(context: Context, noteId: Int) {
+        synchronized(lock) {
+            val prefs = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_SCHEDULED_ALARMS, null) ?: return
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            if (root.remove(noteId.toString()) != null) {
+                prefs.edit().putString(KEY_SCHEDULED_ALARMS, root.toString()).apply()
+            }
+        }
+    }
+
+    fun rescheduleAllPending(context: Context) {
+        val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
+        val toSchedule = mutableListOf<JSONObject>()
+        synchronized(lock) {
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_SCHEDULED_ALARMS, null) ?: return
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: return
+            val kept = JSONObject()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val item = root.optJSONObject(key) ?: continue
+                val triggerTime = item.optLong("triggerTime", 0L)
+                if (triggerTime > now) {
+                    kept.put(key, item)
+                    toSchedule.add(item)
+                }
+            }
+            prefs.edit().putString(KEY_SCHEDULED_ALARMS, kept.toString()).commit()
+        }
+
+        for (item in toSchedule) {
+            scheduleAlarmOnSystem(
+                context = appContext,
+                noteId = item.optInt("noteId", 0),
+                noteIdString = item.optString("noteIdString", "").ifEmpty { null },
+                title = item.optString("title", ""),
+                body = item.optString("body", ""),
+                triggerTime = item.optLong("triggerTime", 0L),
+            )
+        }
+    }
+
+    fun scheduleAlarmOnSystem(
+        context: Context,
+        noteId: Int,
+        noteIdString: String?,
+        title: String,
+        body: String,
+        triggerTime: Long,
+    ): Boolean {
+        return try {
+            val appContext = context.applicationContext
+            val alarmManager = appContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(appContext, AlarmReceiver::class.java).apply {
+                putExtra("noteId", noteId)
+                if (noteIdString != null) {
+                    putExtra("noteIdString", noteIdString)
+                }
+                putExtra("title", title)
+                putExtra("body", body)
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                noteId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (alarmManager.canScheduleExactAlarms()) {
+                    alarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerTime,
+                        pendingIntent,
+                    )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        triggerTime,
+                        pendingIntent,
+                    )
+                }
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    triggerTime,
+                    pendingIntent,
+                )
+            }
+            true
+        } catch (e: Exception) {
+            ReleaseLog.printStackTrace(e)
+            false
+        }
+    }
+}
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -15,288 +233,184 @@ class AlarmReceiver : BroadcastReceiver() {
         val noteContent = intent.getStringExtra("body") ?: ""
         // 调度时随闹钟带过来的字符串笔记 ID；老版本排下的闹钟没有这一项。
         val noteIdString = intent.getStringExtra("noteIdString")
-        
-        // 🎯 优化通知标题和内容显示
-        val title = "📝 笔记提醒"
-        val body = if (noteContent.isNotEmpty()) {
-            noteContent
-        } else {
-            "您有一条笔记提醒"
-        }
-        
-        // 🔥 过滤无效的测试提醒（noteId=0）
+
+        // 过滤无效的测试提醒（noteId=0）
         if (noteId == 0) {
             ReleaseLog.e("AlarmReceiver", "🚫 忽略测试提醒 noteId=0")
             return
         }
-        
-        // 🔥 关键日志：确认AlarmReceiver被触发
-        ReleaseLog.e("AlarmReceiver", "════════════════════════════════")
-        ReleaseLog.e("AlarmReceiver", "⏰⏰⏰ 闹钟触发！！！")
-        ReleaseLog.e("AlarmReceiver", "noteId=$noteId, title=$title, body=$body")
-        ReleaseLog.e("AlarmReceiver", "当前时间: ${System.currentTimeMillis()}")
 
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        
-        // 🔥 定义channel ID（使用新ID确保设置生效）
-        val CHANNEL_ID = "note_reminders_v2"
-        
-        // 🔥 创建通知渠道（Android 8.0+）
+        val title = "📝 笔记提醒"
+        val body = if (noteContent.isNotEmpty()) noteContent else "您有一条笔记提醒"
+
+        ReleaseLog.e("AlarmReceiver", "⏰ 闹钟触发 noteId=$noteId")
+
+        val appContext = context.applicationContext
+        val notificationManager =
+            appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val channelId = "note_reminders_v2"
+
+        // 创建通知渠道（Android 8.0+）：声音与振动完全交由系统通知渠道控制，
+        // 尊重系统勿扰模式，不再额外手动播放 Ringtone 或强行触发 Vibrator。
         if (Build.VERSION.SDK_INT >= 26) {
-            // 🔥 删除旧channel（如果存在）
             try {
                 notificationManager.deleteNotificationChannel("note_reminders")
-                ReleaseLog.e("AlarmReceiver", "✅ 已删除旧通知渠道")
-            } catch (e: Exception) {
-                ReleaseLog.e("AlarmReceiver", "删除旧渠道失败（可能不存在）: ${e.message}")
+            } catch (_: Exception) {
+                // 旧渠道可能已不存在，忽略。
             }
-            
-            // 🎯 创建通知渠道（参考大厂：微信、钉钉风格）
             val channel = NotificationChannel(
-                CHANNEL_ID,
+                channelId,
                 "笔记提醒",
-                NotificationManager.IMPORTANCE_HIGH  // 高优先级：横幅 + 锁屏 + 声音
+                NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = "重要笔记提醒通知"
-                
-                // 🔔 声音设置（通知类型）
                 setSound(
                     android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
                     android.media.AudioAttributes.Builder()
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
-                        .build()
+                        .build(),
                 )
-                
-                // 📳 振动设置（简洁模式）
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 300, 200, 300)
-                
-                // 💡 LED灯（主题色）
                 enableLights(true)
-                lightColor = 0xFF2C9678.toInt() // 应用主题色
-                
-                // 🔓 锁屏显示
+                lightColor = 0xFF2C9678.toInt()
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                
-                // 📱 其他设置
-                setShowBadge(true) // 显示角标
-                setBypassDnd(false) // 尊重勿扰模式
+                setShowBadge(true)
+                setBypassDnd(false)
             }
             notificationManager.createNotificationChannel(channel)
-            ReleaseLog.e("AlarmReceiver", "✅ 通知渠道已创建：横幅 + 锁屏 + 声音 + 振动")
-        }
-        
-        // 检查通知权限
-        if (Build.VERSION.SDK_INT >= 24) {
-            val enabled = notificationManager.areNotificationsEnabled()
-            ReleaseLog.e("AlarmReceiver", "通知权限状态: ${if (enabled) "✅ 已开启" else "❌ 未开启"}")
-            if (!enabled) {
-                ReleaseLog.e("AlarmReceiver", "❌❌❌ 通知权限未开启，无法显示通知！")
-                return
-            }
         }
 
-        // 🔥🔥🔥 直接播放系统通知声音和强力振动
-        try {
-            // 播放系统通知声音（不是闹钟声音）
-            val ringtoneUri = android.provider.Settings.System.DEFAULT_NOTIFICATION_URI
-            val ringtone = android.media.RingtoneManager.getRingtone(context, ringtoneUri)
-            if (ringtone != null) {
-                ringtone.play()
-                ReleaseLog.e("AlarmReceiver", "🔊 系统通知声音播放成功")
-                
-                // 延迟5秒后停止
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    try {
-                        if (ringtone.isPlaying) {
-                            ringtone.stop()
-                            ReleaseLog.e("AlarmReceiver", "🔊 声音已停止")
-                        }
-                    } catch (e: Exception) {
-                        ReleaseLog.e("AlarmReceiver", "停止声音失败: ${e.message}")
-                    }
-                }, 5000)
-            }
-        } catch (e: Exception) {
-            ReleaseLog.e("AlarmReceiver", "播放声音失败: ${e.message}")
-            ReleaseLog.printStackTrace(e)
+        val notificationsEnabled = if (Build.VERSION.SDK_INT >= 24) {
+            notificationManager.areNotificationsEnabled()
+        } else {
+            true
         }
-        
-        // 🔥🔥🔥 强力振动（加大振动强度）
-        try {
-            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator
-            if (vibrator.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    // 使用更强的振动效果
-                    val vibrationEffect = android.os.VibrationEffect.createWaveform(
-                        longArrayOf(0, 500, 200, 500, 200, 500), // 振动-停-振动-停-振动
-                        -1 // 不重复
-                    )
-                    vibrator.vibrate(vibrationEffect)
-                    ReleaseLog.e("AlarmReceiver", "📳 强力振动已触发（Android 8.0+）")
-                } else {
-                    vibrator.vibrate(longArrayOf(0, 500, 200, 500, 200, 500), -1)
-                    ReleaseLog.e("AlarmReceiver", "📳 振动已触发（传统模式）")
-                }
-            } else {
-                ReleaseLog.e("AlarmReceiver", "⚠️ 设备不支持振动")
-            }
-        } catch (e: Exception) {
-            ReleaseLog.e("AlarmReceiver", "振动失败: ${e.message}")
-            ReleaseLog.printStackTrace(e)
-        }
-        
-            // 🔥🔥🔥 关键：点击通知打开应用（不重启，复用现有Activity）
-            val notificationIntent = Intent(context, MainActivity::class.java).apply {
-                // 使用SINGLE_TOP避免重启应用，如果应用在后台就直接唤起
+
+        val saveTriggerTime = System.currentTimeMillis()
+        val savePayload = mutableMapOf<String, Any>(
+            "noteId" to noteId,
+            "saveToken" to "$noteId-$saveTriggerTime",
+            "title" to title,
+            "body" to body,
+            "triggerTime" to saveTriggerTime,
+        )
+        noteIdString?.let { savePayload["noteIdString"] = it }
+
+        if (notificationsEnabled) {
+            val notificationIntent = Intent(appContext, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                // 添加action确保onNewIntent能收到
                 action = "com.didichou.inkpaper.OPEN_NOTE"
                 putExtra("noteId", noteId)
-                // 字符串笔记 ID 一路带到 Dart，进程重启后也能定位原笔记
                 noteIdString?.let { putExtra("noteIdString", it) }
-                // 这次通知的点击令牌：同一次点击被缓存补投与直推各送一次时，
-                // Dart 侧靠它去重。写在 Intent 里，重复处理同一个 Intent 也一致。
-                putExtra("tapToken", "$noteId-${System.currentTimeMillis()}")
+                putExtra("tapToken", "$noteId-$saveTriggerTime")
             }
-            
             val pendingIntent = PendingIntent.getActivity(
-                context,
+                appContext,
                 noteId + 10000,
                 notificationIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-        // 🔥🔥🔥 构建通知（对标微信/滴答清单/系统闹钟）
-        val iconResId = context.resources.getIdentifier("ic_launcher", "mipmap", context.packageName)
-        ReleaseLog.e("AlarmReceiver", "图标资源ID: $iconResId")
-        
-        // 🔥🔥🔥 关键：获取系统默认声音URI
-        val defaultSoundUri = android.provider.Settings.System.DEFAULT_NOTIFICATION_URI
-        ReleaseLog.e("AlarmReceiver", "声音URI: $defaultSoundUri")
-        
-        // 🎯 大厂风格通知（参考：微信、钉钉、飞书）
-        
-        // 📝 智能标题：笔记内容前20字 或 "笔记提醒"
-        val notificationTitle = if (body.isNotEmpty()) {
-            if (body.length > 20) {
-                body.substring(0, 20) + "..."
+            val defaultSoundUri = android.provider.Settings.System.DEFAULT_NOTIFICATION_URI
+            val notificationTitle = if (body.isNotEmpty()) {
+                if (body.length > 20) body.substring(0, 20) + "..." else body
             } else {
+                "笔记提醒"
+            }
+            val notificationContent = if (body.isNotEmpty()) {
                 body
+            } else {
+                "您有一条新的笔记提醒，点击查看详情"
             }
-        } else {
-            "笔记提醒"
-        }
-        
-        // 📝 通知内容：完整笔记内容
-        val notificationContent = if (body.isNotEmpty()) {
-            body
-        } else {
-            "您有一条新的笔记提醒，点击查看详情"
-        }
-        
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            // 📱 图标（大厂风格：应用图标）
-            .setSmallIcon(R.mipmap.ic_launcher) // 状态栏小图标
-            .setLargeIcon(
-                android.graphics.BitmapFactory.decodeResource(
-                    context.resources,
-                    R.mipmap.ic_launcher
-                )
-            ) // 通知栏大图标
-            
-            // 📝 内容（大厂风格：标题=内容摘要，正文=完整内容）
-            .setContentTitle(notificationTitle) // 标题：笔记内容摘要
-            .setContentText(notificationContent) // 内容：完整笔记内容
-            
-            // 📄 展开样式（大文本显示）
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .bigText(notificationContent) // 展开后显示完整内容
-                    .setBigContentTitle(notificationTitle)
-            )
-            
-            // 🎨 样式设置
-            .setColor(0xFF2C9678.toInt()) // 应用主题色
-            .setColorized(false) // 不对整个通知着色
-            
-            // ⚡ 优先级（高优先级 = 横幅通知）
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            
-            // 🔔 声音和振动
-            .setSound(defaultSoundUri, android.media.AudioManager.STREAM_NOTIFICATION)
-            .setVibrate(longArrayOf(0, 300, 200, 300))
-            
-            // 💡 LED灯
-            .setLights(0xFF2C9678.toInt(), 1000, 1000)
-            
-            // 🔓 锁屏显示
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            
-            // ⏰ 时间显示
-            .setShowWhen(true)
-            .setWhen(System.currentTimeMillis())
-            .setOnlyAlertOnce(false)
-            
-            // 👆 交互设置
-            .setAutoCancel(true) // 点击后自动取消
-            .setContentIntent(pendingIntent)
-            
-            .build()
 
-        // 显示标准高优先级提醒通知。
-        try {
-            ReleaseLog.e("AlarmReceiver", "开始发送通知...")
-            ReleaseLog.e("AlarmReceiver", "通知ID: $noteId")
-            notificationManager.notify(noteId, notification)
-            ReleaseLog.e("AlarmReceiver", "✅✅✅ 通知已成功发送！")
-            
-            // 🔥🔥🔥 关键：通知触发时立即保存到数据库（市场主流做法）
-            // 使用显式Intent发送广播（Android 8.0+必须）
-            try {
-                val saveIntent = Intent(context, MainActivity::class.java)
-                saveIntent.action = "com.didichou.inkpaper.SAVE_REMINDER_NOTIFICATION"
-                saveIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                // 这一次触发的时刻，同时也是它的触发令牌：同一份 Intent 被重复
-                // 处理时令牌不变，Dart 侧靠它做幂等，不会堆出重复记录。
-                val saveTriggerTime = System.currentTimeMillis()
-                saveIntent.putExtra("noteId", noteId)
-                // 字符串笔记 ID 随调度一路带过来；老版本排下的闹钟没有这一项，
-                // Dart 侧会退回内存映射，映射也空就安全结束。
-                noteIdString?.let { saveIntent.putExtra("noteIdString", it) }
-                saveIntent.putExtra("saveToken", "$noteId-$saveTriggerTime")
-                saveIntent.putExtra("title", title)
-                saveIntent.putExtra("body", body)
-                saveIntent.putExtra("triggerTime", saveTriggerTime)
-                saveIntent.putExtra("isSaveNotification", true) // 标记这是保存通知的请求
-                
-                // 使用PendingIntent发送
-                val pendingIntent = PendingIntent.getActivity(
-                    context,
-                    noteId + 20000, // 使用不同的requestCode避免冲突
-                    saveIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val notification = NotificationCompat.Builder(appContext, channelId)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(
+                    android.graphics.BitmapFactory.decodeResource(
+                        appContext.resources,
+                        R.mipmap.ic_launcher,
+                    ),
                 )
-                
-                try {
-                    pendingIntent.send()
-                    ReleaseLog.e("AlarmReceiver", "✅ 已发送保存提醒记录的Intent")
-                } catch (e: Exception) {
-                    ReleaseLog.e("AlarmReceiver", "⚠️ 发送Intent失败，尝试直接启动: ${e.message}")
-                    // 备用方案：直接启动MainActivity
-                    context.startActivity(saveIntent)
-                }
-            } catch (saveError: Exception) {
-                ReleaseLog.e("AlarmReceiver", "⚠️ 保存通知失败: ${saveError.message}")
+                .setContentTitle(notificationTitle)
+                .setContentText(notificationContent)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .bigText(notificationContent)
+                        .setBigContentTitle(notificationTitle),
+                )
+                .setColor(0xFF2C9678.toInt())
+                .setColorized(false)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setSound(defaultSoundUri, android.media.AudioManager.STREAM_NOTIFICATION)
+                .setVibrate(longArrayOf(0, 300, 200, 300))
+                .setLights(0xFF2C9678.toInt(), 1000, 1000)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setShowWhen(true)
+                .setWhen(saveTriggerTime)
+                .setOnlyAlertOnce(false)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            try {
+                notificationManager.notify(noteId, notification)
+                ReleaseLog.e("AlarmReceiver", "✅ 通知已发送 noteId=$noteId")
+            } catch (e: Exception) {
+                ReleaseLog.e("AlarmReceiver", "❌ 通知发送失败: ${e.message}")
             }
-            
-            ReleaseLog.e("AlarmReceiver", "════════════════════════════════")
-        } catch (e: Exception) {
-            ReleaseLog.e("AlarmReceiver", "❌❌❌ 通知发送失败: ${e.message}")
-            ReleaseLog.printStackTrace(e)
-            ReleaseLog.e("AlarmReceiver", "════════════════════════════════")
+        } else {
+            ReleaseLog.e("AlarmReceiver", "⚠️ 通知权限未开启，仅记录提醒触发")
+        }
+
+        // 不再从后台拉起 MainActivity（Android 10+ BAL 会拦截）：
+        // 若前台进程活跃且通道就绪直接回调，否则经 goAsync() 写入 SharedPreferences，
+        // 待下次打开 App 时由 getInitialReminderSave 一次性消费落库。
+        val pendingResult = goAsync()
+        AlarmPersistence.runAsync {
+            try {
+                AlarmPersistence.removeScheduledAlarm(appContext, noteId)
+                val delivered = try {
+                    AlarmPersistence.activeSaveDeliverer?.invoke(savePayload) == true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!delivered) {
+                    AlarmPersistence.enqueuePendingSave(appContext, savePayload)
+                }
+            } catch (e: Exception) {
+                ReleaseLog.e("AlarmReceiver", "⚠️ 持久化提醒记录失败: ${e.message}")
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}
+
+/**
+ * 设备重启或应用更新后重新调度尚未到点的笔记提醒。
+ */
+class AlarmBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            return
+        }
+        val appContext = context.applicationContext
+        val pendingResult = goAsync()
+        AlarmPersistence.runAsync {
+            try {
+                AlarmPersistence.rescheduleAllPending(appContext)
+            } catch (e: Exception) {
+                ReleaseLog.e("AlarmBootReceiver", "重排闹钟失败: ${e.message}")
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 }

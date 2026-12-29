@@ -26,6 +26,9 @@
     <!-- Android 13+推送通知权限 (备用) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 设备重启后重新调度未到点的笔记提醒 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- 启动锁的指纹解锁（local_auth / BiometricPrompt）。不申请
          USE_FINGERPRINT：那是已废弃的 23–27 旧权限，现代设备走这条即可。 -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -149,6 +152,17 @@
             android:name=".AlarmReceiver"
             android:enabled="true"
             android:exported="false" />
+
+        <!-- 🔄 重启/更新后重新调度尚未到点的提醒闹钟 -->
+        <receiver
+            android:name=".AlarmBootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 🧩 桌面小组件：快速记录（label 显示在系统小组件选择器里） -->
         <receiver

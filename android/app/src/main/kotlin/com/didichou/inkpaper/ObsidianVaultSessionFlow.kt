@@ -288,8 +288,14 @@ internal class ObsidianVaultSessionFlow(
         if (!snapshot.mkdirs()) {
             throw IOException("无法创建 Obsidian 暂存目录")
         }
-        val canonicalRoot = stagingRoot.canonicalFile
-        if (!snapshot.canonicalFile.toPath().startsWith(canonicalRoot.toPath())) {
+        val canonicalRoot = stagingRoot.canonicalPath
+        val canonicalSnapshot = snapshot.canonicalPath
+        val rootPrefix = if (canonicalRoot.endsWith(File.separator)) {
+            canonicalRoot
+        } else {
+            canonicalRoot + File.separator
+        }
+        if (canonicalSnapshot != canonicalRoot && !canonicalSnapshot.startsWith(rootPrefix)) {
             throw IOException("Obsidian 暂存目录越界")
         }
         return snapshot

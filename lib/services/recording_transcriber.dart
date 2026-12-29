@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:inkpaper/services/local_speech_recognizer.dart';
 import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/voice_engine_worker.dart';
 
 /// 把一段已保存的 PCM16 WAV 录音重新喂给本地引擎转写（方案 5.3「重新转写」）。
 ///
@@ -27,6 +28,18 @@ class RecordingTranscriber {
   /// - 文件不存在 / 不是 WAV / 读失败 → 返回 null（调用方据此提示「录音文件不可用」）。
   /// - 空数据 → 返回空串。
   Future<String?> transcribeFile(String path) async {
+    final currentEngine = engine;
+    if (currentEngine is VoiceIsolateSpeechEngine) {
+      try {
+        return await currentEngine.transcribeFile(
+          path,
+          chunkBytes: chunkBytes,
+        );
+      } on Object catch (e) {
+        debugPrint('RecordingTranscriber: 后台转写失败 $e');
+        return null;
+      }
+    }
     final file = File(path);
     if (!await file.exists()) {
       return null;

@@ -45,7 +45,7 @@ internal class FlomoImportCopyDelivery<T>(
                 val created = copy()
                 publish(created)
                 root = created
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 failure = e
             }
 

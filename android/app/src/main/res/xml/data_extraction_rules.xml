@@ -32,6 +32,9 @@
         <!-- 本地语音（方案 6.3）：模型权重与录音不进系统云备份。 -->
         <exclude domain="file" path="voice_models" />
         <exclude domain="file" path="recordings" />
+        <!-- 第三方导入的临时 SAF 拷贝目录不进系统云备份。 -->
+        <exclude domain="file" path="flomo_import" />
+        <exclude domain="file" path="obsidian_vault" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="database" path="analytics.db" />
@@ -47,5 +50,8 @@
         <!-- 本地语音（方案 6.3）：模型权重与录音不进换机直传。 -->
         <exclude domain="file" path="voice_models" />
         <exclude domain="file" path="recordings" />
+        <!-- 第三方导入的临时 SAF 拷贝目录不进换机直传。 -->
+        <exclude domain="file" path="flomo_import" />
+        <exclude domain="file" path="obsidian_vault" />
     </device-transfer>
 </data-extraction-rules>

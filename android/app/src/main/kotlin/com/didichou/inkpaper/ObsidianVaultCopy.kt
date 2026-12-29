@@ -292,12 +292,21 @@ internal object ObsidianVaultCopier {
             throw IOException("无法创建 Obsidian 暂存目录")
         }
         val canonicalRoot = target.canonicalFile
-        val canonicalRootPath = canonicalRoot.toPath()
+        val canonicalRootPath = canonicalRoot.canonicalPath
+        val canonicalRootPrefix = if (canonicalRootPath.endsWith(File.separator)) {
+            canonicalRootPath
+        } else {
+            canonicalRootPath + File.separator
+        }
+        val buffer = ByteArray(BUFFER_SIZE)
         var writtenBytes = 0L
         try {
             for (file in index.files) {
                 val destination = File(canonicalRoot, file.relativePath)
-                if (!destination.canonicalFile.toPath().startsWith(canonicalRootPath)) {
+                val destCanonicalPath = destination.canonicalPath
+                if (destCanonicalPath != canonicalRootPath &&
+                    !destCanonicalPath.startsWith(canonicalRootPrefix)
+                ) {
                     throw IOException("暂存路径越界：${file.relativePath}")
                 }
                 if (freeSpace() - file.sizeBytes < policy.reserveBytes) {
@@ -306,7 +315,6 @@ internal object ObsidianVaultCopier {
                 destination.parentFile?.mkdirs()
                 tree.openInput(file.documentId).use { input ->
                     destination.outputStream().use { output ->
-                        val buffer = ByteArray(BUFFER_SIZE)
                         while (true) {
                             val read = input.read(buffer)
                             if (read < 0) {

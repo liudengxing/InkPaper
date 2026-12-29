@@ -802,7 +802,23 @@ class AnalyticsCoordinator {
       _log.warning('Analytics pause hook failed', data: {'error': '$error'});
     }
     if (_allowed && _buildEnabled) {
-      unawaited(_worker.expedite());
+      unawaited(_expediteIfPending());
+    }
+  }
+
+  Future<void> _expediteIfPending() async {
+    try {
+      if (_disposed || !_allowed || !_buildEnabled) {
+        return;
+      }
+      if (await _repository.count() > 0) {
+        await _worker.expedite();
+      }
+    } on Object catch (error) {
+      _log.warning(
+        'Analytics pause expedite check failed',
+        data: {'error': '$error'},
+      );
     }
   }
 

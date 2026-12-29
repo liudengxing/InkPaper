@@ -9,6 +9,7 @@ import 'package:inkpaper/services/recording_storage_service.dart';
 import 'package:inkpaper/services/recording_transcriber.dart';
 import 'package:inkpaper/services/recording_writer.dart';
 import 'package:inkpaper/services/sense_voice_recognizer.dart';
+import 'package:inkpaper/services/voice_engine_worker.dart';
 import 'package:inkpaper/services/voice_input_controller.dart';
 import 'package:inkpaper/services/voice_model_catalog_service.dart';
 import 'package:inkpaper/services/voice_model_store.dart';
@@ -139,8 +140,7 @@ class LocalVoiceInputService {
   /// 会话结束后立即释放（修复 09），避免长期占着模型内存到服务销毁。
   final Set<LocalSpeechEngine> _retiredEngines =
       Set<LocalSpeechEngine>.identity();
-  final Set<LocalSpeechEngine> _disposedEngines =
-      Set<LocalSpeechEngine>.identity();
+  final Expando<bool> _disposedEngines = Expando<bool>('disposedVoiceEngines');
 
   /// 引擎是否已加载（调试/测试用）。
   bool get isEngineLoaded => _engine != null;
@@ -403,11 +403,13 @@ class LocalVoiceInputService {
       }
 
       // 同一目录在同一次解析里只校验一次（云端参数更新与本地旧参数共用模型文件）。
+      // 首次拉起走 verifyQuick（仅校验文件存在性与精确字节数），避免每次点麦对
+      // 80–160MB 权重重复做全量 SHA-256 拖慢开麦（完整 SHA-256 校验在下载安装与试加载阶段完成）。
       final verifyKey = '${descriptor.modelId}/${descriptor.revision}/$dirPath';
       var verified = verifiedPaths[verifyKey];
       if (verified == null) {
         try {
-          verified = await _modelStore.verify(descriptor);
+          verified = await _modelStore.verifyQuick(descriptor);
         } on Object catch (e) {
           debugPrint('LocalVoiceInputService: 解析模型失败 $e');
           _lastError = '模型解析失败：$e';
@@ -437,8 +439,9 @@ class LocalVoiceInputService {
       }
 
       try {
-        final config = _buildConfig(descriptor, dirPath, vadPath: vadPath);
-        final engine = _loadEngine(config);
+        final config =
+            await _buildConfig(descriptor, dirPath, vadPath: vadPath);
+        final engine = await _loadEngine(config);
         if (_disposed) {
           _disposeEngineOnce(engine);
           return null;
@@ -471,9 +474,10 @@ class LocalVoiceInputService {
   }
 
   void _disposeEngineOnce(LocalSpeechEngine engine) {
-    if (!_disposedEngines.add(engine)) {
+    if (_disposedEngines[engine] ?? false) {
       return;
     }
+    _disposedEngines[engine] = true;
     try {
       engine.dispose();
     } on Object catch (_) {}
@@ -498,11 +502,11 @@ class LocalVoiceInputService {
   }
 
   /// 用模型配置（`descriptor.params`）组装引擎配置。缺省值 = 识别器默认值。
-  VoiceEngineConfig _buildConfig(
+  Future<VoiceEngineConfig> _buildConfig(
     VoiceModelDescriptor d,
     String dirPath, {
     String? vadPath,
-  }) {
+  }) async {
     final rate = d.intParam('sampleRate', kVoiceModelSampleRate);
     if (rate != kVoiceModelSampleRate) {
       throw UnsupportedError(
@@ -511,7 +515,7 @@ class LocalVoiceInputService {
     }
     return VoiceEngineConfig(
       modelDir: dirPath,
-      files: _manifestFileNames(dirPath),
+      files: await _manifestFileNames(dirPath),
       recognizerFamily: d.recognizerFamily,
       numThreads: d.intParam('numThreads', 2),
       language: d.stringParam('language', ''),
@@ -526,10 +530,9 @@ class LocalVoiceInputService {
 
   /// 按模型类型加载引擎。
   ///
-  /// - 标准中文 / 轻量（zipformer transducer，流式）：文件清单读 manifest.json。
-  /// - 多语言（recognizerFamily == 'sense-voice'）：SenseVoice 离线 + Silero VAD
-  ///   （共享权重，[VoiceVadStore.readyPath]）→ SherpaSenseVoiceSpeechEngine。
-  LocalSpeechEngine _loadEngine(VoiceEngineConfig config) {
+  /// 生产路径统一通过 [VoiceIsolateSpeechEngine.spawn] 在后台 Isolate 加载权重并
+  /// 执行解码，不阻塞 UI 主线程；单测注入 `_engineLoader` 时继续同步走假引擎。
+  Future<LocalSpeechEngine> _loadEngine(VoiceEngineConfig config) async {
     final loader = _engineLoader;
     if (loader != null) {
       return loader(config);
@@ -539,24 +542,8 @@ class LocalVoiceInputService {
       if (vadPath == null || vadPath.isEmpty) {
         throw StateError('多语言模型缺少 Silero VAD 权重');
       }
-      return SherpaSenseVoiceSpeechEngine.load(
-        modelDir: config.modelDir,
-        vadModelPath: vadPath,
-        language: config.language,
-        numThreads: config.numThreads,
-        sampleRate: config.sampleRate,
-        vadThreshold: config.vadThreshold,
-        vadMinSilenceDuration: config.vadMinSilenceDuration,
-        vadMinSpeechDuration: config.vadMinSpeechDuration,
-        vadMaxSpeechDuration: config.vadMaxSpeechDuration,
-      );
     }
-    return SherpaOnlineSpeechEngine.loadWithFiles(
-      modelDir: config.modelDir,
-      files: config.files,
-      numThreads: config.numThreads,
-      sampleRate: config.sampleRate,
-    );
+    return VoiceIsolateSpeechEngine.spawn(config);
   }
 
   /// 解析共享 VAD 权重（多语言模型需要）：没装 / 校验不过 → null。
@@ -564,15 +551,15 @@ class LocalVoiceInputService {
     return _vadStore.readyPath();
   }
 
-  /// 读模型目录里 manifest.json 的文件名清单。
-  List<String> _manifestFileNames(String dirPath) {
+  /// 读模型目录里 manifest.json 的文件名清单（异步 IO，避免阻塞主线程）。
+  Future<List<String>> _manifestFileNames(String dirPath) async {
     final manifest = File('$dirPath/manifest.json');
-    if (!manifest.existsSync()) {
+    if (!await manifest.exists()) {
       return const [];
     }
     try {
       final json =
-          jsonDecode(manifest.readAsStringSync()) as Map<String, dynamic>;
+          jsonDecode(await manifest.readAsString()) as Map<String, dynamic>;
       return (json['files'] as List)
           .map((e) => (e as Map<String, dynamic>)['name'] as String)
           .toList(growable: false);
@@ -591,7 +578,10 @@ class LocalVoiceInputService {
       final dirPath = await _storage.recordingsDirPath();
       return VoiceInputController(
         recordingService: _recordingService,
-        recognition: LocalRecognitionController(engine: engine),
+        recognition: LocalRecognitionController(
+          engine: engine,
+          ownsEngine: false,
+        ),
         writerFactory: (sessionId) => RecordingWriter(
           file: File('$dirPath/$sessionId.wav'),
           sampleRate: RecordingService.sampleRate,
@@ -683,7 +673,7 @@ class LocalVoiceInputService {
           return '缺少 Silero VAD 权重';
         }
       }
-      final config = _buildConfig(d, dirPath, vadPath: vadPath);
+      final config = await _buildConfig(d, dirPath, vadPath: vadPath);
       final loader = engineLoader ?? _engineLoader;
       if (loader != null) {
         final engine = loader(config);

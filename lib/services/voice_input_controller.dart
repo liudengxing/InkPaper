@@ -325,7 +325,7 @@ class VoiceInputController extends ChangeNotifier {
     final rec = _recognition;
     if (rec != null) {
       try {
-        rec.end();
+        await rec.endAsync().timeout(_stopTimeout);
       } on Object catch (e) {
         debugPrint('VoiceInputController: 识别收尾失败 $e');
         try {
@@ -465,6 +465,10 @@ class VoiceInputController extends ChangeNotifier {
     _chunkSub?.cancel();
     _levelSub?.cancel();
     _recognitionSub?.cancel();
+    final rec = _recognition;
+    if (rec != null) {
+      unawaited(rec.dispose());
+    }
     super.dispose();
   }
 }

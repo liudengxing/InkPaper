@@ -327,4 +327,127 @@ void main() {
     await h.pump();
     expect(h.recorder.calls, <SyncTrigger>[SyncTrigger.manual]);
   });
+
+  test('同步中 stop/dispose 后失败不会泄漏退避定时器', () async {
+    final h = _Harness();
+    h.scheduler.start();
+
+    final completer = Completer<void>();
+    final scheduler = WebDavAutoSyncScheduler(
+      onSync: (_) => completer.future,
+      clock: () => h.clock,
+      timerFactory: (delay, onTick) {
+        final timer = _FakeTimer(delay, onTick);
+        h.timers.add(timer);
+        return timer;
+      },
+    )..start();
+
+    scheduler.manualSync();
+    await h.pump();
+    scheduler.stop();
+
+    completer.completeError(StateError('network failure'));
+    await h.pump();
+
+    expect(h.timers.where((t) => t.isActive), isEmpty);
+    expect(scheduler.status, SchedulerStatus.disabled);
+  });
+
+  test('同步中排队优先级：localChange 不会降级已排队的 manual 触发', () async {
+    final h = _Harness();
+    h.scheduler.start();
+
+    h.scheduler.manualSync();
+    await h.pump();
+    expect(h.scheduler.status, SchedulerStatus.syncing);
+
+    h.scheduler.manualSync();
+    h.scheduler.markLocalChange();
+    expect(h.scheduler.pendingTrigger, SyncTrigger.manual);
+
+    h.completeLatest();
+    await h.pump();
+    expect(h.recorder.calls, <SyncTrigger>[
+      SyncTrigger.manual,
+      SyncTrigger.manual,
+    ]);
+    h.completeLatest();
+    await h.pump();
+  });
+
+  test('pauseUntil 冷却期内抑制自动触发，手动同步仍可立即执行并解除冷却', () async {
+    final h = _Harness();
+    h.scheduler.start();
+
+    h.scheduler.pauseUntil(h.clock.add(const Duration(minutes: 25)));
+    expect(h.scheduler.isPaused, isTrue);
+
+    h.scheduler.markLocalChange();
+    h.scheduler.onAppForeground();
+    await h.pump();
+    expect(h.timers.where((t) => t.isActive), isEmpty);
+    expect(h.recorder.calls, isEmpty);
+
+    // 冷却期过后再改本地，恢复防抖调度。
+    h.clock = h.clock.add(const Duration(minutes: 26));
+    expect(h.scheduler.isPaused, isFalse);
+    h.scheduler.markLocalChange();
+    expect(h.timers.where((t) => t.isActive), hasLength(1));
+
+    // 重新暂停后手动同步立即打破冷却。
+    h.scheduler.pauseUntil(h.clock.add(const Duration(minutes: 25)));
+    h.scheduler.manualSync();
+    await h.pump();
+    expect(h.scheduler.isPaused, isFalse);
+    expect(h.recorder.calls, <SyncTrigger>[SyncTrigger.manual]);
+    h.completeLatest();
+    await h.pump();
+  });
+
+  test('永久性错误或超出 maxBackoffRetries 后停止继续排退避重试', () async {
+    final clock = DateTime(2026, 1, 1, 9);
+    final timers = <_FakeTimer>[];
+    final permanentScheduler = WebDavAutoSyncScheduler(
+      onSync: (_) async => throw StateError('permanent auth error'),
+      clock: () => clock,
+      timerFactory: (delay, onTick) {
+        final t = _FakeTimer(delay, onTick);
+        timers.add(t);
+        return t;
+      },
+      isPermanentError: (_) => true,
+    )..start();
+
+    permanentScheduler.manualSync();
+    await Future<void>.delayed(Duration.zero);
+    expect(permanentScheduler.status, SchedulerStatus.error);
+    expect(timers, isEmpty);
+
+    final cappedTimers = <_FakeTimer>[];
+    final cappedScheduler = WebDavAutoSyncScheduler(
+      onSync: (_) async => throw StateError('transient'),
+      clock: () => clock,
+      timerFactory: (delay, onTick) {
+        final t = _FakeTimer(delay, onTick);
+        cappedTimers.add(t);
+        return t;
+      },
+      maxBackoffRetries: 2,
+    )..start();
+
+    cappedScheduler.manualSync();
+    await Future<void>.delayed(Duration.zero);
+    expect(cappedTimers, hasLength(1));
+
+    cappedTimers.last.fire();
+    await Future<void>.delayed(Duration.zero);
+    expect(cappedTimers, hasLength(2));
+
+    cappedTimers.last.fire();
+    await Future<void>.delayed(Duration.zero);
+    // 第 3 次失败超出 maxBackoffRetries=2，不再排新定时器。
+    expect(cappedTimers, hasLength(2));
+    expect(cappedScheduler.failureCount, 3);
+  });
 }

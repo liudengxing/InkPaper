@@ -61,7 +61,14 @@ class NotesStore {
   /// 待提交删除的计时器（撤销窗口）。
   Timer? pendingDeleteCommitTimer;
 
-  /// 正在落库的那次删除。撤销要先等它结束，否则 restoreDeletedNote
-  /// 可能跑在 softDeleteNote 之前，撤销完又被删掉。
-  Future<bool>? inFlightDelete;
+  /// 每条待删笔记各自的撤销窗口过期计时器，避免连续删除多条时前一条的
+  /// `pendingDeleteIds` 泄漏，且不提前清掉仍在撤销窗口内的隐藏标记。
+  final Map<String, Timer> pendingDeleteExpiryTimers = <String, Timer>{};
+
+  /// 最近通过撤销或恢复回来的笔记 ID，供搜索结果区分「撤销恢复」与「窗口过期提交」。
+  final Set<String> recentlyRestoredIds = <String>{};
+
+  /// 正在落库的删除任务（按笔记 ID 跟踪）。撤销要先等对应任务结束，
+  /// 否则 restoreDeletedNote 可能跑在 softDeleteNote 之前，撤销完又被删掉。
+  final Map<String, Future<bool>> inFlightDeletes = <String, Future<bool>>{};
 }

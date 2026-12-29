@@ -2484,6 +2484,24 @@ class DatabaseService {
     );
   }
 
+  /// 查询 `relations` 字段中提及指定笔记 ID 的所有未删除笔记（用于全库清理失效引用）。
+  Future<List<Note>> getNotesReferencingNoteId(String targetNoteId) async {
+    if (targetNoteId.isEmpty) {
+      return const <Note>[];
+    }
+    final db = await database;
+    final escaped = targetNoteId
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+    final maps = await db.query(
+      viewActiveNotes,
+      where: r"relations LIKE ? ESCAPE '\'",
+      whereArgs: <Object?>['%$escaped%'],
+    );
+    return List<Note>.generate(maps.length, (i) => Note.fromMap(maps[i]));
+  }
+
   /// 让语料版本号前进一格。
   ///
   /// 给「一次操作写多行」的调用方用：它们要么在批量事务提交成功后调一次，

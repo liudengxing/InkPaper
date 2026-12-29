@@ -1,15 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:webdav_client/webdav_client.dart' as webdav;
+import 'package:xml/xml.dart';
 
 /// WebDAV 请求失败。
 ///
-/// webdav_client 底层是 dio，而 `DioException` 的 `toString()` 经常只有
-/// 「DioException null」——类型、HTTP 状态码、内层错误全被丢掉，用户和日志
-/// 都无从定位。这里把关键信息统一拼回来。
+/// 统一封装 HTTP 状态码、错误类型与可读路径信息，避免底层异常丢失上下文。
 class WebDavException implements Exception {
   WebDavException(this.action, this.path, this.cause, {int? statusCode})
       : statusCode = statusCode ?? _responseStatusCode(cause);
@@ -23,13 +23,41 @@ class WebDavException implements Exception {
   String toString() {
     final details = _describeCause(cause);
     // 只留文件名：完整路径会把提示撑爆，手机上一行都显示不完。
-    final name = path.split('/').last;
+    final trimmed = path.endsWith('/') && path.length > 1
+        ? path.substring(0, path.length - 1)
+        : path;
+    final name = trimmed.split('/').last;
     return '$action $name 失败${details.isEmpty ? '' : '：$details'}';
+  }
+}
+
+class _WebDavHttpStatusException implements Exception {
+  const _WebDavHttpStatusException(
+    this.method,
+    this.statusCode, {
+    this.reasonPhrase,
+    this.retryAfter,
+  });
+
+  final String method;
+  final int statusCode;
+  final String? reasonPhrase;
+  final String? retryAfter;
+
+  @override
+  String toString() {
+    final reason = reasonPhrase?.trim() ?? '';
+    return reason.isEmpty
+        ? '$method HTTP $statusCode'
+        : '$method HTTP $statusCode $reason';
   }
 }
 
 int? _responseStatusCode(Object cause) {
   if (cause is WebDavException) {
+    return cause.statusCode;
+  }
+  if (cause is _WebDavHttpStatusException) {
     return cause.statusCode;
   }
   try {
@@ -50,53 +78,59 @@ const Set<int> _transientWebDavStatusCodes = <int>{
 };
 
 Duration? _parseRetryAfter(Object cause, Duration maxDelay) {
-  try {
-    final dynamic error = cause;
-    // ignore: avoid_dynamic_calls
-    final Object? headers = error.response?.headers;
-    if (headers == null) {
-      return null;
-    }
-
-    String? raw;
-    if (headers is Map) {
-      for (final entry in headers.entries) {
-        if (entry.key.toString().toLowerCase() == 'retry-after') {
-          final value = entry.value;
-          if (value is List && value.isNotEmpty) {
-            raw = value.first?.toString();
-          } else {
-            raw = value?.toString();
-          }
-          break;
-        }
-      }
-    } else {
-      final dynamic headerObj = headers;
+  String? raw;
+  if (cause is _WebDavHttpStatusException) {
+    raw = cause.retryAfter;
+  } else if (cause is WebDavException) {
+    return _parseRetryAfter(cause.cause, maxDelay);
+  } else {
+    try {
+      final dynamic error = cause;
       // ignore: avoid_dynamic_calls
-      final Object? value = headerObj.value('retry-after');
-      raw = value?.toString();
-    }
+      final Object? headers = error.response?.headers;
+      if (headers == null) {
+        return null;
+      }
 
-    if (raw == null) {
+      if (headers is Map) {
+        for (final entry in headers.entries) {
+          if (entry.key.toString().toLowerCase() == 'retry-after') {
+            final value = entry.value;
+            if (value is List && value.isNotEmpty) {
+              raw = value.first?.toString();
+            } else {
+              raw = value?.toString();
+            }
+            break;
+          }
+        }
+      } else {
+        final dynamic headerObj = headers;
+        // ignore: avoid_dynamic_calls
+        final Object? value = headerObj.value('retry-after');
+        raw = value?.toString();
+      }
+    } on Object {
       return null;
     }
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final seconds = int.tryParse(trimmed);
-    if (seconds == null || seconds < 0) {
-      return null;
-    }
-    if (seconds > maxDelay.inSeconds + 1) {
-      return maxDelay;
-    }
-    final parsed = Duration(seconds: seconds);
-    return parsed > maxDelay ? maxDelay : parsed;
-  } on Object {
+  }
+
+  if (raw == null) {
     return null;
   }
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) {
+    return null;
+  }
+  final seconds = int.tryParse(trimmed);
+  if (seconds == null || seconds < 0) {
+    return null;
+  }
+  if (seconds > maxDelay.inSeconds + 1) {
+    return maxDelay;
+  }
+  final parsed = Duration(seconds: seconds);
+  return parsed > maxDelay ? maxDelay : parsed;
 }
 
 /// 执行 WebDAV 请求，仅在可重试的瞬态 HTTP 状态码（429/502/503/504）下退避重试。
@@ -147,10 +181,24 @@ bool isGzipPayload(List<int> bytes) =>
     bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
 
 String _describeCause(Object cause) {
+  if (cause is _WebDavHttpStatusException) {
+    return cause.toString();
+  }
+  if (cause is WebDavException) {
+    return _describeCause(cause.cause);
+  }
+  if (cause is SocketException) {
+    return cause.message.isNotEmpty ? cause.message : cause.toString();
+  }
+  if (cause is TimeoutException) {
+    return cause.message ?? '请求超时';
+  }
+  if (cause is HttpException) {
+    return cause.message;
+  }
   final parts = <String>[];
   try {
-    // webdav_client 底层是 dio；这里用 dynamic 取字段，避免为一个日志
-    // 描述新增 dio 直接依赖。
+    // 兼容测试或外层传入的 dio 风格异常结构。
     final dynamic e = cause;
     // ignore: avoid_dynamic_calls
     final type = e.type?.toString();
@@ -181,24 +229,60 @@ String _describeCause(Object cause) {
   return parts.join('; ');
 }
 
+const String _propfindBody = '<?xml version="1.0" encoding="utf-8"?>'
+    '<d:propfind xmlns:d="DAV:">'
+    '<d:prop>'
+    '<d:resourcetype/>'
+    '<d:getcontentlength/>'
+    '<d:getcontenttype/>'
+    '<d:getetag/>'
+    '<d:getlastmodified/>'
+    '<d:creationdate/>'
+    '</d:prop>'
+    '</d:propfind>';
+
+final Uint8List _propfindBodyBytes =
+    Uint8List.fromList(utf8.encode(_propfindBody));
+
+const Duration _connectTimeout = Duration(seconds: 30);
+const Duration _receiveTimeout = Duration(minutes: 5);
+const Duration _streamUploadTimeout = Duration(minutes: 15);
+const int _maxSameOriginRedirects = 3;
+
 /// WebDAV 客户端服务
 ///
-/// 提供与 WebDAV 服务器通信的基础功能
+/// 直接基于 `dart:io` [HttpClient] 实现轻量 WebDAV 协议传输：
+/// - 预发送 Basic 认证，避免每次读写额外的 `OPTIONS` 与 `MKCOL` 探针请求；
+/// - `PUT`/`GET` 直接按分块流式收发，无逐字节分配与大文件内存缓冲；
+/// - `getFileInfo` 发送不带尾部 `/` 的 `PROPFIND Depth: 0`，正确返回文件 ETag/大小；
+/// - `dispose()` 立即关闭底层 `HttpClient` 连接池。
 class WebDavService {
-  webdav.Client? _client;
+  HttpClient? _httpClient;
+  Uri? _baseUri;
+  List<String> _basePathSegments = const <String>[];
+  String? _authorization;
   WebDavConfig? _config;
 
-  /// 本次会话里已确认存在的目录，避免每上传一个文件都 readDir/mkdir 一次。
+  /// 本次会话里已确认存在的目录，避免每上传一个文件都 mkdir 一次。
   /// 几十张图逐个检查目录会让备份在慢速或限流 WebDAV 上失败。
   final Set<String> _ensuredDirs = <String>{};
 
+  HttpClient _requireClient() {
+    final client = _httpClient;
+    if (client == null || _baseUri == null) {
+      throw Exception('客户端未初始化');
+    }
+    return client;
+  }
+
   String? _parentDir(String remotePath) {
-    final slash = remotePath.lastIndexOf('/');
+    final normalized = _normalizeDirKey(remotePath);
+    final slash = normalized.lastIndexOf('/');
     if (slash <= 0) {
       return null;
     }
-    final parent = _normalizeDirKey(remotePath.substring(0, slash));
-    return parent == '/' ? null : parent;
+    final parent = normalized.substring(0, slash);
+    return parent.isEmpty || parent == '/' ? null : parent;
   }
 
   void _evictDirOnMissingParent(String? parentDir, Object error) {
@@ -207,8 +291,126 @@ class WebDavService {
     }
     final status = _responseStatusCode(error);
     if (status == HttpStatus.notFound || status == HttpStatus.conflict) {
-      _ensuredDirs.remove(_normalizeDirKey(parentDir));
+      final key = _normalizeDirKey(parentDir);
+      final prefix = '$key/';
+      _ensuredDirs.removeWhere((dir) => dir == key || dir.startsWith(prefix));
     }
+  }
+
+  Uri _resolveUri(String remotePath, {bool trailingSlash = false}) {
+    final base = _baseUri!;
+    final remoteSegments =
+        remotePath.split('/').where((s) => s.isNotEmpty).toList();
+    final combined = <String>[..._basePathSegments, ...remoteSegments];
+    if (combined.isEmpty) {
+      return Uri(
+        scheme: base.scheme,
+        host: base.host,
+        port: base.hasPort ? base.port : null,
+        path: '/',
+      );
+    }
+    if (trailingSlash) {
+      combined.add('');
+    }
+    return Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      pathSegments: combined,
+    );
+  }
+
+  bool _isSameOrigin(Uri target) {
+    final base = _baseUri!;
+    return target.scheme == base.scheme &&
+        target.host == base.host &&
+        target.port == base.port;
+  }
+
+  void _applyCommonHeaders(
+    HttpClientRequest request, {
+    Map<String, String>? headers,
+  }) {
+    request.followRedirects = false;
+    final auth = _authorization;
+    if (auth != null) {
+      request.headers.set(HttpHeaders.authorizationHeader, auth);
+    }
+    if (headers != null) {
+      headers.forEach(request.headers.set);
+    }
+  }
+
+  static bool _isRedirectStatus(int statusCode) =>
+      statusCode == HttpStatus.movedPermanently ||
+      statusCode == HttpStatus.found ||
+      statusCode == HttpStatus.temporaryRedirect ||
+      statusCode == HttpStatus.permanentRedirect;
+
+  Future<HttpClientResponse> _openAndSend(
+    String method,
+    Uri initialUri, {
+    Map<String, String>? headers,
+    Uint8List? bodyBytes,
+    Duration timeout = _receiveTimeout,
+  }) async {
+    final client = _requireClient();
+    var uri = initialUri;
+
+    for (var hop = 0; hop <= _maxSameOriginRedirects; hop++) {
+      final request =
+          await client.openUrl(method, uri).timeout(_connectTimeout);
+      _applyCommonHeaders(request, headers: headers);
+      if (bodyBytes != null) {
+        request.contentLength = bodyBytes.length;
+        request.add(bodyBytes);
+      } else {
+        request.contentLength = 0;
+      }
+
+      final response = await request.close().timeout(timeout);
+      if (_isRedirectStatus(response.statusCode) &&
+          hop < _maxSameOriginRedirects) {
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        await response.drain<void>();
+        if (location != null && location.trim().isNotEmpty) {
+          final nextUri = uri.resolve(location.trim());
+          if (_isSameOrigin(nextUri)) {
+            uri = nextUri;
+            continue;
+          }
+        }
+        throw _WebDavHttpStatusException(
+          method,
+          response.statusCode,
+          reasonPhrase: response.reasonPhrase,
+        );
+      }
+      return response;
+    }
+
+    throw _WebDavHttpStatusException(method, HttpStatus.movedPermanently);
+  }
+
+  Never _throwForResponse(String method, HttpClientResponse response) {
+    throw _WebDavHttpStatusException(
+      method,
+      response.statusCode,
+      reasonPhrase: response.reasonPhrase,
+      retryAfter: response.headers.value('retry-after'),
+    );
+  }
+
+  Future<Uint8List> _readResponseBytes(
+    HttpClientResponse response, {
+    Duration timeout = _receiveTimeout,
+  }) async {
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.timeout(timeout)) {
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
   }
 
   /// 初始化客户端
@@ -217,38 +419,37 @@ class WebDavService {
       throw Exception('WebDAV 配置无效');
     }
 
-    _config = config;
-    _ensuredDirs.clear();
-    _client = webdav.newClient(
-      config.serverUrl,
-      user: config.username,
-      password: config.password,
-    );
+    final parsed = Uri.tryParse(config.serverUrl.trim());
+    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      throw Exception('WebDAV 服务器地址无效');
+    }
 
-    // 设置超时：移动网络上行常见只有几 KB/s，几百 KB 的备份要传几分钟，
-    // 30/60 秒会稳定触发 sendTimeout。连接超时保持 30 秒（无响应就该报错）。
-    //
-    // sendTimeout 给到 15 分钟：视频备份是几百 MB 级别的上行，300 秒在
-    // 1MB/s 的家宽上只能传 300MB，大视频必然撞线。真正卡死的连接由
-    // receiveTimeout 与传输层的错误兜住。
-    _client!.setConnectTimeout(30000);
-    _client!.setSendTimeout(900000);
-    _client!.setReceiveTimeout(300000);
+    _httpClient?.close(force: true);
+    _config = config;
+    _baseUri = parsed;
+    _basePathSegments =
+        parsed.pathSegments.where((s) => s.isNotEmpty).toList(growable: false);
+    _authorization = (config.username.isNotEmpty || config.password.isNotEmpty)
+        ? 'Basic ${base64Encode(utf8.encode('${config.username}:${config.password}'))}'
+        : null;
+    _ensuredDirs.clear();
+    _httpClient = HttpClient()
+      ..connectionTimeout = _connectTimeout
+      ..idleTimeout = const Duration(seconds: 15)
+      ..autoUncompress = false;
   }
 
   /// 测试连接
   Future<bool> testConnection() async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
+      _requireClient();
       final config = _config;
       if (config == null) {
         throw Exception('WebDAV 配置缺失');
       }
 
       // 尝试列出根目录
-      await runWebDavWithRetry(() => _client!.readDir('/'));
+      await listFiles('/');
       final probePath =
           '${config.fullSyncPath}.InkPaper-connection-${DateTime.now().millisecondsSinceEpoch}.txt';
       await uploadFile(probePath, 'InkPaper WebDAV connection test');
@@ -267,10 +468,7 @@ class WebDavService {
   /// 创建文件夹
   Future<void> createFolder(String path) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
+      _requireClient();
       await _ensureDirectoryExists(path);
     } on Object catch (e) {
       throw WebDavException('创建目录', path, e);
@@ -279,28 +477,65 @@ class WebDavService {
 
   /// 检查文件/文件夹是否存在
   Future<bool> exists(String path) async {
-    if (_client == null) {
-      throw Exception('客户端未初始化');
-    }
+    _requireClient();
 
     try {
-      // 如果是目录（以 / 结尾），使用 readDir
-      if (path.endsWith('/')) {
-        await runWebDavWithRetry(() => _client!.readDir(path));
-        return true;
-      }
-      // 如果是文件，尝试读取父目录列表判断是否包含该文件
-      final slash = path.lastIndexOf('/');
-      final parentPath = slash >= 0 ? path.substring(0, slash + 1) : '/';
-      final fileName = slash >= 0 ? path.substring(slash + 1) : path;
-      final files =
-          await runWebDavWithRetry(() => _client!.readDir(parentPath));
-      return files.any((file) => file.name == fileName);
+      final isDirHint = path.endsWith('/');
+      final uri = _resolveUri(path, trailingSlash: isDirHint);
+      return await runWebDavWithRetry<bool>(() async {
+        final response = await _openAndSend(
+          'PROPFIND',
+          uri,
+          headers: const <String, String>{
+            'Depth': '0',
+            HttpHeaders.contentTypeHeader: 'application/xml; charset=utf-8',
+          },
+          bodyBytes: _propfindBodyBytes,
+        );
+        final status = response.statusCode;
+        await response.drain<void>();
+        if (status == HttpStatus.notFound) {
+          return false;
+        }
+        if (status == HttpStatus.multiStatus ||
+            (status >= 200 && status < 300)) {
+          return true;
+        }
+        _throwForResponse('PROPFIND', response);
+      });
     } on Object catch (e) {
       if (_responseStatusCode(e) == HttpStatus.notFound) {
         return false;
       }
       throw WebDavException('检查存在性', path, e);
+    }
+  }
+
+  static bool _isMkcolPresentStatus(int status) =>
+      status == HttpStatus.ok ||
+      status == HttpStatus.created ||
+      status == HttpStatus.noContent ||
+      status == HttpStatus.methodNotAllowed;
+
+  Future<int> _mkcol(String dirKey) async {
+    final uri = _resolveUri(dirKey, trailingSlash: true);
+    return runWebDavWithRetry<int>(() async {
+      final response = await _openAndSend('MKCOL', uri);
+      final status = response.statusCode;
+      await response.drain<void>();
+      if (_isMkcolPresentStatus(status) || status == HttpStatus.conflict) {
+        return status;
+      }
+      _throwForResponse('MKCOL', response);
+    });
+  }
+
+  void _markDirAndAncestorsEnsured(String normalized) {
+    final parts = normalized.split('/').where((p) => p.isNotEmpty).toList();
+    var current = '';
+    for (final part in parts) {
+      current = '$current/$part';
+      _ensuredDirs.add(current);
     }
   }
 
@@ -315,28 +550,71 @@ class WebDavService {
       return;
     }
 
-    // 检查路径是否已存在
-    if (await exists('$normalized/')) {
-      _ensuredDirs.add(normalized);
+    // 优先一次 MKCOL 目标目录：已存在（405）或父目录已存在（201）均只需 1 次请求。
+    final directStatus = await _mkcol(normalized);
+    if (_isMkcolPresentStatus(directStatus)) {
+      _markDirAndAncestorsEnsured(normalized);
       return;
     }
 
-    // 分割路径
+    // 409 Conflict 表示中间父目录缺失：自顶向下逐级创建。
     final parts = normalized.split('/').where((p) => p.isNotEmpty).toList();
-    var currentPath = '/';
-
-    // 递归创建每一级目录
+    var current = '';
     for (final part in parts) {
-      currentPath += '$part/';
-      final key = currentPath.substring(0, currentPath.length - 1);
-      if (_ensuredDirs.contains(key)) {
+      current = '$current/$part';
+      if (_ensuredDirs.contains(current)) {
         continue;
       }
-      // webdav_client 的 mkdir 已处理表示目录已存在的 405。
-      if (!await exists(currentPath)) {
-        await runWebDavWithRetry(() => _client!.mkdir(currentPath));
+      final status = await _mkcol(current);
+      if (!_isMkcolPresentStatus(status)) {
+        throw _WebDavHttpStatusException('MKCOL', status);
       }
-      _ensuredDirs.add(key);
+      _ensuredDirs.add(current);
+    }
+  }
+
+  Future<void> _putBytesWithAutoParent(
+    String remotePath,
+    Uint8List bytes,
+  ) async {
+    final parentDir = _parentDir(remotePath);
+    if (parentDir != null) {
+      await _ensureDirectoryExists('$parentDir/');
+    }
+
+    Future<void> sendOnce() async {
+      final uri = _resolveUri(remotePath);
+      await runWebDavWithRetry<void>(() async {
+        final response = await _openAndSend(
+          'PUT',
+          uri,
+          headers: const <String, String>{
+            HttpHeaders.contentTypeHeader: 'application/octet-stream',
+          },
+          bodyBytes: bytes,
+        );
+        final status = response.statusCode;
+        await response.drain<void>();
+        if (status >= 200 && status < 300) {
+          return;
+        }
+        _throwForResponse('PUT', response);
+      });
+    }
+
+    try {
+      await sendOnce();
+    } on Object catch (e) {
+      final status = _responseStatusCode(e);
+      if (parentDir != null &&
+          (status == HttpStatus.conflict || status == HttpStatus.notFound)) {
+        _evictDirOnMissingParent(parentDir, e);
+        await _ensureDirectoryExists('$parentDir/');
+        await sendOnce();
+        return;
+      }
+      _evictDirOnMissingParent(parentDir, e);
+      rethrow;
     }
   }
 
@@ -346,67 +624,76 @@ class WebDavService {
   /// 明文上传会直接撞发送超时。下载侧按文件头自动识别是否压缩，旧备份
   /// （明文 JSON）仍然可以正常读取。
   Future<void> uploadFile(String remotePath, String content) async {
-    final parentDir = _parentDir(remotePath);
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
+      _requireClient();
       final bytes = Uint8List.fromList(gzip.encode(utf8.encode(content)));
-
-      // 自动创建所有必需的父目录
-      if (parentDir != null) {
-        await _ensureDirectoryExists('$parentDir/');
-      }
-
-      await runWebDavWithRetry(() => _client!.write(remotePath, bytes));
+      await _putBytesWithAutoParent(remotePath, bytes);
     } on Object catch (e) {
-      _evictDirOnMissingParent(parentDir, e);
       throw WebDavException('上传', remotePath, e);
     }
   }
 
   /// 上传二进制文件（图片等）
   Future<void> uploadBinaryFile(String remotePath, List<int> bytes) async {
-    final parentDir = _parentDir(remotePath);
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
-      // 自动创建所有必需的父目录
-      if (parentDir != null) {
-        await _ensureDirectoryExists('$parentDir/');
-      }
-
-      // 转换为 Uint8List
+      _requireClient();
       final uint8List = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
-      await runWebDavWithRetry(() => _client!.write(remotePath, uint8List));
+      await _putBytesWithAutoParent(remotePath, uint8List);
     } on Object catch (e) {
-      _evictDirOnMissingParent(parentDir, e);
       throw WebDavException('上传', remotePath, e);
     }
   }
 
   /// 从本地文件流式上传（视频等大文件）。
   ///
-  /// [uploadBinaryFile] 要求把整个文件读进内存：一段 300MB 的视频在 2G 内存
-  /// 的机器上会直接把 App 撑崩。这里交给 dio 的流式上传，内存占用只跟分块
-  /// 缓冲有关。
+  /// 直接把文件流交给 `HttpClientRequest.addStream`，内存占用只与分块缓冲有关。
   Future<void> uploadFileFromPath(String remotePath, String localPath) async {
     final parentDir = _parentDir(remotePath);
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
+      final client = _requireClient();
       if (parentDir != null) {
         await _ensureDirectoryExists('$parentDir/');
       }
 
-      await runWebDavWithRetry(
-        () => _client!.writeFromFile(localPath, remotePath),
-      );
+      final file = File(localPath);
+      final length = await file.length();
+
+      Future<void> streamOnce() async {
+        final uri = _resolveUri(remotePath);
+        await runWebDavWithRetry<void>(() async {
+          final request =
+              await client.openUrl('PUT', uri).timeout(_connectTimeout);
+          _applyCommonHeaders(
+            request,
+            headers: const <String, String>{
+              HttpHeaders.contentTypeHeader: 'application/octet-stream',
+            },
+          );
+          request.contentLength = length;
+          await request.addStream(file.openRead());
+          final response = await request.close().timeout(_streamUploadTimeout);
+          final status = response.statusCode;
+          await response.drain<void>();
+          if (status >= 200 && status < 300) {
+            return;
+          }
+          _throwForResponse('PUT', response);
+        });
+      }
+
+      try {
+        await streamOnce();
+      } on Object catch (e) {
+        final status = _responseStatusCode(e);
+        if (parentDir != null &&
+            (status == HttpStatus.conflict || status == HttpStatus.notFound)) {
+          _evictDirOnMissingParent(parentDir, e);
+          await _ensureDirectoryExists('$parentDir/');
+          await streamOnce();
+          return;
+        }
+        rethrow;
+      }
     } on Object catch (e) {
       _evictDirOnMissingParent(parentDir, e);
       throw WebDavException('上传', remotePath, e);
@@ -416,13 +703,9 @@ class WebDavService {
   /// 下载文件（文本），自动识别 gzip 压缩内容
   Future<String> downloadFile(String remotePath) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
-      final bytes = await runWebDavWithRetry(() => _client!.read(remotePath));
+      _requireClient();
+      final bytes = await _getBytes(remotePath);
       final raw = isGzipPayload(bytes) ? gzip.decode(bytes) : bytes;
-
       return utf8.decode(raw);
     } on Object catch (e) {
       throw WebDavException('下载', remotePath, e);
@@ -432,34 +715,76 @@ class WebDavService {
   /// 下载二进制文件（图片等）
   Future<List<int>> downloadBinaryFile(String remotePath) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
-      final bytes = await runWebDavWithRetry(() => _client!.read(remotePath));
-
-      return bytes;
+      _requireClient();
+      return await _getBytes(remotePath);
     } on Object catch (e) {
       throw WebDavException('下载', remotePath, e);
     }
   }
 
+  Future<Uint8List> _getBytes(String remotePath) async {
+    final uri = _resolveUri(remotePath);
+    return runWebDavWithRetry<Uint8List>(() async {
+      final response = await _openAndSend('GET', uri);
+      final status = response.statusCode;
+      if (status >= 200 && status < 300) {
+        return _readResponseBytes(response);
+      }
+      await response.drain<void>();
+      _throwForResponse('GET', response);
+    });
+  }
+
   /// 流式下载二进制文件到本地路径（视频等大文件）。
   ///
-  /// 与 [downloadBinaryFile] 的差别只在内存占用：整块 read 会把几百 MB 全部
-  /// 驻留内存，恢复一个大视频就可能被系统直接杀掉。
+  /// 写入临时文件后再原子改名到目标路径，避免半截文件污染缓存。
   Future<void> downloadFileToPath(
     String remotePath,
     String localPath,
   ) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
+      _requireClient();
+      final uri = _resolveUri(remotePath);
+      final target = File(localPath);
+      await target.parent.create(recursive: true);
 
-      await runWebDavWithRetry(
-        () => _client!.read2File(remotePath, localPath),
-      );
+      await runWebDavWithRetry<void>(() async {
+        final response = await _openAndSend('GET', uri);
+        final status = response.statusCode;
+        if (status < 200 || status >= 300) {
+          await response.drain<void>();
+          _throwForResponse('GET', response);
+        }
+
+        final tmp = File(
+          '$localPath.part.${DateTime.now().microsecondsSinceEpoch}',
+        );
+        IOSink? sink;
+        try {
+          sink = tmp.openWrite();
+          await for (final chunk in response.timeout(_receiveTimeout)) {
+            sink.add(chunk);
+          }
+          await sink.flush();
+          await sink.close();
+          sink = null;
+          await tmp.rename(localPath);
+        } on Object {
+          try {
+            await sink?.close();
+          } on Object {
+            // 忽略清理异常，保留原始错误。
+          }
+          try {
+            if (await tmp.exists()) {
+              await tmp.delete();
+            }
+          } on Object {
+            // 忽略临时文件清理异常。
+          }
+          rethrow;
+        }
+      });
     } on Object catch (e) {
       throw WebDavException('下载', remotePath, e);
     }
@@ -468,11 +793,23 @@ class WebDavService {
   /// 删除文件
   Future<void> deleteFile(String remotePath) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
+      _requireClient();
+      final uri =
+          _resolveUri(remotePath, trailingSlash: remotePath.endsWith('/'));
+      await runWebDavWithRetry<void>(() async {
+        final response = await _openAndSend('DELETE', uri);
+        final status = response.statusCode;
+        await response.drain<void>();
+        if (status >= 200 && status < 300) {
+          return;
+        }
+        _throwForResponse('DELETE', response);
+      });
+      if (remotePath.endsWith('/')) {
+        final key = _normalizeDirKey(remotePath);
+        final prefix = '$key/';
+        _ensuredDirs.removeWhere((dir) => dir == key || dir.startsWith(prefix));
       }
-
-      await runWebDavWithRetry(() => _client!.remove(remotePath));
     } on Object catch (e) {
       throw WebDavException('删除', remotePath, e);
     }
@@ -481,45 +818,244 @@ class WebDavService {
   /// 列出文件夹内容
   Future<List<webdav.File>> listFiles(String path) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
-      }
-
-      final list = await runWebDavWithRetry(() => _client!.readDir(path));
-
-      return list;
+      _requireClient();
+      final entries = await _propfind(path, depth: '1', trailingSlash: true);
+      final selfKey = _normalizeDirKey(path);
+      return entries
+          .where((entry) => _normalizeDirKey(entry.path ?? '') != selfKey)
+          .toList(growable: false);
     } on Object catch (e) {
       throw WebDavException('列出目录', path, e);
     }
   }
 
-  /// 获取文件信息
+  /// 获取单个文件或目录的元信息（发送 `PROPFIND Depth: 0`，不强制补尾部 `/`）。
   Future<webdav.File?> getFileInfo(String path) async {
     try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
+      _requireClient();
+      final entries = await _propfind(
+        path,
+        depth: '0',
+        trailingSlash: path.endsWith('/'),
+      );
+      if (entries.isEmpty) {
+        return null;
       }
-
-      final list = await runWebDavWithRetry(() => _client!.readDir(path));
-      if (list.isNotEmpty) {
-        return list.first;
+      final targetKey = _normalizeDirKey(path);
+      for (final entry in entries) {
+        if (_normalizeDirKey(entry.path ?? '') == targetKey) {
+          return entry;
+        }
       }
-      return null;
+      return entries.first;
     } on Object {
       return null;
     }
   }
 
-  /// 移动/重命名文件
-  Future<void> moveFile(String fromPath, String toPath) async {
-    try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
+  Future<List<webdav.File>> _propfind(
+    String path, {
+    required String depth,
+    required bool trailingSlash,
+  }) async {
+    final uri = _resolveUri(path, trailingSlash: trailingSlash);
+    final bodyBytes = await runWebDavWithRetry<Uint8List>(() async {
+      final response = await _openAndSend(
+        'PROPFIND',
+        uri,
+        headers: <String, String>{
+          'Depth': depth,
+          HttpHeaders.contentTypeHeader: 'application/xml; charset=utf-8',
+        },
+        bodyBytes: _propfindBodyBytes,
+      );
+      final status = response.statusCode;
+      if (status == HttpStatus.multiStatus || (status >= 200 && status < 300)) {
+        return _readResponseBytes(response);
+      }
+      await response.drain<void>();
+      _throwForResponse('PROPFIND', response);
+    });
+
+    if (bodyBytes.isEmpty) {
+      return const <webdav.File>[];
+    }
+    return _parsePropfindMultistatus(utf8.decode(bodyBytes));
+  }
+
+  List<webdav.File> _parsePropfindMultistatus(String xmlText) {
+    final document = XmlDocument.parse(xmlText);
+    final root = document.rootElement;
+    final results = <webdav.File>[];
+
+    for (final responseEl in root.childElements) {
+      if (responseEl.name.local.toLowerCase() != 'response') {
+        continue;
       }
 
-      await _client!.copy(fromPath, toPath, true);
-      await runWebDavWithRetry(() => _client!.remove(fromPath));
+      String? rawHref;
+      XmlElement? okProp;
+      XmlElement? firstProp;
+
+      for (final child in responseEl.childElements) {
+        final localName = child.name.local.toLowerCase();
+        if (localName == 'href') {
+          rawHref = child.innerText.trim();
+        } else if (localName == 'propstat') {
+          XmlElement? propEl;
+          String? statusText;
+          for (final psChild in child.childElements) {
+            final psLocal = psChild.name.local.toLowerCase();
+            if (psLocal == 'prop') {
+              propEl = psChild;
+            } else if (psLocal == 'status') {
+              statusText = psChild.innerText.trim();
+            }
+          }
+          if (propEl != null) {
+            firstProp ??= propEl;
+            if (statusText != null && statusText.contains(' 200 ')) {
+              okProp ??= propEl;
+            }
+          }
+        }
+      }
+
+      if (rawHref == null || rawHref.isEmpty) {
+        continue;
+      }
+
+      final prop = okProp ?? firstProp;
+      var isDir = rawHref.endsWith('/');
+      int? size;
+      String? mimeType;
+      String? eTag;
+      DateTime? mTime;
+      DateTime? cTime;
+
+      if (prop != null) {
+        for (final propChild in prop.childElements) {
+          switch (propChild.name.local.toLowerCase()) {
+            case 'resourcetype':
+              if (propChild.childElements.any(
+                (e) => e.name.local.toLowerCase() == 'collection',
+              )) {
+                isDir = true;
+              }
+              break;
+            case 'getcontentlength':
+              size = int.tryParse(propChild.innerText.trim());
+              break;
+            case 'getcontenttype':
+              final value = propChild.innerText.trim();
+              if (value.isNotEmpty) {
+                mimeType = value;
+              }
+              break;
+            case 'getetag':
+              final value = propChild.innerText.trim();
+              if (value.isNotEmpty) {
+                eTag = value;
+              }
+              break;
+            case 'getlastmodified':
+              mTime = _parseWebDavDate(propChild.innerText.trim());
+              break;
+            case 'creationdate':
+              cTime = _parseWebDavDate(propChild.innerText.trim());
+              break;
+          }
+        }
+      }
+
+      final relativePath = _relativePathFromHref(rawHref, isDir: isDir);
+      final segments =
+          relativePath.split('/').where((s) => s.isNotEmpty).toList();
+      final name = segments.isEmpty ? '' : segments.last;
+
+      results.add(
+        webdav.File(
+          path: relativePath,
+          isDir: isDir,
+          name: name,
+          mimeType: mimeType,
+          size: size,
+          eTag: eTag,
+          cTime: cTime,
+          mTime: mTime,
+        ),
+      );
+    }
+
+    return results;
+  }
+
+  String _relativePathFromHref(String rawHref, {required bool isDir}) {
+    final resolved = _baseUri!.resolve(rawHref);
+    final segments = resolved.pathSegments.where((s) => s.isNotEmpty).toList();
+
+    var startIndex = 0;
+    if (_basePathSegments.isNotEmpty &&
+        segments.length >= _basePathSegments.length) {
+      var prefixMatches = true;
+      for (var i = 0; i < _basePathSegments.length; i++) {
+        if (segments[i] != _basePathSegments[i]) {
+          prefixMatches = false;
+          break;
+        }
+      }
+      if (prefixMatches) {
+        startIndex = _basePathSegments.length;
+      }
+    }
+
+    final rel = segments.sublist(startIndex);
+    if (rel.isEmpty) {
+      return '/';
+    }
+    return isDir ? '/${rel.join('/')}/' : '/${rel.join('/')}';
+  }
+
+  static DateTime? _parseWebDavDate(String raw) {
+    if (raw.isEmpty) {
+      return null;
+    }
+    try {
+      return HttpDate.parse(raw);
     } on Object {
+      return DateTime.tryParse(raw);
+    }
+  }
+
+  /// 移动/重命名文件
+  Future<void> moveFile(String fromPath, String toPath) async {
+    _requireClient();
+    final sourceUri = _resolveUri(fromPath);
+    final destUri = _resolveUri(toPath);
+    try {
+      await runWebDavWithRetry<void>(() async {
+        final response = await _openAndSend(
+          'MOVE',
+          sourceUri,
+          headers: <String, String>{
+            'Destination': destUri.toString(),
+            'Overwrite': 'T',
+          },
+        );
+        final status = response.statusCode;
+        await response.drain<void>();
+        if (status >= 200 && status < 300) {
+          return;
+        }
+        _throwForResponse('MOVE', response);
+      });
+    } on _WebDavHttpStatusException catch (e) {
+      if (e.statusCode == HttpStatus.methodNotAllowed ||
+          e.statusCode == HttpStatus.notImplemented) {
+        await copyFile(fromPath, toPath, overwrite: true);
+        await deleteFile(fromPath);
+        return;
+      }
       rethrow;
     }
   }
@@ -530,15 +1066,25 @@ class WebDavService {
     String toPath, {
     bool overwrite = false,
   }) async {
-    try {
-      if (_client == null) {
-        throw Exception('客户端未初始化');
+    _requireClient();
+    final sourceUri = _resolveUri(fromPath);
+    final destUri = _resolveUri(toPath);
+    await runWebDavWithRetry<void>(() async {
+      final response = await _openAndSend(
+        'COPY',
+        sourceUri,
+        headers: <String, String>{
+          'Destination': destUri.toString(),
+          'Overwrite': overwrite ? 'T' : 'F',
+        },
+      );
+      final status = response.statusCode;
+      await response.drain<void>();
+      if (status >= 200 && status < 300) {
+        return;
       }
-
-      await _client!.copy(fromPath, toPath, overwrite);
-    } on Object {
-      rethrow;
-    }
+      _throwForResponse('COPY', response);
+    });
   }
 
   /// 获取当前配置
@@ -546,7 +1092,11 @@ class WebDavService {
 
   /// 释放资源
   void dispose() {
-    _client = null;
+    _httpClient?.close(force: true);
+    _httpClient = null;
+    _baseUri = null;
+    _basePathSegments = const <String>[];
+    _authorization = null;
     _config = null;
     _ensuredDirs.clear();
   }

@@ -171,9 +171,13 @@ class WeReadSyncService {
 
   final Logger _logger = const Logger('WeReadSync');
 
-  bool _running = false;
+  static bool _running = false;
 
   bool get isRunning => _running;
+
+  void dispose() {
+    _api.dispose();
+  }
 
   /// 是否开启「开 App 时自动同步」，默认开启。
   Future<bool> isAutoSyncEnabled() async {
@@ -312,37 +316,36 @@ class WeReadSyncService {
       throw const WeReadApiException('同步正在进行中');
     }
 
-    final apiKey = (await getApiKey())?.trim() ?? '';
-    if (apiKey.isEmpty) {
-      throw const WeReadApiException('还没有填写微信读书 API Key');
-    }
-
     _running = true;
-    final options = await loadOptions();
-    if (options.isEmpty) {
-      _running = false;
-      throw const WeReadApiException('所有生成项都关闭了，请先在设置里打开至少一项');
-    }
-
-    final state = await _readState();
-    // 开关组合变了（比如从「只同步划线」改成「划线 + 想法」），之前按书推进的
-    // 水位只覆盖了旧组合，清掉重扫一遍。已导入的笔记靠 id 去重，不会重复。
-    final previousSignature = state['detail']?.toString();
-    final watermarks =
-        options.hasBookDetails && previousSignature != options.detailSignature
-            ? <String, _BookWatermark>{}
-            : _readWatermarks(state);
-    final detailSignature =
-        options.hasBookDetails ? options.detailSignature : previousSignature;
-    final finishedMiss = _readFinishedMiss(state);
-    final previousPeriods = _readPeriods(state);
-    final now = DateTime.now();
-
-    _api.apiKey = apiKey;
-    // 上一轮残留的升级提示不该带到这一轮来。
-    _api.takeUpgradeNotice();
-
     try {
+      final apiKey = (await getApiKey())?.trim() ?? '';
+      if (apiKey.isEmpty) {
+        throw const WeReadApiException('还没有填写微信读书 API Key');
+      }
+
+      final options = await loadOptions();
+      if (options.isEmpty) {
+        throw const WeReadApiException('所有生成项都关闭了，请先在设置里打开至少一项');
+      }
+
+      final state = await _readState();
+      // 开关组合变了（比如从「只同步划线」改成「划线 + 想法」），之前按书推进的
+      // 水位只覆盖了旧组合，清掉重扫一遍。已导入的笔记靠 id 去重，不会重复。
+      final previousSignature = state['detail']?.toString();
+      final watermarks =
+          options.hasBookDetails && previousSignature != options.detailSignature
+              ? <String, _BookWatermark>{}
+              : _readWatermarks(state);
+      final detailSignature =
+          options.hasBookDetails ? options.detailSignature : previousSignature;
+      final finishedMiss = _readFinishedMiss(state);
+      final previousPeriods = _readPeriods(state);
+      final now = DateTime.now();
+
+      _api.apiKey = apiKey;
+      // 上一轮残留的升级提示不该带到这一轮来。
+      _api.takeUpgradeNotice();
+
       // 只开「阅读完成情况」时也要拿笔记本列表（候选从里面挑），
       // 只开「阅读回顾」则连列表都不用拉。
       final notebooks = options.hasBookDetails || options.finished
@@ -404,7 +407,7 @@ class WeReadSyncService {
 
       // 第二阶段：读完档案。失败不影响划线结果，所以整体包一层。
       var finishedProbed = 0;
-      var finishedMissed = <String, int>{};
+      var finishedMissed = Map<String, int>.from(finishedMiss);
       if (options.finished) {
         final outcome = await _syncFinishedBooks(
           notebooks: notebooks,

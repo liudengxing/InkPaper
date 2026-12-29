@@ -638,11 +638,16 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
   // 开关关掉直接跳过」都在服务内部判断，失败一律静默。
   Future<void>.delayed(
     const Duration(seconds: 8),
-    () => unawaited(
-      WeReadSyncService().autoSyncIfDue(
-        persist: appProvider.createImportedNotes,
-      ),
-    ),
+    () => unawaited(() async {
+      final service = WeReadSyncService();
+      try {
+        await service.autoSyncIfDue(
+          persist: appProvider.createImportedNotes,
+        );
+      } finally {
+        service.dispose();
+      }
+    }()),
   );
 
   // 开屏检查更新：首帧之后自动拉一次 Release，有新版本直接在弹窗里下载安装。

@@ -526,6 +526,20 @@ class WebDavSyncEngine {
       }
     }
 
+    final mergedRemoteIds = <String>{};
+    final notesToSave = <Note>[];
+
+    void recordMerged(Note note, {bool dirty = false}) {
+      mergedMap[note.id] = note;
+      final rid = note.remoteId;
+      if (rid != null && rid.isNotEmpty) {
+        mergedRemoteIds.add(rid);
+      }
+      if (dirty) {
+        notesToSave.add(note);
+      }
+    }
+
     // 处理本地笔记
     for (final localNote in localNotes) {
       final localRemoteId = localNote.remoteId;
@@ -542,12 +556,11 @@ class WebDavSyncEngine {
             localNote.updatedAt.isAfter(localNote.lastSyncTime!)) {
           // 需要上传
           final syncedNote = localNote.copyWith(lastSyncTime: now);
-          mergedMap[localNote.id] = syncedNote;
-          await _databaseService.saveNote(syncedNote);
+          recordMerged(syncedNote, dirty: true);
           uploaded++;
         } else {
           // 已同步过，保持不变
-          mergedMap[localNote.id] = localNote;
+          recordMerged(localNote);
         }
       } else {
         // 本地和远程都有的笔记，比较更新时间。
@@ -571,20 +584,21 @@ class WebDavSyncEngine {
             remoteId: remoteNote.remoteId ?? localRemoteId ?? remoteNote.id,
             lastSyncTime: now,
           );
-          mergedMap[localNote.id] = syncedNote;
-          await _databaseService.saveNote(syncedNote);
+          recordMerged(syncedNote, dirty: true);
           downloaded++;
         } else if (localNote.updatedAt.isAfter(remoteNote.updatedAt)) {
           // 本地更新，上传本地版本
           final syncedNote = localNote.copyWith(lastSyncTime: now);
-          mergedMap[localNote.id] = syncedNote;
-          await _databaseService.saveNote(syncedNote);
+          recordMerged(syncedNote, dirty: true);
           uploaded++;
         } else {
-          // 时间相同，标记为已同步
-          final syncedNote = localNote.copyWith(lastSyncTime: now);
-          mergedMap[localNote.id] = syncedNote;
-          await _databaseService.saveNote(syncedNote);
+          // 时间相同：已有同步时间戳时无需重复写库。
+          if (localNote.lastSyncTime == null) {
+            final syncedNote = localNote.copyWith(lastSyncTime: now);
+            recordMerged(syncedNote, dirty: true);
+          } else {
+            recordMerged(localNote);
+          }
         }
       }
     }
@@ -603,8 +617,7 @@ class WebDavSyncEngine {
       final remoteId = remoteNote.remoteId;
       var alreadyMerged = mergedMap.containsKey(remoteNote.id);
       if (!alreadyMerged && remoteId != null && remoteId.isNotEmpty) {
-        alreadyMerged =
-            mergedMap.values.any((note) => note.remoteId == remoteId);
+        alreadyMerged = mergedRemoteIds.contains(remoteId);
       }
       if (alreadyMerged) {
         continue;
@@ -625,8 +638,7 @@ class WebDavSyncEngine {
               : remoteNote.relations,
           lastSyncTime: now,
         );
-        mergedMap[localTwin.id] = reconciled;
-        await _databaseService.saveNote(reconciled);
+        recordMerged(reconciled, dirty: true);
 
         // 更新索引，避免同一条被认领两次
         final bucket = mergedByHash[noteContentHash(remoteNote)];
@@ -640,16 +652,19 @@ class WebDavSyncEngine {
       }
 
       final syncedNote = remoteNote.copyWith(lastSyncTime: now);
-      mergedMap[remoteNote.id] = syncedNote;
-      await _databaseService.saveNote(syncedNote);
+      recordMerged(syncedNote, dirty: true);
       downloaded++;
+    }
+
+    if (notesToSave.isNotEmpty) {
+      await _databaseService.saveNotes(notesToSave);
     }
 
     // 库内自去重：把「同内容、不同 id」的历史残留合并成一条并清掉副本。
     // 只对「内容完全一致 + 创建时间相差 ≤5 分钟」的组合生效。
     final deduped = dedupeDuplicateNotes(mergedMap.values.toList());
-    for (final note in deduped.updatedNotes) {
-      await _databaseService.saveNote(note);
+    if (deduped.updatedNotes.isNotEmpty) {
+      await _databaseService.saveNotes(deduped.updatedNotes);
     }
     for (final id in deduped.removedIds) {
       await _databaseService.deleteNote(id);
@@ -699,7 +714,9 @@ class WebDavSyncEngine {
     for (final note in notes) {
       for (final resource in note.resourceList) {
         final resourcePath = _resourcePathFromResource(resource);
-        if (resourcePath == null || resourcePath.isEmpty) {
+        if (resourcePath == null ||
+            resourcePath.isEmpty ||
+            manifest.containsKey(resourcePath)) {
           continue;
         }
         final record = await _backupMedia(
@@ -718,6 +735,9 @@ class WebDavSyncEngine {
       }
 
       for (final media in _extractMarkdownMedia(note.content)) {
+        if (manifest.containsKey(media.path)) {
+          continue;
+        }
         final record = await _backupMedia(
           originalPath: media.path,
           filename: resourceFileNames[media.path],
@@ -766,6 +786,20 @@ class WebDavSyncEngine {
     var uploaded = 0;
     var skipped = 0;
 
+    // 一次列目录拿到所有已备份录音及其大小，避免逐条发 exists + getFileInfo 请求。
+    final remoteSizes = <String, int?>{};
+    try {
+      final remoteFiles = await _webdavService.listFiles(recordingsPath);
+      for (final remote in remoteFiles) {
+        final name = remote.name;
+        if (name != null && name.isNotEmpty) {
+          remoteSizes[name] = remote.size;
+        }
+      }
+    } on Object {
+      // 目录不存在或列出失败时按未备份处理。
+    }
+
     for (final rec in all) {
       if (!recordingIds.contains(rec.noteId) ||
           !_safeRecordingId.hasMatch(rec.recordingId)) {
@@ -776,20 +810,12 @@ class WebDavSyncEngine {
       if (!await file.exists()) {
         continue;
       }
-      final remotePath = '$recordingsPath${rec.recordingId}.wav';
-      // 已备份过（exists）且大小吻合 → 跳过上传
-      var needUpload = true;
-      try {
-        if (await _webdavService.exists(remotePath)) {
-          final remoteInfo = await _webdavService.getFileInfo(remotePath);
-          final remoteSize = remoteInfo?.size;
-          if (remoteSize == null || remoteSize == await file.length()) {
-            needUpload = false;
-          }
-        }
-      } on Object {
-        // 查询失败时保守上传
-      }
+      final remoteName = '${rec.recordingId}.wav';
+      final remotePath = '$recordingsPath$remoteName';
+      final localLength = await file.length();
+      // 仅当远端存在且大小明确吻合时跳过，避免远端 0 字节或半截文件被误判为已备份。
+      final remoteSize = remoteSizes[remoteName];
+      final needUpload = remoteSize == null || remoteSize != localLength;
       try {
         if (needUpload) {
           await _webdavService.uploadFileFromPath(remotePath, file.path);
@@ -858,16 +884,26 @@ class WebDavSyncEngine {
         final target = File(
           p.join(recordingsDir.path, '${rec.recordingId}.wav'),
         );
-        await _webdavService.downloadFileToPath(rec.webdavPath, target.path);
-        if (rec.sha256.isNotEmpty) {
-          final digest = await _sha256OfFile(target);
-          if (digest != rec.sha256) {
-            try {
-              await target.delete();
-            } on Object {
-              // 删不掉残留文件不影响下一段；下次恢复会覆盖
+        var alreadyValid = false;
+        if (await target.exists()) {
+          if (rec.sha256.isNotEmpty) {
+            alreadyValid = await _sha256OfFile(target) == rec.sha256;
+          } else if (rec.byteLength > 0) {
+            alreadyValid = await target.length() == rec.byteLength;
+          }
+        }
+        if (!alreadyValid) {
+          await _webdavService.downloadFileToPath(rec.webdavPath, target.path);
+          if (rec.sha256.isNotEmpty) {
+            final digest = await _sha256OfFile(target);
+            if (digest != rec.sha256) {
+              try {
+                await target.delete();
+              } on Object {
+                // 删不掉残留文件不影响下一段；下次恢复会覆盖
+              }
+              continue;
             }
-            continue;
           }
         }
         await repo.save(
@@ -1495,14 +1531,16 @@ class WebDavSyncEngine {
             videoRestored++;
           }
         } else {
-          final localName = _restoredLocalFileName(record, i);
+          final localName = _restoredLocalFileName(record);
           final localFile = File('${imagesDir.path}/$localName');
-          await _webdavService.downloadFileToPath(
-            record.webdavPath,
-            localFile.path,
-          );
-          // 视频也在这里生首帧：落地后信息流/详情页直接有封面
-          unawaited(ThumbCache.instance.ensure(localFile.path));
+          if (!await localFile.exists() || await localFile.length() == 0) {
+            await _webdavService.downloadFileToPath(
+              record.webdavPath,
+              localFile.path,
+            );
+            // 视频也在这里生首帧：落地后信息流/详情页直接有封面
+            unawaited(ThumbCache.instance.ensure(localFile.path));
+          }
           restoredPathMap[record.originalPath] = toLocalFileUri(localFile.path);
           resourceRestored++;
           if (record.videoLike) {
@@ -1530,7 +1568,7 @@ class WebDavSyncEngine {
     );
   }
 
-  String _restoredLocalFileName(_WebDavResourceRecord record, int index) {
+  String _restoredLocalFileName(_WebDavResourceRecord record) {
     final sourceName =
         record.filename.isNotEmpty ? record.filename : record.webdavPath;
     final ext = _mediaExtension(
@@ -1545,7 +1583,7 @@ class WebDavSyncEngine {
     final base = _sanitizeFileComponent(
       sourceName.split('/').last.split('.').first,
     );
-    return 'webdav_${base}_${digest}_$index.$ext';
+    return 'webdav_${base}_$digest.$ext';
   }
 
   /// 笔记是否引用了需要服务器才能取到的附件。

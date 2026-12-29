@@ -133,6 +133,8 @@ class WebDavAutoSyncScheduler {
     Duration? foregroundGrace,
     Duration? backoffBaseDelay,
     Duration? backoffMaxDelay,
+    int? maxBackoffRetries,
+    bool Function(Object error)? isPermanentError,
   })  : _onSync = onSync,
         _clock = clock ?? DateTime.now,
         _timerFactory = timerFactory ?? _defaultTimerFactory,
@@ -140,7 +142,9 @@ class WebDavAutoSyncScheduler {
             _clampDebounceDelay(debounceDelay ?? const Duration(seconds: 6)),
         _foregroundGrace = foregroundGrace ?? const Duration(minutes: 2),
         _backoffBaseDelay = backoffBaseDelay ?? const Duration(seconds: 10),
-        _backoffMaxDelay = backoffMaxDelay ?? const Duration(minutes: 5);
+        _backoffMaxDelay = backoffMaxDelay ?? const Duration(minutes: 5),
+        _maxBackoffRetries = maxBackoffRetries,
+        _isPermanentError = isPermanentError;
 
   final WebDavSyncAction _onSync;
   final DateTime Function() _clock;
@@ -149,6 +153,8 @@ class WebDavAutoSyncScheduler {
   final Duration _foregroundGrace;
   final Duration _backoffBaseDelay;
   final Duration _backoffMaxDelay;
+  final int? _maxBackoffRetries;
+  final bool Function(Object error)? _isPermanentError;
 
   bool _enabled = false;
   bool _disposed = false;
@@ -158,6 +164,7 @@ class WebDavAutoSyncScheduler {
   SchedulerTimerHandle? _debounceTimer;
   SchedulerTimerHandle? _backoffTimer;
   DateTime? _lastSyncedAt;
+  DateTime? _pausedUntil;
   String? _lastError;
   int _failureCount = 0;
   final List<SchedulerListener> _listeners = <SchedulerListener>[];
@@ -201,6 +208,12 @@ class WebDavAutoSyncScheduler {
 
   /// 连续失败次数（成功后归零）。
   int get failureCount => _failureCount;
+
+  /// 自动同步冷却截止时间（例如触发 429/503 限流后暂停自动触发）。
+  DateTime? get pausedUntil => _pausedUntil;
+
+  /// 当前是否正处于自动同步冷却窗口内。
+  bool get isPaused => _pausedUntil != null && _clock().isBefore(_pausedUntil!);
 
   /// 当前失败次数对应的退避延迟（供状态展示 / 测试断言）。
   Duration get currentBackoffDelay => _backoffDelayFor(_failureCount);
@@ -247,6 +260,7 @@ class WebDavAutoSyncScheduler {
     _cancelTimers();
     _pending = false;
     _pendingTrigger = null;
+    _pausedUntil = null;
     _notify();
   }
 
@@ -273,12 +287,36 @@ class WebDavAutoSyncScheduler {
     _backoffTimer = null;
   }
 
+  /// 暂停自动触发（本地改动 / 前台回归 / 退避重试）直到 [until]，
+  /// 手动触发仍允许立即执行并清除冷却。
+  void pauseUntil(DateTime until) {
+    if (!isEnabled) {
+      return;
+    }
+    _pausedUntil = until;
+    _cancelTimers();
+    if (_pending && _pendingTrigger != SyncTrigger.manual) {
+      _pending = false;
+      _pendingTrigger = null;
+    }
+    _notify();
+  }
+
+  /// 立即解除冷却窗口。
+  void clearPause() {
+    if (_pausedUntil == null) {
+      return;
+    }
+    _pausedUntil = null;
+    _notify();
+  }
+
   // ── 触发入口 ────────────────────────────────────────────────────────────────
 
   /// 标记一次本地改动（保存 / 删除 / 标签变更等）：重置防抖计时，
   /// 防抖窗口内只触发一次增量同步；正在同步时记入排队。
   void markLocalChange() {
-    if (!isEnabled) {
+    if (!isEnabled || isPaused) {
       return;
     }
     if (_syncing) {
@@ -291,7 +329,7 @@ class WebDavAutoSyncScheduler {
   /// 应用切回前台：距上次同步超过宽限时间才自动同步；不足宽限不触发；
   /// 正在同步时记入排队，结束后补跑一次。
   void onAppForeground() {
-    if (!isEnabled) {
+    if (!isEnabled || isPaused) {
       return;
     }
     if (_syncing) {
@@ -309,6 +347,7 @@ class WebDavAutoSyncScheduler {
     if (!isEnabled) {
       return;
     }
+    _pausedUntil = null;
     if (_syncing) {
       _queue(SyncTrigger.manual);
       return;
@@ -320,6 +359,7 @@ class WebDavAutoSyncScheduler {
   /// 同时清空错误状态与失败计数，取消待触发的退避重试。
   void markSynced([DateTime? at]) {
     _lastSyncedAt = at ?? _clock();
+    _pausedUntil = null;
     _lastError = null;
     _failureCount = 0;
     _backoffTimer?.cancel();
@@ -335,9 +375,26 @@ class WebDavAutoSyncScheduler {
     return _clock().difference(last) >= _foregroundGrace;
   }
 
+  static int _triggerPriority(SyncTrigger trigger) {
+    switch (trigger) {
+      case SyncTrigger.manual:
+        return 3;
+      case SyncTrigger.foreground:
+        return 2;
+      case SyncTrigger.localChange:
+        return 1;
+      case SyncTrigger.retry:
+        return 0;
+    }
+  }
+
   void _queue(SyncTrigger trigger) {
     _pending = true;
-    _pendingTrigger = trigger;
+    final current = _pendingTrigger;
+    if (current == null ||
+        _triggerPriority(trigger) >= _triggerPriority(current)) {
+      _pendingTrigger = trigger;
+    }
     _notify();
   }
 
@@ -345,7 +402,7 @@ class WebDavAutoSyncScheduler {
     _debounceTimer?.cancel();
     _debounceTimer = _timerFactory(_debounceDelay, () {
       _debounceTimer = null;
-      if (!isEnabled) {
+      if (!isEnabled || isPaused) {
         return;
       }
       unawaited(_runSync(SyncTrigger.localChange));
@@ -357,9 +414,12 @@ class WebDavAutoSyncScheduler {
 
   Future<void> _runSync(SyncTrigger trigger) async {
     if (!isEnabled || _syncing) {
-      if (_syncing) {
+      if (_syncing && isEnabled) {
         _queue(trigger);
       }
+      return;
+    }
+    if (trigger != SyncTrigger.manual && isPaused) {
       return;
     }
 
@@ -369,15 +429,26 @@ class WebDavAutoSyncScheduler {
 
     try {
       await _onSync(trigger);
+      if (!isEnabled) {
+        return;
+      }
       _lastError = null;
       _failureCount = 0;
       _backoffTimer?.cancel();
       _backoffTimer = null;
       _lastSyncedAt = _clock();
     } on Object catch (error) {
+      if (!isEnabled) {
+        return;
+      }
       _lastError = error.toString();
       _failureCount += 1;
-      _scheduleBackoff();
+      final permanent = _isPermanentError?.call(error) ?? false;
+      final limit = _maxBackoffRetries;
+      final withinLimit = limit == null || _failureCount <= limit;
+      if (!permanent && withinLimit && !isPaused) {
+        _scheduleBackoff();
+      }
     } finally {
       _syncing = false;
       // 本轮结束后，若期间有后续触发排队，补跑一次（本地改动重走防抖，其余立即跑）。
@@ -388,10 +459,14 @@ class WebDavAutoSyncScheduler {
       _notify();
 
       if (hasPending && isEnabled) {
-        if (nextTrigger == SyncTrigger.localChange) {
-          _restartDebounce();
-        } else {
+        if (nextTrigger == SyncTrigger.manual) {
           unawaited(_runSync(nextTrigger));
+        } else if (!isPaused) {
+          if (nextTrigger == SyncTrigger.localChange) {
+            _restartDebounce();
+          } else {
+            unawaited(_runSync(nextTrigger));
+          }
         }
       }
     }
@@ -414,11 +489,14 @@ class WebDavAutoSyncScheduler {
   }
 
   void _scheduleBackoff() {
+    if (!isEnabled || isPaused) {
+      return;
+    }
     _backoffTimer?.cancel();
     final delay = _backoffDelayFor(_failureCount);
     _backoffTimer = _timerFactory(delay, () {
       _backoffTimer = null;
-      if (!isEnabled) {
+      if (!isEnabled || isPaused) {
         return;
       }
       unawaited(_runSync(SyncTrigger.retry));

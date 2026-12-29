@@ -607,10 +607,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   /// provider 有任何通知时都可能伴随删除状态变化，只有真的变了才重画。
   void _handleNotesChanged() {
-    final pending = _notesProvider?.pendingDeletedNoteIds ?? const <String>{};
+    final provider = _notesProvider;
+    final pending = provider?.pendingDeletedNoteIds ?? const <String>{};
     if (pending.length == _seenPendingDeletedIds.length &&
         pending.containsAll(_seenPendingDeletedIds)) {
       return;
+    }
+    final exited = _seenPendingDeletedIds.difference(pending);
+    if (exited.isNotEmpty && provider != null && _searchResults.isNotEmpty) {
+      final committed =
+          exited.where((id) => !provider.wasRecentlyRestored(id)).toSet();
+      if (committed.isNotEmpty) {
+        _searchResults.removeWhere((note) => committed.contains(note.id));
+      }
     }
     _seenPendingDeletedIds = pending;
     // 不在搜索态时没有要重画的东西，只把基线跟上。
@@ -620,7 +629,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     setState(() {});
     // 删掉最后一条可见结果后列表会变空：分页游标还有效就接着往下补，
     // 否则用户会看到「没有找到相关笔记」，其实后面还有。
-    final provider = _notesProvider;
     if (provider != null &&
         _searchHasMore &&
         !_searchLoadMoreFailed &&

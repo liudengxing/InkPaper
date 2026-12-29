@@ -167,7 +167,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         await _databaseService.getNotes(),
       );
       _statisticsNotes = all;
-      notifyListeners();
+      notifyUiStateChanged();
     } on Object catch (e) {
       debugPrint('AppProvider: 加载统计数据失败: $e');
     } finally {
@@ -597,8 +597,11 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
   Future<List<Note>> searchNotes(String query) async {
     final results = await _databaseService.searchNotes(query);
+    final inMemoryById = _notesStore.notes.isEmpty
+        ? const <String, Note>{}
+        : <String, Note>{for (final note in _notesStore.notes) note.id: note};
     return _excludePendingDeletedNotes(results)
-        .map((note) => getNoteById(note.id) ?? note)
+        .map((note) => inMemoryById[note.id] ?? note)
         .where(_isSearchVisibleNote)
         .toList();
   }
@@ -811,6 +814,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   /// 首页分页窗口里，拿 [notes] 猜会把没加载到首页的有效笔记误删。
   ///
   /// 撤销会把 id 从这里移除，过滤自然失效，条目回到原来的位置。
+  /// 判断某条笔记是否刚刚被撤销或恢复（供搜索结果区分「恢复显示」与「撤销窗口过期」）。
+  bool wasRecentlyRestored(String noteId) =>
+      _notesStore.recentlyRestoredIds.contains(noteId);
+
   Set<String> get pendingDeletedNoteIds =>
       Set<String>.unmodifiable(_notesStore.pendingDeleteIds);
 
@@ -1973,9 +1980,13 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       return;
     }
 
+    for (final note in incoming) {
+      _notesStore.pendingDeleteIds.remove(note.id);
+      _notesStore.pendingDeleteExpiryTimers.remove(note.id)?.cancel();
+    }
     await _databaseService.saveNotes(incoming);
-    _notesStore.notes.insertAll(0, incoming);
-    _setTotalNotesCount(await _databaseService.getNotesCount());
+    _invalidateStatisticsNotes();
+    _localMutationRevision++;
 
     // 引用重建每次都 `getNotes()` 全表加载，批量导入几百条时会退化成
     // O(n × 全表)。划线正文里几乎不可能出现 `[[引用]]`，所以只对命中的补做。
@@ -1985,8 +1996,20 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       }
     }
 
-    _applyCurrentSort(notify: false);
-    notifyListeners();
+    if (_notesStore.isInitialized && _notesStore.notes.isNotEmpty) {
+      await refreshLoadedNotesWindow();
+    } else {
+      final byId = <String, Note>{
+        for (final note in _notesStore.notes) note.id: note,
+      };
+      for (final note in incoming) {
+        byId[note.id] = note;
+      }
+      _notesStore.notes = byId.values.toList();
+      _setTotalNotesCount(await _databaseService.getNotesCount());
+      _applyCurrentSort(notify: false);
+      notifyListeners();
+    }
     // 筛选态下这一条可能刚好进出集合（刚加了图 / 删光了图），重查一次。
     // 未筛选时是空操作，不会额外查库。
     _refreshMediaFilterIfActive();
@@ -2150,6 +2173,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 保存删除的笔记和位置，用于撤销
       _notesStore.lastDeletedNote = snapshot;
       _notesStore.lastDeletedIndex = deletedIndex;
+      _notesStore.recentlyRestoredIds.remove(id);
+      _notesStore.pendingDeleteExpiryTimers.remove(id)?.cancel();
       _notesStore.pendingDeleteIds.add(id);
 
       // 立即从列表隔离，避免刷新/搜索在撤销窗口内把它带回来。
@@ -2164,12 +2189,17 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 桌面小组件让 _afterDeleteMaintenance 在动效结束后统一刷一次：
       // 这里再读一遍全表只会把点按那一帧撑爆。
 
-      final future = _finishDelete(
+      late final Future<bool> future;
+      future = _finishDelete(
         id,
         snapshot: snapshot,
         index: deletedIndex,
-      );
-      _notesStore.inFlightDelete = future;
+      ).whenComplete(() {
+        if (identical(_notesStore.inFlightDeletes[id], future)) {
+          _notesStore.inFlightDeletes.remove(id);
+        }
+      });
+      _notesStore.inFlightDeletes[id] = future;
       return future;
     } on Object catch (e) {
       debugPrint('AppProvider: 删除笔记失败: $e');
@@ -2227,8 +2257,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
 
   /// 落库失败时把笔记插回删除前的位置，并清掉撤销状态。
   void _rollbackDelete(String id, {required int index, Note? note}) {
+    _notesStore.pendingDeleteExpiryTimers.remove(id)?.cancel();
     _notesStore.pendingDeleteIds.remove(id);
-    _notesStore.inFlightDelete = null;
+    _notesStore.recentlyRestoredIds.add(id);
+    _notesStore.inFlightDeletes.remove(id);
     if (_notesStore.lastDeletedNote?.id == id) {
       _notesStore.lastDeletedNote = null;
       _notesStore.lastDeletedIndex = null;
@@ -2260,16 +2292,30 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _scheduleWidgetSnapshotUpdate(delay: _widgetSnapshotDelayAfterWrite);
   }
 
-  /// 撤销窗口结束后收回撤销条（本地软删已经落库，不再有远端删除要提交）。
+  /// 撤销窗口结束后收回撤销条并清理该条的 `pendingDeleteIds` 标记，
+  /// 避免已提交删除的 ID 长期滞留内存并干扰后续恢复/同步。
   void _armUndoWindow(String id) {
-    _notesStore.pendingDeleteCommitTimer?.cancel();
-    _notesStore.pendingDeleteCommitTimer = Timer(deleteUndoWindow, () {
-      _notesStore.pendingDeleteCommitTimer = null;
+    _notesStore.pendingDeleteExpiryTimers.remove(id)?.cancel();
+    late final Timer timer;
+    timer = Timer(deleteUndoWindow, () {
+      if (identical(_notesStore.pendingDeleteExpiryTimers[id], timer)) {
+        _notesStore.pendingDeleteExpiryTimers.remove(id);
+      }
+      if (identical(_notesStore.pendingDeleteCommitTimer, timer)) {
+        _notesStore.pendingDeleteCommitTimer = null;
+      }
       if (_notesStore.lastDeletedNote?.id == id) {
         _notesStore.lastDeletedNote = null;
         _notesStore.lastDeletedIndex = null;
       }
+      if (!_notesStore.inFlightDeletes.containsKey(id) &&
+          _notesStore.pendingDeleteIds.remove(id) &&
+          _mounted) {
+        notifyUiStateChanged();
+      }
     });
+    _notesStore.pendingDeleteCommitTimer = timer;
+    _notesStore.pendingDeleteExpiryTimers[id] = timer;
   }
 
   // 🔙 撤销删除笔记
@@ -2279,14 +2325,26 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   Future<bool> restoreNote({String? id}) async {
     // 落库还没结束就点撤销：等它落地，否则 restoreDeletedNote 可能跑在
     // softDeleteNote 之前，撤销完又被删掉。
-    final inFlight = _notesStore.inFlightDelete;
-    if (inFlight != null) {
-      try {
-        await inFlight;
-      } on Object {
-        // 落库失败时它自己已经回滚过，下面按剩余状态处理
+    final targetId = id ?? _notesStore.lastDeletedNote?.id;
+    if (targetId != null) {
+      final inFlight = _notesStore.inFlightDeletes[targetId];
+      if (inFlight != null) {
+        try {
+          await inFlight;
+        } on Object {
+          // 落库失败时它自己已经回滚过，下面按剩余状态处理
+        }
       }
-      _notesStore.inFlightDelete = null;
+    } else if (_notesStore.inFlightDeletes.isNotEmpty) {
+      for (final inFlight in List<Future<bool>>.of(
+        _notesStore.inFlightDeletes.values,
+      )) {
+        try {
+          await inFlight;
+        } on Object {
+          // 同上
+        }
+      }
     }
 
     if (_notesStore.lastDeletedNote == null ||
@@ -2303,10 +2361,13 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       debugPrint(
         'AppProvider: 🔙 开始撤销删除笔记 ID: ${_notesStore.lastDeletedNote!.id}',
       );
+      final restoredId = _notesStore.lastDeletedNote!.id;
       _notesStore.pendingDeleteCommitTimer?.cancel();
       _notesStore.pendingDeleteCommitTimer = null;
-      _notesStore.deleteQueue.remove(_notesStore.lastDeletedNote!.id);
-      _notesStore.pendingDeleteIds.remove(_notesStore.lastDeletedNote!.id);
+      _notesStore.pendingDeleteExpiryTimers.remove(restoredId)?.cancel();
+      _notesStore.deleteQueue.remove(restoredId);
+      _notesStore.recentlyRestoredIds.add(restoredId);
+      _notesStore.pendingDeleteIds.remove(restoredId);
 
       // 1. 先解除软删标记并校准总数：软删行不计入 viewActiveNotes，
       //    恢复后总数要跟着回来，否则「共 N 条」会少一条。
@@ -2362,6 +2423,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       for (final id in targetIds) {
         await _databaseService.restoreDeletedNote(id);
         restored++;
+        _notesStore.pendingDeleteExpiryTimers.remove(id)?.cancel();
+        _notesStore.recentlyRestoredIds.add(id);
         _notesStore.pendingDeleteIds.remove(id);
         if (_notesStore.lastDeletedNote?.id == id) {
           _notesStore.pendingDeleteCommitTimer?.cancel();
@@ -2556,6 +2619,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   /// 把远端回收站归档恢复为本地正常笔记（同 ID 存在则覆盖，软删行先复活）。
   Future<bool> restoreRemoteArchiveNote(Note note) async {
     try {
+      _notesStore.pendingDeleteExpiryTimers.remove(note.id)?.cancel();
+      _notesStore.recentlyRestoredIds.add(note.id);
+      _notesStore.pendingDeleteIds.remove(note.id);
       await _databaseService.restoreDeletedNote(note.id);
       final existing = await _databaseService.getNoteById(note.id);
       if (existing != null) {
@@ -2597,29 +2663,42 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
-  /// 🔧 新增：清理被删除笔记的所有相关引用关系
+  /// 🔧 新增：清理被删除笔记的所有相关引用关系（覆盖全库，不限于首页第 0 页缓存）
   Future<void> _cleanupReferencesForDeletedNote(String deletedNoteId) async {
     try {
+      final referencingNotes =
+          await _databaseService.getNotesReferencingNoteId(deletedNoteId);
+      if (referencingNotes.isEmpty) {
+        return;
+      }
+
+      final loadedIndexById = <String, int>{
+        for (var i = 0; i < _notesStore.notes.length; i++)
+          _notesStore.notes[i].id: i,
+      };
       var hasChanges = false;
 
-      // 遍历所有剩余笔记，清理指向被删除笔记的引用关系
-      for (var i = 0; i < _notesStore.notes.length; i++) {
-        final note = _notesStore.notes[i];
+      for (final note in referencingNotes) {
         final originalRelationsCount = note.relations.length;
-
-        // 过滤掉所有与被删除笔记相关的引用关系
+        if (originalRelationsCount == 0) {
+          continue;
+        }
         final cleanedRelations = note.relations.where((relation) {
           final memoId = relation['memoId']?.toString();
           final relatedMemoId = relation['relatedMemoId']?.toString();
-
-          // 删除所有涉及被删除笔记的关系
           return memoId != deletedNoteId && relatedMemoId != deletedNoteId;
         }).toList();
 
         if (cleanedRelations.length != originalRelationsCount) {
           final updatedNote = note.copyWith(relations: cleanedRelations);
           await _databaseService.updateNote(updatedNote);
-          _notesStore.notes[i] = updatedNote;
+          final loadedIdx = loadedIndexById[note.id];
+          if (loadedIdx != null && loadedIdx < _notesStore.notes.length) {
+            _notesStore.notes[loadedIdx] =
+                _notesStore.notes[loadedIdx].copyWith(
+              relations: cleanedRelations,
+            );
+          }
           hasChanges = true;
 
           if (kDebugMode) {
@@ -2630,7 +2709,9 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         }
       }
 
-      if (hasChanges) {}
+      if (hasChanges) {
+        notifyListeners();
+      }
     } on Object catch (_) {
       // Invalid relation cleanup is non-critical maintenance.
     }
@@ -2682,6 +2763,10 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _mounted = false;
     _notesStore.pendingDeleteCommitTimer?.cancel();
     _notesStore.pendingDeleteCommitTimer = null;
+    for (final timer in _notesStore.pendingDeleteExpiryTimers.values) {
+      timer.cancel();
+    }
+    _notesStore.pendingDeleteExpiryTimers.clear();
     // ✅ dispose 时重置启动备份标志并释放 WebDAV 服务资源
     _disposeWebDavService(resetStartupFlag: true);
     _cancelWebDavRateLimitResume();
@@ -2916,7 +3001,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
-  /// 清理所有过期的提醒（应用启动时调用）
+  /// 清理所有过期的提醒（应用启动时调用，直接查询全库带提醒笔记）
   /// 参考大厂应用：只清理已经过期超过1分钟的提醒，避免误删刚设置的提醒
   Future<void> clearExpiredReminders() async {
     try {
@@ -2925,7 +3010,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       final threshold = now.subtract(const Duration(minutes: 1));
       var clearedCount = 0;
 
-      for (final note in _notesStore.notes) {
+      final reminderNotes = await _databaseService.getNotesWithReminders();
+      for (final note in reminderNotes) {
         // 只清理已经过期超过1分钟的提醒
         if (note.reminderTime != null &&
             note.reminderTime!.isBefore(threshold)) {
@@ -3036,9 +3122,30 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         _cancelWebDavRateLimitResume();
       }
 
-      notifyListeners();
+      notifyUiStateChanged();
     } on Object {
       rethrow;
+    }
+  }
+
+  /// 仅更新上次 WebDAV 同步时间戳，避免重写安全存储密码或重启定时任务。
+  Future<void> _recordWebDavLastSyncTime(
+    DateTime syncedAt, {
+    WebDavConfig? baseConfig,
+  }) async {
+    final updated = (baseConfig ?? _webDavStore.config).copyWith(
+      lastSyncTime: syncedAt,
+    );
+    _webDavStore.config = updated;
+    notifyUiStateChanged();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'webdav_config',
+        jsonEncode(updated.copyWith(password: '').toJson()),
+      );
+    } on Object catch (e) {
+      debugPrint('保存 WebDAV 最后同步时间失败: $e');
     }
   }
 
@@ -3090,11 +3197,16 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       _stopWebDavAutoBackup();
     }
 
-    notifyListeners();
+    notifyUiStateChanged();
   }
 
   /// 初始化 WebDAV 服务
-  Future<void> _initializeWebDavService() async {
+  ///
+  /// [createLegacyEngine] 为 false 时仅初始化 [WebDavService]（供文件级双向同步使用，
+  /// 避免额外构造并初始化单向备份专用的旧版 [WebDavSyncEngine]）。
+  Future<void> _initializeWebDavService({
+    bool createLegacyEngine = true,
+  }) async {
     try {
       // 🔧 释放旧服务（但不重置启动备份标志）
       // 避免频繁初始化导致重复备份
@@ -3104,12 +3216,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       _webDavStore.service = WebDavService();
       await _webDavStore.service!.initialize(_webDavStore.config);
 
-      // 创建同步引擎
-      _webDavStore.syncEngine = WebDavSyncEngine(
-        _webDavStore.service!,
-        _databaseService,
-      );
-      await _webDavStore.syncEngine!.initialize();
+      if (createLegacyEngine) {
+        // 创建同步引擎
+        _webDavStore.syncEngine = WebDavSyncEngine(
+          _webDavStore.service!,
+          _databaseService,
+        );
+        await _webDavStore.syncEngine!.initialize();
+      }
 
       // 🚀 如果启用了定时备份，启动定时备份
       if (_webDavStore.config.autoSync) {
@@ -3147,11 +3261,11 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     _webDavStore.rateLimitResumeTimer?.cancel();
     final effectiveDelay = delay ?? webDavRateLimitCooldown;
     _webDavStore.rateLimitResumeAt = DateTime.now().add(effectiveDelay);
-    notifyListeners();
+    notifyUiStateChanged();
     _webDavStore.rateLimitResumeTimer = Timer(effectiveDelay, () {
       _webDavStore.rateLimitResumeTimer = null;
       _webDavStore.rateLimitResumeAt = null;
-      notifyListeners();
+      notifyUiStateChanged();
       if (_mounted &&
           _webDavStore.config.enabled &&
           _webDavStore.config.isValid &&
@@ -3167,7 +3281,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     if (_webDavStore.rateLimitResumeAt != null) {
       _webDavStore.rateLimitResumeAt = null;
       if (_mounted) {
-        notifyListeners();
+        notifyUiStateChanged();
       }
     }
   }
@@ -3227,8 +3341,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
           stats = await client.sync(allowSetup: true);
         }
       } else {
-        if (_webDavStore.syncEngine == null || _webDavStore.service == null) {
-          await _initializeWebDavService();
+        if (_webDavStore.service == null) {
+          await _initializeWebDavService(createLegacyEngine: false);
         }
         final engine = WebDavFolderSyncEngine(
           _webDavStore.service!,
@@ -3261,10 +3375,13 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         ),
       );
 
-      // 同步完成后重新加载笔记（可能会导致 UI 闪烁）
-      // 只刷新已浏览的窗口：整库回填会把分页状态归零，滑到底按第 1 页
-      // 重复追加一次。注意 notifyListeners 可能干扰正在创建笔记的流程。
-      await refreshLoadedNotesWindow();
+      // 仅在真正有本地/远端变更时重读已浏览窗口，零变更同步跳过数据库重载与整页重建。
+      if (stats.uploaded > 0 ||
+          stats.downloaded > 0 ||
+          stats.deleted > 0 ||
+          stats.conflicts > 0) {
+        await refreshLoadedNotesWindow();
+      }
 
       // 单条失败或限流暂停时保留上次完整成功时间，仍将统计交给界面展示。
       if (stats.rateLimited) {
@@ -3276,11 +3393,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       }
       _cancelWebDavRateLimitResume();
 
-      // 更新最后同步时间（跳过初始化，只更新时间戳）
-      final updatedConfig = _webDavStore.config.copyWith(
-        lastSyncTime: DateTime.now(),
-      );
-      await updateWebDavConfig(updatedConfig, skipInitialize: true);
+      // 仅更新最后同步时间（不重写安全存储密码，也不重启自动备份定时器）。
+      await _recordWebDavLastSyncTime(DateTime.now());
 
       return stats;
     } on Object catch (e) {
@@ -3309,7 +3423,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   /// 留存后，设置页可以常驻展示上次结果。
   Future<void> _persistWebDavResult(WebDavTransferResult result) async {
     _webDavStore.lastResult = result;
-    notifyListeners();
+    notifyUiStateChanged();
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_webDavResultKey, jsonEncode(result.toJson()));
@@ -3333,7 +3447,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       _webDavStore.lastResult = WebDavTransferResult.fromJson(
         Map<String, dynamic>.from(decoded),
       );
-      notifyListeners();
+      notifyUiStateChanged();
     } on Object catch (e) {
       debugPrint('读取 WebDAV 结果失败: $e');
     }
@@ -3358,11 +3472,8 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         onProgress: onProgress,
       );
 
-      // 更新最后备份时间（跳过初始化，只更新时间戳）
-      final updatedConfig = _webDavStore.config.copyWith(
-        lastSyncTime: DateTime.now(),
-      );
-      await updateWebDavConfig(updatedConfig, skipInitialize: true);
+      // 仅更新最后备份时间（不重写安全存储密码，也不重启定时器）
+      await _recordWebDavLastSyncTime(DateTime.now());
 
       await _persistWebDavResult(
         WebDavTransferResult(
@@ -3427,10 +3538,15 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       await refreshLoadedNotesWindow();
 
       if (stats.errors == 0) {
-        await updateWebDavConfig(
-          config.copyWith(lastSyncTime: DateTime.now()),
-          skipInitialize: true,
-        );
+        if (candidate != null &&
+            !_hasSameWebDavConfigFields(_webDavStore.config, config)) {
+          await updateWebDavConfig(
+            config.copyWith(lastSyncTime: DateTime.now()),
+            skipInitialize: true,
+          );
+        } else {
+          await _recordWebDavLastSyncTime(DateTime.now(), baseConfig: config);
+        }
       }
 
       await _persistWebDavResult(
@@ -3496,7 +3612,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
       // 📱 "启动备份"模式：只在应用真正启动时执行一次
       // ✅ 符合用户预期：启动应用 = 备份一次
       // ❌ 不符合预期：热重载、配置修改、页面切换 = 不应该再次备份
-      if (!_webDavStore.hasPerformedStartupBackup) {
+      if (!_webDavStore.hasPerformedStartupBackup && !_webDavTransferActive) {
         if (kDebugMode) {
           debugPrint('AppProvider: WebDAV 启动备份 - 应用首次启动，立即执行');
         }
@@ -3504,7 +3620,7 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         _webDavStore.hasPerformedStartupBackup = true;
       } else {
         if (kDebugMode) {
-          debugPrint('AppProvider: WebDAV 启动备份 - 本次会话已执行过，跳过');
+          debugPrint('AppProvider: WebDAV 启动备份 - 本次会话已执行过或正在传输，跳过');
         }
       }
     } else {
@@ -3517,15 +3633,14 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
         debugPrint('AppProvider: WebDAV 启动定时备份 - 间隔 $interval 分钟');
       }
 
-      // ✅ 智能判断：只有距离上次备份超过间隔时才立即执行
-      // 避免频繁修改配置导致频繁备份
-      if (lastBackup == null) {
+      // ✅ 智能判断：只有距离上次备份超过间隔且当前无传输在进行时才立即执行
+      if (!_webDavTransferActive && lastBackup == null) {
         // 首次启用，立即执行一次
         if (kDebugMode) {
           debugPrint('AppProvider: WebDAV 首次启用定时备份 - 立即执行');
         }
         _performWebDavBackup();
-      } else {
+      } else if (!_webDavTransferActive && lastBackup != null) {
         final elapsed = now.difference(lastBackup);
         if (elapsed >= duration) {
           // 距离上次备份已超过间隔，立即执行

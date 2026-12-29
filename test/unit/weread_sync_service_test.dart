@@ -844,5 +844,51 @@ void main() {
       final again = await service.sync(persist: (notes) async {});
       expect(again.upgradeNotice, isNull);
     });
+
+    test('WS-28 暂时关闭读完档案开关再重开，不丢失已记录的 finishedMiss 缓存', () async {
+      final api1 = _FakeApi(
+        notebooks: [_notebook(markedStatus: 4, sort: 500)],
+        details: {'b1': _detail()},
+        progresses: {
+          'b1': const WeReadBookProgress(
+            bookId: 'b1',
+            progress: 99,
+            readingTime: 1000,
+          ),
+        },
+      );
+      await _TestSyncService(
+        apiKey: 'wrk-test',
+        existingIds: {},
+        api: api1,
+      ).sync(persist: (notes) async {});
+      expect(api1.progressRequests, ['b1']);
+
+      // 暂时关闭 finished 跑一轮同步，不应把 finishedMiss 覆盖成空 map。
+      await setSwitch('weread_sync_finished', false);
+      final api2 = _FakeApi(
+        notebooks: [_notebook(markedStatus: 4, sort: 500)],
+        details: {'b1': _detail()},
+      );
+      await _TestSyncService(
+        apiKey: 'wrk-test',
+        existingIds: {},
+        api: api2,
+      ).sync(persist: (notes) async {});
+      expect(api2.progressRequests, isEmpty);
+
+      // 重新打开 finished 后，同版本 b1 仍命中 miss 缓存，不会重新请求 progress。
+      await setSwitch('weread_sync_finished', true);
+      final api3 = _FakeApi(
+        notebooks: [_notebook(markedStatus: 4, sort: 500)],
+        details: {'b1': _detail()},
+      );
+      await _TestSyncService(
+        apiKey: 'wrk-test',
+        existingIds: {},
+        api: api3,
+      ).sync(persist: (notes) async {});
+      expect(api3.progressRequests, isEmpty);
+    });
   });
 }

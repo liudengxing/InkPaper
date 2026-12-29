@@ -58,6 +58,7 @@ class _WeReadSyncScreenState extends State<WeReadSyncScreen> {
 
   @override
   void dispose() {
+    _service.dispose();
     _apiKeyController.dispose();
     super.dispose();
   }

@@ -470,11 +470,12 @@ void main() {
     expect(firstA.errors, 0, reason: firstA.errorSamples.join('\n'));
     expect(firstA.uploaded, 1);
 
-    // 同步引擎真的通过 HTTP 建了目录、传了文件、列了资源。
+    // 同步引擎真的通过 HTTP 建了目录、传了文件、列了资源，且不发送多余 OPTIONS 探测。
     expect(
       server.methodCounts.keys,
-      containsAll(<String>['OPTIONS', 'MKCOL', 'PROPFIND', 'PUT', 'GET']),
+      containsAll(<String>['MKCOL', 'PROPFIND', 'PUT', 'GET']),
     );
+    expect(server.methodCounts['OPTIONS'] ?? 0, 0);
     expect(
       server.dirs,
       containsAll(<String>[
@@ -699,7 +700,7 @@ void main() {
     expect((await activeNotes()).containsKey('note-del'), isTrue);
   });
 
-  test('HTTP-05 认证握手：无凭据先 401，正确密码经 Basic 重试；错误密码连接失败', () async {
+  test('HTTP-05 认证：预发 Basic 凭据一次成功（无 401 往返）；错误密码连接失败', () async {
     server.requireCredentials('alice', 'app-pass');
     davA.dispose();
     davA = WebDavService();
@@ -712,7 +713,11 @@ void main() {
     );
 
     expect(await davA.testConnection(), isTrue);
-    expect(server.unauthorizedCount, greaterThan(0), reason: '客户端第一次请求应不带凭据被拒');
+    expect(
+      server.unauthorizedCount,
+      0,
+      reason: '客户端应直接预发 Basic 认证，减少多余 401 往返',
+    );
     // 连接测试会写入并清理探测文件。
     expect(
       server.requests
@@ -738,6 +743,28 @@ void main() {
       ),
     );
     expect(await wrongPassword.testConnection(), isFalse);
+    expect(server.unauthorizedCount, greaterThan(0));
     wrongPassword.dispose();
+  });
+
+  test('HTTP-06 getFileInfo 正确返回文件元信息并触发零变更同步单次 PROPFIND 短路', () async {
+    useMachine(rootA, dbA);
+    await DatabaseService().saveNote(makeNote('note-etag', 'ETag 短路测试'));
+    expect((await runA(1)).errors, 0);
+
+    final info = await davA.getFileInfo('/InkPaper/sync/manifest.json');
+    expect(info, isNotNull);
+    expect(info!.isDir, isFalse);
+    expect(info.size, server.files['/InkPaper/sync/manifest.json']!.length);
+    expect(info.eTag, isNotNull);
+    expect(await davA.getFileInfo('/InkPaper/sync/missing.json'), isNull);
+
+    final requestsBefore = server.requests.length;
+    final idle = await runA(2);
+    expect(idle.errors, 0);
+    expect(idle.uploaded + idle.downloaded + idle.deleted, 0);
+    // 零变更快速短路：只发一次 PROPFIND 校验 manifest ETag，不 GET 也不 PUT。
+    final idleRequests = server.requests.sublist(requestsBefore);
+    expect(idleRequests, <String>['PROPFIND /InkPaper/sync/manifest.json']);
   });
 }

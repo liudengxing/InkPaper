@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -36,6 +38,80 @@ class WebDavSyncProtocolException implements Exception {
 }
 
 /// WebDAV 文件级同步的实时进度快照。
+Uint8List _encodeCompactedShardGzip(
+  ({int protocol, String updatedAtIso, Map<String, String> rawNotes}) input,
+) {
+  final payload = <String, dynamic>{
+    'protocol': input.protocol,
+    'updatedAt': input.updatedAtIso,
+    'notes': <String, dynamic>{
+      for (final entry in input.rawNotes.entries)
+        entry.key: jsonDecode(entry.value),
+    },
+  };
+  return Uint8List.fromList(gzip.encode(utf8.encode(jsonEncode(payload))));
+}
+
+Uint8List _encodeAssetBundleZip(
+  List<({String name, String resolvedPath})> items,
+) {
+  final archive = Archive();
+  for (final item in items) {
+    final bytes = File(item.resolvedPath).readAsBytesSync();
+    archive.addFile(ArchiveFile(item.name, bytes.length, bytes));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+}
+
+final RegExp _bundleEntryAssetPattern =
+    RegExp(r'^[a-f0-9]{24}\.[a-z0-9]{1,8}$');
+
+Set<String> _extractAssetBundleToDir(
+  ({Uint8List zipBytes, String targetDir}) input,
+) {
+  final archive = ZipDecoder().decodeBytes(input.zipBytes);
+  final extracted = <String>{};
+  for (final file in archive) {
+    if (!file.isFile) {
+      continue;
+    }
+    final name = p.basename(file.name);
+    if (!_bundleEntryAssetPattern.hasMatch(name)) {
+      continue;
+    }
+    final raw = file.content as List<int>;
+    if (raw.isEmpty || raw.length > WebDavFolderSyncEngine.maxAssetBytes) {
+      continue;
+    }
+    final digestPrefix = sha1.convert(raw).toString().substring(0, 24);
+    if (!name.startsWith(digestPrefix)) {
+      continue;
+    }
+    final targetPath = p.join(input.targetDir, 'sync_$name');
+    final targetFile = File(targetPath);
+    if (!targetFile.existsSync() || targetFile.lengthSync() != raw.length) {
+      final tmp = File(
+        '$targetPath.tmp.${DateTime.now().microsecondsSinceEpoch}',
+      );
+      try {
+        tmp.writeAsBytesSync(raw, flush: true);
+        tmp.renameSync(targetPath);
+      } on Object {
+        try {
+          if (tmp.existsSync()) {
+            tmp.deleteSync();
+          }
+        } on Object {
+          // 忽略临时文件清理失败。
+        }
+        rethrow;
+      }
+    }
+    extracted.add(name);
+  }
+  return extracted;
+}
+
 class WebDavSyncProgress {
   const WebDavSyncProgress({
     required this.processed,
@@ -527,15 +603,39 @@ class _PendingNoteWrites {
     String body,
     RemoteNoteEntry entry, {
     required String? previousBody,
+    RemoteNoteEntry? expectedPreviousEntry,
   }) async {
     final path = '$notesDirectory$id.json';
+    var effectivePreviousBody = previousBody;
     final skipPreUploadCheck = lowRequestMode &&
         previousBody == null &&
         knownRemoteNoteFiles != null &&
         !knownRemoteNoteFiles!.contains('$id.json');
-    if (!skipPreUploadCheck &&
-        await _downloadIfPresent(service, path) != previousBody) {
-      throw StateError('远端正文已变化，请重试：$id');
+    if (!skipPreUploadCheck) {
+      final remoteBody = await _downloadIfPresent(service, path);
+      if (remoteBody != previousBody) {
+        // 整理快照中断可能遗留已合并入分片但尚未删除的 notes/<id>.json：
+        // 若遗留文件内容校验通过且与 manifest 期望版本一致，按原基线继续写入，避免永久锁死。
+        var acceptedCompactionLeftover = false;
+        if (previousBody == null &&
+            remoteBody != null &&
+            expectedPreviousEntry != null) {
+          try {
+            _SyncSession._decodeRecord(
+              id,
+              remoteBody,
+              expected: expectedPreviousEntry,
+            );
+            effectivePreviousBody = remoteBody;
+            acceptedCompactionLeftover = true;
+          } on Object {
+            acceptedCompactionLeftover = false;
+          }
+        }
+        if (!acceptedCompactionLeftover) {
+          throw StateError('远端正文已变化，请重试：$id');
+        }
+      }
     }
     await directory.create(recursive: true);
     final file = File(p.join(directory.path, '${_syncFileDigest(id)}.json'));
@@ -549,8 +649,9 @@ class _PendingNoteWrites {
         'id': id,
         'manifest': manifestDigest,
         'previousEntry': previousNotes[id],
-        'previousBody':
-            previousBody == null ? null : _syncFileDigest(previousBody),
+        'previousBody': effectivePreviousBody == null
+            ? null
+            : _syncFileDigest(effectivePreviousBody),
         'body': bodyDigest,
         'entry': entry.toJson(),
       }),
@@ -925,11 +1026,23 @@ class WebDavFolderSyncEngine {
       }
     }
 
-    var manifest = await _readManifest(
-      syncRoot,
-      allowInitialize:
-          !hadStateFile && state.lastSyncAt == null && state.notes.isEmpty,
-    );
+    _RemoteManifest manifest;
+    try {
+      manifest = await _readManifest(
+        syncRoot,
+        allowInitialize:
+            !hadStateFile && state.lastSyncAt == null && state.notes.isEmpty,
+      );
+    } on Object catch (error) {
+      if (_isRateLimitError(error)) {
+        return const SyncStats(
+          rateLimited: true,
+          errors: 1,
+          errorSamples: <String>[kWebDavRateLimitPausedMessage],
+        );
+      }
+      rethrow;
+    }
     var manifestDirty = manifest.raw == null;
 
     // 备份失败时中止，避免在无法恢复本地数据的情况下开始首次同步。
@@ -938,16 +1051,27 @@ class WebDavFolderSyncEngine {
     }
 
     // 清单通过校验后才允许创建远端目录。
-    await _service.createFolder(syncRoot);
-    if (manifest.raw == null) {
-      final emptyManifest = _encodeManifest(
-        manifest.notes,
-        manifest.devices,
-        state.deviceId,
-        now,
-      );
-      await _writeManifest(syncRoot, emptyManifest, previous: null);
-      manifest = _decodeManifest(emptyManifest);
+    try {
+      await _service.createFolder(syncRoot);
+      if (manifest.raw == null) {
+        final emptyManifest = _encodeManifest(
+          manifest.notes,
+          manifest.devices,
+          state.deviceId,
+          now,
+        );
+        await _writeManifest(syncRoot, emptyManifest, previous: null);
+        manifest = _decodeManifest(emptyManifest);
+      }
+    } on Object catch (error) {
+      if (_isRateLimitError(error)) {
+        return const SyncStats(
+          rateLimited: true,
+          errors: 1,
+          errorSamples: <String>[kWebDavRateLimitPausedMessage],
+        );
+      }
+      rethrow;
     }
 
     final recovery = await _recoverPendingWrites(
@@ -977,8 +1101,20 @@ class WebDavFolderSyncEngine {
     }
     final remoteEntries = manifest.notes;
     final devices = manifest.devices;
-    for (final dir in _syncSubdirectories) {
-      await _service.createFolder('$syncRoot$dir/');
+    try {
+      for (final dir in _syncSubdirectories) {
+        await _service.createFolder('$syncRoot$dir/');
+      }
+    } on Object catch (error) {
+      if (_isRateLimitError(error)) {
+        return SyncStats(
+          uploaded: recovery.recoveredCount,
+          rateLimited: true,
+          errors: 1,
+          errorSamples: const <String>[kWebDavRateLimitPausedMessage],
+        );
+      }
+      rethrow;
     }
 
     // 5. 远端资源文件列表（内容寻址，存在即同内容）。
@@ -1473,55 +1609,95 @@ class WebDavFolderSyncEngine {
           stage: '正在写入同步清单...',
         ),
       );
-      final nowIso = now.toUtc().toIso8601String();
-      devices[state.deviceId] = <String, dynamic>{
-        'name': state.deviceName,
-        'platform': state.platform,
-        'lastSyncAt': nowIso,
-        'appVersion': state.appVersion,
-      };
-      await _service.uploadFile(
-        '${syncRoot}devices/${state.deviceId}.json',
-        jsonEncode(<String, dynamic>{
-          'protocol': protocolVersion,
-          'deviceId': state.deviceId,
-          'name': state.deviceName,
-          'platform': state.platform,
-          'appVersion': state.appVersion,
-          'lastSyncAt': nowIso,
-        }),
-      );
-      await session.pendingWrites.verifyBodies(_service, syncRoot);
-      if (manifestDirty || session.pendingWrites.completedCount > 0) {
-        final manifestJson = _encodeManifest(
-          pruned,
-          devices,
-          state.deviceId,
-          now,
-          previous: manifest,
-        );
-        await _writeManifest(syncRoot, manifestJson, previous: manifest.raw);
+      final hasSyncChanges = manifestDirty ||
+          session.pendingWrites.completedCount > 0 ||
+          session.uploaded > 0 ||
+          session.downloaded > 0 ||
+          session.deleted > 0 ||
+          session.conflicts > 0 ||
+          session.newConflicts.isNotEmpty;
+      final existingDevice = devices[state.deviceId];
+      final existingDeviceAt = existingDevice is Map
+          ? _parseDate(existingDevice['lastSyncAt'])
+          : null;
+      final needsDeviceHeartbeat = existingDevice == null ||
+          existingDeviceAt == null ||
+          now.difference(existingDeviceAt).abs() >= const Duration(hours: 24);
+      final shouldWriteManifest =
+          manifestDirty || session.pendingWrites.completedCount > 0;
+
+      try {
+        if (hasSyncChanges || needsDeviceHeartbeat) {
+          final nowIso = now.toUtc().toIso8601String();
+          devices[state.deviceId] = <String, dynamic>{
+            'name': state.deviceName,
+            'platform': state.platform,
+            'lastSyncAt': nowIso,
+            'appVersion': state.appVersion,
+          };
+          await _service.uploadFile(
+            '${syncRoot}devices/${state.deviceId}.json',
+            jsonEncode(<String, dynamic>{
+              'protocol': protocolVersion,
+              'deviceId': state.deviceId,
+              'name': state.deviceName,
+              'platform': state.platform,
+              'appVersion': state.appVersion,
+              'lastSyncAt': nowIso,
+            }),
+          );
+        }
+        await session.pendingWrites.verifyBodies(_service, syncRoot);
+        if (shouldWriteManifest) {
+          final manifestJson = _encodeManifest(
+            pruned,
+            devices,
+            state.deviceId,
+            now,
+            previous: manifest,
+          );
+          await _writeManifest(syncRoot, manifestJson, previous: manifest.raw);
+        }
+      } on Object catch (error) {
+        if (_isRateLimitError(error)) {
+          log.error(kWebDavRateLimitPausedMessage);
+          return session.stats(committed: false, rateLimited: true);
+        }
+        rethrow;
       }
 
       // 8. 保存本地状态（基线与冲突日志）。
-      try {
-        final info = await _service.getFileInfo('${syncRoot}manifest.json');
-        if (info != null) {
-          state.lastManifestEtag = info.eTag;
-          state.lastManifestMtime = info.mTime;
+      var manifestMetaChanged = false;
+      if (shouldWriteManifest ||
+          (state.lastManifestEtag == null && state.lastManifestMtime == null)) {
+        try {
+          final info = await _service.getFileInfo('${syncRoot}manifest.json');
+          if (info != null) {
+            if (state.lastManifestEtag != info.eTag ||
+                state.lastManifestMtime != info.mTime) {
+              state.lastManifestEtag = info.eTag;
+              state.lastManifestMtime = info.mTime;
+              manifestMetaChanged = true;
+            }
+          }
+        } on Object {
+          // 读取清单元信息失败不影响同步提交。
         }
-      } on Object {
-        // 读取清单元信息失败不影响同步提交。
       }
-      state.lastSyncAt = now;
-      state.conflicts.addAll(session.newConflicts);
-      if (state.conflicts.length > _maxConflictLog) {
-        state.conflicts.removeRange(
-          0,
-          state.conflicts.length - _maxConflictLog,
-        );
+      if (hasSyncChanges ||
+          needsDeviceHeartbeat ||
+          manifestMetaChanged ||
+          state.lastSyncAt == null) {
+        state.lastSyncAt = now;
+        state.conflicts.addAll(session.newConflicts);
+        if (state.conflicts.length > _maxConflictLog) {
+          state.conflicts.removeRange(
+            0,
+            state.conflicts.length - _maxConflictLog,
+          );
+        }
+        await _saveState(state);
       }
-      await _saveState(state);
       stateCommitted = true;
       await session.pendingWrites.clearCompleted();
 
@@ -1811,6 +1987,9 @@ class WebDavFolderSyncEngine {
 
     for (final shard in sortedShards) {
       final shardIds = byShard[shard]!;
+      // 整理前总是重新拉取最新分片，避免用本轮早期缓存的旧分片覆盖其它设备刚整理完的内容。
+      session.loadedShards.remove(shard);
+      session.remoteShards.remove(shard);
       Map<String, ({String raw, SyncNoteFile record})> existingShard;
       try {
         existingShard = await session.ensureShardLoaded(shard);
@@ -1855,16 +2034,16 @@ class WebDavFolderSyncEngine {
       }
 
       if (shardChanged) {
-        final gzBytes = gzip.encode(
-          utf8.encode(
-            jsonEncode(<String, dynamic>{
-              'protocol': protocolVersion,
-              'updatedAt': now.toUtc().toIso8601String(),
-              'notes': <String, dynamic>{
-                for (final e in mergedShard.entries)
-                  e.key: jsonDecode(e.value.raw),
-              },
-            }),
+        final rawNotes = <String, String>{
+          for (final e in mergedShard.entries) e.key: e.value.raw,
+        };
+        final gzBytes = await Isolate.run(
+          () => _encodeCompactedShardGzip(
+            (
+              protocol: protocolVersion,
+              updatedAtIso: now.toUtc().toIso8601String(),
+              rawNotes: rawNotes,
+            ),
           ),
         );
         try {
@@ -2262,8 +2441,7 @@ class _SyncSession {
       remoteShards =
       <String, Map<String, ({String raw, SyncNoteFile record})>>{};
   final Set<String> loadedShards = <String>{};
-  final Map<String, Map<String, List<int>>> extractedBundles =
-      <String, Map<String, List<int>>>{};
+  final Set<String> extractedBundleNames = <String>{};
   Map<String, ({String raw, SyncNoteFile record})>? remoteSnapshot;
   bool remoteSnapshotLoaded = false;
 
@@ -2627,6 +2805,12 @@ class _SyncSession {
       entry,
       previousBody:
           (previous?.fromIndividualFile ?? false) ? previous!.raw : null,
+      expectedPreviousEntry: previous != null &&
+              !previous.fromIndividualFile &&
+              remote != null &&
+              !remote.deleted
+          ? remote
+          : null,
     );
     manifestNotes[id] = entry;
     state.notes[id] = SyncBase(
@@ -2887,12 +3071,13 @@ class _SyncSession {
             stage: '正在打包上传附件...',
           ),
         );
-        final archive = Archive();
-        for (final item in chunk) {
-          final bytes = await File(item.resolvedPath).readAsBytes();
-          archive.addFile(ArchiveFile(item.name, bytes.length, bytes));
-        }
-        final zipBytes = ZipEncoder().encode(archive)!;
+        final zipItems = <({String name, String resolvedPath})>[
+          for (final item in chunk)
+            (name: item.name, resolvedPath: item.resolvedPath),
+        ];
+        final zipBytes = await Isolate.run(
+          () => _encodeAssetBundleZip(zipItems),
+        );
         final bundleName = 'bundle_${stamp}_$chunkIdx.zip';
         await service.uploadBinaryFile(
           '${syncRoot}asset_bundles/$bundleName',
@@ -3134,47 +3319,76 @@ class _SyncSession {
               assetsUnavailable++;
               continue;
             }
-            List<int>? bytes;
             final bundleName = asset.bundle;
             if (bundleName != null &&
                 bundleName.isNotEmpty &&
-                _isPathSegment(bundleName)) {
-              if (!extractedBundles.containsKey(bundleName)) {
+                _isPathSegment(bundleName) &&
+                !extractedBundleNames.contains(bundleName)) {
+              try {
+                final zipBytes = await service.downloadBinaryFile(
+                  '${syncRoot}asset_bundles/$bundleName',
+                );
+                final payload = zipBytes is Uint8List
+                    ? zipBytes
+                    : Uint8List.fromList(zipBytes);
+                await Isolate.run(
+                  () => _extractAssetBundleToDir(
+                    (
+                      zipBytes: payload,
+                      targetDir: imagesDir.path,
+                    ),
+                  ),
+                );
+                extractedBundleNames.add(bundleName);
+              } on WebDavException catch (error) {
+                if (error.statusCode == HttpStatus.notFound) {
+                  extractedBundleNames.add(bundleName);
+                } else {
+                  rethrow;
+                }
+              } on Object {
+                extractedBundleNames.add(bundleName);
+              }
+            }
+
+            // 附件包直写磁盘后先校验本地文件；若包里没有该附件，流式下载单个文件到临时路径再校验改名。
+            var satisfiedFromDisk = false;
+            if (await localFile.exists() &&
+                await localFile.length() == asset.size) {
+              final digest = await sha1.bind(localFile.openRead()).first;
+              if (asset.name.startsWith(digest.toString().substring(0, 24))) {
+                satisfiedFromDisk = true;
+              }
+            }
+            if (!satisfiedFromDisk) {
+              final tmpFile = File(
+                '$localPath.sync.tmp.${DateTime.now().microsecondsSinceEpoch}',
+              );
+              try {
+                await service.downloadFileToPath(
+                  '$_assetsDir${asset.name}',
+                  tmpFile.path,
+                );
+                final downloadedSize = await tmpFile.length();
+                final digest = await sha1.bind(tmpFile.openRead()).first;
+                if (downloadedSize != asset.size ||
+                    !asset.name.startsWith(
+                      digest.toString().substring(0, 24),
+                    )) {
+                  throw StateError('远端附件校验失败：${asset.name}');
+                }
+                await tmpFile.rename(localPath);
+              } on Object {
                 try {
-                  final zipBytes = await service.downloadBinaryFile(
-                    '${syncRoot}asset_bundles/$bundleName',
-                  );
-                  final archive = ZipDecoder().decodeBytes(zipBytes);
-                  final entries = <String, List<int>>{};
-                  for (final file in archive) {
-                    if (file.isFile) {
-                      entries[p.basename(file.name)] =
-                          List<int>.from(file.content as List<int>);
-                    }
-                  }
-                  extractedBundles[bundleName] = entries;
-                } on WebDavException catch (error) {
-                  if (error.statusCode == HttpStatus.notFound) {
-                    extractedBundles[bundleName] = const <String, List<int>>{};
-                  } else {
-                    rethrow;
+                  if (await tmpFile.exists()) {
+                    await tmpFile.delete();
                   }
                 } on Object {
-                  extractedBundles[bundleName] = const <String, List<int>>{};
+                  // 忽略临时文件清理失败。
                 }
+                rethrow;
               }
-              bytes = extractedBundles[bundleName]?[asset.name];
             }
-            bytes ??= await service.downloadBinaryFile(
-              '$_assetsDir${asset.name}',
-            );
-            if (bytes.length != asset.size ||
-                !asset.name.startsWith(
-                  sha1.convert(bytes).toString().substring(0, 24),
-                )) {
-              throw StateError('远端附件校验失败：${asset.name}');
-            }
-            await localFile.writeAsBytes(bytes, flush: true);
           }
           content = content.replaceAll(asset.ref, toLocalFileUri(localPath));
         } on WebDavException catch (error) {

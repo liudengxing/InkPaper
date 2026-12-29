@@ -32,6 +32,8 @@ import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/webdav_auto_sync_scheduler.dart';
+import 'package:inkpaper/services/webdav_folder_sync.dart';
+import 'package:inkpaper/services/webdav_service.dart';
 import 'package:inkpaper/state/app_lock_controller.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
@@ -133,7 +135,11 @@ class _DesktopShellState extends State<DesktopShell>
         DesktopTagIndexController(fetchVisibleNotes: _fetchVisibleNotes);
     _lastZenMode = _layout.zenMode;
     _layout.addListener(_onLayoutChanged);
-    _autoSyncScheduler = WebDavAutoSyncScheduler(onSync: _handleAutoSync);
+    _autoSyncScheduler = WebDavAutoSyncScheduler(
+      onSync: _handleAutoSync,
+      maxBackoffRetries: 8,
+      isPermanentError: _isPermanentWebDavSyncError,
+    );
     _autoSyncScheduler.addListener(_onSchedulerChanged);
     WidgetsBinding.instance.addObserver(this);
     HardwareKeyboard.instance.addHandler(_handleGlobalShortcutKey);
@@ -306,6 +312,17 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
+  static bool _isPermanentWebDavSyncError(Object error) {
+    if (error is WebDavSyncProtocolException) {
+      return true;
+    }
+    if (error is WebDavException) {
+      final status = error.statusCode;
+      return status == 401 || status == 403;
+    }
+    return false;
+  }
+
   Future<void> _handleAutoSync(SyncTrigger trigger) async {
     try {
       if (!mounted) {
@@ -316,11 +333,15 @@ class _DesktopShellState extends State<DesktopShell>
         try {
           final stats = await provider.syncWithWebDav();
           if (stats != null && stats.rateLimited) {
+            final resumeAt = provider.webDavRateLimitResumeAt ??
+                DateTime.now().add(AppProvider.webDavRateLimitCooldown);
+            _autoSyncScheduler.pauseUntil(resumeAt);
             return;
           }
           if (stats != null && stats.errors > 0) {
             throw StateError('WebDAV 同步完成但包含 ${stats.errors} 个错误');
           }
+          _autoSyncScheduler.clearPause();
         } on WebDavV2SetupRequired catch (error) {
           if (trigger == SyncTrigger.manual && mounted) {
             SnackBarUtils.showWarning(context, error.message);

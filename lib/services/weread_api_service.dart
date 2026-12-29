@@ -135,56 +135,76 @@ class WeReadApiService {
   /// 点标签一条都没有」）。抛错后 sync 记 failure、不推水位，下一轮整本重试；
   /// 已导入的部分靠笔记 id 幂等去重，不会重复。
   Future<WeReadBookNotes> fetchBookNotes(String bookId) async {
-    final highlights = <WeReadHighlight>[];
-    final reviews = <WeReadReview>[];
-    final chapters = <WeReadChapter>[];
-
-    try {
-      final data = await _post('/book/bookmarklist', {'bookId': bookId});
-      final rawUpdated = data['updated'];
-      if (rawUpdated is List) {
-        for (final raw in rawUpdated) {
-          if (raw is! Map) {
-            continue;
+    Future<({List<WeReadHighlight> highlights, List<WeReadChapter> chapters})>
+        fetchBookmarks() async {
+      final highlights = <WeReadHighlight>[];
+      final chapters = <WeReadChapter>[];
+      try {
+        final data = await _post('/book/bookmarklist', {'bookId': bookId});
+        final rawUpdated = data['updated'];
+        if (rawUpdated is List) {
+          for (final raw in rawUpdated) {
+            if (raw is! Map) {
+              continue;
+            }
+            final highlight = WeReadHighlight.fromJson(
+              Map<String, dynamic>.from(raw),
+            );
+            if (highlight.bookmarkId.isEmpty || highlight.text.trim().isEmpty) {
+              continue;
+            }
+            highlights.add(highlight);
           }
-          final highlight = WeReadHighlight.fromJson(
-            Map<String, dynamic>.from(raw),
-          );
-          if (highlight.bookmarkId.isEmpty || highlight.text.trim().isEmpty) {
-            continue;
-          }
-          highlights.add(highlight);
         }
-      }
-      final rawChapters = data['chapters'];
-      if (rawChapters is List) {
-        for (final raw in rawChapters) {
-          if (raw is! Map) {
-            continue;
+        final rawChapters = data['chapters'];
+        if (rawChapters is List) {
+          for (final raw in rawChapters) {
+            if (raw is! Map) {
+              continue;
+            }
+            chapters.add(
+              WeReadChapter.fromJson(Map<String, dynamic>.from(raw)),
+            );
           }
-          chapters.add(
-            WeReadChapter.fromJson(Map<String, dynamic>.from(raw)),
-          );
         }
+      } on Object catch (error) {
+        _logger.warning('划线与章节拉取失败: $bookId', data: {'error': '$error'});
+        // 不吞：半份数据 + 推进水位 = 永久丢数据，见方法注释。
+        rethrow;
       }
-    } on Object catch (error) {
-      _logger.warning('划线与章节拉取失败: $bookId', data: {'error': '$error'});
-      // 不吞：半份数据 + 推进水位 = 永久丢数据，见方法注释。
-      rethrow;
+      return (highlights: highlights, chapters: chapters);
     }
 
-    try {
-      reviews.addAll(await _fetchBookReviews(bookId));
-    } on Object catch (error) {
-      _logger.warning('想法拉取失败: $bookId', data: {'error': '$error'});
-      rethrow;
+    Future<List<WeReadReview>> fetchReviews() async {
+      try {
+        return await _fetchBookReviews(bookId);
+      } on Object catch (error) {
+        _logger.warning('想法拉取失败: $bookId', data: {'error': '$error'});
+        rethrow;
+      }
     }
+
+    final bookmarksFuture = fetchBookmarks();
+    final reviewsFuture = fetchReviews();
+    // 并发拉取两条独立接口，同时挂载错误监听避免一个先失败时另一个变成未捕获异常。
+    unawaited(
+      bookmarksFuture.catchError(
+        (Object _) => (
+          highlights: const <WeReadHighlight>[],
+          chapters: const <WeReadChapter>[],
+        ),
+      ),
+    );
+    unawaited(reviewsFuture.catchError((Object _) => const <WeReadReview>[]));
+
+    final bookmarks = await bookmarksFuture;
+    final reviews = await reviewsFuture;
 
     return WeReadBookNotes(
       bookId: bookId,
-      highlights: highlights,
+      highlights: bookmarks.highlights,
       reviews: reviews,
-      chapters: chapters,
+      chapters: bookmarks.chapters,
     );
   }
 

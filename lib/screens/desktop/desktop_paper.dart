@@ -7,6 +7,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -164,16 +165,27 @@ Future<T?> showDesktopPaperMenu<T>({
     );
   }
 
+  final isGlass = DesktopTokens.isLiquidGlass(context);
   return showMenu<T>(
     context: context,
     position: position,
-    color: DesktopTokens.elevatedSurface(context),
+    color: isGlass
+        ? Colors.white.withValues(alpha: 0.90)
+        : DesktopTokens.elevatedSurface(context),
     surfaceTintColor: Colors.transparent,
-    shadowColor: Theme.of(context).colorScheme.shadow.withValues(alpha: 0.08),
-    elevation: 6,
+    shadowColor: isGlass
+        ? const Color(0xFF0E2235).withValues(alpha: 0.18)
+        : Theme.of(context).colorScheme.shadow.withValues(alpha: 0.08),
+    elevation: isGlass ? 12 : 6,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(10),
-      side: BorderSide(color: DesktopTokens.noteCardBorder(context)),
+      borderRadius: BorderRadius.circular(
+        isGlass ? DesktopLiquidGlassTokens.menuRadius : 10,
+      ),
+      side: BorderSide(
+        color: isGlass
+            ? Colors.white.withValues(alpha: 0.92)
+            : DesktopTokens.noteCardBorder(context),
+      ),
     ),
     constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
     items: [
@@ -348,69 +360,83 @@ class DesktopTagPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
-    final borderRadius = BorderRadius.circular(6);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final borderRadius = BorderRadius.circular(
+      isGlass ? DesktopLiquidGlassTokens.pillRadius : 6,
+    );
     return MouseRegion(
       cursor:
           onTap == null ? SystemMouseCursors.basic : SystemMouseCursors.click,
-      child: Material(
-        color: DesktopTokens.tagPillBg(context),
-        borderRadius: borderRadius,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          hoverColor: accent.withValues(alpha: 0.10),
+      child: DecoratedBox(
+        decoration: isGlass
+            ? BoxDecoration(
+                borderRadius: borderRadius,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  width: 0.8,
+                ),
+              )
+            : const BoxDecoration(),
+        child: Material(
+          color: DesktopTokens.tagPillBg(context),
           borderRadius: borderRadius,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 24),
-            child: Padding(
-              padding: EdgeInsets.only(
-                left: 8,
-                right: onRemove == null ? 8 : 3,
-                top: 3,
-                bottom: 3,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.3,
-                      fontWeight: FontWeight.w500,
-                      color: accent,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: accent.withValues(alpha: 0.10),
+            borderRadius: borderRadius,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 24),
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: isGlass ? 10 : 8,
+                  right: onRemove == null ? (isGlass ? 10 : 8) : 3,
+                  top: 3,
+                  bottom: 3,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.3,
+                        fontWeight: FontWeight.w500,
+                        color: accent,
+                      ),
                     ),
-                  ),
-                  if (onRemove != null)
-                    MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: Semantics(
-                        button: true,
-                        label: '移除标签 $label',
-                        child: Material(
-                          color: Colors.transparent,
-                          borderRadius: BorderRadius.circular(4),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: onRemove,
-                            hoverColor: accent.withValues(alpha: 0.12),
+                    if (onRemove != null)
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Semantics(
+                          button: true,
+                          label: '移除标签 $label',
+                          child: Material(
+                            color: Colors.transparent,
                             borderRadius: BorderRadius.circular(4),
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: Center(
-                                child: SettingsIcon(
-                                  SettingsGlyph.close,
-                                  size: 11,
-                                  color: accent.withValues(alpha: 0.72),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: onRemove,
+                              hoverColor: accent.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(4),
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: Center(
+                                  child: SettingsIcon(
+                                    SettingsGlyph.close,
+                                    size: 11,
+                                    color: accent.withValues(alpha: 0.72),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

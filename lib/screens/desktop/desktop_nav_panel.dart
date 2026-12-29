@@ -138,8 +138,10 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
     final onSelectView = widget.onSelectView;
     final onOpenSettings = widget.onOpenSettings;
 
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+
     return Material(
-      color: DesktopTokens.navSurface(context),
+      color: isGlass ? Colors.transparent : DesktopTokens.navSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -753,7 +755,59 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
     final isSelected = selected;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final iconColor = isSelected ? accent : DesktopTokens.icon(context);
+    final radius = BorderRadius.circular(isGlass ? 12 : 8);
+
+    final innerRow = SizedBox(
+      height: DesktopTokens.navItemHeight,
+      // 收起/展开共用同一套左缘几何：8 (容器) + 4 (padding) + 2.5 (竖线) + 8.5 (间距) = 23.0，
+      // 18px 图标跨越 x = 23..41，精确居中于 navCollapsedWidth = 64 的 32.0px 处。
+      child: Padding(
+        padding: EdgeInsets.only(left: 4, right: collapsed ? 4 : 10),
+        child: Row(
+          children: [
+            Container(
+              width: 2.5,
+              margin: const EdgeInsets.symmetric(vertical: 7),
+              decoration: BoxDecoration(
+                color: isSelected && !isGlass ? accent : Colors.transparent,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 8.5),
+            SettingsIcon(
+              glyph,
+              size: DesktopTokens.navIconSize,
+              color: iconColor,
+            ),
+            if (!collapsed) ...[
+              const SizedBox(width: DesktopTokens.navIconGap),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: DesktopText.navItem(
+                    context,
+                    selected: isSelected,
+                  ),
+                ),
+              ),
+              if (trailing != null)
+                Text(
+                  trailing!,
+                  style: DesktopText.rowMeta(context).copyWith(
+                    color: isSelected
+                        ? accent.withValues(alpha: 0.85)
+                        : SettingsPalette.value(context),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
 
     final content = MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -761,65 +815,50 @@ class _NavItem extends StatelessWidget {
         button: true,
         selected: isSelected,
         label: label,
-        child: Material(
-          color: isSelected
-              ? DesktopTokens.selectedWash(context)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            hoverColor: DesktopTokens.hover(context),
-            focusColor: accent.withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              height: DesktopTokens.navItemHeight,
-              // 收起/展开共用同一套左缘几何：8 (容器) + 4 (padding) + 2.5 (竖线) + 8.5 (间距) = 23.0，
-              // 18px 图标跨越 x = 23..41，精确居中于 navCollapsedWidth = 64 的 32.0px 处。
-              child: Padding(
-                padding: EdgeInsets.only(left: 4, right: collapsed ? 4 : 10),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 2.5,
-                      margin: const EdgeInsets.symmetric(vertical: 7),
-                      decoration: BoxDecoration(
-                        color: isSelected ? accent : Colors.transparent,
-                        borderRadius: BorderRadius.circular(2),
+        child: DecoratedBox(
+          decoration: isGlass && isSelected
+              ? BoxDecoration(
+                  borderRadius: radius,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Color.alphaBlend(
+                        accent.withValues(alpha: 0.14),
+                        Colors.white.withValues(alpha: 0.88),
                       ),
-                    ),
-                    const SizedBox(width: 8.5),
-                    SettingsIcon(
-                      glyph,
-                      size: DesktopTokens.navIconSize,
-                      color: iconColor,
-                    ),
-                    if (!collapsed) ...[
-                      const SizedBox(width: DesktopTokens.navIconGap),
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesktopText.navItem(
-                            context,
-                            selected: isSelected,
-                          ),
-                        ),
+                      Color.alphaBlend(
+                        accent.withValues(alpha: 0.18),
+                        Colors.white.withValues(alpha: 0.68),
                       ),
-                      if (trailing != null)
-                        Text(
-                          trailing!,
-                          style: DesktopText.rowMeta(context).copyWith(
-                            color: isSelected
-                                ? accent.withValues(alpha: 0.85)
-                                : SettingsPalette.value(context),
-                          ),
-                        ),
                     ],
+                  ),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.90),
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.14),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
                   ],
-                ),
-              ),
+                )
+              : const BoxDecoration(),
+          child: Material(
+            color: isGlass
+                ? Colors.transparent
+                : (isSelected
+                    ? DesktopTokens.selectedWash(context)
+                    : Colors.transparent),
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              hoverColor: DesktopTokens.hover(context),
+              focusColor: accent.withValues(alpha: 0.10),
+              borderRadius: radius,
+              child: innerRow,
             ),
           ),
         ),

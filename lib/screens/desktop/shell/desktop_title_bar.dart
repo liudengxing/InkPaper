@@ -19,9 +19,11 @@
 // ============================================================================
 
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart' show kPrimaryButton, PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -51,7 +53,7 @@ enum DesktopTitleSyncState {
   error,
 }
 
-/// 顶栏三态外观快捷切换项。
+/// 顶栏外观快捷切换项。
 enum DesktopAppearance {
   /// 素白（浅色冷中性）。
   cleanWhite('素白'),
@@ -60,7 +62,10 @@ enum DesktopAppearance {
   warmPaper('暖纸'),
 
   /// 墨夜（深色模式）。
-  dark('墨夜');
+  dark('墨夜'),
+
+  /// 液态玻璃（iOS 26 / macOS 风格通透悬浮磨砂玻璃）。
+  liquidGlass('液态玻璃');
 
   const DesktopAppearance(this.label);
 
@@ -167,21 +172,42 @@ class DesktopTitleBar extends StatelessWidget {
               kDesktopCommandBoxMinWidth,
               kDesktopCommandBoxMaxWidth,
             );
+            final isGlass = DesktopTokens.isLiquidGlass(context);
+            final titleBg = Container(
+              height: kDesktopTitleBarHeight,
+              decoration: BoxDecoration(
+                color: DesktopTokens.navSurface(context),
+                gradient: isGlass
+                    ? LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: <Color>[
+                          Colors.white.withValues(alpha: 0.68),
+                          Colors.white.withValues(alpha: 0.44),
+                        ],
+                      )
+                    : null,
+                border: Border(
+                  bottom: BorderSide(
+                    color: isGlass
+                        ? Colors.white.withValues(alpha: 0.72)
+                        : DesktopTokens.hairline(context),
+                  ),
+                ),
+              ),
+            );
             return Stack(
               children: <Widget>[
-                // 背景层：与导航栏统一的 navSurface 纸面 + 底部发丝线。
+                // 背景层：普通皮肤用 navSurface 纸面 + 发丝线；液态玻璃叠 BackdropFilter + 顶边高光。
                 Positioned.fill(
-                  child: Container(
-                    height: kDesktopTitleBarHeight,
-                    decoration: BoxDecoration(
-                      color: DesktopTokens.navSurface(context),
-                      border: Border(
-                        bottom: BorderSide(
-                          color: DesktopTokens.hairline(context),
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: isGlass
+                      ? ClipRect(
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
+                            child: titleBg,
+                          ),
+                        )
+                      : titleBg,
                 ),
                 // 拖动 / 双击层：位于控件之下，Listener 在按下瞬间触发拖动，
                 // 不受手势竞技场约 18px slop 阈值影响，双击第二击不重复进入拖动。
@@ -798,9 +824,16 @@ class _HoverSurfaceState extends State<_HoverSurface> {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final baseColor = DesktopTokens.noteCardSurface(context);
-    final bgColor =
-        _hovered ? Color.alphaBlend(widget.hoverColor, baseColor) : baseColor;
+    final bgColor = _hovered
+        ? (isGlass
+            ? DesktopLiquidGlassTokens.noteCardHoverSurface
+            : Color.alphaBlend(widget.hoverColor, baseColor))
+        : baseColor;
+    final radius = BorderRadius.circular(
+      isGlass ? DesktopLiquidGlassTokens.pillRadius : 8,
+    );
     return Semantics(
       label: widget.semantics,
       button: true,
@@ -812,13 +845,35 @@ class _HoverSurfaceState extends State<_HoverSurface> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 100),
+            duration: const Duration(milliseconds: 120),
             decoration: BoxDecoration(
               color: bgColor,
-              borderRadius: BorderRadius.circular(8),
+              gradient: isGlass
+                  ? LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: <Color>[
+                        Colors.white.withValues(alpha: _hovered ? 0.92 : 0.78),
+                        Colors.white.withValues(alpha: _hovered ? 0.76 : 0.56),
+                      ],
+                    )
+                  : null,
+              borderRadius: radius,
               border: Border.all(
-                color: DesktopTokens.noteCardBorder(context),
+                color: isGlass
+                    ? Colors.white.withValues(alpha: _hovered ? 0.96 : 0.84)
+                    : DesktopTokens.noteCardBorder(context),
               ),
+              boxShadow: isGlass
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFF102030)
+                            .withValues(alpha: _hovered ? 0.10 : 0.06),
+                        blurRadius: _hovered ? 14 : 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
             ),
             child: widget.child,
           ),

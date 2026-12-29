@@ -14,6 +14,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -353,32 +354,46 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final inner = Padding(
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildSearchRow(context),
+          if (_showReplace) _buildReplaceRow(context),
+        ],
+      ),
+    );
     return Focus(
       focusNode: _barFocus,
       onKeyEvent: _onKeyEvent,
-      child: Container(
+      child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
-        decoration: BoxDecoration(
-          color: scheme.surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: SettingsPalette.divider(context)),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: scheme.onSurface.withValues(alpha: 0.10),
-              blurRadius: 20,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            _buildSearchRow(context),
-            if (_showReplace) _buildReplaceRow(context),
-          ],
-        ),
+        child: isGlass
+            ? LiquidGlassSurface(
+                borderRadius: DesktopLiquidGlassTokens.menuRadius,
+                blurSigma: 26,
+                tintColor: DesktopLiquidGlassTokens.elevatedSurface,
+                shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+                child: inner,
+              )
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: SettingsPalette.divider(context)),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: scheme.onSurface.withValues(alpha: 0.10),
+                      blurRadius: 20,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: inner,
+              ),
       ),
     );
   }

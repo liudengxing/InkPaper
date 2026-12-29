@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_editor_connector.dart';
@@ -92,12 +93,29 @@ class DesktopShellBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final layout = context.watch<DesktopLayoutController>();
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     // 壳层主体只关心是否切出 notes 视图（决定右栏放编辑器还是功能面板）；
     // 选笔记、草稿态等变化由下方 Consumer 与各 Connector 自行订阅刷新。
     final workspaceView =
         context.select<DesktopWorkspaceController, DesktopWorkspaceView>(
       (w) => w.view,
     );
+
+    Widget wrapGlassPane({
+      required Widget child,
+      required Color tintColor,
+      double blurSigma = 22,
+    }) {
+      if (!isGlass) {
+        return child;
+      }
+      return LiquidGlassSurface(
+        tintColor: tintColor,
+        blurSigma: blurSigma,
+        child: child,
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -111,70 +129,101 @@ class DesktopShellBody extends StatelessWidget {
         final listWidth =
             compact ? 260.0 : (collapsed ? 270.0 : layout.listWidth);
 
-        final editor = DesktopEditorConnector(
-          editorKey: editorKey,
-          onCreated: onEditorCreated,
-          onDeleted: onEditorDeleted,
-          onCancelDraft: onCancelDraft,
-          onTagTap: onTagTap,
-          viewMode: layout.viewMode,
-          onViewModeChanged: layout.setViewMode,
-          zenMode: zen,
-          onToggleZenMode: onToggleZenMode,
-          onOpenVoiceModelSettings: onOpenVoiceModelSettings,
-          dirtyNotifier: editorDirtyNotifier,
-          onSelectTab: onSelectTab,
-          onCloseTab: onCloseTab,
-          onCloseOthers: onCloseOthers,
-          onCloseAll: onCloseAll,
+        final editor = wrapGlassPane(
+          tintColor: DesktopLiquidGlassTokens.paperSurface,
+          blurSigma: 20,
+          child: DesktopEditorConnector(
+            editorKey: editorKey,
+            onCreated: onEditorCreated,
+            onDeleted: onEditorDeleted,
+            onCancelDraft: onCancelDraft,
+            onTagTap: onTagTap,
+            viewMode: layout.viewMode,
+            onViewModeChanged: layout.setViewMode,
+            zenMode: zen,
+            onToggleZenMode: onToggleZenMode,
+            onOpenVoiceModelSettings: onOpenVoiceModelSettings,
+            dirtyNotifier: editorDirtyNotifier,
+            onSelectTab: onSelectTab,
+            onCloseTab: onCloseTab,
+            onCloseOthers: onCloseOthers,
+            onCloseAll: onCloseAll,
+          ),
         );
 
         // 禅模式：只留编辑区；导航 / 列表 / 分隔线全部收起，编辑区面板内部居中限宽。
         if (zen) {
-          return editor;
+          return isGlass
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                  child: editor,
+                )
+              : editor;
         }
 
         final nav = SizedBox(
           width: navWidth,
-          child: DesktopNavConnector(
-            collapsed: collapsed,
-            webDavSyncing: syncing,
-            trashCount: trashCount,
-            conflictCount: conflictCount,
-            onNewNote: onNewNote,
-            onSelectSection: onSelectSection,
-            onSelectView: onSelectView,
-            onSelectTag: onSelectTag,
-            onTagContextMenu: onTagContextMenu,
-            onOpenSettings: onOpenSettings,
-            onSyncNow: onSyncNow,
-            onOpenWebDav: onOpenWebDav,
+          child: wrapGlassPane(
+            tintColor: DesktopLiquidGlassTokens.navSurface,
+            blurSigma: 24,
+            child: DesktopNavConnector(
+              collapsed: collapsed,
+              webDavSyncing: syncing,
+              trashCount: trashCount,
+              conflictCount: conflictCount,
+              onNewNote: onNewNote,
+              onSelectSection: onSelectSection,
+              onSelectView: onSelectView,
+              onSelectTag: onSelectTag,
+              onTagContextMenu: onTagContextMenu,
+              onOpenSettings: onOpenSettings,
+              onSyncNow: onSyncNow,
+              onOpenWebDav: onOpenWebDav,
+            ),
           ),
         );
 
         // 待办中心 / 最近删除 / 随机漫步 / AI 洞察 / 问笔记 / 冲突 / 远端回收站：
         // 左栏常驻，右侧主工作区直接渲染，不再全屏路由盖住导航。
         if (workspaceView != DesktopWorkspaceView.notes) {
-          return Row(
+          final framedWorkspace = wrapGlassPane(
+            tintColor: DesktopLiquidGlassTokens.paperSurface,
+            blurSigma: 20,
+            child: workspacePanel,
+          );
+          final row = Row(
             children: [
               nav,
-              _paneHairline(context),
-              Expanded(child: workspacePanel),
+              if (isGlass)
+                const SizedBox(width: 10)
+              else
+                _paneHairline(context),
+              Expanded(child: framedWorkspace),
             ],
           );
+          return isGlass
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                  child: row,
+                )
+              : row;
         }
 
         final list = SizedBox(
           width: listWidth,
-          child: DesktopNoteListConnector(
-            searchController: searchController,
-            searchFocusNode: searchFocusNode,
-            onSelect: onSelectNote,
-            onContextMenu: onNoteContextMenu,
-            onOpenInNewTab: onOpenInNewTab,
-            onNewNote: onNewNote,
-            onLoadMore: onLoadMore,
-            onRefresh: onRefresh,
+          child: wrapGlassPane(
+            tintColor: DesktopLiquidGlassTokens.listSurface,
+            blurSigma: 18,
+            child: DesktopNoteListConnector(
+              searchController: searchController,
+              searchFocusNode: searchFocusNode,
+              onSelect: onSelectNote,
+              onContextMenu: onNoteContextMenu,
+              onOpenInNewTab: onOpenInNewTab,
+              onNewNote: onNewNote,
+              onLoadMore: onLoadMore,
+              onRefresh: onRefresh,
+            ),
           ),
         );
 
@@ -183,43 +232,58 @@ class DesktopShellBody extends StatelessWidget {
             builder: (context, workspace, _) {
               final editing =
                   workspace.creatingDraft || workspace.selectedNoteId != null;
-              return Row(
+              final row = Row(
                 children: [
                   nav,
-                  _paneHairline(context),
+                  if (isGlass)
+                    const SizedBox(width: 10)
+                  else
+                    _paneHairline(context),
                   Expanded(child: editing ? editor : list),
                 ],
               );
+              return isGlass
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                      child: row,
+                    )
+                  : row;
             },
           );
         }
 
-        // 导航展开时才允许拖拽改宽；折叠成图标栏 / 窄两栏时保持发丝线。
+        // 导航展开时才允许拖拽改宽；折叠成图标栏 / 窄两栏时保持发丝线（液态玻璃用悬浮间距）。
         // 拖拽过程中仅更新内存态，松手时一次性落盘，避免高频 SharedPreferences 写盘。
         final navDivider = collapsed
-            ? _paneHairline(context)
-            : DesktopResizableDivider(
-                currentWidth: layout.navWidth,
-                minWidth: kDesktopNavWidthMin,
-                maxWidth: kDesktopNavWidthMax,
-                defaultWidth: kDesktopNavWidthDefault,
-                onChanged: (w) => layout.setNavWidth(w, persist: false),
-                onDragEnd: layout.flushWidthPersistence,
-                onReset: () => layout.setNavWidth(kDesktopNavWidthDefault),
+            ? (isGlass ? const SizedBox(width: 10) : _paneHairline(context))
+            : Padding(
+                padding: EdgeInsets.symmetric(horizontal: isGlass ? 2.5 : 0),
+                child: DesktopResizableDivider(
+                  currentWidth: layout.navWidth,
+                  minWidth: kDesktopNavWidthMin,
+                  maxWidth: kDesktopNavWidthMax,
+                  defaultWidth: kDesktopNavWidthDefault,
+                  onChanged: (w) => layout.setNavWidth(w, persist: false),
+                  onDragEnd: layout.flushWidthPersistence,
+                  onReset: () => layout.setNavWidth(kDesktopNavWidthDefault),
+                ),
               );
         final listDivider = collapsed
-            ? _paneHairline(context)
-            : DesktopResizableDivider(
-                currentWidth: layout.listWidth,
-                minWidth: kDesktopListWidthMin,
-                maxWidth: kDesktopListWidthMax,
-                defaultWidth: kDesktopListWidthDefault,
-                onChanged: (w) => layout.setListWidth(w, persist: false),
-                onDragEnd: layout.flushWidthPersistence,
-                onReset: () => layout.setListWidth(kDesktopListWidthDefault),
+            ? (isGlass ? const SizedBox(width: 10) : _paneHairline(context))
+            : Padding(
+                padding: EdgeInsets.symmetric(horizontal: isGlass ? 2.5 : 0),
+                child: DesktopResizableDivider(
+                  currentWidth: layout.listWidth,
+                  minWidth: kDesktopListWidthMin,
+                  maxWidth: kDesktopListWidthMax,
+                  defaultWidth: kDesktopListWidthDefault,
+                  onChanged: (w) => layout.setListWidth(w, persist: false),
+                  onDragEnd: layout.flushWidthPersistence,
+                  onReset: () => layout.setListWidth(kDesktopListWidthDefault),
+                ),
               );
 
-        return Row(
+        final row = Row(
           children: [
             nav,
             navDivider,
@@ -228,6 +292,12 @@ class DesktopShellBody extends StatelessWidget {
             Expanded(child: editor),
           ],
         );
+        return isGlass
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                child: row,
+              )
+            : row;
       },
     );
   }

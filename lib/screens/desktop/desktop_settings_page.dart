@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_settings_destinations.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
@@ -100,50 +101,73 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final groups = buildDesktopSettingsGroups(context);
 
     return ColoredBox(
       key: const Key('desktop-settings-page'),
-      color: colors.surface,
+      color: isGlass ? Colors.transparent : colors.surface,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final railWidth = constraints.maxWidth < 980
               ? DesktopSettingsPage.compactRailWidth
               : DesktopSettingsPage.railWidth;
+          final rail = SizedBox(
+            width: railWidth,
+            child: _SettingsRail(
+              groups: groups,
+              selectedLocation: _selectedLocation,
+              onSelect: _selectLocation,
+              onExit: widget.onExit,
+            ),
+          );
+          final content = ColoredBox(
+            key: const Key('desktop-settings-content'),
+            color: isGlass ? Colors.transparent : colors.surface,
+            child: SettingsDesktopScope(
+              openLocation: _openLocation,
+              closeCurrent: _closeCurrent,
+              child: Navigator(
+                key: _paneNavKey,
+                onGenerateRoute: (settings) => MaterialPageRoute<void>(
+                  settings: settings,
+                  builder: (_) =>
+                      buildDesktopSettingsDestination(_selectedLocation),
+                ),
+              ),
+            ),
+          );
+          if (isGlass) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LiquidGlassSurface(
+                    blurSigma: 24,
+                    child: rail,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: LiquidGlassSurface(
+                      tintColor: DesktopLiquidGlassTokens.paperSurface,
+                      blurSigma: 20,
+                      child: content,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(
-                width: railWidth,
-                child: _SettingsRail(
-                  groups: groups,
-                  selectedLocation: _selectedLocation,
-                  onSelect: _selectLocation,
-                  onExit: widget.onExit,
-                ),
-              ),
+              rail,
               Container(
                 width: 1,
                 color: DesktopTokens.hairline(context),
               ),
-              Expanded(
-                child: ColoredBox(
-                  key: const Key('desktop-settings-content'),
-                  color: colors.surface,
-                  child: SettingsDesktopScope(
-                    openLocation: _openLocation,
-                    closeCurrent: _closeCurrent,
-                    child: Navigator(
-                      key: _paneNavKey,
-                      onGenerateRoute: (settings) => MaterialPageRoute<void>(
-                        settings: settings,
-                        builder: (_) =>
-                            buildDesktopSettingsDestination(_selectedLocation),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              Expanded(child: content),
             ],
           );
         },
@@ -168,9 +192,10 @@ class _SettingsRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
 
     return ColoredBox(
-      color: colors.surface,
+      color: isGlass ? Colors.transparent : colors.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

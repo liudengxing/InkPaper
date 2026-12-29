@@ -17,6 +17,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -610,8 +611,25 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final entries = _orderedEntries;
     final topInset = MediaQuery.sizeOf(context).height * 0.14;
+
+    final paletteBody = Focus(
+      autofocus: true,
+      onKeyEvent: _handleKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildSearchField(context),
+          if (entries.isEmpty)
+            _buildEmptyState(context)
+          else
+            Flexible(child: _buildList(context, accent)),
+        ],
+      ),
+    );
 
     return Material(
       type: MaterialType.transparency,
@@ -629,37 +647,33 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
             ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 560, maxHeight: 420),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: DesktopTokens.elevatedSurface(context),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: SettingsPalette.divider(context),
-                  ),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: colors.onSurface.withValues(alpha: 0.12),
-                      blurRadius: 22,
-                      offset: const Offset(0, 10),
+              child: isGlass
+                  ? LiquidGlassSurface(
+                      borderRadius: DesktopLiquidGlassTokens.modalRadius,
+                      blurSigma: 30,
+                      tintColor: DesktopLiquidGlassTokens.elevatedSurface,
+                      specularIntensity: 1.15,
+                      borderWidth: 1.25,
+                      shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+                      child: paletteBody,
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: DesktopTokens.elevatedSurface(context),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: SettingsPalette.divider(context),
+                        ),
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: colors.onSurface.withValues(alpha: 0.12),
+                            blurRadius: 22,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: paletteBody,
                     ),
-                  ],
-                ),
-                child: Focus(
-                  autofocus: true,
-                  onKeyEvent: _handleKey,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      _buildSearchField(context),
-                      if (entries.isEmpty)
-                        _buildEmptyState(context)
-                      else
-                        Flexible(child: _buildList(context, accent)),
-                    ],
-                  ),
-                ),
-              ),
             ),
           ),
         ),
@@ -871,16 +885,20 @@ Future<DesktopCommandPaletteResult?> showDesktopCommandPalette(
   ValueChanged<String>? onSelectTag,
   String? initialQuery,
 }) {
+  final skin = DesktopPaperSkinScope.of(context);
   return showDialog<DesktopCommandPaletteResult>(
     context: context,
     barrierColor:
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
-    builder: (dialogContext) => DesktopCommandPalette(
-      data: data,
-      onSelectNote: onSelectNote,
-      onSelectTag: onSelectTag,
-      initialQuery: initialQuery ?? '',
-      onClosed: () => Navigator.of(dialogContext).maybePop(),
+    builder: (dialogContext) => DesktopPaperSkinScope(
+      skin: skin,
+      child: DesktopCommandPalette(
+        data: data,
+        onSelectNote: onSelectNote,
+        onSelectTag: onSelectTag,
+        initialQuery: initialQuery ?? '',
+        onClosed: () => Navigator.of(dialogContext).maybePop(),
+      ),
     ),
   );
 }

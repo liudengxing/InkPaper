@@ -2093,7 +2093,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     );
 
     return ColoredBox(
-      color: DesktopTokens.paperSurface(context),
+      color: DesktopTokens.isLiquidGlass(context)
+          ? Colors.transparent
+          : DesktopTokens.paperSurface(context),
       child: DesktopDropZone(
         callbacks: DesktopDropCallbacks(
           onFilesImported: _handleFilesDropped,

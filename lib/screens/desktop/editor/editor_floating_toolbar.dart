@@ -12,6 +12,7 @@
 // ============================================================================
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -63,6 +64,104 @@ class EditorFloatingToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final content = SizedBox(
+      height: 40,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: isGlass ? 10 : 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _FloatingFormatButton(
+              label: 'H1',
+              tooltip: '一级标题',
+              onTap: onH1,
+            ),
+            _FloatingFormatButton(
+              label: 'H2',
+              tooltip: '二级标题',
+              onTap: onH2,
+            ),
+            const _FloatingDivider(),
+            _FloatingFormatButton(
+              label: 'B',
+              labelStyle: const TextStyle(fontWeight: FontWeight.w800),
+              tooltip: '加粗 (Ctrl+B)',
+              onTap: onBold,
+            ),
+            _FloatingFormatButton(
+              label: 'I',
+              labelStyle: const TextStyle(
+                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w600,
+              ),
+              tooltip: '斜体 (Ctrl+I)',
+              onTap: onItalic,
+            ),
+            _FloatingFormatButton(
+              label: 'U',
+              labelStyle: const TextStyle(
+                decoration: TextDecoration.underline,
+                fontWeight: FontWeight.w600,
+              ),
+              tooltip: '下划线',
+              onTap: onUnderline,
+            ),
+            _FloatingFormatButton(
+              label: 'S',
+              labelStyle: const TextStyle(
+                decoration: TextDecoration.lineThrough,
+                fontWeight: FontWeight.w600,
+              ),
+              tooltip: '删除线 (Ctrl+Shift+X)',
+              onTap: onStrikethrough,
+            ),
+            const _FloatingDivider(),
+            _FloatingFormatButton(
+              glyph: SettingsGlyph.code,
+              tooltip: '行内代码 (Ctrl+`)',
+              onTap: onInlineCode,
+            ),
+            _FloatingFormatButton(
+              glyph: SettingsGlyph.link,
+              tooltip: '插入链接 (Ctrl+K)',
+              onTap: onLink,
+            ),
+            _FloatingFormatButton(
+              glyph: SettingsGlyph.image,
+              tooltip: '插入图片',
+              onTap: onImage,
+            ),
+            const _FloatingDivider(),
+            _FloatingFormatButton(
+              glyph: SettingsGlyph.mic,
+              tooltip: voiceActive ? '语音速记（进行中）' : '语音速记（离线）',
+              color: voiceActive ? accent : null,
+              onTap: onVoice,
+            ),
+            _FloatingFormatButton(
+              glyph: SettingsGlyph.sparkle,
+              tooltip: 'AI 写作 (Ctrl+J)',
+              onTap: onAi,
+            ),
+            const _FloatingDivider(),
+            _FloatingMoreMenuButton(onSelected: onMoreAction),
+          ],
+        ),
+      ),
+    );
+    if (isGlass) {
+      return LiquidGlassSurface(
+        borderRadius: DesktopLiquidGlassTokens.pillRadius,
+        blurSigma: 28,
+        tintColor: DesktopLiquidGlassTokens.elevatedSurface,
+        specularIntensity: 1.15,
+        borderWidth: 1.25,
+        shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+        child: content,
+      );
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
         color: DesktopTokens.elevatedSurface(context),
@@ -70,92 +169,7 @@ class EditorFloatingToolbar extends StatelessWidget {
         border: Border.all(color: DesktopTokens.noteCardBorder(context)),
         boxShadow: DesktopTokens.elevatedShadow(context),
       ),
-      child: SizedBox(
-        height: 40,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              _FloatingFormatButton(
-                label: 'H1',
-                tooltip: '一级标题',
-                onTap: onH1,
-              ),
-              _FloatingFormatButton(
-                label: 'H2',
-                tooltip: '二级标题',
-                onTap: onH2,
-              ),
-              const _FloatingDivider(),
-              _FloatingFormatButton(
-                label: 'B',
-                labelStyle: const TextStyle(fontWeight: FontWeight.w800),
-                tooltip: '加粗 (Ctrl+B)',
-                onTap: onBold,
-              ),
-              _FloatingFormatButton(
-                label: 'I',
-                labelStyle: const TextStyle(
-                  fontStyle: FontStyle.italic,
-                  fontWeight: FontWeight.w600,
-                ),
-                tooltip: '斜体 (Ctrl+I)',
-                onTap: onItalic,
-              ),
-              _FloatingFormatButton(
-                label: 'U',
-                labelStyle: const TextStyle(
-                  decoration: TextDecoration.underline,
-                  fontWeight: FontWeight.w600,
-                ),
-                tooltip: '下划线',
-                onTap: onUnderline,
-              ),
-              _FloatingFormatButton(
-                label: 'S',
-                labelStyle: const TextStyle(
-                  decoration: TextDecoration.lineThrough,
-                  fontWeight: FontWeight.w600,
-                ),
-                tooltip: '删除线 (Ctrl+Shift+X)',
-                onTap: onStrikethrough,
-              ),
-              const _FloatingDivider(),
-              _FloatingFormatButton(
-                glyph: SettingsGlyph.code,
-                tooltip: '行内代码 (Ctrl+`)',
-                onTap: onInlineCode,
-              ),
-              _FloatingFormatButton(
-                glyph: SettingsGlyph.link,
-                tooltip: '插入链接 (Ctrl+K)',
-                onTap: onLink,
-              ),
-              _FloatingFormatButton(
-                glyph: SettingsGlyph.image,
-                tooltip: '插入图片',
-                onTap: onImage,
-              ),
-              const _FloatingDivider(),
-              _FloatingFormatButton(
-                glyph: SettingsGlyph.mic,
-                tooltip: voiceActive ? '语音速记（进行中）' : '语音速记（离线）',
-                color: voiceActive ? accent : null,
-                onTap: onVoice,
-              ),
-              _FloatingFormatButton(
-                glyph: SettingsGlyph.sparkle,
-                tooltip: 'AI 写作 (Ctrl+J)',
-                onTap: onAi,
-              ),
-              const _FloatingDivider(),
-              _FloatingMoreMenuButton(onSelected: onMoreAction),
-            ],
-          ),
-        ),
-      ),
+      child: content,
     );
   }
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
@@ -204,11 +205,12 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final hasBatch = widget.multiSelectIds.isNotEmpty &&
         widget.onBatchDelete != null &&
         widget.onClearMultiSelect != null;
     return ColoredBox(
-      color: DesktopTokens.listSurface(context),
+      color: isGlass ? Colors.transparent : DesktopTokens.listSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -561,47 +563,80 @@ class _NewNoteHeaderButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
     final onAccent = DesktopTokens.onAccent(context);
-    final borderRadius = BorderRadius.circular(8);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final borderRadius = BorderRadius.circular(
+      isGlass ? DesktopLiquidGlassTokens.pillRadius : 8,
+    );
     return Tooltip(
       message: '新建笔记 (Ctrl+N)',
       waitDuration: const Duration(milliseconds: 450),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
-        child: Material(
-          color: accent,
-          borderRadius: borderRadius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            hoverColor: onAccent.withValues(alpha: 0.10),
-            focusColor: onAccent.withValues(alpha: 0.14),
-            borderRadius: borderRadius,
-            child: SizedBox(
-              height: 28,
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 9),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SettingsIcon(
-                      SettingsGlyph.plus,
-                      size: 14,
-                      color: onAccent,
-                    ),
-                    if (!compact) ...[
-                      const SizedBox(width: 4),
-                      Text(
-                        '新建笔记',
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          height: 1.2,
-                          color: onAccent,
-                        ),
+        child: DecoratedBox(
+          decoration: isGlass
+              ? BoxDecoration(
+                  borderRadius: borderRadius,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Color.alphaBlend(
+                        Colors.white.withValues(alpha: 0.22),
+                        accent,
                       ),
+                      accent,
                     ],
+                  ),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.42),
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: accent.withValues(alpha: 0.28),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
                   ],
+                )
+              : const BoxDecoration(),
+          child: Material(
+            color: isGlass ? Colors.transparent : accent,
+            borderRadius: borderRadius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              hoverColor: onAccent.withValues(alpha: 0.10),
+              focusColor: onAccent.withValues(alpha: 0.14),
+              borderRadius: borderRadius,
+              child: SizedBox(
+                height: 28,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compact ? 7 : (isGlass ? 11 : 9),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SettingsIcon(
+                        SettingsGlyph.plus,
+                        size: 14,
+                        color: onAccent,
+                      ),
+                      if (!compact) ...[
+                        const SizedBox(width: 4),
+                        Text(
+                          '新建笔记',
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            height: 1.2,
+                            color: onAccent,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -700,19 +735,56 @@ class _NoteListTileState extends State<_NoteListTile> {
     final completed = _cachedTodoCompleted;
     final tags = note.tags;
 
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final cardColor = highlighted
         ? DesktopTokens.selectedWash(context)
         : _hovered
-            ? Color.alphaBlend(
-                DesktopTokens.hover(context),
-                DesktopTokens.noteCardSurface(context),
-              )
+            ? (isGlass
+                ? DesktopLiquidGlassTokens.noteCardHoverSurface
+                : Color.alphaBlend(
+                    DesktopTokens.hover(context),
+                    DesktopTokens.noteCardSurface(context),
+                  ))
             : DesktopTokens.noteCardSurface(context);
     final borderColor = highlighted
         ? DesktopTokens.selectedBorder(context)
         : _hovered
-            ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.16)
+            ? (isGlass
+                ? Colors.white.withValues(alpha: 0.96)
+                : Theme.of(context)
+                    .colorScheme
+                    .onSurface
+                    .withValues(alpha: 0.16))
             : DesktopTokens.noteCardBorder(context);
+    final cardRadius = BorderRadius.circular(
+      isGlass ? DesktopLiquidGlassTokens.cardRadius : 10,
+    );
+    final glassGradient = isGlass
+        ? LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: highlighted
+                ? <Color>[
+                    Color.alphaBlend(
+                      accent.withValues(alpha: 0.12),
+                      Colors.white.withValues(alpha: 0.90),
+                    ),
+                    Color.alphaBlend(
+                      accent.withValues(alpha: 0.16),
+                      Colors.white.withValues(alpha: 0.72),
+                    ),
+                  ]
+                : <Color>[
+                    Colors.white.withValues(alpha: _hovered ? 0.92 : 0.78),
+                    Colors.white.withValues(alpha: _hovered ? 0.76 : 0.56),
+                  ],
+          )
+        : null;
+    final cardShadow = isGlass
+        ? (highlighted
+            ? DesktopLiquidGlassTokens.selectedCardShadow
+            : DesktopLiquidGlassTokens.cardShadow)
+        : null;
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -744,12 +816,14 @@ class _NoteListTileState extends State<_NoteListTile> {
             ? null
             : (_) => widget.onMiddleClick!(),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 100),
+          duration: const Duration(milliseconds: 120),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           decoration: BoxDecoration(
             color: cardColor,
-            borderRadius: BorderRadius.circular(10),
+            gradient: glassGradient,
+            borderRadius: cardRadius,
             border: Border.all(color: borderColor),
+            boxShadow: cardShadow,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

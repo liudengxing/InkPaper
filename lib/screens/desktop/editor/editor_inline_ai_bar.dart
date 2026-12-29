@@ -14,6 +14,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
@@ -224,49 +225,64 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
   Widget build(BuildContext context) {
     final surface = DesktopTokens.elevatedSurface(context);
     final hairline = DesktopTokens.hairline(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final shadow =
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12);
+    final content = Padding(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Header(
+            onClose: widget.onClose,
+            title: widget.continueWrite ? 'AI 续写' : 'AI 写作',
+          ),
+          const SizedBox(height: 10),
+          switch (_state) {
+            InlineAiState.idle => _buildIdle(),
+            InlineAiState.loading => _buildLoading(),
+            InlineAiState.result => _buildResult(),
+            InlineAiState.error => _buildError(),
+          },
+        ],
+      ),
+    );
     return Focus(
       autofocus: true,
       focusNode: _focusNode,
       onKeyEvent: _handleKey,
       child: Material(
         color: Colors.transparent,
-        child: Container(
-          width: widget.width,
-          constraints: const BoxConstraints(maxHeight: 320),
-          decoration: BoxDecoration(
-            color: surface,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: hairline),
-            boxShadow: <BoxShadow>[
-              BoxShadow(
-                color: shadow,
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: widget.width,
+            maxWidth: widget.width,
+            maxHeight: 320,
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _Header(
-                  onClose: widget.onClose,
-                  title: widget.continueWrite ? 'AI 续写' : 'AI 写作',
+          child: isGlass
+              ? LiquidGlassSurface(
+                  borderRadius: DesktopLiquidGlassTokens.menuRadius,
+                  blurSigma: 26,
+                  tintColor: DesktopLiquidGlassTokens.elevatedSurface,
+                  shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+                  child: content,
+                )
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: hairline),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: shadow,
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: content,
                 ),
-                const SizedBox(height: 10),
-                switch (_state) {
-                  InlineAiState.idle => _buildIdle(),
-                  InlineAiState.loading => _buildLoading(),
-                  InlineAiState.result => _buildResult(),
-                  InlineAiState.error => _buildError(),
-                },
-              ],
-            ),
-          ),
         ),
       ),
     );

@@ -131,9 +131,10 @@ class _DesktopResizableDividerState extends State<DesktopResizableDivider> {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final lineColor = _hovered
         ? DesktopTokens.accent(context)
-        : DesktopTokens.hairline(context);
+        : (isGlass ? Colors.transparent : DesktopTokens.hairline(context));
 
     return Semantics(
       label: '拖拽调整栏宽 · 双击复位',
@@ -155,12 +156,23 @@ class _DesktopResizableDividerState extends State<DesktopResizableDivider> {
               alignment: Alignment.center,
               children: <Widget>[
                 const ColoredBox(color: Colors.transparent),
-                Container(
-                  width: _hovered
-                      ? kDesktopDividerHoverLineWidth
-                      : kDesktopDividerHairlineWidth,
-                  color: lineColor,
-                ),
+                if (isGlass)
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    width: _hovered ? 3 : 2,
+                    height: _hovered ? 56 : 0,
+                    decoration: BoxDecoration(
+                      color: lineColor.withValues(alpha: _hovered ? 0.85 : 0),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  )
+                else
+                  Container(
+                    width: _hovered
+                        ? kDesktopDividerHoverLineWidth
+                        : kDesktopDividerHairlineWidth,
+                    color: lineColor,
+                  ),
               ],
             ),
           ),

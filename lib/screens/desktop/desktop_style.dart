@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
 /// 桌面端浅色纸面皮肤（深色模式独立由主题 Brightness 控制）。
@@ -7,7 +8,10 @@ enum DesktopPaperSkin {
   cleanWhite,
 
   /// 暖纸：柔和微暖阅读纸面。
-  warmPaper;
+  warmPaper,
+
+  /// 液态玻璃：iOS 26 / macOS 风格通透悬浮磨砂玻璃与镜面高光质感。
+  liquidGlass;
 
   String get persistenceName => name;
 
@@ -55,6 +59,11 @@ class DesktopTokens {
       Theme.of(context).brightness != Brightness.dark &&
       DesktopPaperSkinScope.of(context) == DesktopPaperSkin.warmPaper;
 
+  /// 当前是否处于浅色液态玻璃皮肤（深色模式保持独立墨夜配色不变）。
+  static bool isLiquidGlass(BuildContext context) =>
+      Theme.of(context).brightness != Brightness.dark &&
+      DesktopPaperSkinScope.of(context) == DesktopPaperSkin.liquidGlass;
+
   // ── 几何 ───────────────────────────────────────────────────────────────
   static const double navExpandedWidth = 224;
   static const double navCollapsedWidth = 64;
@@ -74,11 +83,14 @@ class DesktopTokens {
   /// 通用圆角半径（4px 网格收敛：6/8/10/12）。
   static const double tileRadius = 8;
 
-  // ── 颜色（v2.0 素白默认 / 暖纸可选 / 墨夜深色） ─────────────────────────
+  // ── 颜色（v2.0 素白默认 / 暖纸可选 / 液态玻璃可选 / 墨夜深色） ────────────
   static Color hairline(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.subtleDivider;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.hairline
@@ -104,6 +116,9 @@ class DesktopTokens {
 
   static Color hover(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    if (!dark && isLiquidGlass(context)) {
+      return Colors.white.withValues(alpha: 0.52);
+    }
     return Theme.of(context)
         .colorScheme
         .onSurface
@@ -116,55 +131,70 @@ class DesktopTokens {
     return dark ? const Color(0xFFE0B05C) : const Color(0xFFB87D28);
   }
 
-  /// 导航栏与标题栏底面：素白 #F6F7F8，暖纸 #F7F6F3，深色 #18181A。
+  /// 导航栏与标题栏底面：素白 #F6F7F8，暖纸 #F7F6F3，液态玻璃半透白，深色 #18181A。
   static Color navSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return const Color(0xFF18181A);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.navSurface;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.navSurface
         : const Color(0xFFF6F7F8);
   }
 
-  /// 中栏笔记列表容器底面：素白 #FAFAFA，暖纸 #FBFBF9，深色 #1C1C1F。
+  /// 中栏笔记列表容器底面：素白 #FAFAFA，暖纸 #FBFBF9，液态玻璃半透白，深色 #1C1C1F。
   static Color listSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return const Color(0xFF1C1C1F);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.listSurface;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.listSurface
         : const Color(0xFFFAFAFA);
   }
 
-  /// 中栏未选中笔记卡片底面：浅色 #FFFFFF，深色 #232326。
+  /// 中栏未选中笔记卡片底面：浅色 #FFFFFF，液态玻璃通透白卡，深色 #232326。
   static Color noteCardSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return const Color(0xFF232326);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.noteCardSurface;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.noteCardSurface
         : const Color(0xFFFFFFFF);
   }
 
-  /// 中栏卡片 / 轻量输入框 / 浮层 1px 细描边：素白 #E5E7EB，暖纸 #E8E6DF，深色 onSurface 9%。
+  /// 中栏卡片 / 轻量输入框 / 浮层 1px 细描边：素白 #E5E7EB，暖纸 #E8E6DF，液态玻璃高光白边，深色 onSurface 9%。
   static Color noteCardBorder(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.09);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.noteCardBorder;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.noteCardBorder
         : const Color(0xFFE5E7EB);
   }
 
-  /// 右栏纯净书写纸面：浅色 #FFFFFF，深色 #1E1E21。
+  /// 右栏纯净书写纸面：浅色 #FFFFFF，液态玻璃高净度磨砂白，深色 #1E1E21。
   static Color paperSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return const Color(0xFF1E1E21);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.paperSurface;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.paperSurface
@@ -172,67 +202,98 @@ class DesktopTokens {
   }
 
   /// 浮层纸卡底色（悬浮格式条 / 右键菜单 / 命令面板 / 补全浮层 / 弹窗）：
-  /// 浅色 #FFFFFF，深色 #252528；使用方须配 1px 描边与轻投影。
+  /// 浅色 #FFFFFF，液态玻璃半透白，深色 #252528；使用方须配 1px 描边与轻投影。
   static Color elevatedSurface(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    return dark ? const Color(0xFF252528) : const Color(0xFFFFFFFF);
+    if (dark) {
+      return const Color(0xFF252528);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.elevatedSurface;
+    }
+    return const Color(0xFFFFFFFF);
   }
 
   /// 浮层极柔和扩散投影（blurRadius 18, offset (0, 6), alpha 0.08）。
-  static List<BoxShadow> elevatedShadow(BuildContext context) =>
-      const <BoxShadow>[
-        BoxShadow(
-          color: Color(0x14000000),
-          blurRadius: 18,
-          offset: Offset(0, 6),
-        ),
-      ];
+  static List<BoxShadow> elevatedShadow(BuildContext context) {
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.floatingPillShadow;
+    }
+    return const <BoxShadow>[
+      BoxShadow(
+        color: Color(0x14000000),
+        blurRadius: 18,
+        offset: Offset(0, 6),
+      ),
+    ];
+  }
 
-  /// 选中极浅底（导航项 / 选中笔记卡片）：浅色 accent 7%，深色 accent 11%。
+  /// 选中极浅底（导航项 / 选中笔记卡片）：浅色 accent 7%，液态玻璃 13%，深色 accent 11%。
   static Color selectedWash(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    if (!dark && isLiquidGlass(context)) {
+      return Color.alphaBlend(
+        accent(context).withValues(alpha: 0.13),
+        Colors.white.withValues(alpha: 0.80),
+      );
+    }
     return accent(context).withValues(alpha: dark ? 0.11 : 0.07);
   }
 
-  /// 选中卡片细描边：浅色 accent 35%，深色 accent 40%。
+  /// 选中卡片细描边：浅色 accent 35%，液态玻璃 42%，深色 accent 40%。
   static Color selectedBorder(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    if (!dark && isLiquidGlass(context)) {
+      return accent(context).withValues(alpha: 0.42);
+    }
     return accent(context).withValues(alpha: dark ? 0.40 : 0.35);
   }
 
-  /// 标签胶囊底色：浅色 accent 8%，深色 accent 14%。
+  /// 标签胶囊底色：浅色 accent 8%，液态玻璃 11%，深色 accent 14%。
   static Color tagPillBg(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    if (!dark && isLiquidGlass(context)) {
+      return accent(context).withValues(alpha: 0.11);
+    }
     return accent(context).withValues(alpha: dark ? 0.14 : 0.08);
   }
 
-  /// 主墨色（正文 / 标题）：素白 #1F2328，暖纸 #24221F，深色 onSurface 92%。
+  /// 主墨色（正文 / 标题）：素白 #1F2328，暖纸 #24221F，液态玻璃 #151B22，深色 onSurface 92%。
   static Color inkPrimary(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.92);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.inkPrimary;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.inkPrimary
         : const Color(0xFF1F2328);
   }
 
-  /// 次墨色（摘要 / 辅助描述）：素白 #57606A，暖纸 #63605A，深色 onSurface 60%。
+  /// 次墨色（摘要 / 辅助描述）：素白 #57606A，暖纸 #63605A，液态玻璃 #475361，深色 onSurface 60%。
   static Color inkSecondary(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.60);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.inkSecondary;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.inkSecondary
         : const Color(0xFF57606A);
   }
 
-  /// 弱墨色（时间戳 / 占位 / 元信息）：素白 #8C959F，暖纸 #8F8B82，深色 onSurface 42%。
+  /// 弱墨色（时间戳 / 占位 / 元信息）：素白 #8C959F，暖纸 #8F8B82，液态玻璃 #748190，深色 onSurface 42%。
   static Color inkTertiary(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (dark) {
       return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.42);
+    }
+    if (isLiquidGlass(context)) {
+      return DesktopLiquidGlassTokens.inkTertiary;
     }
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.inkTertiary

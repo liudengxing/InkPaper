@@ -13,6 +13,7 @@ import 'package:inkpaper/platform/desktop_tray_service.dart';
 import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_editor_pane.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_settings_page.dart';
@@ -990,6 +991,9 @@ class _DesktopShellState extends State<DesktopShell>
       case DesktopAppearance.warmPaper:
         _layout.setPaperSkin(DesktopPaperSkin.warmPaper);
         unawaited(provider.setThemeSelection(AppConfig.THEME_LIGHT));
+      case DesktopAppearance.liquidGlass:
+        _layout.setPaperSkin(DesktopPaperSkin.liquidGlass);
+        unawaited(provider.setThemeSelection(AppConfig.THEME_LIGHT));
       case DesktopAppearance.dark:
         unawaited(provider.setThemeSelection(AppConfig.THEME_DARK));
     }
@@ -1180,148 +1184,167 @@ class _DesktopShellState extends State<DesktopShell>
                   autofocus: true,
                   child: Selector<DesktopLayoutController, DesktopPaperSkin>(
                     selector: (_, layout) => layout.paperSkin,
-                    builder: (context, paperSkin, _) => DesktopPaperSkinScope(
-                      skin: paperSkin,
-                      child: Scaffold(
-                        backgroundColor: Theme.of(context).colorScheme.surface,
-                        body: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
-                            // 中隐藏）；仅订阅 navCollapsed / zenMode，避免拖拽栏宽每帧重建顶栏。
-                            Selector<DesktopLayoutController,
-                                ({bool navCollapsed, bool zenMode})>(
-                              selector: (_, layout) => (
-                                navCollapsed: layout.navCollapsed,
-                                zenMode: layout.zenMode,
-                              ),
-                              builder: (context, layoutState, _) =>
-                                  ValueListenableBuilder<bool>(
-                                valueListenable: DesktopWindowService
-                                    .instance.isMaximizedNotifier,
-                                builder: (context, isMaximized, _) {
-                                  final window = DesktopWindowService.instance;
-                                  final schedulerError = _schedulerError;
-                                  final appearance = Theme.of(context)
-                                              .brightness ==
-                                          Brightness.dark
-                                      ? DesktopAppearance.dark
-                                      : (paperSkin == DesktopPaperSkin.warmPaper
-                                          ? DesktopAppearance.warmPaper
-                                          : DesktopAppearance.cleanWhite);
-                                  return Selector<AppProvider, bool>(
-                                    selector: (_, p) =>
-                                        p.lastWebDavResult?.success == false,
-                                    builder: (context, lastSyncFailed, _) =>
-                                        DesktopTitleBar(
-                                      navCollapsed: layoutState.navCollapsed,
-                                      zenMode: layoutState.zenMode,
-                                      appearance: appearance,
-                                      onSelectAppearance: _selectAppearance,
-                                      syncState: _syncing
-                                          ? DesktopTitleSyncState.syncing
-                                          : (lastSyncFailed ||
-                                                  schedulerError ||
-                                                  _conflictCount > 0
-                                              ? DesktopTitleSyncState.error
-                                              : DesktopTitleSyncState.idle),
-                                      isMaximized: isMaximized,
-                                      onToggleNav: _toggleNavFromTitleBar,
-                                      onExitZenMode: _toggleZenMode,
-                                      onOpenCommandPalette: () =>
-                                          unawaited(_openCommandPalette()),
-                                      onSyncTap: () => unawaited(_syncNow()),
-                                      onMinimize: () =>
-                                          unawaited(window.minimizeWindow()),
-                                      onMaximizeToggle: () => unawaited(
-                                        window.toggleMaximizeWindow(),
-                                      ),
-                                      onClose: () =>
-                                          unawaited(window.requestClose()),
-                                      onBeginDrag: () => unawaited(
-                                        window.startDraggingWindow(),
-                                      ),
-                                      onDoubleTapTitle: () => unawaited(
-                                        window.toggleMaximizeWindow(),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
+                    builder: (context, paperSkin, _) {
+                      final isGlass =
+                          Theme.of(context).brightness != Brightness.dark &&
+                              paperSkin == DesktopPaperSkin.liquidGlass;
+                      final shellContent = Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
+                          // 中隐藏）；仅订阅 navCollapsed / zenMode，避免拖拽栏宽每帧重建顶栏。
+                          Selector<DesktopLayoutController,
+                              ({bool navCollapsed, bool zenMode})>(
+                            selector: (_, layout) => (
+                              navCollapsed: layout.navCollapsed,
+                              zenMode: layout.zenMode,
                             ),
-                            Expanded(
-                              child: settingsOpen
-                                  ? DesktopSettingsPage(
-                                      initialLocation: settingsLocation,
-                                      onExit: _closeSettings,
-                                    )
-                                  : DesktopShellBody(
-                                      searchController: _searchController,
-                                      searchFocusNode: _searchFocusNode,
-                                      editorKey: _editorKey,
-                                      syncing: _syncing,
-                                      onNewNote: () =>
-                                          unawaited(_startNewNote()),
-                                      onSelectSection: (section) =>
-                                          unawaited(_selectSection(section)),
-                                      onSelectTag: (tag) =>
-                                          unawaited(_selectTag(tag)),
-                                      onSelectNote: (note) =>
-                                          unawaited(_selectNote(note)),
-                                      onNoteContextMenu: (note, position) =>
-                                          unawaited(
-                                        _actions()
-                                            .noteContextMenu(note, position),
-                                      ),
-                                      onTagContextMenu: (tag, position) =>
-                                          unawaited(
-                                        _actions()
-                                            .tagContextMenu(tag, position),
-                                      ),
-                                      onLoadMore: _loadMore,
-                                      onRefresh: () => unawaited(_refresh()),
-                                      onSyncNow: () => unawaited(_syncNow()),
-                                      onOpenRoute: _openRoute,
-                                      onOpenSettings: () =>
-                                          _openSettings('/preferences'),
-                                      onOpenWebDav: () =>
-                                          _openSettings('/webdav-settings'),
-                                      onSelectView: (view) =>
-                                          unawaited(_selectView(view)),
-                                      workspacePanel: DesktopWorkspacePanel(
-                                        onOpenNote: _openNoteFromWorkspace,
-                                        onLocalMutation: _onLocalMutation,
-                                      ),
-                                      trashCount: _trashCount,
-                                      conflictCount: _conflictCount,
-                                      onOpenInNewTab: (note) =>
-                                          unawaited(_openInNewTab(note)),
-                                      editorDirtyNotifier: _editorDirtyNotifier,
-                                      onSelectTab: (id) =>
-                                          unawaited(_selectTab(id)),
-                                      onCloseTab: (id) =>
-                                          unawaited(_closeTab(id)),
-                                      onCloseOthers: (id) =>
-                                          unawaited(_closeOtherTabs(id)),
-                                      onCloseAll: () =>
-                                          unawaited(_closeAllTabs()),
-                                      onEditorCreated: _onDraftCreated,
-                                      onEditorDeleted: (note) =>
-                                          unawaited(_onNoteDeleted(note)),
-                                      onCancelDraft: _cancelDraft,
-                                      onTagTap: (tag) =>
-                                          unawaited(_selectTag(tag)),
-                                      onToggleZenMode: _toggleZenMode,
-                                      onOpenVoiceModelSettings: () =>
-                                          _openSettings(
-                                        '/voice-model-settings',
-                                      ),
+                            builder: (context, layoutState, _) =>
+                                ValueListenableBuilder<bool>(
+                              valueListenable: DesktopWindowService
+                                  .instance.isMaximizedNotifier,
+                              builder: (context, isMaximized, _) {
+                                final window = DesktopWindowService.instance;
+                                final schedulerError = _schedulerError;
+                                final appearance =
+                                    Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? DesktopAppearance.dark
+                                        : switch (paperSkin) {
+                                            DesktopPaperSkin.warmPaper =>
+                                              DesktopAppearance.warmPaper,
+                                            DesktopPaperSkin.liquidGlass =>
+                                              DesktopAppearance.liquidGlass,
+                                            DesktopPaperSkin.cleanWhite =>
+                                              DesktopAppearance.cleanWhite,
+                                          };
+                                return Selector<AppProvider, bool>(
+                                  selector: (_, p) =>
+                                      p.lastWebDavResult?.success == false,
+                                  builder: (context, lastSyncFailed, _) =>
+                                      DesktopTitleBar(
+                                    navCollapsed: layoutState.navCollapsed,
+                                    zenMode: layoutState.zenMode,
+                                    appearance: appearance,
+                                    onSelectAppearance: _selectAppearance,
+                                    syncState: _syncing
+                                        ? DesktopTitleSyncState.syncing
+                                        : (lastSyncFailed ||
+                                                schedulerError ||
+                                                _conflictCount > 0
+                                            ? DesktopTitleSyncState.error
+                                            : DesktopTitleSyncState.idle),
+                                    isMaximized: isMaximized,
+                                    onToggleNav: _toggleNavFromTitleBar,
+                                    onExitZenMode: _toggleZenMode,
+                                    onOpenCommandPalette: () =>
+                                        unawaited(_openCommandPalette()),
+                                    onSyncTap: () => unawaited(_syncNow()),
+                                    onMinimize: () =>
+                                        unawaited(window.minimizeWindow()),
+                                    onMaximizeToggle: () => unawaited(
+                                      window.toggleMaximizeWindow(),
                                     ),
+                                    onClose: () =>
+                                        unawaited(window.requestClose()),
+                                    onBeginDrag: () => unawaited(
+                                      window.startDraggingWindow(),
+                                    ),
+                                    onDoubleTapTitle: () => unawaited(
+                                      window.toggleMaximizeWindow(),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
-                          ],
+                          ),
+                          Expanded(
+                            child: settingsOpen
+                                ? DesktopSettingsPage(
+                                    initialLocation: settingsLocation,
+                                    onExit: _closeSettings,
+                                  )
+                                : DesktopShellBody(
+                                    searchController: _searchController,
+                                    searchFocusNode: _searchFocusNode,
+                                    editorKey: _editorKey,
+                                    syncing: _syncing,
+                                    onNewNote: () => unawaited(_startNewNote()),
+                                    onSelectSection: (section) =>
+                                        unawaited(_selectSection(section)),
+                                    onSelectTag: (tag) =>
+                                        unawaited(_selectTag(tag)),
+                                    onSelectNote: (note) =>
+                                        unawaited(_selectNote(note)),
+                                    onNoteContextMenu: (note, position) =>
+                                        unawaited(
+                                      _actions()
+                                          .noteContextMenu(note, position),
+                                    ),
+                                    onTagContextMenu: (tag, position) =>
+                                        unawaited(
+                                      _actions().tagContextMenu(tag, position),
+                                    ),
+                                    onLoadMore: _loadMore,
+                                    onRefresh: () => unawaited(_refresh()),
+                                    onSyncNow: () => unawaited(_syncNow()),
+                                    onOpenRoute: _openRoute,
+                                    onOpenSettings: () =>
+                                        _openSettings('/preferences'),
+                                    onOpenWebDav: () =>
+                                        _openSettings('/webdav-settings'),
+                                    onSelectView: (view) =>
+                                        unawaited(_selectView(view)),
+                                    workspacePanel: DesktopWorkspacePanel(
+                                      onOpenNote: _openNoteFromWorkspace,
+                                      onLocalMutation: _onLocalMutation,
+                                    ),
+                                    trashCount: _trashCount,
+                                    conflictCount: _conflictCount,
+                                    onOpenInNewTab: (note) =>
+                                        unawaited(_openInNewTab(note)),
+                                    editorDirtyNotifier: _editorDirtyNotifier,
+                                    onSelectTab: (id) =>
+                                        unawaited(_selectTab(id)),
+                                    onCloseTab: (id) =>
+                                        unawaited(_closeTab(id)),
+                                    onCloseOthers: (id) =>
+                                        unawaited(_closeOtherTabs(id)),
+                                    onCloseAll: () =>
+                                        unawaited(_closeAllTabs()),
+                                    onEditorCreated: _onDraftCreated,
+                                    onEditorDeleted: (note) =>
+                                        unawaited(_onNoteDeleted(note)),
+                                    onCancelDraft: _cancelDraft,
+                                    onTagTap: (tag) =>
+                                        unawaited(_selectTag(tag)),
+                                    onToggleZenMode: _toggleZenMode,
+                                    onOpenVoiceModelSettings: () =>
+                                        _openSettings(
+                                      '/voice-model-settings',
+                                    ),
+                                  ),
+                          ),
+                        ],
+                      );
+                      return DesktopPaperSkinScope(
+                        skin: paperSkin,
+                        child: Scaffold(
+                          backgroundColor: isGlass
+                              ? DesktopLiquidGlassTokens.backdropBase
+                              : Theme.of(context).colorScheme.surface,
+                          body: isGlass
+                              ? Stack(
+                                  fit: StackFit.expand,
+                                  children: <Widget>[
+                                    const DesktopLiquidGlassBackdrop(),
+                                    shellContent,
+                                  ],
+                                )
+                              : shellContent,
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
               );

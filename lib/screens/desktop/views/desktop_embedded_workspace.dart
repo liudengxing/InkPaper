@@ -66,7 +66,9 @@ class DesktopEmbeddedWorkspace extends StatelessWidget {
           );
 
     return ColoredBox(
-      color: DesktopTokens.paperSurface(context),
+      color: DesktopTokens.isLiquidGlass(context)
+          ? Colors.transparent
+          : DesktopTokens.paperSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[

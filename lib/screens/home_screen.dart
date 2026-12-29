@@ -144,10 +144,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Set<String> _seenPendingDeletedIds = <String>{};
   // initState 里用 listen:false 取一次，dispose 时按同一个实例移除监听。
   AppProvider? _notesProvider;
-  bool _isRefreshing = false;
+  final ValueNotifier<bool> _isRefreshingNotifier = ValueNotifier<bool>(false);
+  bool get _isRefreshing => _isRefreshingNotifier.value;
 
   /// 下拉手势累计位移（dp）。只驱动快捷入口滑入与刷新提示，不参与列表布局。
-  double _pullDistance = 0;
+  /// 用 ValueNotifier 局部订阅，避免 60/120fps 拖动与回弹触发整个首页重建。
+  final ValueNotifier<double> _pullDistanceNotifier = ValueNotifier<double>(0);
+  double get _pullDistance => _pullDistanceNotifier.value;
+  late final Listenable _pullIndicatorListenable = Listenable.merge(
+    [_pullDistanceNotifier, _isRefreshingNotifier],
+  );
 
   /// 松手后的回弹补间：把 [_pullDistance] 从当前值平滑送到目标值。
   ///
@@ -263,12 +269,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _updateShortcutPillRows();
   }
 
+  double? _lastShortcutMeasureWidth;
+  TextScaler? _lastShortcutMeasureScaler;
+  Locale? _lastShortcutMeasureLocale;
+
   /// 按可用宽度与字体缩放算快捷入口要摆几行。
   ///
   /// 一行按各项内容、间隔和左右内边距估算；放不下时改为两行。
-  /// 只在结果变化时 `setState`，避免滚动里反复重建。
+  /// 缓存上次测量参数，避免键盘动画等无关 InheritedWidget 变更重复跑 TextPainter。
   void _updateShortcutPillRows() {
-    final rows = _measureShortcutPillRows();
+    final availableWidth =
+        MediaQuery.sizeOf(context).width - _shortcutPillsHorizontalPadding * 2;
+    final textScaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    if (_lastShortcutMeasureWidth == availableWidth &&
+        _lastShortcutMeasureScaler == textScaler &&
+        _lastShortcutMeasureLocale == locale) {
+      return;
+    }
+    _lastShortcutMeasureWidth = availableWidth;
+    _lastShortcutMeasureScaler = textScaler;
+    _lastShortcutMeasureLocale = locale;
+
+    final rows = _measureShortcutPillRows(
+      availableWidth: availableWidth,
+      textScaler: textScaler,
+    );
     if (rows == _shortcutPillRows) {
       return;
     }
@@ -277,13 +303,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _shortcutPillRows = rows;
   }
 
-  int _measureShortcutPillRows() {
-    final availableWidth =
-        MediaQuery.sizeOf(context).width - _shortcutPillsHorizontalPadding * 2;
+  int _measureShortcutPillRows({
+    required double availableWidth,
+    required TextScaler textScaler,
+  }) {
     if (availableWidth <= 0) {
       return 1;
     }
-    final textScaler = MediaQuery.textScalerOf(context);
     final entries = _shortcutPillEntries(context);
     var requiredWidth = _shortcutPillsGap * (entries.length - 1);
     for (final entry in entries) {
@@ -869,6 +895,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _scrollController.dispose(); // 🚀 释放滚动控制器
     _feedFadeController.dispose();
     _pullSettleController.dispose();
+    _pullDistanceNotifier.dispose();
+    _isRefreshingNotifier.dispose();
     super.dispose();
   }
 
@@ -926,14 +954,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       if (_pullSettleController.isAnimating) {
         _pullSettleController.stop();
       }
-      setState(() {
-        _pullDistance = next;
-        // 第一层拉满就把入口记成常驻：之后它回到列表里正常滚动，
-        // 不再跟着手指走，第二层从此刻开始累计。
-        if (!_shortcutPillsRevealed && next >= _shortcutPillsHeight) {
-          _shortcutPillsRevealed = true;
-        }
-      });
+      // 第一层拉满就把入口记成常驻：之后它回到列表里正常滚动，
+      // 不再跟着手指走，第二层从此刻开始累计。
+      if (!_shortcutPillsRevealed && next >= _shortcutPillsHeight) {
+        _shortcutPillsRevealed = true;
+      }
+      _pullDistanceNotifier.value = next;
       return false;
     }
     if (notification is ScrollEndNotification &&
@@ -957,15 +983,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   void _onPullSettleTick() {
     final t = Curves.easeOutCubic.transform(_pullSettleController.value);
-    setState(() {
-      _pullDistance = _pullSettleFrom + (_pullSettleTo - _pullSettleFrom) * t;
-    });
+    _pullDistanceNotifier.value =
+        _pullSettleFrom + (_pullSettleTo - _pullSettleFrom) * t;
   }
 
   /// 松手 / 刷新结束后把下拉位移平滑送回 [target]。
   void _animatePullTo(double target) {
     if ((_pullDistance - target).abs() < 0.5) {
-      setState(() => _pullDistance = target);
+      _pullDistanceNotifier.value = target;
       return;
     }
     _pullSettleFrom = _pullDistance;
@@ -988,9 +1013,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   void _settlePull() {
     if (_refreshPullProgress >= 1) {
       // 先停在拉满位（转圈），刷新结束后再退回去
-      setState(() {
-        _pullDistance = _shortcutPillsHeight + _refreshPullSpan;
-      });
+      _pullDistanceNotifier.value = _shortcutPillsHeight + _refreshPullSpan;
       unawaited(_runPullRefresh());
       return;
     }
@@ -1013,10 +1036,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       return;
     }
 
-    setState(() {
-      _isRefreshing = true;
-      _lastFilteredPageAttempt = null;
-    });
+    _isRefreshingNotifier.value = true;
+    _lastFilteredPageAttempt = null;
 
     try {
       final appProvider = Provider.of<AppProvider>(context, listen: false);
@@ -1060,9 +1081,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       }
     } finally {
       if (mounted) {
-        setState(() {
-          _isRefreshing = false;
-        });
+        _isRefreshingNotifier.value = false;
+        if (_notesProvider?.hasHiddenHomeTags ?? false) {
+          setState(() {});
+        }
       }
     }
   }
@@ -1093,103 +1115,121 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   /// 直接让头部高度从 0 长到 [_shortcutPillsHeight]，列表内容随高度下移，
   /// 手感就是真的把入口拉下来；拉满后高度固定，之后才轮到第二层的刷新进度。
   Widget _buildRevealingShortcutPills() {
-    final progress = _pillPullProgress;
-    if (progress <= 0) {
-      return const SizedBox.shrink();
-    }
-    if (progress >= 1) {
-      return _buildShortcutPills();
-    }
-    return ClipRect(
-      child: Align(
-        alignment: Alignment.topCenter,
-        heightFactor: progress,
-        child: Opacity(
-          opacity: progress,
-          child: _buildShortcutPills(),
-        ),
-      ),
+    return ValueListenableBuilder<double>(
+      valueListenable: _pullDistanceNotifier,
+      builder: (context, _, __) {
+        final progress = _pillPullProgress;
+        if (progress <= 0) {
+          return const SizedBox.shrink();
+        }
+        if (progress >= 1) {
+          return _buildShortcutPills();
+        }
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: progress,
+            child: Opacity(
+              opacity: progress,
+              child: _buildShortcutPills(),
+            ),
+          ),
+        );
+      },
     );
   }
 
   /// 第二层：拉满第一层之后才出现的刷新提示。
   Widget _buildPullRefreshIndicator() {
-    final progress = _refreshPullProgress;
-    final refreshing = _isRefreshing;
-    if (!refreshing && progress <= 0) {
-      return const SizedBox.shrink();
-    }
-    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final fillColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
-    final textColor =
-        isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final accent =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
-    final armed = progress >= 1;
-
     return Positioned(
       // 让开已经展开的快捷入口，落在它下面；越没拉满越往上收一点，
       // 往回拉的时候它就是连位置一起退回去，而不是原地等进度归零再消失。
-      top: _shortcutPillsHeight + 2 - 10 * (1 - progress),
+      top: _shortcutPillsHeight + 2,
       left: 0,
       right: 0,
-      child: Center(
-        // 透明度与缩放都挂在 progress 上：手指退多少，提示就淡多少、缩多少，
-        // 松手后由 _animatePullTo 补间送回，整段是有去有回的。
-        child: Opacity(
-          opacity: progress.clamp(0.0, 1.0),
-          child: Transform.scale(
-            scale: 0.92 + 0.08 * progress,
-            child: Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: fillColor,
-                borderRadius: BorderRadius.circular(17),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: isDarkMode ? 0.32 : 0.08,
-                    ),
-                    blurRadius: 12,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (refreshing)
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+      child: IgnorePointer(
+        child: ListenableBuilder(
+          listenable: _pullIndicatorListenable,
+          builder: (context, _) {
+            final progress = _refreshPullProgress;
+            final refreshing = _isRefreshing;
+            if (!refreshing && progress <= 0) {
+              return const SizedBox.shrink();
+            }
+            final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+            final fillColor =
+                isDarkMode ? AppTheme.darkCardColor : Colors.white;
+            final textColor = isDarkMode
+                ? AppTheme.darkTextPrimaryColor
+                : AppTheme.textPrimaryColor;
+            final accent =
+                isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+            final armed = progress >= 1;
+
+            return Center(
+              // 透明度、位移与缩放都挂在 progress 上：手指退多少，提示就淡多少、
+              // 缩多少，松手后由 _animatePullTo 补间送回，整段是有去有回的。
+              child: Transform.translate(
+                offset: Offset(0, -10 * (1 - progress)),
+                child: Opacity(
+                  opacity: progress.clamp(0.0, 1.0),
+                  child: Transform.scale(
+                    scale: 0.92 + 0.08 * progress,
+                    child: Container(
+                      height: 34,
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: fillColor,
+                        borderRadius: BorderRadius.circular(17),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: isDarkMode ? 0.32 : 0.08,
+                            ),
+                            blurRadius: 12,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
                       ),
-                    )
-                  else
-                    Transform.rotate(
-                      angle: math.pi * progress,
-                      child: Icon(
-                        Icons.arrow_downward_rounded,
-                        size: 15,
-                        color: accent,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (refreshing)
+                            SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(accent),
+                              ),
+                            )
+                          else
+                            Transform.rotate(
+                              angle: math.pi * progress,
+                              child: Icon(
+                                Icons.arrow_downward_rounded,
+                                size: 15,
+                                color: accent,
+                              ),
+                            ),
+                          const SizedBox(width: 8),
+                          Text(
+                            refreshing ? '正在刷新…' : (armed ? '松开刷新' : '继续下拉'),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: textColor.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  const SizedBox(width: 8),
-                  Text(
-                    refreshing ? '正在刷新…' : (armed ? '松开刷新' : '继续下拉'),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w500,
-                      color: textColor.withValues(alpha: 0.85),
-                    ),
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
@@ -2526,7 +2566,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       // 🧊 列表延伸到底部，玻璃输入条才能模糊到下方的笔记内容
       extendBody: true,
       drawer: const Sidebar(),
-      drawerEdgeDragWidth: MediaQuery.of(context).size.width * 0.25,
+      drawerEdgeDragWidth: MediaQuery.sizeOf(context).width * 0.25,
       appBar: AppBar(
         backgroundColor: backgroundColor,
         elevation: 0,
@@ -2926,16 +2966,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                       // 会被「屏幕高度 - 240」压出 RenderFlex 溢出
                                       if (showSearchSummary && _isSearchLoading)
                                         SizedBox(
-                                          height: MediaQuery.of(context)
-                                                  .size
+                                          height: MediaQuery.sizeOf(context)
                                                   .height -
                                               240,
                                           child: _buildSearchLoadingState(),
                                         )
                                       else if (showSearchSummary)
                                         SizedBox(
-                                          height: MediaQuery.of(context)
-                                                  .size
+                                          height: MediaQuery.sizeOf(context)
                                                   .height -
                                               240,
                                           child: _buildSearchPendingOrEmpty(

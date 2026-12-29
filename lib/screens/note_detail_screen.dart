@@ -58,6 +58,9 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
   /// 正文字数：只数看得见的字，图片/视频/链接的 Markdown 语法不算。
   int _wordCount = 0;
+  String? _lastWordCountContent;
+
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
 
   @override
   void initState() {
@@ -67,17 +70,27 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
 
   /// 统一更新笔记，并同步图片路径缓存。只能在 setState 内调用。
   void _setNote(Note? note) {
+    final prev = _note;
     _note = note;
     if (note == null) {
       _renderImagePaths = const <String>[];
       _renderVideoPaths = const <String>[];
+      _wordCount = 0;
+      _lastWordCountContent = null;
       return;
     }
-    // 图片与视频一次扫出，避免对同一篇正文跑两遍媒体正则
-    final mediaPaths = MemosContentHelper.extractNoteMediaPaths(note);
-    _renderImagePaths = mediaPaths.images;
-    _renderVideoPaths = mediaPaths.videos;
-    _wordCount = _countVisibleChars(note.content);
+    if (prev == null ||
+        prev.content != note.content ||
+        !listEquals(prev.resourceList, note.resourceList)) {
+      // 图片与视频一次扫出，避免对同一篇正文跑两遍媒体正则
+      final mediaPaths = MemosContentHelper.extractNoteMediaPaths(note);
+      _renderImagePaths = mediaPaths.images;
+      _renderVideoPaths = mediaPaths.videos;
+    }
+    if (_lastWordCountContent != note.content) {
+      _lastWordCountContent = note.content;
+      _wordCount = _countVisibleChars(note.content);
+    }
   }
 
   /// 字数口径：只数「看得见的字」，空白不算，Markdown 语法也不算。
@@ -86,7 +99,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
   /// 就凭空多出 90 多个字，用户明明只写了几句却显示几百字。
   int _countVisibleChars(String content) {
     final visible = MemosContentHelper.previewVisibleText(content);
-    return visible.replaceAll(RegExp(r'\s+'), '').length;
+    return visible.replaceAll(_whitespaceRegex, '').length;
   }
 
   Future<void> _loadNote() async {
@@ -394,7 +407,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
         children: [
           // 顶栏与全屏编辑器同构（返回 / 标题 / 更多），不走 AppBar：
           // 状态栏高度要像全屏编辑器那样手动让开
-          SizedBox(height: MediaQuery.of(context).padding.top),
+          SizedBox(height: MediaQuery.paddingOf(context).top),
           _buildDetailHeader(
             textColor: textColor,
             secondaryTextColor: secondaryTextColor,
@@ -772,7 +785,7 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
           ),
         ),
         // 手势条高度自己让开：外层是自绘 Column，没有 Scaffold/SafeArea 帮垫
-        SizedBox(height: MediaQuery.of(context).padding.bottom),
+        SizedBox(height: MediaQuery.paddingOf(context).bottom),
       ],
     );
   }
@@ -820,6 +833,9 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
         apiUrl: apiUrl,
         model: model,
       );
+      if (!mounted) {
+        return;
+      }
 
       if (error != null) {
         SnackBarUtils.showError(context, error);
@@ -836,6 +852,9 @@ class _NoteDetailScreenState extends State<NoteDetailScreen> {
       });
     } on Object catch (e) {
       debugPrint('❌ 生成摘要失败: $e');
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _isGeneratingSummary = false;
         _showSummary = false;

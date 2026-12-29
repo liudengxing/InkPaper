@@ -69,7 +69,31 @@ class SimpleMemoContent extends StatefulWidget {
 }
 
 class _SimpleMemoContentState extends State<SimpleMemoContent> {
+  static final RegExp _referenceRegex = RegExp(r'\[\[([^\]]+)\]\]');
+  static final RegExp _mdImageRegex = RegExp(r'!\[[^\]]*\]\([^)]+\)');
+  static final RegExp _mdLinkRegex = RegExp(r'\[([^\]]+)\]\([^)]+\)');
+  static final RegExp _underlineTagRegex =
+      RegExp(r'<[uU]\b[^>]*>([\s\S]*?)<\/[uU]>');
+  static final RegExp _htmlTagRegex = RegExp('<[^>]+>');
+  static final RegExp _headingPrefixRegex = RegExp(r'^#{1,6}\s+');
+  static final RegExp _blockquotePrefixRegex = RegExp(r'^>\s*');
+  static final RegExp _todoPrefixRegex = RegExp(r'^[-*+]\s+\[[ xX]\]\s+');
+  static final RegExp _bulletPrefixRegex = RegExp(r'^[-*+]\s+');
+  static final RegExp _orderedPrefixRegex = RegExp(r'^\d+\.\s+');
+  static final RegExp _inlineMdSyntaxRegex = RegExp('[*_`~]');
+  static final RegExp _whitespaceRegex = RegExp(r'\s+');
+  static final RegExp _trailingSpacesBeforeNewlineRegex = RegExp(r'[ \t]+\n');
+  static final RegExp _tripleNewlineRegex = RegExp(r'\n{3,}');
+  static final List<md.InlineSyntax> _inlineSyntaxes = <md.InlineSyntax>[
+    UnderlineSyntax(),
+  ];
+  static final UnderlineBuilder _underlineBuilder = UnderlineBuilder();
+  static final MemosMarkdownConverter _markdownConverter =
+      MemosMarkdownConverter();
+
   int _checkboxCounter = 0; // 用于追踪当前是第几个复选框
+  final Map<String, Future<String>> _localImagePathFutures =
+      <String, Future<String>>{};
 
   // Markdown 转换要跑好几遍全文正则，按源文本缓存结果，避免父级每次
   // setState（例如图片加载完成、动画帧）都重跑一遍。
@@ -80,7 +104,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
     if (_convertedSource == source) {
       return _convertedValue;
     }
-    final converted = MemosMarkdownConverter().convert(source);
+    final converted = _markdownConverter.convert(source);
     _convertedSource = source;
     _convertedValue = converted;
     return converted;
@@ -115,8 +139,10 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
 
   // 🎯 预处理引用：将 [[referenceStr]] 转换为可读的站内笔记链接
   String _preprocessReferencesWithContext(String content, List<Note> notes) {
-    final referenceRegex = RegExp(r'\[\[([^\]]+)\]\]');
-    return content.replaceAllMapped(referenceRegex, (match) {
+    if (!content.contains('[[')) {
+      return content;
+    }
+    return content.replaceAllMapped(_referenceRegex, (match) {
       final referenceStr = match.group(1)!;
 
       // 解析引用格式（支持 id, memos/id, id?text=xxx）
@@ -222,7 +248,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       return _truncateReferenceText(cleaned, maxChars: maxChars);
     }
 
-    final hasImage = RegExp(r'!\[[^\]]*\]\([^)]+\)').hasMatch(content);
+    final hasImage = content.contains('![') && _mdImageRegex.hasMatch(content);
     return hasImage ? '图片笔记' : '空笔记';
   }
 
@@ -243,29 +269,29 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
       return '';
     }
 
-    cleaned = cleaned.replaceAll(RegExp(r'!\[[^\]]*\]\([^)]+\)'), '');
+    cleaned = cleaned.replaceAll(_mdImageRegex, '');
     cleaned = cleaned.replaceAllMapped(
-      RegExp(r'\[([^\]]+)\]\([^)]+\)'),
+      _mdLinkRegex,
       (match) => match.group(1) ?? '',
     );
     cleaned = cleaned.replaceAllMapped(
-      RegExp(r'<[uU]\b[^>]*>([\s\S]*?)<\/[uU]>'),
+      _underlineTagRegex,
       (match) => match.group(1) ?? '',
     );
-    cleaned = cleaned.replaceAll(RegExp('<[^>]+>'), '');
-    cleaned = cleaned.replaceFirst(RegExp(r'^#{1,6}\s+'), '');
-    cleaned = cleaned.replaceFirst(RegExp(r'^>\s*'), '');
-    cleaned = cleaned.replaceFirst(RegExp(r'^[-*+]\s+\[[ xX]\]\s+'), '');
-    cleaned = cleaned.replaceFirst(RegExp(r'^[-*+]\s+'), '');
-    cleaned = cleaned.replaceFirst(RegExp(r'^\d+\.\s+'), '');
-    cleaned = cleaned.replaceAll(RegExp('[*_`~]'), '');
-    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    cleaned = cleaned.replaceAll(_htmlTagRegex, '');
+    cleaned = cleaned.replaceFirst(_headingPrefixRegex, '');
+    cleaned = cleaned.replaceFirst(_blockquotePrefixRegex, '');
+    cleaned = cleaned.replaceFirst(_todoPrefixRegex, '');
+    cleaned = cleaned.replaceFirst(_bulletPrefixRegex, '');
+    cleaned = cleaned.replaceFirst(_orderedPrefixRegex, '');
+    cleaned = cleaned.replaceAll(_inlineMdSyntaxRegex, '');
+    cleaned = cleaned.replaceAll(_whitespaceRegex, ' ').trim();
 
     return cleaned;
   }
 
   bool _isPureTagLine(String text) {
-    final words = text.split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
+    final words = text.split(_whitespaceRegex).where((word) => word.isNotEmpty);
     if (words.isEmpty) {
       return false;
     }
@@ -325,8 +351,8 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
     final contentForMarkdown = gridImagePaths.isEmpty
         ? processedContent
         : MemosContentHelper.removeMarkdownImages(processedContent)
-            .replaceAll(RegExp(r'[ \t]+\n'), '\n')
-            .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+            .replaceAll(_trailingSpacesBeforeNewlineRegex, '\n')
+            .replaceAll(_tripleNewlineRegex, '\n\n')
             .trim();
 
     final convertedContent = _convertCached(contentForMarkdown);
@@ -340,7 +366,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
           softLineBreak: true, // 单个换行也生效（符合笔记应用习惯）
           extensionSet:
               md.ExtensionSet.gitHubFlavored, // 🎯 启用GitHub风格Markdown（支持待办事项）
-          inlineSyntaxes: [UnderlineSyntax()],
+          inlineSyntaxes: _inlineSyntaxes,
           checkboxBuilder: (value) {
             // 🎯 获取当前复选框的索引
             final currentIndex = _checkboxCounter++;
@@ -372,7 +398,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
               onReferenceTap: (noteId) =>
                   _handleReferenceNavigation(context, noteId),
             ),
-            'u': UnderlineBuilder(),
+            'u': _underlineBuilder,
           },
           onTapText: () {
             // 处理标签点击
@@ -805,7 +831,10 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
     // 相对路径示例：images/flomo_xxx.jpg
     if (imagePath.startsWith('images/') || imagePath.startsWith('assets/')) {
       return FutureBuilder<String>(
-        future: _resolveLocalImagePath(imagePath),
+        future: _localImagePathFutures.putIfAbsent(
+          imagePath,
+          () => _resolveLocalImagePath(imagePath),
+        ),
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
             return Container(
@@ -837,6 +866,7 @@ class _SimpleMemoContentState extends State<SimpleMemoContent> {
                 child: Image.file(
                   File(fullPath),
                   fit: BoxFit.contain,
+                  cacheWidth: decodeWidth,
                   errorBuilder: (context, error, stackTrace) {
                     if (kDebugMode) {
                       debugPrint(
@@ -1085,7 +1115,7 @@ class UnderlineBuilder extends MarkdownElementBuilder {
 /// 如果磁盘缓存里已经有这张图，先用 240px 的缩略解码顶上，
 /// 避免多图笔记一进来只有一片灰块；原图解码完成后再由
 /// `CachedNetworkImage` 淡入替换。
-class _RemoteImagePreview extends StatelessWidget {
+class _RemoteImagePreview extends StatefulWidget {
   const _RemoteImagePreview({
     required this.url,
     required this.isDarkMode,
@@ -1095,11 +1125,34 @@ class _RemoteImagePreview extends StatelessWidget {
   final bool isDarkMode;
 
   @override
+  State<_RemoteImagePreview> createState() => _RemoteImagePreviewState();
+}
+
+class _RemoteImagePreviewState extends State<_RemoteImagePreview> {
+  late Future<File?> _cacheFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _cacheFuture = _loadCacheFile(widget.url);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RemoteImagePreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _cacheFuture = _loadCacheFile(widget.url);
+    }
+  }
+
+  Future<File?> _loadCacheFile(String url) => ImageCacheManager.authImageCache
+      .getFileFromCache(url)
+      .then((info) => info?.file);
+
+  @override
   Widget build(BuildContext context) {
     return FutureBuilder<File?>(
-      future: ImageCacheManager.authImageCache
-          .getFileFromCache(url)
-          .then((info) => info?.file),
+      future: _cacheFuture,
       builder: (context, snapshot) {
         final file = snapshot.data;
         if (file != null) {
@@ -1111,7 +1164,7 @@ class _RemoteImagePreview extends StatelessWidget {
         }
         return Container(
           height: 200,
-          color: (isDarkMode ? Colors.grey[800] : Colors.grey[200]),
+          color: (widget.isDarkMode ? Colors.grey[800] : Colors.grey[200]),
           child: const Center(
             child: SizedBox(
               width: 24,

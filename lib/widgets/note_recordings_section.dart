@@ -78,16 +78,26 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
     super.initState();
     NoteRecordingsCache.version.addListener(_onCacheInvalidated);
     _currentSub = _playback.currentChanges.listen((_) {
-      if (mounted) {
+      if (mounted && _recordings.isNotEmpty) {
         setState(() {});
       }
     });
     _positionSub = _playback.positionChanges.listen((_) {
-      if (mounted && _playback.currentId != null) {
+      if (mounted &&
+          _recordings.any((r) => r.recordingId == _playback.currentId)) {
         setState(() {});
       }
     });
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(covariant NoteRecordingsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.noteId != widget.noteId) {
+      _loading = true;
+      unawaited(_load());
+    }
   }
 
   @override
@@ -99,13 +109,18 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
   }
 
   void _onCacheInvalidated() {
+    final target = NoteRecordingsCache.lastInvalidatedNoteId;
+    if (target != null && target != widget.noteId) {
+      return;
+    }
     unawaited(_load());
   }
 
   Future<void> _load() async {
+    final requestedNoteId = widget.noteId;
     List<NoteRecording> list;
     try {
-      list = await _repo.listForNote(widget.noteId);
+      list = await _repo.listForNote(requestedNoteId);
     } on Object catch (e) {
       // 测试环境 / 数据库未初始化：静默当没有录音，别让整个详情页挂掉。
       debugPrint('NoteRecordingsSection: 读取录音失败 $e');
@@ -122,7 +137,7 @@ class _NoteRecordingsSectionState extends State<NoteRecordingsSection> {
         missing.add(r.recordingId);
       }
     }
-    if (!mounted) {
+    if (!mounted || widget.noteId != requestedNoteId) {
       return;
     }
     setState(() {

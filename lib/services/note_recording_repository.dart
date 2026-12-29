@@ -12,7 +12,23 @@ class NoteRecordingRepository {
   NoteRecordingRepository({DatabaseService? databaseService})
       : _db = databaseService ?? DatabaseService();
 
+  /// 录音表发生增删时的轻量钩子（由视图缓存按需挂载，不强耦合 UI 层）。
+  /// 参数为受影响的 `noteId`，为 `null` 时表示未知具体笔记（全量失效）。
+  static void Function(String? noteId)? onMutated;
+
   final DatabaseService _db;
+
+  /// 至少有一段录音的笔记 ID 集合（单次索引查询，避免列表每张卡片各自查库）。
+  Future<Set<String>> listNoteIdsWithRecordings() async {
+    final db = await _db.database;
+    final rows = await db.rawQuery(
+      'SELECT DISTINCT note_id FROM ${DatabaseService.tableNoteRecordings}',
+    );
+    return {
+      for (final row in rows)
+        if (row['note_id'] case final String id) id,
+    };
+  }
 
   /// 某条笔记的全部录音（按 sortOrder、createdAt 顺序）。
   Future<List<NoteRecording>> listForNote(String noteId) async {
@@ -68,6 +84,7 @@ class NoteRecordingRepository {
         whereArgs: [recording.recordingId],
       );
     }
+    onMutated?.call(recording.noteId);
   }
 
   /// 删除一段录音的引用（只删关联表的行 —— 文件由调用方按需处理）。
@@ -78,6 +95,7 @@ class NoteRecordingRepository {
       where: 'recording_id = ?',
       whereArgs: [recordingId],
     );
+    onMutated?.call(null);
   }
 
   /// 删除某条笔记的全部录音引用（笔记被彻底删除时）。
@@ -88,6 +106,7 @@ class NoteRecordingRepository {
       where: 'note_id = ?',
       whereArgs: [noteId],
     );
+    onMutated?.call(noteId);
   }
 
   /// 该笔记的录音数量与总时长（列表摘要用）。

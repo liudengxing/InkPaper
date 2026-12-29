@@ -104,10 +104,35 @@ class _NoteCardState extends State<NoteCard>
   final GlobalKey _expansionButtonKey = GlobalKey();
   Note? _optimisticNote;
 
+  // 按当前 Note 实例缓存媒体路径、预览结果与 Live 图判断，避免每次 build 重复扫正则和 stat 磁盘。
+  Note? _derivedNote;
+  NoteMediaPaths _cachedMediaPaths = NoteMediaPaths.empty;
+  NotePreview _cachedPreview = NotePreview.empty;
+  String _cachedExpansionText = '';
+  final Map<String, bool> _livePhotoCache = <String, bool>{};
+
   /// 估算「全文」按钮是否必要，不再做 TextPainter 精确测量。
   /// 只扫描前 600 个字符：6 行预览最多用到一两百字，足够判断。
 
   Note get _effectiveNote => _optimisticNote ?? widget.note;
+
+  void _ensureDerivedData(Note note) {
+    if (identical(_derivedNote, note)) {
+      return;
+    }
+    _derivedNote = note;
+    _cachedMediaPaths = MemosContentHelper.extractNoteMediaPaths(note);
+    _cachedPreview = NotePreviewCache.resolve(note.content);
+    _cachedExpansionText =
+        MemosContentHelper.previewTextForExpansion(_cachedPreview.text);
+    _livePhotoCache.clear();
+  }
+
+  bool _shouldShowLivePhotoBadge(String imagePath) =>
+      _livePhotoCache.putIfAbsent(
+        imagePath,
+        () => LivePhotoBadge.shouldShow(imagePath),
+      );
 
   @override
   void initState() {
@@ -121,6 +146,17 @@ class _NoteCardState extends State<NoteCard>
     _scaleAnimation = Tween<double>(begin: 0, end: 1).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
     );
+  }
+
+  @override
+  void didUpdateWidget(covariant NoteCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_optimisticNote != null &&
+        (oldWidget.note.id != widget.note.id ||
+            oldWidget.note.content != widget.note.content ||
+            oldWidget.note.updatedAt != widget.note.updatedAt)) {
+      _optimisticNote = null;
+    }
   }
 
   @override
@@ -149,21 +185,19 @@ class _NoteCardState extends State<NoteCard>
   Widget _buildContent() {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final note = _effectiveNote;
+    _ensureDerivedData(note);
 
-    // 一次扫出图片与视频：分两次取会把正文正则跑两遍，而卡片滚动时每次
-    // build 都走这里（长笔记正文几千字、二十几张图）
-    final mediaPaths = MemosContentHelper.extractNoteMediaPaths(note);
+    final mediaPaths = _cachedMediaPaths;
     final imagePaths = mediaPaths.images;
     // 视频与图片互斥，一条笔记最多一段，取第一条即可
     final videoPaths = mediaPaths.videos;
 
     // 轻量预览：一次解析成纯文本 + 样式区间，渲染侧只产出一个 Text.rich。
-    final preview = NotePreviewCache.resolve(note.content);
+    final preview = _cachedPreview;
     final hasTextContent = !preview.isEmpty;
 
     // 用实际显示的正文估算行数，避免为了「展开」重新解析原文。
-    final expansionText =
-        MemosContentHelper.previewTextForExpansion(preview.text);
+    final expansionText = _cachedExpansionText;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -481,7 +515,7 @@ class _NoteCardState extends State<NoteCard>
                 ),
               ),
               // Live 图：右下角之外最容易看到的位置，缩略图只有 120 高
-              if (LivePhotoBadge.shouldShow(imagePath))
+              if (_shouldShowLivePhotoBadge(imagePath))
                 const Positioned(
                   right: 6,
                   top: 6,
@@ -886,68 +920,65 @@ class _NoteCardState extends State<NoteCard>
             width: widget.isPinned ? 1 : 0.5,
           ),
         ),
-        child: ClipRRect(
-          borderRadius: cardRadius,
-          child: Padding(
-            // 顶部收窄：时间行本身很薄，14 的留白会把正文整体压下去
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      formatNoteTimestamp(widget.timestamp),
-                      style: TextStyle(
-                        // 对齐 flomo：fontTiny 10sp + textSubtle(#949494)，比正文更小更细
-                        fontSize: 10,
-                        height: 1.1,
-                        fontWeight: FontWeight.w300,
-                        letterSpacing: 0.2,
-                        color: isDarkMode
-                            ? AppTheme.darkTimestampColor
-                            : AppTheme.timestampColor,
-                      ),
+        child: Padding(
+          // 顶部收窄：时间行本身很薄，14 的留白会把正文整体压下去
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    formatNoteTimestamp(widget.timestamp),
+                    style: TextStyle(
+                      // 对齐 flomo：fontTiny 10sp + textSubtle(#949494)，比正文更小更细
+                      fontSize: 10,
+                      height: 1.1,
+                      fontWeight: FontWeight.w300,
+                      letterSpacing: 0.2,
+                      color: isDarkMode
+                          ? AppTheme.darkTimestampColor
+                          : AppTheme.timestampColor,
                     ),
-                    Builder(
-                      builder: (btnContext) => SizedBox(
-                        // 头部做薄：32 → 28，按钮不再决定整行高度
-                        width: 28,
-                        height: 28,
-                        child: IconButton(
-                          tooltip:
-                              AppLocalizationsSimple.of(context)?.more ?? '更多',
-                          icon: Icon(
-                            Icons.more_horiz,
-                            color: isDarkMode
-                                ? AppTheme.darkTextSecondaryColor
-                                : AppTheme.textPrimaryColor,
-                            size: 16,
-                          ),
-                          padding: EdgeInsets.zero,
-                          visualDensity: VisualDensity.compact,
-                          constraints: const BoxConstraints(),
-                          onPressed: () => _showMoreOptions(btnContext),
+                  ),
+                  Builder(
+                    builder: (btnContext) => SizedBox(
+                      // 头部做薄：32 → 28，按钮不再决定整行高度
+                      width: 28,
+                      height: 28,
+                      child: IconButton(
+                        tooltip:
+                            AppLocalizationsSimple.of(context)?.more ?? '更多',
+                        icon: Icon(
+                          Icons.more_horiz,
+                          color: isDarkMode
+                              ? AppTheme.darkTextSecondaryColor
+                              : AppTheme.textPrimaryColor,
+                          size: 16,
                         ),
+                        padding: EdgeInsets.zero,
+                        visualDensity: VisualDensity.compact,
+                        constraints: const BoxConstraints(),
+                        onPressed: () => _showMoreOptions(btnContext),
                       ),
                     ),
-                  ],
-                ),
-                // flomo 的 card_header marginBottom 是 4dp，这里同步收紧
-                const SizedBox(height: 4),
-                Flexible(
-                  child: _buildContent(),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(child: _buildReferences()),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                ],
+              ),
+              // flomo 的 card_header marginBottom 是 4dp，这里同步收紧
+              const SizedBox(height: 4),
+              Flexible(
+                child: _buildContent(),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(child: _buildReferences()),
+                ],
+              ),
+            ],
           ),
         ),
       ),

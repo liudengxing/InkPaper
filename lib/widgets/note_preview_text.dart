@@ -109,6 +109,17 @@ class _NotePreviewTextState extends State<NotePreviewText> {
     bool hasLinkTap,
   })? _spanInputs;
   TextSpan? _cachedSpan;
+  ({
+    TextSpan span,
+    double width,
+    TextStyle style,
+    TextAlign? textAlign,
+    TextDirection textDirection,
+    TextScaler textScaler,
+    TextHeightBehavior? textHeightBehavior,
+    Locale? locale,
+  })? _wrappedParagraphInputs;
+  List<List<TextSpan>>? _cachedWrappedParagraphs;
 
   @override
   void initState() {
@@ -138,6 +149,8 @@ class _NotePreviewTextState extends State<NotePreviewText> {
     }
     _spanInputs = null;
     _cachedSpan = null;
+    _wrappedParagraphInputs = null;
+    _cachedWrappedParagraphs = null;
     _disposeRecognizers();
     _previewSource = widget.content;
     _previewLimit = widget.parseLimit;
@@ -260,7 +273,8 @@ class _NotePreviewTextState extends State<NotePreviewText> {
           if (!constraints.hasBoundedWidth || constraints.maxWidth == 0) {
             return _richText(span, style);
           }
-          final paragraphs = _splitAtWrappedLines(
+          final paragraphs = _resolveWrappedParagraphs(
+            span,
             spans.cast<TextSpan>(),
             context,
             constraints.maxWidth,
@@ -307,7 +321,55 @@ class _NotePreviewTextState extends State<NotePreviewText> {
     );
     _spanInputs = inputs;
     _cachedSpan = span;
+    _wrappedParagraphInputs = null;
+    _cachedWrappedParagraphs = null;
     return span;
+  }
+
+  List<List<TextSpan>> _resolveWrappedParagraphs(
+    TextSpan rootSpan,
+    List<TextSpan> spans,
+    BuildContext context,
+    double width,
+    TextStyle bodyStyle,
+  ) {
+    final defaults = DefaultTextStyle.of(context);
+    var style = defaults.style.merge(bodyStyle);
+    if (MediaQuery.boldTextOf(context)) {
+      style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+    }
+    final textAlign = defaults.textAlign;
+    final textDirection = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textHeightBehavior = defaults.textHeightBehavior;
+    final locale = Localizations.maybeLocaleOf(context);
+    final inputs = (
+      span: rootSpan,
+      width: width,
+      style: style,
+      textAlign: textAlign,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      textHeightBehavior: textHeightBehavior,
+      locale: locale,
+    );
+    final cached = _cachedWrappedParagraphs;
+    if (cached != null && _wrappedParagraphInputs == inputs) {
+      return cached;
+    }
+    final paragraphs = _splitAtWrappedLines(
+      spans,
+      width: width,
+      style: style,
+      textAlign: textAlign,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      textHeightBehavior: textHeightBehavior,
+      locale: locale,
+    );
+    _wrappedParagraphInputs = inputs;
+    _cachedWrappedParagraphs = paragraphs;
+    return paragraphs;
   }
 
   Widget _richText(TextSpan span, TextStyle style) => Text.rich(
@@ -322,22 +384,21 @@ class _NotePreviewTextState extends State<NotePreviewText> {
   // 控制单个 Flutter 文本段落的样式片段数。在实际换行位置切分，
   // 即使是一整段没有显式换行的长文，也能保留原来的折行位置。
   List<List<TextSpan>> _splitAtWrappedLines(
-    List<TextSpan> spans,
-    BuildContext context,
-    double width,
-    TextStyle bodyStyle,
-  ) {
-    final defaults = DefaultTextStyle.of(context);
-    var style = defaults.style.merge(bodyStyle);
-    if (MediaQuery.boldTextOf(context)) {
-      style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
-    }
+    List<TextSpan> spans, {
+    required double width,
+    required TextStyle style,
+    required TextAlign? textAlign,
+    required TextDirection textDirection,
+    required TextScaler textScaler,
+    required TextHeightBehavior? textHeightBehavior,
+    required Locale? locale,
+  }) {
     final painter = TextPainter(
-      textAlign: defaults.textAlign ?? TextAlign.start,
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      textHeightBehavior: defaults.textHeightBehavior,
-      locale: Localizations.maybeLocaleOf(context),
+      textAlign: textAlign ?? TextAlign.start,
+      textDirection: textDirection,
+      textScaler: textScaler,
+      textHeightBehavior: textHeightBehavior,
+      locale: locale,
     );
     final paragraphs = <List<TextSpan>>[];
     var first = 0;

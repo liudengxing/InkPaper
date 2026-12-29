@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/themes/app_theme.dart';
-import 'package:inkpaper/utils/memos_content_helper.dart';
+import 'package:inkpaper/utils/note_preview_builder.dart';
 import 'package:inkpaper/widgets/note_preview_text.dart';
 import 'package:intl/intl.dart';
 
@@ -181,7 +181,7 @@ class _OnThisDayCardState extends State<OnThisDayCard> {
     required Color textColor,
     required Color secondaryTextColor,
   }) {
-    final preview = MemosContentHelper.previewVisibleText(note.content);
+    final preview = NotePreviewCache.resolve(note.content);
 
     return InkWell(
       onTap: () => widget.onOpenNote(note),

@@ -24,7 +24,7 @@ class ResponsiveUtils {
 
   // 获取屏幕类型
   static ScreenType getScreenType(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
+    final width = MediaQuery.sizeOf(context).width;
     if (width < mobileBreakpoint) {
       return ScreenType.mobile;
     } else if (width < tabletBreakpoint) {
@@ -129,7 +129,7 @@ class ResponsiveUtils {
 
   // 响应式容器宽度
   static double responsiveContainerWidth(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
+    final width = MediaQuery.sizeOf(context).width;
     return responsive<double>(
       context,
       mobile: width * 0.9,
@@ -140,18 +140,16 @@ class ResponsiveUtils {
 
   // 安全区域感知的高度
   static double safeHeight(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    return mediaQuery.size.height -
-        mediaQuery.padding.top -
-        mediaQuery.padding.bottom;
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    return size.height - padding.top - padding.bottom;
   }
 
   // 安全区域感知的宽度
   static double safeWidth(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    return mediaQuery.size.width -
-        mediaQuery.padding.left -
-        mediaQuery.padding.right;
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    return size.width - padding.left - padding.right;
   }
 
   // 响应式按钮尺寸

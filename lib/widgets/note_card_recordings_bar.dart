@@ -11,21 +11,91 @@ class NoteRecordingsCache {
   static final Map<String, List<NoteRecording>> _cache =
       <String, List<NoteRecording>>{};
   static final ValueNotifier<int> version = ValueNotifier<int>(0);
+  static Set<String>? _noteIdsWithRecordings;
+  static Future<Set<String>>? _noteIdsLoading;
+  static String? _lastInvalidatedNoteId;
+  static bool _hookRegistered = false;
 
-  static List<NoteRecording>? peek(String noteId) => _cache[noteId];
+  /// 最近一次失效对应的笔记 ID；`null` 表示全量失效。
+  static String? get lastInvalidatedNoteId => _lastInvalidatedNoteId;
+
+  static void _ensureRepositoryHook() {
+    if (_hookRegistered) {
+      return;
+    }
+    _hookRegistered = true;
+    NoteRecordingRepository.onMutated = (noteId) {
+      if (noteId == null) {
+        clear();
+      } else {
+        invalidate(noteId);
+      }
+    };
+  }
+
+  static List<NoteRecording>? peek(String noteId) {
+    final hit = _cache[noteId];
+    if (hit != null) {
+      return hit;
+    }
+    final knownIds = _noteIdsWithRecordings;
+    if (knownIds != null && !knownIds.contains(noteId)) {
+      return const <NoteRecording>[];
+    }
+    return null;
+  }
+
+  static Future<Set<String>> _ensureNoteIdsIndex() {
+    final known = _noteIdsWithRecordings;
+    if (known != null) {
+      return Future<Set<String>>.value(known);
+    }
+    final pending = _noteIdsLoading;
+    if (pending != null) {
+      return pending;
+    }
+    _ensureRepositoryHook();
+    final future = () async {
+      try {
+        final ids = await NoteRecordingRepository().listNoteIdsWithRecordings();
+        _noteIdsWithRecordings = ids;
+        return ids;
+      } on Object {
+        return const <String>{};
+      } finally {
+        _noteIdsLoading = null;
+      }
+    }();
+    _noteIdsLoading = future;
+    return future;
+  }
 
   static Future<List<NoteRecording>> load(
     String noteId, {
     NoteRecordingRepository? repository,
   }) async {
+    _ensureRepositoryHook();
     final hit = _cache[noteId];
     if (hit != null) {
       return hit;
+    }
+    if (repository == null) {
+      final knownIds = await _ensureNoteIdsIndex();
+      if (!knownIds.contains(noteId)) {
+        return const <NoteRecording>[];
+      }
     }
     try {
       final repo = repository ?? NoteRecordingRepository();
       final list = await repo.listForNote(noteId);
       _cache[noteId] = list;
+      if (_noteIdsWithRecordings != null) {
+        if (list.isEmpty) {
+          _noteIdsWithRecordings!.remove(noteId);
+        } else {
+          _noteIdsWithRecordings!.add(noteId);
+        }
+      }
       return list;
     } on Object {
       return const <NoteRecording>[];
@@ -34,11 +104,18 @@ class NoteRecordingsCache {
 
   static void invalidate(String noteId) {
     _cache.remove(noteId);
+    // 先把该 noteId 标为「待核验」，这样若是新增录音不会被旧集合拦截；
+    // 若是删空录音，下次 load 查得空集后会自动从集合里移除。
+    _noteIdsWithRecordings?.add(noteId);
+    _lastInvalidatedNoteId = noteId;
     version.value++;
   }
 
   static void clear() {
     _cache.clear();
+    _noteIdsWithRecordings = null;
+    _noteIdsLoading = null;
+    _lastInvalidatedNoteId = null;
     version.value++;
   }
 }
@@ -69,54 +146,96 @@ class _NoteCardRecordingsBarState extends State<NoteCardRecordingsBar> {
   void initState() {
     super.initState();
     NoteRecordingsCache.version.addListener(_onCacheInvalidated);
-    _currentSub = _playback.currentChanges.listen((_) {
-      if (mounted && _recordings.isNotEmpty) {
-        setState(() {});
-      }
-    });
-    _positionSub = _playback.positionChanges.listen((_) {
-      if (mounted &&
-          _recordings.any((r) => r.recordingId == _playback.currentId)) {
-        setState(() {});
-      }
-    });
-    _load();
+    final cached = NoteRecordingsCache.peek(widget.noteId);
+    if (cached != null) {
+      _recordings = cached;
+      _syncPlaybackSubscriptions();
+    } else {
+      unawaited(_load());
+    }
   }
 
   @override
   void didUpdateWidget(covariant NoteCardRecordingsBar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.noteId != widget.noteId) {
-      _load();
+      final cached = NoteRecordingsCache.peek(widget.noteId);
+      if (cached != null) {
+        _recordings = cached;
+        _syncPlaybackSubscriptions();
+      } else {
+        if (_recordings.isNotEmpty) {
+          _recordings = const <NoteRecording>[];
+          _syncPlaybackSubscriptions();
+        }
+        unawaited(_load());
+      }
     }
   }
 
   @override
   void dispose() {
     NoteRecordingsCache.version.removeListener(_onCacheInvalidated);
-    _currentSub?.cancel();
-    _positionSub?.cancel();
+    _detachPlaybackSubscriptions();
     super.dispose();
   }
 
+  void _syncPlaybackSubscriptions() {
+    if (_recordings.isEmpty) {
+      _detachPlaybackSubscriptions();
+      return;
+    }
+    _currentSub ??= _playback.currentChanges.listen((_) {
+      if (mounted && _recordings.isNotEmpty) {
+        setState(() {});
+      }
+    });
+    _positionSub ??= _playback.positionChanges.listen((_) {
+      if (mounted &&
+          _recordings.any((r) => r.recordingId == _playback.currentId)) {
+        setState(() {});
+      }
+    });
+  }
+
+  void _detachPlaybackSubscriptions() {
+    _currentSub?.cancel();
+    _currentSub = null;
+    _positionSub?.cancel();
+    _positionSub = null;
+  }
+
   void _onCacheInvalidated() {
-    _load();
+    final target = NoteRecordingsCache.lastInvalidatedNoteId;
+    if (target != null && target != widget.noteId) {
+      return;
+    }
+    unawaited(_load());
   }
 
   Future<void> _load() async {
-    final cached = NoteRecordingsCache.peek(widget.noteId);
+    final requestedNoteId = widget.noteId;
+    final cached = NoteRecordingsCache.peek(requestedNoteId);
     if (cached != null) {
-      if (mounted) {
-        setState(() => _recordings = cached);
+      if (mounted &&
+          widget.noteId == requestedNoteId &&
+          !identical(cached, _recordings)) {
+        setState(() {
+          _recordings = cached;
+          _syncPlaybackSubscriptions();
+        });
       }
       return;
     }
-    final list = await NoteRecordingsCache.load(widget.noteId);
-    if (!mounted) {
+    final list = await NoteRecordingsCache.load(requestedNoteId);
+    if (!mounted || widget.noteId != requestedNoteId) {
       return;
     }
     if (list.isNotEmpty || _recordings.isNotEmpty) {
-      setState(() => _recordings = list);
+      setState(() {
+        _recordings = list;
+        _syncPlaybackSubscriptions();
+      });
     }
   }
 

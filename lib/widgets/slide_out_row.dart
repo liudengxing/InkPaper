@@ -29,40 +29,52 @@ class SlideOutRow extends StatefulWidget {
 
 class _SlideOutRowState extends State<SlideOutRow>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: widget.duration,
-  );
+  AnimationController? _controller;
+  Animation<Offset>? _offset;
+  Animation<double>? _fade;
+  Animation<double>? _size;
 
-  /// 位移用 easeInCubic：起步慢一点，让眼睛先看到「往左走」，
-  /// 再加速离场；linear 会显得像被抽走。
-  late final Animation<Offset> _offset = Tween<Offset>(
-    begin: Offset.zero,
-    end: const Offset(-1, 0),
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInCubic));
+  AnimationController _ensureController() {
+    final existing = _controller;
+    if (existing != null) {
+      return existing;
+    }
+    final controller = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+    )..addStatusListener(_onStatusChanged);
+    _controller = controller;
 
-  /// 淡出比位移早结束：滑到一半就基本看不见了，避免文字拖尾。
-  late final Animation<double> _fade = Tween<double>(begin: 1, end: 0).animate(
-    CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0, 0.72, curve: Curves.easeIn),
-    ),
-  );
+    /// 位移用 easeInCubic：起步慢一点，让眼睛先看到「往左走」，
+    /// 再加速离场；linear 会显得像被抽走。
+    _offset = Tween<Offset>(
+      begin: Offset.zero,
+      end: const Offset(-1, 0),
+    ).animate(CurvedAnimation(parent: controller, curve: Curves.easeInCubic));
 
-  /// 高度后段才收：先滑出去，再让下面补位，两件事同时做会显得整页在抖。
-  late final Animation<double> _size = Tween<double>(begin: 1, end: 0).animate(
-    CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.3, 1, curve: Curves.easeInOutCubic),
-    ),
-  );
+    /// 淡出比位移早结束：滑到一半就基本看不见了，避免文字拖尾。
+    _fade = Tween<double>(begin: 1, end: 0).animate(
+      CurvedAnimation(
+        parent: controller,
+        curve: const Interval(0, 0.72, curve: Curves.easeIn),
+      ),
+    );
+
+    /// 高度后段才收：先滑出去，再让下面补位，两件事同时做会显得整页在抖。
+    _size = Tween<double>(begin: 1, end: 0).animate(
+      CurvedAnimation(
+        parent: controller,
+        curve: const Interval(0.3, 1, curve: Curves.easeInOutCubic),
+      ),
+    );
+    return controller;
+  }
 
   @override
   void initState() {
     super.initState();
-    _controller.addStatusListener(_onStatusChanged);
     if (widget.leaving) {
-      _controller.forward();
+      _ensureController().forward();
     }
   }
 
@@ -70,13 +82,13 @@ class _SlideOutRowState extends State<SlideOutRow>
   void didUpdateWidget(SlideOutRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.duration != oldWidget.duration) {
-      _controller.duration = widget.duration;
+      _controller?.duration = widget.duration;
     }
     if (widget.leaving && !oldWidget.leaving) {
-      _controller.forward();
+      _ensureController().forward();
     } else if (!widget.leaving && oldWidget.leaving) {
       // 删除失败回滚：行滑回来，别留一条看不见的空行
-      _controller.reverse();
+      _controller?.reverse();
     }
   }
 
@@ -88,20 +100,23 @@ class _SlideOutRowState extends State<SlideOutRow>
 
   @override
   void dispose() {
-    _controller.removeStatusListener(_onStatusChanged);
-    _controller.dispose();
+    _controller?.removeStatusListener(_onStatusChanged);
+    _controller?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_controller == null) {
+      return widget.child;
+    }
     return SizeTransition(
       // 顶部对齐：行从下往上收，而不是整块居中塌陷
       alignment: const Alignment(-1, -1),
-      sizeFactor: _size,
+      sizeFactor: _size!,
       child: SlideTransition(
-        position: _offset,
-        child: FadeTransition(opacity: _fade, child: widget.child),
+        position: _offset!,
+        child: FadeTransition(opacity: _fade!, child: widget.child),
       ),
     );
   }

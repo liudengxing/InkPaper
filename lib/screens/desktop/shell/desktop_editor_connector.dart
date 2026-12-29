@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/material.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
@@ -55,9 +55,31 @@ class DesktopEditorConnector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer2<DesktopWorkspaceController, DesktopSearchController>(
-      builder: (context, workspace, search, _) {
-        final selectedId = workspace.selectedNoteId;
+    return Selector<
+        DesktopWorkspaceController,
+        ({
+          String? selectedNoteId,
+          bool creatingDraft,
+          String? draftSeed,
+          int draftRevision,
+          List<String> openTabs,
+        })>(
+      selector: (_, w) => (
+        selectedNoteId: w.selectedNoteId,
+        creatingDraft: w.creatingDraft,
+        draftSeed: w.draftSeed,
+        draftRevision: w.draftRevision,
+        openTabs: w.openTabs,
+      ),
+      shouldRebuild: (a, b) =>
+          a.selectedNoteId != b.selectedNoteId ||
+          a.creatingDraft != b.creatingDraft ||
+          a.draftSeed != b.draftSeed ||
+          a.draftRevision != b.draftRevision ||
+          !listEquals(a.openTabs, b.openTabs),
+      builder: (context, ws, _) {
+        final workspace = context.read<DesktopWorkspaceController>();
+        final selectedId = ws.selectedNoteId;
         final editor = Selector<AppProvider, Note?>(
           selector: (_, provider) =>
               selectedId == null ? null : provider.getNoteById(selectedId),
@@ -69,53 +91,71 @@ class DesktopEditorConnector extends StatelessWidget {
               a?.reminderTime != b?.reminderTime ||
               (a == null) != (b == null),
           builder: (context, byId, _) {
-            var selected = byId;
-            if (selected == null && selectedId != null) {
-              selected = _firstWhere(search.results, selectedId) ??
-                  _firstWhere(context.read<AppProvider>().notes, selectedId) ??
-                  (workspace.cachedSelectedNote?.id == selectedId
-                      ? workspace.cachedSelectedNote
-                      : null) ??
-                  workspace.cachedNoteFor(selectedId);
-              if (selected == null) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (workspace.selectedNoteId == selectedId) {
-                    workspace.clearSelection();
-                  }
-                });
-              }
+            Widget buildEditorFor(Note? selected) {
+              final showDraft = ws.creatingDraft;
+              return showDraft || selected != null
+                  ? DesktopEditorPane(
+                      key: editorKey,
+                      note: showDraft ? null : selected,
+                      draftContent: ws.draftSeed,
+                      draftRevision: ws.draftRevision,
+                      autoFocus: showDraft || selectedId == null,
+                      onCreated: onCreated,
+                      onDeleted: onDeleted,
+                      onCancelDraft: onCancelDraft,
+                      onTagTap: onTagTap,
+                      viewMode: viewMode,
+                      onViewModeChanged: onViewModeChanged,
+                      zenMode: zenMode,
+                      onToggleZenMode: onToggleZenMode,
+                      onOpenVoiceModelSettings: onOpenVoiceModelSettings,
+                      onDirtyChanged: dirtyNotifier == null
+                          ? null
+                          : (dirty) => dirtyNotifier!.value = dirty,
+                    )
+                  : const _DesktopEmptyEditor();
             }
-            final showDraft = workspace.creatingDraft;
-            return showDraft || selected != null
-                ? DesktopEditorPane(
-                    key: editorKey,
-                    note: showDraft ? null : selected,
-                    draftContent: workspace.draftSeed,
-                    draftRevision: workspace.draftRevision,
-                    autoFocus: showDraft || selectedId == null,
-                    onCreated: onCreated,
-                    onDeleted: onDeleted,
-                    onCancelDraft: onCancelDraft,
-                    onTagTap: onTagTap,
-                    viewMode: viewMode,
-                    onViewModeChanged: onViewModeChanged,
-                    zenMode: zenMode,
-                    onToggleZenMode: onToggleZenMode,
-                    onOpenVoiceModelSettings: onOpenVoiceModelSettings,
-                    onDirtyChanged: dirtyNotifier == null
-                        ? null
-                        : (dirty) => dirtyNotifier!.value = dirty,
-                  )
-                : const _DesktopEmptyEditor();
+
+            // 命中内存主列表时完全不订阅 DesktopSearchController，避免搜索框输入每字重建编辑区。
+            if (byId != null || selectedId == null) {
+              return buildEditorFor(byId);
+            }
+            return Selector<DesktopSearchController, Note?>(
+              selector: (_, search) => _firstWhere(search.results, selectedId),
+              builder: (context, fromSearch, _) {
+                final selected = fromSearch ??
+                    _firstWhere(
+                      context.read<AppProvider>().notes,
+                      selectedId,
+                    ) ??
+                    (workspace.cachedSelectedNote?.id == selectedId
+                        ? workspace.cachedSelectedNote
+                        : null) ??
+                    workspace.cachedNoteFor(selectedId);
+                if (selected == null) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (workspace.selectedNoteId == selectedId) {
+                      workspace.clearSelection();
+                    }
+                  });
+                }
+                return buildEditorFor(selected);
+              },
+            );
           },
         );
 
-        final tagIndex = Provider.of<DesktopTagIndexController?>(context);
-        final openIds = workspace.openTabs;
+        final openIds = ws.openTabs;
         final showTabs = !zenMode && openIds.length > 1;
         if (!showTabs) {
           return editor;
         }
+
+        // 仅在多标签页可见时窄订阅 allVisibleNotes（展开/收起侧栏标签不触发重建）。
+        final allVisibleNotes =
+            context.select<DesktopTagIndexController?, List<Note>>(
+          (t) => t?.allVisibleNotes ?? const <Note>[],
+        );
 
         return Selector<AppProvider, Map<String, String>>(
           selector: (_, provider) {
@@ -123,9 +163,7 @@ class DesktopEditorConnector extends StatelessWidget {
             for (final id in openIds) {
               final note = provider.getNoteById(id) ??
                   workspace.cachedNoteFor(id) ??
-                  (tagIndex == null
-                      ? null
-                      : _firstWhere(tagIndex.allVisibleNotes, id));
+                  _firstWhere(allVisibleNotes, id);
               if (note != null) {
                 titles[id] = DesktopNoteText.titleOf(note.content);
               }
@@ -134,11 +172,13 @@ class DesktopEditorConnector extends StatelessWidget {
           },
           shouldRebuild: (a, b) => !mapEquals(a, b),
           builder: (context, tabTitles, _) {
+            final searchResults =
+                context.read<DesktopSearchController>().results;
             Widget buildTabs(bool activeDirty) {
               final tabs = <DesktopEditorTab>[];
               for (final id in openIds) {
                 final title = tabTitles[id] ??
-                    _titleFromSearch(search.results, id) ??
+                    _titleFromSearch(searchResults, id) ??
                     '笔记';
                 tabs.add(
                   DesktopEditorTab(

@@ -158,6 +158,37 @@ void main() {
       await tester.pump();
       expect(find.text('0/0'), findsOneWidget);
     });
+
+    testWidgets('Ctrl+G / Ctrl+Shift+G 与查找框 Enter 切换匹配项', (tester) async {
+      final controller = TextEditingController(text: 'foo foo foo');
+      await tester
+          .pumpWidget(_wrap(EditorFindReplaceBar(controller: controller)));
+
+      await tester.enterText(find.byKey(_findField), 'foo');
+      await tester.pump();
+      expect(find.text('1/3'), findsOneWidget);
+
+      // Ctrl+G 下一个
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(find.text('2/3'), findsOneWidget);
+
+      // Enter 下一个
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(find.text('3/3'), findsOneWidget);
+
+      // Ctrl+Shift+G 上一个
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(find.text('2/3'), findsOneWidget);
+    });
   });
 
   group('EditorStatusBar 状态栏', () {

@@ -109,20 +109,28 @@ class FindReplaceEngine {
     );
   }
 
-  /// 替换全部匹配；返回替换后的文本，选区落在首个替换处。
+  /// 替换全部匹配；O(n) 单次线性拼装，返回替换后的文本，选区落在首个替换处。
   FindReplaceResult replaceAll(String replacement) {
-    var newText = _text;
-    var count = 0;
-    for (var i = matches.length - 1; i >= 0; i--) {
-      final match = matches[i];
-      newText = newText.replaceRange(match.start, match.end, replacement);
-      count++;
+    if (matches.isEmpty) {
+      return FindReplaceResult(
+        text: _text,
+        selection: const TextSelection.collapsed(offset: 0),
+        replacedCount: 0,
+      );
     }
-    final firstStart = matches.isEmpty ? 0 : matches.first.start;
+    final buffer = StringBuffer();
+    var cursor = 0;
+    for (final match in matches) {
+      buffer
+        ..write(_text.substring(cursor, match.start))
+        ..write(replacement);
+      cursor = match.end;
+    }
+    buffer.write(_text.substring(cursor));
     return FindReplaceResult(
-      text: newText,
-      selection: TextSelection.collapsed(offset: firstStart),
-      replacedCount: count,
+      text: buffer.toString(),
+      selection: TextSelection.collapsed(offset: matches.first.start),
+      replacedCount: matches.length,
     );
   }
 
@@ -150,12 +158,18 @@ class FindReplaceEngine {
     return result;
   }
 
+  static bool _isAsciiWordCodeUnit(int code) =>
+      (code >= 0x41 && code <= 0x5A) ||
+      (code >= 0x61 && code <= 0x7A) ||
+      (code >= 0x30 && code <= 0x39) ||
+      code == 0x5F;
+
   static bool _isWholeWord(String text, int start, int end) {
-    final prev = start == 0 ? '' : text[start - 1];
-    final next = end == text.length ? '' : text[end];
-    bool isWordChar(String c) =>
-        c.isNotEmpty && RegExp('[A-Za-z0-9_]').hasMatch(c);
-    return !isWordChar(prev) && !isWordChar(next);
+    final prevIsWord =
+        start > 0 && _isAsciiWordCodeUnit(text.codeUnitAt(start - 1));
+    final nextIsWord =
+        end < text.length && _isAsciiWordCodeUnit(text.codeUnitAt(end));
+    return !prevIsWord && !nextIsWord;
   }
 }
 
@@ -197,6 +211,7 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
   late final TextEditingController _searchController;
   late final TextEditingController _replaceController;
   late final FocusNode _barFocus;
+  late final FocusNode _searchFocus;
   late FindReplaceEngine _engine;
   late bool _showReplace;
   late String _lastText;
@@ -207,6 +222,7 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
     _searchController = TextEditingController();
     _replaceController = TextEditingController();
     _barFocus = FocusNode();
+    _searchFocus = FocusNode();
     _showReplace = widget.initiallyShowReplace;
     _lastText = widget.controller.text;
     _engine = FindReplaceEngine(text: _lastText, pattern: '');
@@ -220,6 +236,7 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
     _searchController.removeListener(_onSearchChanged);
     _searchController.dispose();
     _replaceController.dispose();
+    _searchFocus.dispose();
     _barFocus.dispose();
     super.dispose();
   }
@@ -275,16 +292,40 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
+    final key = event.logicalKey;
+    final keyboard = HardwareKeyboard.instance;
+    final ctrl = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final shift = keyboard.isShiftPressed;
+
+    if (key == LogicalKeyboardKey.escape) {
       widget.onClose?.call();
       return KeyEventResult.handled;
     }
-    if (HardwareKeyboard.instance.isControlPressed &&
-        event.logicalKey == LogicalKeyboardKey.keyH) {
+    if (ctrl && key == LogicalKeyboardKey.keyH) {
       setState(() => _showReplace = !_showReplace);
+      return KeyEventResult.handled;
+    }
+    if (ctrl && key == LogicalKeyboardKey.keyG) {
+      if (shift) {
+        _previous();
+      } else {
+        _next();
+      }
+      return KeyEventResult.handled;
+    }
+    if (!ctrl &&
+        !keyboard.isAltPressed &&
+        _searchFocus.hasFocus &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      if (shift) {
+        _previous();
+      } else {
+        _next();
+      }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -332,6 +373,7 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
           child: _BarField(
             key: const Key('editor-find-field'),
             controller: _searchController,
+            focusNode: _searchFocus,
             hint: '查找',
             autofocus: true,
           ),
@@ -399,11 +441,13 @@ class _BarField extends StatelessWidget {
   const _BarField({
     required this.controller,
     required this.hint,
+    this.focusNode,
     this.autofocus = false,
     super.key,
   });
 
   final TextEditingController controller;
+  final FocusNode? focusNode;
   final String hint;
   final bool autofocus;
 
@@ -411,6 +455,7 @@ class _BarField extends StatelessWidget {
   Widget build(BuildContext context) {
     return TextField(
       controller: controller,
+      focusNode: focusNode,
       autofocus: autofocus,
       style: DesktopText.meta(context),
       cursorColor: DesktopTokens.accent(context),

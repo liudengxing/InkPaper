@@ -14,8 +14,35 @@ class DesktopTagNode {
 
   final Map<String, DesktopTagNode> children = <String, DesktopTagNode>{};
 
+  int? _cachedTotalCount;
+  List<DesktopTagNode>? _cachedSortedChildren;
+
+  /// 自底向上一次性预计算 [totalCount] 与 [sortedChildren]，消除构建/渲染期间的重复递归与排序。
+  int _finalize() {
+    var sum = directCount;
+    for (final child in children.values) {
+      sum += child._finalize();
+    }
+    _cachedTotalCount = sum;
+    if (children.isEmpty) {
+      _cachedSortedChildren = const <DesktopTagNode>[];
+    } else {
+      final list = children.values.toList(growable: false)
+        ..sort((a, b) {
+          final byCount = b.totalCount.compareTo(a.totalCount);
+          return byCount != 0 ? byCount : a.name.compareTo(b.name);
+        });
+      _cachedSortedChildren = List<DesktopTagNode>.unmodifiable(list);
+    }
+    return sum;
+  }
+
   /// 自身 + 所有子孙标签的笔记数（父标签聚合展示）。
   int get totalCount {
+    final cached = _cachedTotalCount;
+    if (cached != null) {
+      return cached;
+    }
     var sum = directCount;
     for (final child in children.values) {
       sum += child.totalCount;
@@ -24,6 +51,10 @@ class DesktopTagNode {
   }
 
   List<DesktopTagNode> get sortedChildren {
+    final cached = _cachedSortedChildren;
+    if (cached != null) {
+      return cached;
+    }
     final list = children.values.toList();
     list.sort((a, b) {
       final byCount = b.totalCount.compareTo(a.totalCount);
@@ -68,12 +99,15 @@ List<DesktopTagNode> buildDesktopTagTree(Map<String, int> tagCounts) {
     node!.directCount += entry.value;
   }
 
-  final result = roots.values.toList();
-  result.sort((a, b) {
-    final byCount = b.totalCount.compareTo(a.totalCount);
-    return byCount != 0 ? byCount : a.name.compareTo(b.name);
-  });
-  return result;
+  for (final root in roots.values) {
+    root._finalize();
+  }
+  final result = roots.values.toList(growable: false)
+    ..sort((a, b) {
+      final byCount = b.totalCount.compareTo(a.totalCount);
+      return byCount != 0 ? byCount : a.name.compareTo(b.name);
+    });
+  return List<DesktopTagNode>.unmodifiable(result);
 }
 
 /// 统计所有笔记的标签计数（使用笔记上已解析好的 `tags` 字段）。

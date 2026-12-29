@@ -299,6 +299,24 @@ class _DesktopSyncConflictViewState extends State<DesktopSyncConflictView> {
     super.dispose();
   }
 
+  String? _diffEntryId;
+  String? _diffLocalContent;
+  String? _diffRemoteContent;
+  List<DiffRow> _cachedDiffRows = const <DiffRow>[];
+
+  List<DiffRow> _diffRowsFor(SyncConflictEntry entry) {
+    if (_diffEntryId == entry.id &&
+        _diffLocalContent == entry.localContent &&
+        _diffRemoteContent == entry.remoteContent) {
+      return _cachedDiffRows;
+    }
+    _diffEntryId = entry.id;
+    _diffLocalContent = entry.localContent;
+    _diffRemoteContent = entry.remoteContent;
+    _cachedDiffRows = computeLineDiff(entry.localContent, entry.remoteContent);
+    return _cachedDiffRows;
+  }
+
   SyncConflictEntry? get _activeEntry {
     for (final entry in widget.entries) {
       if (entry.id == _selectedId) {
@@ -314,7 +332,7 @@ class _DesktopSyncConflictViewState extends State<DesktopSyncConflictView> {
       return const DesktopEmptyConflictState();
     }
     final entry = _activeEntry!;
-    final rows = computeLineDiff(entry.localContent, entry.remoteContent);
+    final rows = _diffRowsFor(entry);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -751,11 +769,23 @@ class _DiffPanel extends StatelessWidget {
             remoteDeviceName: remoteDeviceName,
           ),
           Divider(height: 1, color: DesktopTokens.hairline(context)),
-          for (final row in rows)
-            _DiffRow(
-              row: row,
-              twoColumns: twoColumns,
-            ),
+          if (rows.length > 80)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 420),
+              child: ListView.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, index) => _DiffRow(
+                  row: rows[index],
+                  twoColumns: twoColumns,
+                ),
+              ),
+            )
+          else
+            for (final row in rows)
+              _DiffRow(
+                row: row,
+                twoColumns: twoColumns,
+              ),
         ],
       ),
     );

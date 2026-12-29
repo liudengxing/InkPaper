@@ -133,16 +133,20 @@ class _DesktopDropZoneState extends State<DesktopDropZone> {
     return DropTarget(
       enable: widget.enabled,
       onDragEntered: (_) {
-        if (widget.enabled) {
+        if (widget.enabled && !_hovering) {
           setState(() => _hovering = true);
         }
       },
       onDragUpdated: (_) {
-        if (widget.enabled) {
+        if (widget.enabled && !_hovering) {
           setState(() => _hovering = true);
         }
       },
-      onDragExited: (_) => setState(() => _hovering = false),
+      onDragExited: (_) {
+        if (_hovering) {
+          setState(() => _hovering = false);
+        }
+      },
       onDragDone: _onDragDone,
       child: Stack(
         children: [

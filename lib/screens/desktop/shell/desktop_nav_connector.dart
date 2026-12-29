@@ -3,6 +3,7 @@ import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
+import 'package:inkpaper/screens/desktop/desktop_tag_tree.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:provider/provider.dart';
@@ -70,41 +71,57 @@ class DesktopNavConnector extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer2<DesktopWorkspaceController, DesktopTagIndexController>(
-      builder: (context, workspace, tagIndex, _) {
-        return Selector<AppProvider, _NavSlice>(
-          selector: (_, provider) => _NavSlice(
-            totalNotes: provider.totalNotesCount,
-            config: provider.webDavConfig,
-            lastResult: provider.lastWebDavResult,
-            showAnnualLetter: provider.appConfig.isAnnualLetterEntryVisible(),
-          ),
-          builder: (context, slice, _) => DesktopNavPanel(
-            section: workspace.section,
-            view: workspace.view,
-            activeTag: workspace.activeTag,
-            collapsed: collapsed,
-            totalNotes: slice.totalNotes,
-            trashCount: trashCount,
-            conflictCount: conflictCount,
-            tagTree: tagIndex.tagTree,
-            expandedTags: tagIndex.expandedTags,
-            webDavConfig: slice.config,
-            lastWebDavResult: slice.lastResult,
-            webDavSyncing: webDavSyncing,
-            showAnnualLetter: slice.showAnnualLetter,
-            onNewNote: onNewNote,
-            onSelectSection: onSelectSection,
-            onSelectView: onSelectView,
-            onSelectTag: onSelectTag,
-            onToggleTagExpanded: tagIndex.toggleExpanded,
-            onTagContextMenu: onTagContextMenu,
-            onOpenSettings: onOpenSettings,
-            onSyncNow: onSyncNow,
-            onOpenWebDav: onOpenWebDav,
-          ),
-        );
-      },
+    final navWorkspace = context.select<
+        DesktopWorkspaceController,
+        ({
+          DesktopSection section,
+          DesktopWorkspaceView view,
+          String? activeTag,
+        })>(
+      (w) => (section: w.section, view: w.view, activeTag: w.activeTag),
+    );
+    final tagState = context.select<
+        DesktopTagIndexController,
+        ({
+          List<DesktopTagNode> tagTree,
+          Set<String> expandedTags,
+        })>(
+      (t) => (tagTree: t.tagTree, expandedTags: t.expandedTags),
+    );
+    final onToggleExpanded =
+        context.read<DesktopTagIndexController>().toggleExpanded;
+
+    return Selector<AppProvider, _NavSlice>(
+      selector: (_, provider) => _NavSlice(
+        totalNotes: provider.totalNotesCount,
+        config: provider.webDavConfig,
+        lastResult: provider.lastWebDavResult,
+        showAnnualLetter: provider.appConfig.isAnnualLetterEntryVisible(),
+      ),
+      builder: (context, slice, _) => DesktopNavPanel(
+        section: navWorkspace.section,
+        view: navWorkspace.view,
+        activeTag: navWorkspace.activeTag,
+        collapsed: collapsed,
+        totalNotes: slice.totalNotes,
+        trashCount: trashCount,
+        conflictCount: conflictCount,
+        tagTree: tagState.tagTree,
+        expandedTags: tagState.expandedTags,
+        webDavConfig: slice.config,
+        lastWebDavResult: slice.lastResult,
+        webDavSyncing: webDavSyncing,
+        showAnnualLetter: slice.showAnnualLetter,
+        onNewNote: onNewNote,
+        onSelectSection: onSelectSection,
+        onSelectView: onSelectView,
+        onSelectTag: onSelectTag,
+        onToggleTagExpanded: onToggleExpanded,
+        onTagContextMenu: onTagContextMenu,
+        onOpenSettings: onOpenSettings,
+        onSyncNow: onSyncNow,
+        onOpenWebDav: onOpenWebDav,
+      ),
     );
   }
 }

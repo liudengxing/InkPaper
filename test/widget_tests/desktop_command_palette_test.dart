@@ -310,5 +310,78 @@ void main() {
       expect(harness.selectedTags, <String>['工作']);
       expect(find.byType(DesktopCommandPalette), findsNothing);
     });
+
+    testWidgets('过滤后不同分组分数交错时，键盘 ↓ 仍严格按展示分组顺序移动', (tester) async {
+      const data = DesktopCommandPaletteData(
+        notes: <DesktopPaletteNote>[
+          // 子串在靠后位置，得分低于 tag 的前缀命中，但展示顺序仍在「笔记」组。
+          DesktopPaletteNote(id: 'n-late', title: '这是一个关于同步的记录'),
+        ],
+        tags: <DesktopPaletteTag>[
+          DesktopPaletteTag(tag: '同步', count: 3),
+        ],
+      );
+      final harness = await _openPalette(tester, data: data);
+
+      await tester.enterText(find.byType(TextField), '同步');
+      await tester.pumpAndSettle();
+
+      // 第 0 项为视觉上的第一条（笔记组），↓ 1 次落到标签组。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+
+      expect(harness.selectedTags, <String>['同步']);
+      expect(harness.selectedNotes, isEmpty);
+    });
+
+    testWidgets('在子路由中关闭命令面板只关闭面板，不误 pop 底层路由', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (rootContext) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  Navigator.of(rootContext).push(
+                    MaterialPageRoute<void>(
+                      builder: (subContext) => Scaffold(
+                        body: Column(
+                          children: <Widget>[
+                            const Text('底层子页面'),
+                            ElevatedButton(
+                              onPressed: () => showDesktopCommandPalette(
+                                subContext,
+                                data: _sampleData(),
+                              ),
+                              child: const Text('打开面板'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('进入子页面'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('进入子页面'));
+      await tester.pumpAndSettle();
+      expect(find.text('底层子页面'), findsOneWidget);
+
+      await tester.tap(find.text('打开面板'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DesktopCommandPalette), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DesktopCommandPalette), findsNothing);
+      expect(find.text('底层子页面'), findsOneWidget);
+    });
   });
 }

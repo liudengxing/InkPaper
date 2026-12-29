@@ -386,7 +386,27 @@ class DesktopCommandPalette extends StatefulWidget {
   State<DesktopCommandPalette> createState() => _DesktopCommandPaletteState();
 }
 
+sealed class _PaletteDisplayItem {
+  const _PaletteDisplayItem();
+}
+
+final class _PaletteHeaderItem extends _PaletteDisplayItem {
+  const _PaletteHeaderItem(this.label);
+
+  final String label;
+}
+
+final class _PaletteEntryItem extends _PaletteDisplayItem {
+  const _PaletteEntryItem(this.entry, this.entryIndex);
+
+  final DesktopPaletteEntry entry;
+  final int entryIndex;
+}
+
 class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
+  static const double _headerHeight = 28;
+  static const double _rowHeight = 38;
+
   late final TextEditingController _controller;
   late final ScrollController _scrollController;
   late FocusNode _focusNode;
@@ -395,9 +415,77 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
   String _query = '';
   int _selected = 0;
   bool _opening = false;
+  bool _closed = false;
 
-  List<DesktopPaletteEntry> get _entries =>
-      filterDesktopPaletteEntries(widget.data, _query);
+  List<DesktopPaletteEntry> _orderedEntries = const <DesktopPaletteEntry>[];
+  List<_PaletteDisplayItem> _displayItems = const <_PaletteDisplayItem>[];
+  List<double> _entryTopOffsets = const <double>[];
+
+  void _rebuildDisplayModel() {
+    final filtered = filterDesktopPaletteEntries(widget.data, _query);
+    final ordered = <DesktopPaletteEntry>[];
+    final items = <_PaletteDisplayItem>[];
+    final offsets = <double>[];
+    var y = 0.0;
+
+    for (final kind in DesktopPaletteKind.values) {
+      final groupEntries = <DesktopPaletteEntry>[
+        for (final entry in filtered)
+          if (entry.kind == kind) entry,
+      ];
+      if (groupEntries.isEmpty) {
+        continue;
+      }
+      items.add(_PaletteHeaderItem(_groupLabels[kind]!));
+      y += _headerHeight;
+      for (final entry in groupEntries) {
+        final idx = ordered.length;
+        ordered.add(entry);
+        items.add(_PaletteEntryItem(entry, idx));
+        offsets.add(y);
+        y += _rowHeight;
+      }
+    }
+
+    _orderedEntries = ordered;
+    _displayItems = items;
+    _entryTopOffsets = offsets;
+    if (_selected >= ordered.length) {
+      _selected = ordered.isEmpty ? 0 : ordered.length - 1;
+    }
+  }
+
+  void _scrollToSelected() {
+    if (!_scrollController.hasClients ||
+        _selected < 0 ||
+        _selected >= _entryTopOffsets.length) {
+      return;
+    }
+    final top = _entryTopOffsets[_selected];
+    final bottom = top + _rowHeight;
+    final position = _scrollController.position;
+    final viewTop = position.pixels;
+    final viewBottom = viewTop + position.viewportDimension;
+    double? target;
+    if (top < viewTop) {
+      target = top;
+    } else if (bottom > viewBottom) {
+      target = bottom - position.viewportDimension;
+    }
+    if (target != null) {
+      final clamped = target.clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      unawaited(
+        _scrollController.animateTo(
+          clamped,
+          duration: const Duration(milliseconds: 120),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -405,6 +493,7 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
     _controller = TextEditingController(text: widget.initialQuery);
     _query = widget.initialQuery;
     _scrollController = ScrollController();
+    _rebuildDisplayModel();
     if (widget.focusNode != null) {
       _focusNode = widget.focusNode!;
     } else {
@@ -417,6 +506,14 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
         setState(() => _opening = true);
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant DesktopCommandPalette oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.data, widget.data)) {
+      _rebuildDisplayModel();
+    }
   }
 
   @override
@@ -433,11 +530,15 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
     setState(() {
       _query = value;
       _selected = 0;
+      _rebuildDisplayModel();
     });
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
   }
 
   void _moveSelection(int delta) {
-    final entries = _entries;
+    final entries = _orderedEntries;
     if (entries.isEmpty) {
       return;
     }
@@ -447,11 +548,12 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
         _selected += entries.length;
       }
     });
+    _scrollToSelected();
   }
 
   Future<void> _invokeCurrent() async {
-    final entries = _entries;
-    if (_selected >= entries.length) {
+    final entries = _orderedEntries;
+    if (_selected < 0 || _selected >= entries.length) {
       return;
     }
     final entry = entries[_selected];
@@ -470,8 +572,14 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
   }
 
   void _close() {
-    widget.onClosed?.call();
-    if (mounted) {
+    if (_closed) {
+      return;
+    }
+    _closed = true;
+    final onClosed = widget.onClosed;
+    if (onClosed != null) {
+      onClosed();
+    } else if (mounted) {
       Navigator.of(context).maybePop();
     }
   }
@@ -502,7 +610,7 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final accent = DesktopTokens.accent(context);
-    final entries = _entries;
+    final entries = _orderedEntries;
     final topInset = MediaQuery.sizeOf(context).height * 0.14;
 
     return Material(
@@ -547,7 +655,7 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
                       if (entries.isEmpty)
                         _buildEmptyState(context)
                       else
-                        Flexible(child: _buildList(context, entries, accent)),
+                        Flexible(child: _buildList(context, accent)),
                     ],
                   ),
                 ),
@@ -588,37 +696,33 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
     );
   }
 
-  Widget _buildList(
-    BuildContext context,
-    List<DesktopPaletteEntry> entries,
-    Color accent,
-  ) {
-    final children = <Widget>[];
-    for (final kind in DesktopPaletteKind.values) {
-      final groupEntries =
-          entries.where((entry) => entry.kind == kind).toList(growable: false);
-      if (groupEntries.isEmpty) {
-        continue;
-      }
-      children.add(
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Text(
-            _groupLabels[kind]!,
-            style: DesktopText.sectionLabel(context),
-          ),
-        ),
-      );
-      for (final entry in groupEntries) {
-        final index = entries.indexOf(entry);
-        children.add(_buildRow(context, entry, index, accent));
-      }
-    }
-    return ListView(
+  Widget _buildList(BuildContext context, Color accent) {
+    final items = _displayItems;
+    return ListView.builder(
       controller: _scrollController,
       shrinkWrap: true,
       padding: const EdgeInsets.only(bottom: 8),
-      children: children,
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        return switch (item) {
+          _PaletteHeaderItem() => SizedBox(
+              height: _headerHeight,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    item.label,
+                    style: DesktopText.sectionLabel(context),
+                  ),
+                ),
+              ),
+            ),
+          _PaletteEntryItem() =>
+            _buildRow(context, item.entry, item.entryIndex, accent),
+        };
+      },
     );
   }
 
@@ -629,17 +733,6 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
     Color accent,
   ) {
     final selected = index == _selected;
-    if (selected) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          Scrollable.ensureVisible(
-            context,
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOutCubic,
-          );
-        }
-      });
-    }
     final iconColor = selected ? accent : DesktopTokens.icon(context);
     return Tooltip(
       message: entry.title,
@@ -648,7 +741,7 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
         child: InkWell(
           mouseCursor: SystemMouseCursors.click,
           onHover: (hovered) {
-            if (hovered) {
+            if (hovered && _selected != index) {
               setState(() => _selected = index);
             }
           },
@@ -657,7 +750,7 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
             unawaited(_invokeCurrent());
           },
           child: Container(
-            height: 38,
+            height: _rowHeight,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
               color: selected
@@ -725,11 +818,13 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
 class _KeycapRow extends StatelessWidget {
   const _KeycapRow({required this.shortcut});
 
+  static final RegExp _whitespace = RegExp(r'\s+');
+
   final String shortcut;
 
   @override
   Widget build(BuildContext context) {
-    final parts = shortcut.trim().split(RegExp(r'\s+'));
+    final parts = shortcut.trim().split(_whitespace);
     final foreground = DesktopTokens.muted(context);
     return Row(
       mainAxisSize: MainAxisSize.min,

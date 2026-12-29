@@ -111,6 +111,9 @@ class DesktopNoteList extends StatefulWidget {
 class _DesktopNoteListState extends State<DesktopNoteList> {
   final ScrollController _scrollController = ScrollController();
   bool _filtersExpanded = false;
+  bool _lastShowFilters = false;
+  bool _lastHasActiveIndicator = false;
+  bool _lastSearchEmpty = true;
 
   bool get _shouldShowFilters =>
       _filtersExpanded ||
@@ -123,9 +126,16 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
       widget.filter.activeFilterCount > 0 ||
       widget.searchController.text.isNotEmpty;
 
+  void _syncSearchStateSnapshot() {
+    _lastShowFilters = _shouldShowFilters;
+    _lastHasActiveIndicator = _hasActiveFilterOrQuery;
+    _lastSearchEmpty = widget.searchController.text.isEmpty;
+  }
+
   @override
   void initState() {
     super.initState();
+    _syncSearchStateSnapshot();
     _scrollController.addListener(_onScroll);
     widget.searchFocusNode.addListener(_onSearchStateChanged);
     widget.searchController.addListener(_onSearchStateChanged);
@@ -142,6 +152,7 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
       oldWidget.searchController.removeListener(_onSearchStateChanged);
       widget.searchController.addListener(_onSearchStateChanged);
     }
+    _syncSearchStateSnapshot();
   }
 
   @override
@@ -154,9 +165,21 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
   }
 
   void _onSearchStateChanged() {
-    if (mounted) {
-      setState(() {});
+    if (!mounted) {
+      return;
     }
+    final nextShowFilters = _shouldShowFilters;
+    final nextHasActive = _hasActiveFilterOrQuery;
+    final nextEmpty = widget.searchController.text.isEmpty;
+    if (nextShowFilters == _lastShowFilters &&
+        nextHasActive == _lastHasActiveIndicator &&
+        nextEmpty == _lastSearchEmpty) {
+      return;
+    }
+    _lastShowFilters = nextShowFilters;
+    _lastHasActiveIndicator = nextHasActive;
+    _lastSearchEmpty = nextEmpty;
+    setState(() {});
   }
 
   void _toggleFilters() {
@@ -639,23 +662,42 @@ class _NoteListTile extends StatefulWidget {
 
 class _NoteListTileState extends State<_NoteListTile> {
   bool _hovered = false;
+  String? _cachedContent;
+  String _cachedTitle = '无标题';
+  String _cachedSnippet = '';
+  int _cachedTodoTotal = 0;
+  int _cachedTodoPending = 0;
+  int _cachedTodoCompleted = 0;
+
+  void _ensureContentMetrics(String content) {
+    if (_cachedContent == content) {
+      return;
+    }
+    _cachedContent = content;
+    _cachedTitle = DesktopNoteText.titleOf(content);
+    _cachedSnippet = DesktopNoteText.snippetOf(content);
+    final todos = TodoParser.countTodos(content);
+    _cachedTodoTotal = todos['total'] ?? 0;
+    _cachedTodoPending = todos['pending'] ?? 0;
+    _cachedTodoCompleted = todos['completed'] ?? 0;
+  }
 
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
     final note = widget.note;
+    _ensureContentMetrics(note.content);
     final selected = widget.selected;
     final multiSelected = widget.multiSelected;
     final highlighted = selected || multiSelected;
     final query = widget.searchQuery.trim();
-    final title = DesktopNoteText.titleOf(note.content);
-    final snippet = DesktopNoteText.snippetOf(note.content);
+    final title = _cachedTitle;
+    final snippet = _cachedSnippet;
     final titleStyle = DesktopText.rowTitle(context, selected: selected);
     final snippetStyle = DesktopText.rowSnippet(context);
-    final todos = TodoParser.countTodos(note.content);
-    final hasTodo = (todos['total'] ?? 0) > 0;
-    final pending = todos['pending'] ?? 0;
-    final completed = todos['completed'] ?? 0;
+    final hasTodo = _cachedTodoTotal > 0;
+    final pending = _cachedTodoPending;
+    final completed = _cachedTodoCompleted;
     final tags = note.tags;
 
     final cardColor = highlighted

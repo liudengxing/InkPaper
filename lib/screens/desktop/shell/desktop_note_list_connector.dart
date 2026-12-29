@@ -3,6 +3,7 @@ import 'dart:convert' show utf8;
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/models/note_model.dart';
@@ -105,6 +106,108 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
 
   /// 最近一次渲染的可见（经筛选）笔记，供键盘回调读取顺序与查找对象。
   List<Note> _renderedNotes = const <Note>[];
+
+  // 列表排序/筛选结果缓存：仅在数据源、分区、标签、排序、搜索结果、屏蔽标签或筛选条件变化时重算，
+  // 选中/切换笔记或多选变更时直接复用，避免 5,000 篇大库点击切笔记反复全量排序与过滤。
+  List<Note>? _cacheSliceNotes;
+  List<Note>? _cacheAllVisible;
+  SortOrder? _cacheSortOrder;
+  DesktopSection? _cacheSection;
+  String? _cacheActiveTag;
+  String? _cacheTrimmedQuery;
+  List<Note>? _cacheSearchResults;
+  Set<String>? _cacheHiddenTags;
+  DesktopNoteFilter? _cacheFilter;
+  List<Note> _cachedVisible = const <Note>[];
+  List<Note> _cachedFiltered = const <Note>[];
+  Set<String> _cachedVisibleIds = const <String>{};
+  int? _cachedHiddenAllCount;
+
+  ({
+    List<Note> visible,
+    List<Note> filtered,
+    Set<String> visibleIds,
+    int? hiddenAllCount,
+  }) _resolveFilteredNotes({
+    required List<Note> sliceNotes,
+    required List<Note> allVisible,
+    required SortOrder sortOrder,
+    required DesktopSection section,
+    required String? activeTag,
+    required String trimmedQuery,
+    required List<Note> searchResults,
+    required Set<String> hiddenTags,
+    required DesktopNoteFilter filter,
+  }) {
+    final hit = identical(_cacheSliceNotes, sliceNotes) &&
+        identical(_cacheAllVisible, allVisible) &&
+        _cacheSortOrder == sortOrder &&
+        _cacheSection == section &&
+        _cacheActiveTag == activeTag &&
+        _cacheTrimmedQuery == trimmedQuery &&
+        identical(_cacheSearchResults, searchResults) &&
+        setEquals(_cacheHiddenTags, hiddenTags) &&
+        _cacheFilter == filter;
+    if (hit) {
+      return (
+        visible: _cachedVisible,
+        filtered: _cachedFiltered,
+        visibleIds: _cachedVisibleIds,
+        hiddenAllCount: _cachedHiddenAllCount,
+      );
+    }
+
+    final useAllVisible = section == DesktopSection.tag ||
+        section == DesktopSection.pinned ||
+        section == DesktopSection.todo ||
+        section == DesktopSection.recent;
+    // DesktopSection.recent 内部会按 updatedAt 重新排序，省掉前序按 sortOrder 的多余整表排序。
+    final sourceNotes = useAllVisible && allVisible.isNotEmpty
+        ? (section == DesktopSection.recent
+            ? allVisible
+            : sortedNotesCopy(allVisible, sortOrder))
+        : sliceNotes;
+    final visible = desktopVisibleNotes(
+      notes: sourceNotes,
+      section: section,
+      activeTag: activeTag,
+      trimmedQuery: trimmedQuery,
+      searchResults: searchResults,
+      hiddenTags: hiddenTags,
+    );
+    final filtered = filter.isEmpty
+        ? visible
+        : applyNoteFilter(visible, filter, now: DateTime.now());
+    final visibleIds = <String>{for (final note in filtered) note.id};
+    final hiddenAllCount = section == DesktopSection.all &&
+            trimmedQuery.isEmpty &&
+            filter.isEmpty &&
+            hiddenTags.isNotEmpty &&
+            allVisible.isNotEmpty
+        ? filterNotesByHiddenTags(allVisible, hiddenTags).length
+        : null;
+
+    _cacheSliceNotes = sliceNotes;
+    _cacheAllVisible = allVisible;
+    _cacheSortOrder = sortOrder;
+    _cacheSection = section;
+    _cacheActiveTag = activeTag;
+    _cacheTrimmedQuery = trimmedQuery;
+    _cacheSearchResults = searchResults;
+    _cacheHiddenTags = Set<String>.of(hiddenTags);
+    _cacheFilter = filter;
+    _cachedVisible = visible;
+    _cachedFiltered = filtered;
+    _cachedVisibleIds = visibleIds;
+    _cachedHiddenAllCount = hiddenAllCount;
+
+    return (
+      visible: visible,
+      filtered: filtered,
+      visibleIds: visibleIds,
+      hiddenAllCount: hiddenAllCount,
+    );
+  }
 
   @override
   void dispose() {
@@ -523,12 +626,34 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
 
   @override
   Widget build(BuildContext context) {
-    final tagIndex = Provider.of<DesktopTagIndexController?>(context);
+    // 窄订阅 allVisibleNotes：展开/收起左侧标签树或索引 loading 切换不再触发中栏重建。
+    final allVisible = context.select<DesktopTagIndexController?, List<Note>>(
+      (tagIndex) => tagIndex?.allVisibleNotes ?? const <Note>[],
+    );
     final hiddenTags = context.select<AppProvider, Set<String>>(
       (provider) => provider.hiddenHomeTags,
     );
-    return Consumer2<DesktopWorkspaceController, DesktopSearchController>(
-      builder: (context, workspace, search, _) {
+    final workspaceState = context.select<
+        DesktopWorkspaceController,
+        ({
+          DesktopSection section,
+          String? activeTag,
+          String? selectedNoteId,
+          bool creatingDraft,
+          Set<String> multiSelectIds,
+        })>(
+      (w) => (
+        section: w.section,
+        activeTag: w.activeTag,
+        selectedNoteId: w.selectedNoteId,
+        creatingDraft: w.creatingDraft,
+        multiSelectIds: w.multiSelectIds,
+      ),
+    );
+    final workspace = context.read<DesktopWorkspaceController>();
+
+    return Consumer<DesktopSearchController>(
+      builder: (context, search, _) {
         return Selector<AppProvider, _ListSlice>(
           selector: (_, provider) => _ListSlice(
             notes: provider.notes,
@@ -538,33 +663,27 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
             hasMore: provider.hasMoreData,
           ),
           builder: (context, slice, _) {
-            final useAllVisible = workspace.section == DesktopSection.tag ||
-                workspace.section == DesktopSection.pinned ||
-                workspace.section == DesktopSection.todo ||
-                workspace.section == DesktopSection.recent;
-            final allVisible = tagIndex?.allVisibleNotes ?? const <Note>[];
-            final sourceNotes = useAllVisible && allVisible.isNotEmpty
-                ? sortedNotesCopy(allVisible, slice.sortOrder)
-                : slice.notes;
-            final visible = desktopVisibleNotes(
-              notes: sourceNotes,
-              section: workspace.section,
-              activeTag: workspace.activeTag,
+            final resolved = _resolveFilteredNotes(
+              sliceNotes: slice.notes,
+              allVisible: allVisible,
+              sortOrder: slice.sortOrder,
+              section: workspaceState.section,
+              activeTag: workspaceState.activeTag,
               trimmedQuery: search.trimmedQuery,
               searchResults: search.results,
               hiddenTags: hiddenTags,
+              filter: _filter,
             );
-            final filtered = _filter.isEmpty
-                ? visible
-                : applyNoteFilter(visible, _filter, now: DateTime.now());
+            final visible = resolved.visible;
+            final filtered = resolved.filtered;
+            final visibleIds = resolved.visibleIds;
             _renderedNotes = filtered;
-            final visibleIds = <String>{for (final note in filtered) note.id};
             if (_anchorId != null && !visibleIds.contains(_anchorId)) {
               _anchorId = null;
             }
             // 切分区 / 标签 / 搜索词后多选集里可能残留不可见项：保持与可见列表一致。
-            if (workspace.multiSelectIds.isNotEmpty &&
-                !workspace.multiSelectIds.every(visibleIds.contains)) {
+            if (workspaceState.multiSelectIds.isNotEmpty &&
+                !workspaceState.multiSelectIds.every(visibleIds.contains)) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (!mounted) {
                   return;
@@ -596,27 +715,22 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
                 title: isSearch
                     ? '搜索'
                     : desktopSectionTitle(
-                        workspace.section,
-                        workspace.activeTag,
+                        workspaceState.section,
+                        workspaceState.activeTag,
                       ),
                 totalCount: isSearch
                     ? filtered.length
-                    : workspace.section == DesktopSection.all &&
+                    : workspaceState.section == DesktopSection.all &&
                             search.trimmedQuery.isEmpty &&
                             _filter.isEmpty
                         ? (hiddenTags.isNotEmpty
-                            ? (tagIndex != null &&
-                                    tagIndex.allVisibleNotes.isNotEmpty
-                                ? filterNotesByHiddenTags(
-                                    tagIndex.allVisibleNotes,
-                                    hiddenTags,
-                                  ).length
-                                : visible.length)
+                            ? (resolved.hiddenAllCount ?? visible.length)
                             : slice.totalNotes)
                         : filtered.length,
                 notes: filtered,
-                selectedNoteId:
-                    workspace.creatingDraft ? null : workspace.selectedNoteId,
+                selectedNoteId: workspaceState.creatingDraft
+                    ? null
+                    : workspaceState.selectedNoteId,
                 searchController: widget.searchController,
                 searchFocusNode: widget.searchFocusNode,
                 onSearchChanged: (value) =>
@@ -643,7 +757,7 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
                 searching: search.loading,
                 isSearchMode: isSearch,
                 searchQuery: search.trimmedQuery,
-                multiSelectIds: workspace.multiSelectIds,
+                multiSelectIds: workspaceState.multiSelectIds,
                 filter: _filter,
                 onFilterChanged: (next) {
                   if (next == _filter) {
@@ -665,7 +779,7 @@ class _DesktopNoteListConnectorState extends State<DesktopNoteListConnector> {
                 emptyTitle: isSearch
                     ? '没有找到匹配「${search.trimmedQuery}」的笔记'
                     : _filter.isEmpty
-                        ? desktopEmptyTitle(workspace.section)
+                        ? desktopEmptyTitle(workspaceState.section)
                         : '没有符合筛选条件的笔记',
                 emptyHint: isSearch
                     ? '换个关键词试试，支持标题、正文与 #标签 的全文搜索'

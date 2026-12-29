@@ -298,41 +298,43 @@ List<LiveMarkdownBlock> parseLiveMarkdownBlocks(String content) {
     final currentLineStart = lineStarts[i];
     final currentLineEnd = currentLineStart + line.length;
 
-    // 尝试匹配完整的围栏代码块（仅在非未闭合围栏上下文中）。
-    final fenceMatch = _fenceMarkerPattern.firstMatch(line);
-    if (fenceMatch != null) {
-      final openingMarker = fenceMatch.group(1)!;
-      var closeIdx = -1;
-      for (var j = i + 1; j < lines.length; j++) {
-        final closeMatch = _fenceMarkerPattern.firstMatch(lines[j]);
-        if (closeMatch != null &&
-            closeMatch.group(1)!.startsWith(openingMarker) &&
-            closeMatch.group(2)!.trim().isEmpty) {
-          closeIdx = j;
-          break;
+    // 尝试匹配完整的围栏代码块（仅在非未闭合围栏上下文中，避免嵌套围栏误判及 O(n²) 扫描）。
+    if (!fence.isOpen) {
+      final fenceMatch = _fenceMarkerPattern.firstMatch(line);
+      if (fenceMatch != null) {
+        final openingMarker = fenceMatch.group(1)!;
+        var closeIdx = -1;
+        for (var j = i + 1; j < lines.length; j++) {
+          final closeMatch = _fenceMarkerPattern.firstMatch(lines[j]);
+          if (closeMatch != null &&
+              closeMatch.group(1)!.startsWith(openingMarker) &&
+              closeMatch.group(2)!.trim().isEmpty) {
+            closeIdx = j;
+            break;
+          }
         }
-      }
-      if (closeIdx != -1) {
-        flushTextBlock();
-        final hasBodyLine = closeIdx > i + 1;
-        final body =
-            hasBodyLine ? lines.sublist(i + 1, closeIdx).join('\n') : '';
-        final blockEnd = lineStarts[closeIdx] + lines[closeIdx].length;
-        blocks.add(
-          LiveCodeBlock(
-            openingLine: line,
-            closingLine: lines[closeIdx],
-            language: fenceMatch.group(2)!.trim(),
-            body: body,
-            hasBodyLine: hasBodyLine,
-            start: currentLineStart,
-            end: blockEnd,
-            startLine: i,
-            endLine: closeIdx,
-          ),
-        );
-        i = closeIdx;
-        continue;
+        if (closeIdx != -1) {
+          flushTextBlock();
+          final hasBodyLine = closeIdx > i + 1;
+          final body =
+              hasBodyLine ? lines.sublist(i + 1, closeIdx).join('\n') : '';
+          final blockEnd = lineStarts[closeIdx] + lines[closeIdx].length;
+          blocks.add(
+            LiveCodeBlock(
+              openingLine: line,
+              closingLine: lines[closeIdx],
+              language: fenceMatch.group(2)!.trim(),
+              body: body,
+              hasBodyLine: hasBodyLine,
+              start: currentLineStart,
+              end: blockEnd,
+              startLine: i,
+              endLine: closeIdx,
+            ),
+          );
+          i = closeIdx;
+          continue;
+        }
       }
     }
 

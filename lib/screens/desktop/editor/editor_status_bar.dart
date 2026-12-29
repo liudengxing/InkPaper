@@ -9,6 +9,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -60,13 +61,19 @@ class EditorStatusBar extends StatelessWidget {
   static const double maxZoom = 1.4;
   static const double zoomStep = 0.1;
 
-  /// 字数统计：去除全部空白后的字符数（与桌面既有口径一致）。
+  /// 字数统计：去除全部空白后的字符数（零分配循环计数，口径与桌面既有口径一致）。
   static int countWords(String content) =>
-      content.replaceAll(RegExp(r'\s+'), '').length;
+      DesktopNoteText.characterCount(content);
 
   /// 预计阅读时长（分钟，向上取整）；空正文返回 0。
-  static int readingMinutes(String content, {int charsPerMinute = 350}) {
-    final chars = countWords(content);
+  static int readingMinutes(String content, {int charsPerMinute = 350}) =>
+      readingMinutesForCount(
+        countWords(content),
+        charsPerMinute: charsPerMinute,
+      );
+
+  /// 已知非空白字符数时直接计算预计阅读时长，避免重复扫描全文。
+  static int readingMinutesForCount(int chars, {int charsPerMinute = 350}) {
     if (chars <= 0) {
       return 0;
     }
@@ -109,7 +116,7 @@ class EditorStatusBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chars = countWords(text);
-    final minutes = readingMinutes(text);
+    final minutes = readingMinutesForCount(chars);
     final zoomPercent = (zoom * 100).round();
     return Container(
       height: 28,

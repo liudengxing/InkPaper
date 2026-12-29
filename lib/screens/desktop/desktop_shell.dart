@@ -1076,11 +1076,34 @@ class _DesktopShellState extends State<DesktopShell>
         onOpenInNewTab: _openInNewTab,
       );
 
+  late final Map<ShortcutActivator, VoidCallback> _cachedShortcuts =
+      buildDesktopShellShortcuts(
+    onNewNote: () => unawaited(_startNewNote()),
+    onFocusSearch: _handleCtrlF,
+    onFocusGlobalSearch: _focusGlobalSearch,
+    onOpenCommandPalette: () => unawaited(_openCommandPalette()),
+    onToggleZenMode: _toggleZenMode,
+    onShowShortcuts: () => unawaited(_showShortcutsDialog()),
+    onSave: () => unawaited(_editorKey.currentState?.flushSave()),
+    onSelectSection: (section) => unawaited(_selectSection(section)),
+    onRefresh: () => unawaited(_refresh()),
+    onClearSearch: _handleEscape,
+    onEscape: _handleEscape,
+  );
+
   bool _handleGlobalShortcutKey(KeyEvent event) {
     if (!mounted ||
         _workspace.settingsOpen ||
         _paletteOpen ||
         event is! KeyDownEvent) {
+      return false;
+    }
+    // 纯打字按键（无修饰键且非 F5）直接短路，避免每次敲击都查 ModalRoute 并遍历快捷键表。
+    final keyboard = HardwareKeyboard.instance;
+    if (!keyboard.isControlPressed &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isAltPressed &&
+        event.logicalKey != LogicalKeyboardKey.f5) {
       return false;
     }
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
@@ -1093,7 +1116,6 @@ class _DesktopShellState extends State<DesktopShell>
     // 光标在编辑区内时，Ctrl+/ 交给编辑区切换实时渲染 / 纯源码，
     // Ctrl+K 交给编辑区插入 Markdown 链接（命令面板仍可用 Ctrl+P 打开）。
     final hasEditorFocus = _editorKey.currentState?.hasEditorFocus ?? false;
-    final keyboard = HardwareKeyboard.instance;
     if (hasEditorFocus &&
         !keyboard.isShiftPressed &&
         !keyboard.isAltPressed &&
@@ -1101,7 +1123,7 @@ class _DesktopShellState extends State<DesktopShell>
             event.logicalKey == LogicalKeyboardKey.keyK)) {
       return false;
     }
-    for (final entry in _shortcuts().entries) {
+    for (final entry in _cachedShortcuts.entries) {
       if (entry.key.accepts(event, keyboard)) {
         entry.value();
         return true;
@@ -1109,21 +1131,6 @@ class _DesktopShellState extends State<DesktopShell>
     }
     return false;
   }
-
-  Map<ShortcutActivator, VoidCallback> _shortcuts() =>
-      buildDesktopShellShortcuts(
-        onNewNote: () => unawaited(_startNewNote()),
-        onFocusSearch: _handleCtrlF,
-        onFocusGlobalSearch: _focusGlobalSearch,
-        onOpenCommandPalette: () => unawaited(_openCommandPalette()),
-        onToggleZenMode: _toggleZenMode,
-        onShowShortcuts: () => unawaited(_showShortcutsDialog()),
-        onSave: () => unawaited(_editorKey.currentState?.flushSave()),
-        onSelectSection: (section) => unawaited(_selectSection(section)),
-        onRefresh: () => unawaited(_refresh()),
-        onClearSearch: _handleEscape,
-        onEscape: _handleEscape,
-      );
 
   @override
   Widget build(BuildContext context) {
@@ -1160,59 +1167,65 @@ class _DesktopShellState extends State<DesktopShell>
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             // Wave 2：自绘纸本标题栏（原生标题栏已在 applyRestoredGeometry
-                            // 中隐藏）；禅模式下保留极简顶栏以承载拖动与窗口按钮。
-                            ListenableBuilder(
-                              listenable: Listenable.merge(<Listenable>[
-                                _layout,
-                                DesktopWindowService
+                            // 中隐藏）；仅订阅 navCollapsed / zenMode，避免拖拽栏宽每帧重建顶栏。
+                            Selector<DesktopLayoutController,
+                                ({bool navCollapsed, bool zenMode})>(
+                              selector: (_, layout) => (
+                                navCollapsed: layout.navCollapsed,
+                                zenMode: layout.zenMode,
+                              ),
+                              builder: (context, layoutState, _) =>
+                                  ValueListenableBuilder<bool>(
+                                valueListenable: DesktopWindowService
                                     .instance.isMaximizedNotifier,
-                              ]),
-                              builder: (context, _) {
-                                final window = DesktopWindowService.instance;
-                                final schedulerError = _schedulerError;
-                                final appearance = Theme.of(context)
-                                            .brightness ==
-                                        Brightness.dark
-                                    ? DesktopAppearance.dark
-                                    : (paperSkin == DesktopPaperSkin.warmPaper
-                                        ? DesktopAppearance.warmPaper
-                                        : DesktopAppearance.cleanWhite);
-                                return Selector<AppProvider, bool>(
-                                  selector: (_, p) =>
-                                      p.lastWebDavResult?.success == false,
-                                  builder: (context, lastSyncFailed, _) =>
-                                      DesktopTitleBar(
-                                    navCollapsed: _layout.navCollapsed,
-                                    zenMode: _layout.zenMode,
-                                    appearance: appearance,
-                                    onSelectAppearance: _selectAppearance,
-                                    syncState: _syncing
-                                        ? DesktopTitleSyncState.syncing
-                                        : (lastSyncFailed ||
-                                                schedulerError ||
-                                                _conflictCount > 0
-                                            ? DesktopTitleSyncState.error
-                                            : DesktopTitleSyncState.idle),
-                                    isMaximized: window.isMaximized,
-                                    onToggleNav: _toggleNavFromTitleBar,
-                                    onExitZenMode: _toggleZenMode,
-                                    onOpenCommandPalette: () =>
-                                        unawaited(_openCommandPalette()),
-                                    onMinimize: () =>
-                                        unawaited(window.minimizeWindow()),
-                                    onMaximizeToggle: () => unawaited(
-                                      window.toggleMaximizeWindow(),
+                                builder: (context, isMaximized, _) {
+                                  final window = DesktopWindowService.instance;
+                                  final schedulerError = _schedulerError;
+                                  final appearance = Theme.of(context)
+                                              .brightness ==
+                                          Brightness.dark
+                                      ? DesktopAppearance.dark
+                                      : (paperSkin == DesktopPaperSkin.warmPaper
+                                          ? DesktopAppearance.warmPaper
+                                          : DesktopAppearance.cleanWhite);
+                                  return Selector<AppProvider, bool>(
+                                    selector: (_, p) =>
+                                        p.lastWebDavResult?.success == false,
+                                    builder: (context, lastSyncFailed, _) =>
+                                        DesktopTitleBar(
+                                      navCollapsed: layoutState.navCollapsed,
+                                      zenMode: layoutState.zenMode,
+                                      appearance: appearance,
+                                      onSelectAppearance: _selectAppearance,
+                                      syncState: _syncing
+                                          ? DesktopTitleSyncState.syncing
+                                          : (lastSyncFailed ||
+                                                  schedulerError ||
+                                                  _conflictCount > 0
+                                              ? DesktopTitleSyncState.error
+                                              : DesktopTitleSyncState.idle),
+                                      isMaximized: isMaximized,
+                                      onToggleNav: _toggleNavFromTitleBar,
+                                      onExitZenMode: _toggleZenMode,
+                                      onOpenCommandPalette: () =>
+                                          unawaited(_openCommandPalette()),
+                                      onMinimize: () =>
+                                          unawaited(window.minimizeWindow()),
+                                      onMaximizeToggle: () => unawaited(
+                                        window.toggleMaximizeWindow(),
+                                      ),
+                                      onClose: () =>
+                                          unawaited(window.requestClose()),
+                                      onBeginDrag: () => unawaited(
+                                        window.startDraggingWindow(),
+                                      ),
+                                      onDoubleTapTitle: () => unawaited(
+                                        window.toggleMaximizeWindow(),
+                                      ),
                                     ),
-                                    onClose: () =>
-                                        unawaited(window.requestClose()),
-                                    onBeginDrag: () =>
-                                        unawaited(window.startDraggingWindow()),
-                                    onDoubleTapTitle: () => unawaited(
-                                      window.toggleMaximizeWindow(),
-                                    ),
-                                  ),
-                                );
-                              },
+                                  );
+                                },
+                              ),
                             ),
                             Expanded(
                               child: settingsOpen

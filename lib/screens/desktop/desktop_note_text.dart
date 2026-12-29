@@ -10,6 +10,7 @@ abstract final class DesktopNoteText {
   static final RegExp _inlineMarks = RegExp('[*_`~]+');
   static final RegExp _hrLine = RegExp(r'^[-*_]{3,}\s*$');
   static final RegExp _tableDivider = RegExp(r'^\|?[\s:|-]+\|?$');
+  static final RegExp _whitespace = RegExp(r'\s+');
 
   /// 笔记标题：取第一行有实际文字的内容，去掉 Markdown 记号。
   static String titleOf(String content, {int maxLength = 80}) {
@@ -63,14 +64,37 @@ abstract final class DesktopNoteText {
     line = line.replaceAll(_imageMd, '');
     line = line.replaceAllMapped(_linkMd, (m) => m.group(1) ?? '');
     line = line.replaceAll(_inlineMarks, '');
-    line = line.replaceAll(RegExp(r'\s+'), ' ').trim();
+    line = line.replaceAll(_whitespace, ' ').trim();
     return line;
   }
 
-  /// 字数：非空白字符数（中文按字计，英文按字符计，口径与常见笔记应用一致）。
+  static bool _isWhitespaceCodeUnit(int code) {
+    if (code <= 0x20) {
+      return code == 0x20 || (code >= 0x09 && code <= 0x0D);
+    }
+    if (code < 0xA0) {
+      return false;
+    }
+    return code == 0xA0 ||
+        code == 0x1680 ||
+        (code >= 0x2000 && code <= 0x200A) ||
+        code == 0x2028 ||
+        code == 0x2029 ||
+        code == 0x202F ||
+        code == 0x205F ||
+        code == 0x3000 ||
+        code == 0xFEFF;
+  }
+
+  /// 字数：非空白字符数（零分配循环扫描，中文按字计，英文按字符计）。
   static int characterCount(String content) {
-    final compact = content.replaceAll(RegExp(r'\s+'), '');
-    return compact.length;
+    var count = 0;
+    for (var i = 0; i < content.length; i++) {
+      if (!_isWhitespaceCodeUnit(content.codeUnitAt(i))) {
+        count++;
+      }
+    }
+    return count;
   }
 
   /// 笔记中是否含有待办（任意状态）。

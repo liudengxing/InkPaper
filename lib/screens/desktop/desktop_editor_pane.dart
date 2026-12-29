@@ -932,6 +932,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       }
     }
 
+    final inCodeBlock = FocusManager.instance.primaryFocus?.debugLabel
+            ?.startsWith('desktop-live-code-') ??
+        false;
+
     if (ctrl && !alt) {
       MarkdownFormatAction? action;
       if (key == LogicalKeyboardKey.keyB) {
@@ -946,6 +950,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         action = MarkdownFormatAction.strikethrough;
       }
       if (action != null) {
+        // 围栏代码块内不套用 Markdown 行内格式，也不让 Ctrl+K 冒泡到壳层。
+        if (inCodeBlock) {
+          return KeyEventResult.handled;
+        }
         return _applySmartEdit(
           _smartEditing.handleFormat(text, selection, action),
         );
@@ -995,6 +1003,10 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
+      // 围栏代码块内交由代码 TextField 原生换行，不触发 Markdown 列表/引用续行。
+      if (inCodeBlock) {
+        return KeyEventResult.ignored;
+      }
       return _applySmartEdit(_smartEditing.handleEnter(text, selection));
     }
     if (key == LogicalKeyboardKey.tab) {
@@ -1185,7 +1197,12 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   }
 
   Offset? _caretGlobalPosition() {
-    final focusContext = _focusNode.context;
+    final primaryFocus = FocusManager.instance.primaryFocus;
+    final usePrimaryChild = primaryFocus != null &&
+        primaryFocus != _focusNode &&
+        _focusNode.descendants.contains(primaryFocus);
+    final focusContext =
+        usePrimaryChild ? primaryFocus.context : _focusNode.context;
     if (focusContext == null || !focusContext.mounted) {
       return null;
     }
@@ -1193,11 +1210,20 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     if (editable == null || !editable.hasSize) {
       return null;
     }
-    final textLength = _controller.text.length;
-    final selection = _controller.selection;
-    final offset = selection.isValid
-        ? selection.extentOffset.clamp(0, textLength)
-        : textLength;
+    final int offset;
+    if (usePrimaryChild) {
+      final localLength = editable.plainText.length;
+      final localSel = editable.selection;
+      offset = localSel != null && localSel.isValid
+          ? localSel.extentOffset.clamp(0, localLength)
+          : localLength;
+    } else {
+      final textLength = _controller.text.length;
+      final selection = _controller.selection;
+      offset = selection.isValid
+          ? selection.extentOffset.clamp(0, textLength)
+          : textLength;
+    }
     try {
       final caret = editable.getLocalRectForCaret(TextPosition(offset: offset));
       return editable.localToGlobal(caret.bottomLeft);
@@ -1723,7 +1749,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     try {
       if (trimmed.toLowerCase().startsWith('file:')) {
         final filePath = localPathFromFileUri(trimmed);
-        if (!File(filePath).existsSync()) {
+        if (!await File(filePath).exists()) {
           if (mounted) {
             SnackBarUtils.showError(context, '文件不存在：$filePath');
           }
@@ -2164,37 +2190,47 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             ? SettingsGlyph.editNote
             : SettingsGlyph.checkCircle;
 
-    final breadcrumb = ValueListenableBuilder<TextEditingValue>(
-      valueListenable: _controller,
-      builder: (context, value, _) {
-        final title = value.text.trim().isEmpty
-            ? '新建笔记'
-            : DesktopNoteText.titleOf(value.text);
-        if (isDraft) {
-          return Text(
-            title,
+    String? lastBreadcrumbText;
+    var cachedBreadcrumbTitle = '新建笔记';
+    final breadcrumb = isDraft
+        ? ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _controller,
+            builder: (context, value, _) {
+              if (value.text != lastBreadcrumbText) {
+                lastBreadcrumbText = value.text;
+                cachedBreadcrumbTitle = value.text.trim().isEmpty
+                    ? '新建笔记'
+                    : DesktopNoteText.titleOf(value.text);
+              }
+              return Text(
+                cachedBreadcrumbTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: DesktopText.title(context).copyWith(fontSize: 15),
+              );
+            },
+          )
+        : Text(
+            '全部笔记',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: DesktopText.title(context).copyWith(fontSize: 15),
+            style: DesktopText.meta(context).copyWith(
+              fontSize: 12.5,
+              color: DesktopTokens.faint(context),
+            ),
           );
-        }
-        return Text(
-          '全部笔记',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: DesktopText.meta(context).copyWith(
-            fontSize: 12.5,
-            color: DesktopTokens.faint(context),
-          ),
-        );
-      },
-    );
+
+    String? lastWordCountText;
+    var cachedWordCount = 0;
     final wordCount = ValueListenableBuilder<TextEditingValue>(
       valueListenable: _controller,
       builder: (context, value, _) {
-        final count = EditorStatusBar.countWords(value.text);
+        if (value.text != lastWordCountText) {
+          lastWordCountText = value.text;
+          cachedWordCount = EditorStatusBar.countWords(value.text);
+        }
         return Text(
-          '$count 字',
+          '$cachedWordCount 字',
           style: DesktopText.rowMeta(context).copyWith(
             color: DesktopTokens.muted(context),
           ),
@@ -2522,8 +2558,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     Note? note,
     EditorViewMode mode,
   ) {
-    final noteFontFamily =
-        Provider.of<AppProvider?>(context)?.appConfig.noteBodyFontFamily;
+    final noteFontFamily = context.select<AppProvider?, String?>(
+      (p) => p?.appConfig.noteBodyFontFamily,
+    );
     return EditorSplitView(
       key: ValueKey<int>(_noteSession),
       controller: _controller,

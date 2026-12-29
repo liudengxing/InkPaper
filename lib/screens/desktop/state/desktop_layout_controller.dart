@@ -107,6 +107,8 @@ class DesktopLayoutController extends ChangeNotifier {
 
   double _navWidth = defaultNavWidth;
   double _listWidth = defaultListWidth;
+  bool _navWidthPendingPersist = false;
+  bool _listWidthPendingPersist = false;
   bool _navCollapsed = false;
   bool _zenMode = false;
   EditorViewMode _viewMode = EditorViewMode.edit;
@@ -200,16 +202,54 @@ class DesktopLayoutController extends ChangeNotifier {
     _safeNotify();
   }
 
-  void setNavWidth(double value) {
-    _navWidth = _clamp(value, minNavWidth, maxNavWidth);
-    unawaited(_persistDouble(keyNavWidth, _navWidth));
-    _safeNotify();
+  void setNavWidth(double value, {bool persist = true}) {
+    final next = _clamp(value, minNavWidth, maxNavWidth);
+    final changed = (next - _navWidth).abs() >= 0.5;
+    if (changed) {
+      _navWidth = next;
+    }
+    if (persist) {
+      if (changed || _navWidthPendingPersist) {
+        _navWidthPendingPersist = false;
+        unawaited(_persistDouble(keyNavWidth, _navWidth));
+      }
+    } else if (changed) {
+      _navWidthPendingPersist = true;
+    }
+    if (changed) {
+      _safeNotify();
+    }
   }
 
-  void setListWidth(double value) {
-    _listWidth = _clamp(value, minListWidth, maxListWidth);
-    unawaited(_persistDouble(keyListWidth, _listWidth));
-    _safeNotify();
+  void setListWidth(double value, {bool persist = true}) {
+    final next = _clamp(value, minListWidth, maxListWidth);
+    final changed = (next - _listWidth).abs() >= 0.5;
+    if (changed) {
+      _listWidth = next;
+    }
+    if (persist) {
+      if (changed || _listWidthPendingPersist) {
+        _listWidthPendingPersist = false;
+        unawaited(_persistDouble(keyListWidth, _listWidth));
+      }
+    } else if (changed) {
+      _listWidthPendingPersist = true;
+    }
+    if (changed) {
+      _safeNotify();
+    }
+  }
+
+  /// 将拖拽期间暂存的栏宽一次性落盘，避免 60–120fps 拖动触发高频磁盘写入。
+  void flushWidthPersistence() {
+    if (_navWidthPendingPersist) {
+      _navWidthPendingPersist = false;
+      unawaited(_persistDouble(keyNavWidth, _navWidth));
+    }
+    if (_listWidthPendingPersist) {
+      _listWidthPendingPersist = false;
+      unawaited(_persistDouble(keyListWidth, _listWidth));
+    }
   }
 
   void setNavCollapsed(bool value) {
@@ -278,6 +318,7 @@ class DesktopLayoutController extends ChangeNotifier {
 
   @override
   void dispose() {
+    flushWidthPersistence();
     _disposed = true;
     super.dispose();
   }

@@ -122,6 +122,28 @@ void main() {
       expect(controller.listWidth, 460);
       expect(store.doubles[DesktopLayoutController.keyListWidth], 460);
     });
+
+    test('拖拽过程中 persist=false 不写盘，flushWidthPersistence 时一次性落盘', () async {
+      final store = _FakeStore();
+      final controller = DesktopLayoutController(store: store);
+      addTearDown(controller.dispose);
+      await controller.load();
+
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+
+      controller.setNavWidth(250, persist: false);
+      expect(controller.navWidth, 250);
+      expect(store.doubles[DesktopLayoutController.keyNavWidth], isNull);
+      expect(notifications, 1);
+
+      // 小于 0.5px 抖动短路，不重复通知
+      controller.setNavWidth(250.2, persist: false);
+      expect(notifications, 1);
+
+      controller.flushWidthPersistence();
+      expect(store.doubles[DesktopLayoutController.keyNavWidth], 250);
+    });
   });
 
   group('DesktopLayoutController 编辑器三态视图', () {

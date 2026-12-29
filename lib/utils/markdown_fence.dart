@@ -4,6 +4,9 @@ class MarkdownFence {
 
   String? _opening;
 
+  /// 当前是否正处于未闭合围栏代码块内。
+  bool get isOpen => _opening != null;
+
   bool consume(String line) {
     final opening = _opening;
     final match = _marker.firstMatch(line);

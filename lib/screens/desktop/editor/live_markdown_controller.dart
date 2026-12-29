@@ -56,6 +56,7 @@ class LiveMarkdownEditingController extends TextEditingController {
       RegExp(r'^[ \t]*(?:---+|\*\*\*+|___+)[ \t]*$');
   static final RegExp _todoPattern =
       RegExp(r'^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\][ \t]+)');
+  static final RegExp _fenceMarkerPattern = RegExp(r'^[ \t]*(`{3,}|~{3,})');
 
   /// 行内格式匹配：代码 / 加粗 / 删除线 / 斜体 / 下划线 / 链接 / 标签。
   static final RegExp _inlinePattern = RegExp(
@@ -150,7 +151,7 @@ class LiveMarkdownEditingController extends TextEditingController {
       final isInFence = fence.consume(line);
       if (lineEnd > lineStart) {
         if (isInFence) {
-          final isFenceMarker = RegExp(r'^[ \t]*(`{3,}|~{3,})').hasMatch(line);
+          final isFenceMarker = _fenceMarkerPattern.hasMatch(line);
           runs.add(
             _SpanRun(
               lineStart,

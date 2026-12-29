@@ -272,5 +272,14 @@ void main() {
       expect(blocks.single, isA<LiveTextBlock>());
       expect(joinLiveMarkdownBlocks(blocks), unclosed);
     });
+
+    test('nested fenced block inside unclosed outer fence stays in text block',
+        () {
+      const doc = '前文\n````md\n```dart\nfinal a = 1;\n```\n未闭合结尾';
+      final blocks = parseLiveMarkdownBlocks(doc);
+      expect(blocks.length, 1);
+      expect(blocks.single, isA<LiveTextBlock>());
+      expect(joinLiveMarkdownBlocks(blocks), doc);
+    });
   });
 }

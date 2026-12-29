@@ -195,6 +195,7 @@ class DesktopShellBody extends StatelessWidget {
         }
 
         // 导航展开时才允许拖拽改宽；折叠成图标栏 / 窄两栏时保持发丝线。
+        // 拖拽过程中仅更新内存态，松手时一次性落盘，避免高频 SharedPreferences 写盘。
         final navDivider = collapsed
             ? _paneHairline(context)
             : DesktopResizableDivider(
@@ -202,7 +203,8 @@ class DesktopShellBody extends StatelessWidget {
                 minWidth: kDesktopNavWidthMin,
                 maxWidth: kDesktopNavWidthMax,
                 defaultWidth: kDesktopNavWidthDefault,
-                onChanged: layout.setNavWidth,
+                onChanged: (w) => layout.setNavWidth(w, persist: false),
+                onDragEnd: layout.flushWidthPersistence,
                 onReset: () => layout.setNavWidth(kDesktopNavWidthDefault),
               );
         final listDivider = collapsed
@@ -212,7 +214,8 @@ class DesktopShellBody extends StatelessWidget {
                 minWidth: kDesktopListWidthMin,
                 maxWidth: kDesktopListWidthMax,
                 defaultWidth: kDesktopListWidthDefault,
-                onChanged: layout.setListWidth,
+                onChanged: (w) => layout.setListWidth(w, persist: false),
+                onDragEnd: layout.flushWidthPersistence,
                 onReset: () => layout.setListWidth(kDesktopListWidthDefault),
               );
 

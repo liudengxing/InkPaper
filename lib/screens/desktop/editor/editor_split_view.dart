@@ -153,9 +153,13 @@ class _EditorSplitViewState extends State<EditorSplitView> {
       widget.controller.addListener(_onControllerChanged);
       _previewDebounceTimer?.cancel();
       _previewText = widget.controller.text;
-    } else if (widget.controller.text != _previewText) {
+    } else if (widget.mode != EditorViewMode.edit &&
+        widget.controller.text != _previewText) {
       _previewDebounceTimer?.cancel();
       _previewText = widget.controller.text;
+    } else if (oldWidget.mode != EditorViewMode.edit &&
+        widget.mode == EditorViewMode.edit) {
+      _previewDebounceTimer?.cancel();
     }
   }
 
@@ -171,13 +175,19 @@ class _EditorSplitViewState extends State<EditorSplitView> {
   }
 
   void _onControllerChanged() {
+    // 纯编辑模式不展示右侧预览，跳过防抖定时器与无效 setState。
+    if (widget.mode == EditorViewMode.edit) {
+      return;
+    }
     final nextText = widget.controller.text;
     if (nextText == _previewText) {
       return;
     }
     _previewDebounceTimer?.cancel();
     _previewDebounceTimer = Timer(_previewDebounce, () {
-      if (mounted && widget.controller.text != _previewText) {
+      if (mounted &&
+          widget.mode != EditorViewMode.edit &&
+          widget.controller.text != _previewText) {
         setState(() => _previewText = widget.controller.text);
       }
     });

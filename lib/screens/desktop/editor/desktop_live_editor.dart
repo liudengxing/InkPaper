@@ -211,12 +211,24 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
   FocusNode? _ownedHostFocusNode;
 
   List<LiveMarkdownBlock> _blocks = const <LiveMarkdownBlock>[];
+  List<LiveMarkdownBlock>? _groupedBlocksSource;
+  List<LiveRenderItem> _cachedRenderItems = const <LiveRenderItem>[];
   _EditableTarget _activeTarget = const _EditableTarget(_EditableKind.text, 0);
   int? _selectedImageBlockIndex;
   int? _selectedRuleBlockIndex;
   int? _editingImageBlockIndex;
-  int? _hoveredBlockIndex;
+  final ValueNotifier<int?> _hoveredBlockIndexNotifier =
+      ValueNotifier<int?>(null);
   bool _menuOpen = false;
+
+  List<LiveRenderItem> _currentRenderItems() {
+    if (identical(_groupedBlocksSource, _blocks)) {
+      return _cachedRenderItems;
+    }
+    _groupedBlocksSource = _blocks;
+    _cachedRenderItems = groupLiveMarkdownBlocks(_blocks);
+    return _cachedRenderItems;
+  }
 
   bool _syncingFromChild = false;
   bool _syncingFromHost = false;
@@ -294,6 +306,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
       _disposeTodoEntry(entry);
     }
     _todoEntries.clear();
+    _hoveredBlockIndexNotifier.dispose();
     _ownedHostFocusNode?.dispose();
     super.dispose();
   }
@@ -853,11 +866,29 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
 
   // ── 子块内容同步回宿主 Markdown ──────────────────────────────────────────
 
+  static TextRange _translateComposingRange(
+    TextRange localComposing,
+    int offsetBase,
+    int fullLength,
+  ) {
+    if (!localComposing.isValid || localComposing.isCollapsed) {
+      return TextRange.empty;
+    }
+    final start = (offsetBase + localComposing.start).clamp(0, fullLength);
+    final end = (offsetBase + localComposing.end).clamp(start, fullLength);
+    return end > start ? TextRange(start: start, end: end) : TextRange.empty;
+  }
+
   void _commitBlockMutation(
     List<LiveMarkdownBlock> updatedBlocks,
-    TextSelection globalSel,
-  ) {
-    final reindexed = reindexLiveMarkdownBlocks(updatedBlocks);
+    TextSelection globalSel, {
+    bool alreadyReindexed = false,
+    bool rebuildUi = true,
+    TextRange composing = TextRange.empty,
+  }) {
+    final reindexed = alreadyReindexed
+        ? updatedBlocks
+        : reindexLiveMarkdownBlocks(updatedBlocks);
     final fullText = joinLiveMarkdownBlocks(reindexed);
     final clampedSel = TextSelection(
       baseOffset: globalSel.baseOffset.clamp(0, fullText.length),
@@ -869,11 +900,14 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
       widget.controller.value = TextEditingValue(
         text: fullText,
         selection: clampedSel,
+        composing: composing,
       );
     } finally {
       _syncingFromChild = false;
     }
-    setState(() {});
+    if (rebuildUi) {
+      setState(() {});
+    }
   }
 
   void _handleSegmentChanged(int segIdx) {
@@ -900,10 +934,14 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
       return;
     }
 
+    final nextSynthetic = currentBlock.isSynthetic && newText.isEmpty;
+    final needsUiRebuild = nextSynthetic != currentBlock.isSynthetic ||
+        (_blocks.length == 1 && currentBlock.text.isEmpty != newText.isEmpty);
+
     final updatedBlocks = List<LiveMarkdownBlock>.from(_blocks);
     updatedBlocks[entry.blockIndex] = currentBlock.copyWith(
       text: newText,
-      isSynthetic: currentBlock.isSynthetic && newText.isEmpty,
+      isSynthetic: nextSynthetic,
     );
     final reindexed = reindexLiveMarkdownBlocks(updatedBlocks);
     final updatedBlock = reindexed[entry.blockIndex] as LiveTextBlock;
@@ -913,10 +951,21 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
             extentOffset: updatedBlock.start + localSel.extentOffset,
           )
         : TextSelection.collapsed(offset: updatedBlock.end);
-    _commitBlockMutation(reindexed, globalSel);
+    final composing = entry.controller.value.composing;
+    final fullLen = reindexed.isEmpty ? 0 : reindexed.last.end;
+    _commitBlockMutation(
+      reindexed,
+      globalSel,
+      alreadyReindexed: true,
+      rebuildUi: needsUiRebuild,
+      composing: _translateComposingRange(
+        composing,
+        updatedBlock.start,
+        fullLen,
+      ),
+    );
     _scheduleSegmentCaretLineUpdate(segIdx);
 
-    final composing = entry.controller.value.composing;
     final isComposing = composing.isValid && !composing.isCollapsed;
     if (!isComposing && _shouldPromoteSegment(newText, localSel)) {
       scheduleMicrotask(() {
@@ -937,6 +986,19 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
   /// 判断当前文本段是否刚输入成型的块级语法（如 `- [ ] `、`---` 换行、闭合围栏代码块或图片），
   /// 在不打断输入法组词或半成品语法的前提下即时升级为可交互块。
   bool _shouldPromoteSegment(String text, TextSelection localSel) {
+    // 廉价字符哨兵：普通正文打字几乎不含任何块级语法标记，直接 O(n) 扫子串短路。
+    final mightContainBlock = text.contains('![') ||
+        text.contains('```') ||
+        text.contains('~~~') ||
+        text.contains('---') ||
+        text.contains('***') ||
+        text.contains('___') ||
+        text.contains('[ ]') ||
+        text.contains('[x]') ||
+        text.contains('[X]');
+    if (!mightContainBlock) {
+      return false;
+    }
     final subBlocks = parseLiveMarkdownBlocks(text);
     if (subBlocks.every((block) => block is LiveTextBlock)) {
       return false;
@@ -995,7 +1057,18 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
             extentOffset: updatedBlock.bodyStart + localSel.extentOffset,
           )
         : TextSelection.collapsed(offset: updatedBlock.bodyEnd);
-    _commitBlockMutation(reindexed, globalSel);
+    final fullLen = reindexed.isEmpty ? 0 : reindexed.last.end;
+    _commitBlockMutation(
+      reindexed,
+      globalSel,
+      alreadyReindexed: true,
+      rebuildUi: false,
+      composing: _translateComposingRange(
+        entry.controller.value.composing,
+        updatedBlock.bodyStart,
+        fullLen,
+      ),
+    );
   }
 
   void _handleTodoChanged(int todoIdx) {
@@ -1030,7 +1103,18 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
             extentOffset: updatedBlock.textStart + localSel.extentOffset,
           )
         : TextSelection.collapsed(offset: updatedBlock.end);
-    _commitBlockMutation(reindexed, globalSel);
+    final fullLen = reindexed.isEmpty ? 0 : reindexed.last.end;
+    _commitBlockMutation(
+      reindexed,
+      globalSel,
+      alreadyReindexed: true,
+      rebuildUi: false,
+      composing: _translateComposingRange(
+        entry.controller.value.composing,
+        updatedBlock.textStart,
+        fullLen,
+      ),
+    );
   }
 
   // ── 块级操作：待办勾选 / 回车 / 退格、分割线 / 代码块 / 图片删除 ────────
@@ -1589,10 +1673,10 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
   }
 
   void _setHoveredBlock(int? blockIndex) {
-    if (_menuOpen || _hoveredBlockIndex == blockIndex) {
+    if (_menuOpen || _hoveredBlockIndexNotifier.value == blockIndex) {
       return;
     }
-    setState(() => _hoveredBlockIndex = blockIndex);
+    _hoveredBlockIndexNotifier.value = blockIndex;
   }
 
   void _restoreFocusAfterAction(_EditableTarget fallbackTarget) {
@@ -1825,7 +1909,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
     required double gutterWidth,
     required int blockIndex,
     required EditorBlockKind kind,
-    required bool visible,
+    required bool baseVisible,
     required bool draggable,
     required double handleTop,
     required bool showTopDropSlot,
@@ -1839,7 +1923,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
     return MouseRegion(
       onEnter: (_) => _setHoveredBlock(blockIndex),
       onExit: (_) {
-        if (_hoveredBlockIndex == blockIndex) {
+        if (_hoveredBlockIndexNotifier.value == blockIndex) {
           _setHoveredBlock(null);
         }
       },
@@ -1856,10 +1940,12 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
               top: handleTop,
               width: EditorBlockGutterHandle.size,
               height: EditorBlockGutterHandle.size,
-              child: Builder(
-                builder: (anchorContext) => EditorBlockGutterHandle(
+              child: ValueListenableBuilder<int?>(
+                valueListenable: _hoveredBlockIndexNotifier,
+                builder: (anchorContext, hoveredIndex, _) =>
+                    EditorBlockGutterHandle(
                   key: Key('editor-gutter-handle-$blockIndex'),
-                  visible: visible,
+                  visible: baseVisible || hoveredIndex == blockIndex,
                   draggableIndex: draggable ? blockIndex : null,
                   dragLabel: editorBlockKindLabel(kind),
                   dragPreview: _dragPreviewForBlock(block),
@@ -2147,8 +2233,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
               gutterWidth: gutterWidth,
               blockIndex: item.blockIndex,
               kind: EditorBlockKind.todo,
-              visible: _hoveredBlockIndex == item.blockIndex ||
-                  _todoEntries[item.todoIndex].focusNode.hasFocus,
+              baseVisible: _todoEntries[item.todoIndex].focusNode.hasFocus,
               draggable: true,
               handleTop: 3,
               showTopDropSlot: true,
@@ -2317,7 +2402,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
               final assignFieldKeyToFirstCode =
                   !hasTextSegment && !hasTodoSegment;
 
-              final renderItems = groupLiveMarkdownBlocks(_blocks);
+              final renderItems = _currentRenderItems();
               for (final item in renderItems) {
                 switch (item) {
                   case LiveRenderTextItem():
@@ -2334,8 +2419,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
                           gutterWidth: gutterWidth,
                           blockIndex: item.blockIndex,
                           kind: EditorBlockKind.text,
-                          visible: _hoveredBlockIndex == item.blockIndex ||
-                              entry.focusNode.hasFocus,
+                          baseVisible: entry.focusNode.hasFocus,
                           draggable: !isSynthetic,
                           handleTop: handleTop,
                           showTopDropSlot: !isSynthetic,
@@ -2357,7 +2441,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
                         gutterWidth: gutterWidth,
                         blockIndex: item.blockIndex,
                         kind: EditorBlockKind.image,
-                        visible: _hoveredBlockIndex == item.blockIndex ||
+                        baseVisible:
                             _selectedImageBlockIndex == item.blockIndex,
                         draggable: true,
                         handleTop: 14,
@@ -2374,11 +2458,9 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
                         gutterWidth: gutterWidth,
                         blockIndex: groupFirst,
                         kind: EditorBlockKind.image,
-                        visible: _hoveredBlockIndex == groupFirst ||
-                            item.images.any(
-                              (img) =>
-                                  img.blockIndex == _selectedImageBlockIndex,
-                            ),
+                        baseVisible: item.images.any(
+                          (img) => img.blockIndex == _selectedImageBlockIndex,
+                        ),
                         draggable: false,
                         handleTop: 14,
                         showTopDropSlot: true,
@@ -2392,8 +2474,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
                         gutterWidth: gutterWidth,
                         blockIndex: item.blockIndex,
                         kind: EditorBlockKind.rule,
-                        visible: _hoveredBlockIndex == item.blockIndex ||
-                            _selectedRuleBlockIndex == item.blockIndex,
+                        baseVisible: _selectedRuleBlockIndex == item.blockIndex,
                         draggable: true,
                         handleTop: 2,
                         showTopDropSlot: true,
@@ -2408,7 +2489,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
                           gutterWidth: gutterWidth,
                           blockIndex: item.blockIndex,
                           kind: EditorBlockKind.code,
-                          visible: _hoveredBlockIndex == item.blockIndex ||
+                          baseVisible:
                               _codeEntries[item.codeIndex].focusNode.hasFocus,
                           draggable: true,
                           handleTop: 12,
@@ -2821,6 +2902,17 @@ class _LiveImageBlockCardState extends State<_LiveImageBlockCard> {
   TextEditingController? _sourceController;
   FocusNode? _sourceFocusNode;
   bool _committed = false;
+  String? _resolvedUri;
+  File? _resolvedFile;
+
+  File? _resolveCachedLocalFile(String uri) {
+    if (_resolvedUri == uri && _resolvedFile != null) {
+      return _resolvedFile;
+    }
+    _resolvedUri = uri;
+    _resolvedFile = resolveDesktopLocalImageFile(uri);
+    return _resolvedFile;
+  }
 
   @override
   void initState() {
@@ -2899,7 +2991,7 @@ class _LiveImageBlockCardState extends State<_LiveImageBlockCard> {
         errorBuilder: (context, _, __) => _buildFallback(context),
       );
     }
-    final file = resolveDesktopLocalImageFile(uri);
+    final file = _resolveCachedLocalFile(uri);
     if (file == null) {
       return _buildFallback(context);
     }
@@ -3097,6 +3189,17 @@ class _LiveImageGridTile extends StatefulWidget {
 
 class _LiveImageGridTileState extends State<_LiveImageGridTile> {
   bool _hovered = false;
+  String? _resolvedUri;
+  File? _resolvedFile;
+
+  File? _resolveCachedLocalFile(String uri) {
+    if (_resolvedUri == uri && _resolvedFile != null) {
+      return _resolvedFile;
+    }
+    _resolvedUri = uri;
+    _resolvedFile = resolveDesktopLocalImageFile(uri);
+    return _resolvedFile;
+  }
 
   Widget _buildImageContent(BuildContext context) {
     final uri = widget.image.uri.trim();
@@ -3108,7 +3211,7 @@ class _LiveImageGridTileState extends State<_LiveImageGridTile> {
         errorBuilder: (context, _, __) => _buildFallback(context),
       );
     }
-    final file = resolveDesktopLocalImageFile(uri);
+    final file = _resolveCachedLocalFile(uri);
     if (file == null) {
       return _buildFallback(context);
     }

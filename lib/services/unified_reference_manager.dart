@@ -48,14 +48,15 @@ class UnifiedReferenceManager {
     _syncReferenceToServerUnified = syncReferenceToServerUnified;
   }
 
-  /// 通知 UI 关系变化：先立即发一次，10ms 后再发一次让异步帧也能收到。
+  static final RegExp _legacyStripRegex = RegExp(r'[*_#`\[\]\(\)]');
+  static final RegExp _referenceTagRegex = RegExp(r'\[\[([^\]]+)\]\]');
+
+  /// 通知 UI 关系变化（单次即时通知，移除历史 10ms 人为延迟与重复刷新）。
   Future<void> _notifyNotesChanged(List<Note> notes) async {
     if (notes.isEmpty || _onNotesChanged == null) {
       return;
     }
     _onNotesChanged!(notes);
-    await Future.delayed(const Duration(milliseconds: 10));
-    _onNotesChanged?.call(notes);
   }
 
   /// 🎯 核心方法：创建引用关系
@@ -618,20 +619,22 @@ class UnifiedReferenceManager {
   /// 再比去掉 Markdown 标记后的前缀（或前 50 字符包含）。命中多条时取
   /// [notes]（`getNotes()` 的 createdAt DESC 顺序）里的第一条。
   String? _resolveLegacyReference(String refId, List<Note> notes) {
-    final matches =
-        notes.where((note) => _legacyReferenceMatches(note, refId)).toList();
-    return matches.isEmpty ? null : matches.first.id;
+    final cleanRef = refId.replaceAll(_legacyStripRegex, '').trim();
+    for (final note in notes) {
+      if (_legacyReferenceMatches(note, refId, cleanRef)) {
+        return note.id;
+      }
+    }
+    return null;
   }
 
-  bool _legacyReferenceMatches(Note note, String refId) {
+  bool _legacyReferenceMatches(Note note, String refId, String cleanRef) {
     final content = note.content.trim();
     if (content == refId) {
       return true;
     }
     // 移除Markdown标记和特殊字符，只比较纯文本
-    final cleanContent =
-        content.replaceAll(RegExp(r'[*_#`\[\]\(\)]'), '').trim();
-    final cleanRef = refId.replaceAll(RegExp(r'[*_#`\[\]\(\)]'), '').trim();
+    final cleanContent = content.replaceAll(_legacyStripRegex, '').trim();
     return cleanContent.startsWith(cleanRef) ||
         cleanContent == cleanRef ||
         (cleanContent.length > 50 &&
@@ -640,8 +643,10 @@ class UnifiedReferenceManager {
 
   /// 解析文本中的引用
   List<String> _parseReferencesFromText(String content) {
-    final regex = RegExp(r'\[\[([^\]]+)\]\]');
-    final matches = regex.allMatches(content);
+    if (!content.contains('[[')) {
+      return const <String>[];
+    }
+    final matches = _referenceTagRegex.allMatches(content);
     final references = <String>[];
 
     for (final match in matches) {
@@ -696,8 +701,8 @@ class UnifiedReferenceManager {
 
     try {
       final notes = await _databaseService!.getNotes();
+      final notesById = <String, Note>{for (final n in notes) n.id: n};
       var cleanedCount = 0;
-      var hasChanges = false;
       final changedNotes = <Note>[];
 
       for (var i = 0; i < notes.length; i++) {
@@ -715,45 +720,42 @@ class UnifiedReferenceManager {
             return false;
           }
 
-          // 检查源笔记是否存在
-          final sourceNote = notes.firstWhere(
-            (n) => n.id == sourceNoteId,
-            orElse: () => Note(
-              id: '',
-              content: '',
-              createdAt: DateTime.now(),
-              updatedAt: DateTime.now(),
-            ),
-          );
-
-          if (sourceNote.id.isEmpty) {
-            // 源笔记不存在
+          // O(1) 哈希查找源笔记，消除 O(N^2) firstWhere
+          final sourceNote = notesById[sourceNoteId];
+          if (sourceNote == null) {
             return false;
           }
 
           // 检查源笔记是否有对应的REFERENCE关系
-          final hasCorrespondingReference = sourceNote.relations.any(
+          return sourceNote.relations.any(
             (sourceRel) =>
                 sourceRel['type'] == 'REFERENCE' &&
                 sourceRel['memoId']?.toString() == sourceNoteId &&
                 sourceRel['relatedMemoId']?.toString() == note.id,
           );
-
-          return hasCorrespondingReference;
         }).toList();
 
         if (cleanedRelations.length != originalRelationCount) {
           final updatedNote = note.copyWith(relations: cleanedRelations);
-          await _databaseService!.updateNote(updatedNote);
           notes[i] = updatedNote;
+          notesById[updatedNote.id] = updatedNote;
           changedNotes.add(updatedNote);
-
           cleanedCount += originalRelationCount - cleanedRelations.length;
-          hasChanges = true;
         }
       }
 
-      if (hasChanges) {
+      if (changedNotes.isNotEmpty) {
+        final db = await _databaseService!.database;
+        await db.transaction((txn) async {
+          for (final updated in changedNotes) {
+            await _databaseService!.updateNoteRelations(
+              txn,
+              updated.id,
+              updated.relations,
+            );
+          }
+        });
+        _databaseService!.bumpNotesRevisionOnce();
         await _notifyNotesChanged(changedNotes);
       }
 
@@ -776,7 +778,6 @@ class UnifiedReferenceManager {
     try {
       final notes = await _databaseService!.getNotes();
       final noteIds = notes.map((n) => n.id).toSet();
-      var hasChanges = false;
       final changedNotes = <Note>[];
 
       for (var i = 0; i < notes.length; i++) {
@@ -796,14 +797,23 @@ class UnifiedReferenceManager {
 
         if (removedCount > 0) {
           final updatedNote = note.copyWith(relations: validRelations);
-          await _databaseService!.updateNote(updatedNote);
           notes[i] = updatedNote;
           changedNotes.add(updatedNote);
-          hasChanges = true;
         }
       }
 
-      if (hasChanges) {
+      if (changedNotes.isNotEmpty) {
+        final db = await _databaseService!.database;
+        await db.transaction((txn) async {
+          for (final updated in changedNotes) {
+            await _databaseService!.updateNoteRelations(
+              txn,
+              updated.id,
+              updated.relations,
+            );
+          }
+        });
+        _databaseService!.bumpNotesRevisionOnce();
         await _notifyNotesChanged(changedNotes);
       }
 

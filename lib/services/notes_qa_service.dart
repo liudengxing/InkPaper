@@ -137,14 +137,22 @@ class NotesQaService {
     if (WeReadNoteBuilder.isWeReadNoteId(note.id)) {
       return true;
     }
-    final allTags = <String>{
-      ...note.tags,
-      ...Note.extractTagsFromContent(note.content),
-    };
-    return allTags.any((tag) {
+    for (final tag in note.tags) {
       final plain = tag.startsWith('#') ? tag.substring(1) : tag;
-      return plain == WeReadNoteBuilder.sourceTag;
-    });
+      if (plain == WeReadNoteBuilder.sourceTag) {
+        return true;
+      }
+    }
+    if (!note.content.contains('#')) {
+      return false;
+    }
+    for (final tag in Note.extractTagsFromContent(note.content)) {
+      final plain = tag.startsWith('#') ? tag.substring(1) : tag;
+      if (plain == WeReadNoteBuilder.sourceTag) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// 年终来信的用户开场文案（与用户提供的原文逐字一致）。

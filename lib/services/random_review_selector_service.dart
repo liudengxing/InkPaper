@@ -25,34 +25,28 @@ abstract final class RandomReviewSelectorService {
       return <Note>[];
     }
 
-    final sourceNotes = requireVisibleText
-        ? notes
-            .where(
-              (note) => MemosContentHelper.previewVisibleText(note.content)
-                  .trim()
-                  .isNotEmpty,
-            )
-            .toList()
-        : notes;
-    if (sourceNotes.isEmpty) {
-      return <Note>[];
-    }
-
+    final rng = random ?? Random();
     final normalizedDays = reviewDays <= 0 ? allDays : reviewDays;
     final cutoffDate = DateTime.now().subtract(Duration(days: normalizedDays));
     final hasCustomWindow = customStart != null && customEnd != null;
-    var filteredNotes = sourceNotes.where((note) {
+
+    var filteredNotes = notes.where((note) {
       if (hasCustomWindow) {
         return !note.displayTime.isBefore(customStart) &&
             note.displayTime.isBefore(customEnd);
+      }
+      if (normalizedDays >= allDays) {
+        return true;
       }
       return note.displayTime.isAfter(cutoffDate);
     }).toList();
 
     if (selectedTags.isNotEmpty) {
       filteredNotes = filteredNotes.where((note) {
-        // 标签既可能在库里的 tags 字段，也可能只写在正文的 # 后面，
-        // 只看正文的话，靠 tags 字段存标签的笔记会被整批筛掉。
+        // 先检查已结构化的 note.tags，全部命中时直接短路，避免正文正则提取。
+        if (note.tags.isNotEmpty && selectedTags.every(note.tags.contains)) {
+          return true;
+        }
         final noteTags = <String>{
           ...note.tags,
           ...tag_utils.extractTagsFromContent(note.content),
@@ -61,22 +55,75 @@ abstract final class RandomReviewSelectorService {
       }).toList();
     }
 
-    final availableNotes = filteredNotes.isEmpty ? sourceNotes : filteredNotes;
+    List<Note> applyExclude(List<Note> list) {
+      if (excludeIds.isEmpty) {
+        return list;
+      }
+      final remaining =
+          list.where((note) => !excludeIds.contains(note.id)).toList();
+      return remaining.isNotEmpty ? remaining : list;
+    }
 
-    // 「换一批」：先把上一批排掉再抽，抽完一条不剩（库比一批还小）才退回
-    // 全集，否则小库会越刷越空，看着像坏了。
-    var pool = availableNotes;
-    if (excludeIds.isNotEmpty) {
-      final remaining = availableNotes
-          .where((note) => !excludeIds.contains(note.id))
-          .toList();
-      if (remaining.isNotEmpty) {
-        pool = remaining;
+    if (!requireVisibleText) {
+      final pool = applyExclude(filteredNotes.isEmpty ? notes : filteredNotes);
+      return _samplePartial(pool, reviewCount, rng);
+    }
+
+    // 与 selectWidgetCandidates 一致：先在过滤池里边抽边判可见文字，
+    // 命中率高时只解析极少数笔记；过滤池全部无可见文字再回退全库。
+    if (filteredNotes.isNotEmpty) {
+      final primaryPool = applyExclude(filteredNotes);
+      final picked = _takeWithVisibleText<Note>(
+        primaryPool,
+        reviewCount,
+        rng,
+        (note) => note.content,
+      );
+      if (picked.isNotEmpty) {
+        return picked;
+      }
+      if (primaryPool.length < filteredNotes.length) {
+        final fallbackPrimary = _takeWithVisibleText<Note>(
+          filteredNotes,
+          reviewCount,
+          rng,
+          (note) => note.content,
+        );
+        if (fallbackPrimary.isNotEmpty) {
+          return fallbackPrimary;
+        }
       }
     }
 
-    final shuffled = List<Note>.from(pool)..shuffle(random ?? Random());
-    return shuffled.take(reviewCount).toList();
+    final widePool = applyExclude(notes);
+    final widePicked = _takeWithVisibleText<Note>(
+      widePool,
+      reviewCount,
+      rng,
+      (note) => note.content,
+    );
+    if (widePicked.isNotEmpty || widePool.length == notes.length) {
+      return widePicked;
+    }
+    return _takeWithVisibleText<Note>(
+      notes,
+      reviewCount,
+      rng,
+      (note) => note.content,
+    );
+  }
+
+  /// 部分 Fisher-Yates 抽样：只需 O(k) 次交换即可等概率抽出 k 条，无需打乱整库。
+  static List<T> _samplePartial<T>(List<T> source, int count, Random rng) {
+    final list = List<T>.from(source);
+    final take = count < list.length ? count : list.length;
+    for (var i = 0; i < take; i++) {
+      final j = i + rng.nextInt(list.length - i);
+      final tmp = list[i];
+      list[i] = list[j];
+      list[j] = tmp;
+    }
+    return list.sublist(0, take);
   }
 
   /// 小组件回顾候选：优先挑有可见文字的笔记，挑不到再退回任意笔记。

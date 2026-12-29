@@ -115,8 +115,8 @@ Future<NoteSearchPage> collectNoteSearchPage({
       if (pendingDeletedIds.contains(rowId)) {
         continue;
       }
-      final note = Note.fromMap(row);
-      final current = inMemoryById?[note.id] ?? note;
+      // 命中内存缓存时直接复用，跳过冗余的 Note.fromMap 与 DateTime.parse
+      final current = inMemoryById?[rowId] ?? Note.fromMap(row);
       if (!isVisible(current)) {
         continue;
       }

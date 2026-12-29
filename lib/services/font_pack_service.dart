@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -143,19 +144,46 @@ class FontPackService {
     final root = await _supportDirectory();
     final directory = Directory(p.join(root.path, 'font_packs', pack.id));
     final loader = FontLoader(pack.family);
+    if (downloadFrom == null) {
+      // 冷启动离线加载路径：多字重并行读盘并在后台 Isolate 做 SHA-256 校验，避免阻塞 UI 线程。
+      final loadedFaces = await Future.wait<Uint8List?>(
+        pack.faces.map((face) async {
+          final file = File(p.join(directory.path, face.name));
+          if (!await file.exists() || await file.length() != face.bytes) {
+            return null;
+          }
+          final cached = await file.readAsBytes();
+          final digest = await Isolate.run(
+            () => sha256.convert(cached).toString(),
+          );
+          return digest == face.sha256 ? cached : null;
+        }),
+      );
+      if (loadedFaces.any((faceData) => faceData == null)) {
+        return false;
+      }
+      for (final data in loadedFaces) {
+        loader.addFont(Future.value(ByteData.sublistView(data!)));
+      }
+      await loader.load();
+      _ready.add(pack.id);
+      reportProgress(1);
+      return true;
+    }
+
     for (final face in pack.faces) {
       final file = File(p.join(directory.path, face.name));
       Uint8List? data;
       if (await file.exists() && await file.length() == face.bytes) {
         final cached = await file.readAsBytes();
-        if (sha256.convert(cached).toString() == face.sha256) {
+        final digest = await Isolate.run(
+          () => sha256.convert(cached).toString(),
+        );
+        if (digest == face.sha256) {
           data = cached;
         }
       }
       if (data == null) {
-        if (downloadFrom == null) {
-          return false;
-        }
         final path =
             '${Uri.encodeComponent(pack.id)}/${Uri.encodeComponent(face.name)}';
         final compressed =

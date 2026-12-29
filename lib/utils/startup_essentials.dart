@@ -93,34 +93,50 @@ Future<List<Note>> _loadFeedSnapshot() => FeedSnapshotService.instance.load();
 
 Future<AppConfig> _loadAppConfig() async {
   var config = await PreferencesService().loadAppConfig();
-  try {
-    await InterfaceFontService.instance.prepare(config.fontFamily);
-  } on Object {
+  final importedBodyFont = config.importedNoteBodyFont;
+  var interfaceFontFailed = false;
+  var importedBodyFontFailed = false;
+
+  // 界面字体、导入正文字体与旧字体包互不依赖，统一并行准备。
+  final packIds = <String>{
+    config.fontFamily,
+    if (importedBodyFont == null) config.noteBodyFontSelection,
+  };
+  await Future.wait<void>(<Future<void>>[
+    () async {
+      try {
+        await InterfaceFontService.instance.prepare(config.fontFamily);
+      } on Object {
+        interfaceFontFailed = true;
+      }
+    }(),
+    if (importedBodyFont != null)
+      () async {
+        try {
+          await InterfaceFontService.instance.prepare(importedBodyFont.id);
+        } on Object {
+          importedBodyFontFailed = true;
+        }
+      }(),
+    for (final id in packIds)
+      () async {
+        try {
+          final service = FontPackService.instance;
+          final pack = await service.find(id);
+          if (pack != null) {
+            await service.prepare(pack);
+          }
+        } on Object {
+          // 缓存不可用时仍可进入首页并重新下载。
+        }
+      }(),
+  ]);
+
+  if (interfaceFontFailed) {
     config = config.copyWith(fontFamily: AppConfig.FONT_FAMILY_DEFAULT);
   }
-  if (config.importedNoteBodyFont case final font?) {
-    try {
-      await InterfaceFontService.instance.prepare(font.id);
-    } on Object {
-      config = config.copyWith(noteBodyFont: NoteBodyFont.followInterface);
-    }
+  if (importedBodyFontFailed) {
+    config = config.copyWith(noteBodyFont: NoteBodyFont.followInterface);
   }
-  // 旧配置继续使用原字体编号，缺少本地文件时由系统字体临时显示。
-  await Future.wait(
-    {
-      config.fontFamily,
-      if (config.importedNoteBodyFont == null) config.noteBodyFontSelection,
-    }.map((id) async {
-      try {
-        final service = FontPackService.instance;
-        final pack = await service.find(id);
-        if (pack != null) {
-          await service.prepare(pack);
-        }
-      } on Object {
-        // 缓存不可用时仍可进入首页并重新下载。
-      }
-    }),
-  );
   return config;
 }

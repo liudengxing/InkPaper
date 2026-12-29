@@ -320,6 +320,18 @@ class NotesContextBuilder {
     }
 
     final now = DateTime.now();
+    // 预计算每个季度桶的单轮配额，避免在 while 轮转内反复 split + DateTime 解析。
+    final bucketQuotas = <String, int>{
+      for (final key in buckets.keys)
+        key: () {
+          final parts = key.split('-Q');
+          final bucketTime = DateTime(
+            int.parse(parts[0]),
+            (int.parse(parts[1]) - 1) * 3 + 1,
+          );
+          return _timeQuota(bucketTime, now);
+        }(),
+    };
     final ordered = <_Entry>[];
     final cursors = <String, int>{
       for (final key in buckets.keys) key: 0,
@@ -334,13 +346,7 @@ class NotesContextBuilder {
         if (index >= bucket.length) {
           continue;
         }
-        // 桶的 key 是「年-Q季度」，还原成该季度起始月份来算时间距离
-        final parts = key.split('-Q');
-        final bucketTime = DateTime(
-          int.parse(parts[0]),
-          (int.parse(parts[1]) - 1) * 3 + 1,
-        );
-        final quota = _timeQuota(bucketTime, now);
+        final quota = bucketQuotas[key]!;
         for (var taken = 0; taken < quota && index < bucket.length; taken++) {
           final entry = bucket[index];
           ordered.add(entry);
@@ -390,8 +396,10 @@ class NotesContextBuilder {
     final terms = extractQueryTerms(question);
 
     if (terms.isEmpty || entries.isEmpty) {
-      return build(
-        notes,
+      return _render(
+        relevant: const <_Entry>[],
+        fill: entries,
+        totalCandidates: entries.length,
         maxCharacters: maxCharacters,
         maxNotes: maxNotes,
         perNoteLimit: perNoteLimit,
@@ -399,6 +407,7 @@ class NotesContextBuilder {
     }
 
     final total = entries.length;
+    final now = DateTime.now();
     final docFreq = <String, int>{};
     for (final term in terms) {
       var freq = 0;
@@ -441,13 +450,15 @@ class NotesContextBuilder {
         continue;
       }
 
-      score *= _recencyBoost(entry.time);
+      score *= _recencyBoost(entry.time, now);
       scored.add(_ScoredEntry(entry, score));
     }
 
     if (scored.isEmpty) {
-      return build(
-        notes,
+      return _render(
+        relevant: const <_Entry>[],
+        fill: entries,
+        totalCandidates: entries.length,
         maxCharacters: maxCharacters,
         maxNotes: maxNotes,
         perNoteLimit: perNoteLimit,
@@ -479,12 +490,21 @@ class NotesContextBuilder {
     );
   }
 
+  static final RegExp _cjkRunRegex = RegExp(r'[\u4e00-\u9fa5]+');
+  static final RegExp _latinTokenRegex =
+      RegExp(r'[a-z][a-z0-9\-_]{1,}|[0-9]+(?:\.[0-9]+)*');
+  static final RegExp _horizontalRuleRegex =
+      RegExp(r'^\s*[-*_]{3,}\s*$', multiLine: true);
+  static final RegExp _inlineSpacesRegex = RegExp(r'[ \t]+');
+  static final RegExp _excessiveNewlinesRegex = RegExp(r'\n{3,}');
+  static final DateFormat _dateFormat = DateFormat('yyyy-MM-dd');
+
   /// 把问题拆成可检索的词：中文 2-gram + 英文/数字词，去掉无区分度的。
   static List<String> extractQueryTerms(String question) {
     final terms = <String>{};
     final text = question.toLowerCase();
 
-    for (final match in RegExp(r'[\u4e00-\u9fa5]+').allMatches(text)) {
+    for (final match in _cjkRunRegex.allMatches(text)) {
       final segment = match.group(0) ?? '';
       if (segment.length < 2) {
         continue;
@@ -504,8 +524,7 @@ class NotesContextBuilder {
     }
 
     // flutter / 3.0 / marathon 这类整词，保留小数点和连字符
-    for (final match in RegExp(r'[a-z][a-z0-9\-_]{1,}|[0-9]+(?:\.[0-9]+)*')
-        .allMatches(text)) {
+    for (final match in _latinTokenRegex.allMatches(text)) {
       terms.add(match.group(0)!);
     }
 
@@ -521,27 +540,36 @@ class NotesContextBuilder {
   /// 去掉图片、音频、附件这类非文字内容，只留下正文。
   static String stripMedia(String content) {
     var text = content;
-    // ![alt](url)
-    text = text.replaceAll(_markdownMedia, ' ');
-    // [文字](file://… / content://… / blob:…) —— 附件链接没有阅读价值
-    text = text.replaceAll(_attachmentLink, ' ');
-    // 裸附件地址
-    text = text.replaceAll(_attachmentAddress, ' ');
+    if (text.contains('![')) {
+      // ![alt](url)
+      text = text.replaceAll(_markdownMedia, ' ');
+    }
+    if (text.contains(':')) {
+      // [文字](file://… / content://… / blob:…) —— 附件链接没有阅读价值
+      text = text.replaceAll(_attachmentLink, ' ');
+      // 裸附件地址
+      text = text.replaceAll(_attachmentAddress, ' ');
+    }
     // 分隔线 / 多余空行
-    text = text.replaceAll(RegExp(r'^\s*[-*_]{3,}\s*$', multiLine: true), '');
-    text = text.replaceAll(RegExp(r'[ \t]+'), ' ');
-    text = text.replaceAll(RegExp(r'\n{3,}'), '\n\n');
+    text = text.replaceAll(_horizontalRuleRegex, '');
+    text = text.replaceAll(_inlineSpacesRegex, ' ');
+    text = text.replaceAll(_excessiveNewlinesRegex, '\n\n');
     return text.trim();
   }
 
   /// 标签既看结构化字段也看正文：笔记可能由旧版本导入而没回填 tags，
-  /// 正文里的 `#标签` 才是最终事实。统一剥掉前导 # 再比。
+  /// 正文里的 `#标签` 才是最终事实。先查 note.tags 命中即短路。
   static bool _hasAnyTag(Note note, Set<String> tags) {
-    final noteTags = <String>{
-      ...note.tags,
-      ...Note.extractTagsFromContent(note.content),
-    };
-    for (final tag in noteTags) {
+    for (final tag in note.tags) {
+      final plain = tag.startsWith('#') ? tag.substring(1) : tag;
+      if (tags.contains(plain)) {
+        return true;
+      }
+    }
+    if (!note.content.contains('#')) {
+      return false;
+    }
+    for (final tag in Note.extractTagsFromContent(note.content)) {
       final plain = tag.startsWith('#') ? tag.substring(1) : tag;
       if (tags.contains(plain)) {
         return true;
@@ -561,25 +589,16 @@ class NotesContextBuilder {
       if (plain.length < minNoteLength) {
         continue;
       }
-      final imagePaths = MemosContentHelper.extractNoteImagePaths(note);
-      final hasOmittedMedia = imagePaths.isNotEmpty ||
-          (includeNonImageAttachments &&
-              (note.resourceList.isNotEmpty ||
-                  _markdownMedia.hasMatch(note.content) ||
-                  _attachmentLink.hasMatch(note.content) ||
-                  _attachmentAddress.hasMatch(note.content)));
       entries.add(
         _Entry(
-          id: note.id,
+          note: note,
+          includeNonImageAttachments: includeNonImageAttachments,
           // 必须按 createdAt，跟首页卡片、详情页、时间格式化的口径完全一致。
           // displayTime 会在同步/编辑后退化成 updatedAt（Note 构造函数里
           // displayTime = displayTime ?? clamp(createdAt, updatedAt)），用它
           // 取样会把老笔记全当成最近的——洞察只覆盖近两个月就是这个原因。
           time: note.createdAt,
-          tags: note.tags,
           text: plain,
-          imagePaths: imagePaths,
-          hasOmittedMedia: hasOmittedMedia,
         ),
       );
     }
@@ -662,11 +681,11 @@ class NotesContextBuilder {
     }
 
     final remaining = fill.where((entry) => !taken.contains(entry.id));
-    if (relevant.isNotEmpty && used < maxCharacters) {
+    if (relevant.isNotEmpty && count < maxNotes && used < maxCharacters) {
       buffer.writeln('【最近的笔记】');
     }
     for (final entry in remaining) {
-      if (used >= maxCharacters) {
+      if (count >= maxNotes || used >= maxCharacters) {
         break;
       }
       appendEntry(entry);
@@ -703,8 +722,8 @@ class NotesContextBuilder {
     return count;
   }
 
-  static double _recencyBoost(DateTime time) {
-    final days = DateTime.now().difference(time).inDays;
+  static double _recencyBoost(DateTime time, DateTime now) {
+    final days = now.difference(time).inDays;
     if (days <= 7) {
       return 1.25;
     }
@@ -716,27 +735,38 @@ class NotesContextBuilder {
 
   /// 喂给模型的日期一律写全 yyyy-MM-dd：模型要把日期写进报告里引用，
   /// 缺了年份它只能猜，跨年记录尤其容易写错。界面展示另有自己的口径。
-  static String _formatDate(DateTime time) =>
-      DateFormat('yyyy-MM-dd').format(time);
+  static String _formatDate(DateTime time) => _dateFormat.format(time);
 }
 
 class _Entry {
   _Entry({
-    required this.id,
+    required this.note,
+    required this.includeNonImageAttachments,
     required this.time,
-    required this.tags,
     required this.text,
-    required this.hasOmittedMedia,
-    this.imagePaths = const <String>[],
-  }) : lower = text.toLowerCase();
+  });
 
-  final String id;
+  final Note note;
+  final bool includeNonImageAttachments;
   final DateTime time;
-  final List<String> tags;
   final String text;
-  final List<String> imagePaths;
-  final bool hasOmittedMedia;
-  final String lower;
+
+  String get id => note.id;
+  List<String> get tags => note.tags;
+
+  /// 仅在问答检索时按需小写化，洞察/年终来信路径零分配。
+  late final String lower = text.toLowerCase();
+
+  /// 仅对最终选入上下文的笔记延迟提取媒体路径，避免全库扫描。
+  late final List<String> imagePaths =
+      MemosContentHelper.extractNoteImagePaths(note);
+
+  late final bool hasOmittedMedia = imagePaths.isNotEmpty ||
+      (includeNonImageAttachments &&
+          (note.resourceList.isNotEmpty ||
+              NotesContextBuilder._markdownMedia.hasMatch(note.content) ||
+              NotesContextBuilder._attachmentLink.hasMatch(note.content) ||
+              NotesContextBuilder._attachmentAddress.hasMatch(note.content)));
 }
 
 class _ScoredEntry {

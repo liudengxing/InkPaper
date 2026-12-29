@@ -125,7 +125,13 @@ Future<void> _resolveImageOnce(ImageProvider provider) {
 
 void main(List<String> args) async {
   // 需要在任何平台通道调用前初始化（package_info_plus 等）
-  WidgetsFlutterBinding.ensureInitialized();
+  final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
+  // flutter_native_splash 只有移动端有原生实现，尽早 preserve 避免白屏闪烁。
+  final isDesktopHost =
+      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  if (!isDesktopHost) {
+    FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
+  }
   final startMinimized = args.contains('--minimized');
   // 桌面端把 SQLite 切到 FFI 实现；Android/iOS 保持原生 sqflite 插件，空操作。
   await initializePlatformDatabase();
@@ -136,41 +142,18 @@ void main(List<String> args) async {
   // 🚀 大厂标准：初始化错误监控
   GlobalErrorCatcher.initialize();
 
-  // 单一真源：初始化版本信息（来自 pubspec.yaml）
-  await AppInfoService.init();
-
-  // WP-03：桌面窗口服务初始化（读取关闭偏好、注册关闭拦截、开启防丢稿拦截）。
-  // 非 Windows 环境自动短路；任何异常都不阻塞启动。
-  try {
-    await DesktopWindowService.instance.ensureInitialized();
-  } on Object catch (error) {
-    Log.custom('DesktopWindow').warning('窗口服务初始化失败: $error');
-  }
-  // Wave 2：系统托盘与全局速记热键（非 Windows 自动短路）。菜单动作 / 热键
-  // 回调由 DesktopShell 挂载时注入；这里先让托盘图标与热键在后端就绪，任何
-  // 异常只记日志，不阻塞启动。
-  try {
-    await DesktopTrayService.instance.ensureInitialized();
-  } on Object catch (error) {
-    Log.custom('DesktopTray').warning('托盘服务初始化失败: $error');
-  }
-  try {
-    await DesktopHotkeyService.instance.ensureInitialized();
-  } on Object catch (error) {
-    Log.custom('DesktopHotkey').warning('热键服务初始化失败: $error');
-  }
-  // WP-12：Windows 系统通知（local_notifier）与开机自启（launch_at_startup）。
-  // 非 Windows 自动短路；任何异常只记日志，不阻塞启动。
-  try {
-    await DesktopNotificationService.instance.ensureInitialized();
-  } on Object catch (error) {
-    Log.custom('DesktopNotification').warning('系统通知初始化失败: $error');
-  }
-  try {
-    await DesktopAutostartService.instance.ensureInitialized();
-  } on Object catch (error) {
-    Log.custom('DesktopAutostart').warning('开机自启初始化失败: $error');
-  }
+  // 版本信息与桌面窗口服务并行初始化（非 Windows 窗口服务自动短路）。
+  // 托盘 / 全局热键 / 系统通知 / 开机自启均在首帧后异步初始化，不阻塞窗口首帧。
+  await Future.wait<void>(<Future<void>>[
+    AppInfoService.init(),
+    () async {
+      try {
+        await DesktopWindowService.instance.ensureInitialized();
+      } on Object catch (error) {
+        Log.custom('DesktopWindow').warning('窗口服务初始化失败: $error');
+      }
+    }(),
+  ]);
   LicenseRegistry.addLicense(() async* {
     const bodyFontLicenses = {
       'Source Han Serif': 'SourceHanSerif-OFL.txt',
@@ -190,17 +173,42 @@ void main(List<String> args) async {
   await _runApp(startMinimized: startMinimized);
 }
 
+/// 桌面外围系统集成服务（托盘 / 全局热键 / 系统通知 / 开机自启）首帧后异步初始化。
+Future<void> _initDesktopBackgroundServices() async {
+  await Future.wait<void>(<Future<void>>[
+    () async {
+      try {
+        await DesktopTrayService.instance.ensureInitialized();
+      } on Object catch (error) {
+        Log.custom('DesktopTray').warning('托盘服务初始化失败: $error');
+      }
+    }(),
+    () async {
+      try {
+        await DesktopHotkeyService.instance.ensureInitialized();
+      } on Object catch (error) {
+        Log.custom('DesktopHotkey').warning('热键服务初始化失败: $error');
+      }
+    }(),
+    () async {
+      try {
+        await DesktopNotificationService.instance.ensureInitialized();
+      } on Object catch (error) {
+        Log.custom('DesktopNotification').warning('系统通知初始化失败: $error');
+      }
+    }(),
+    () async {
+      try {
+        await DesktopAutostartService.instance.ensureInitialized();
+      } on Object catch (error) {
+        Log.custom('DesktopAutostart').warning('开机自启初始化失败: $error');
+      }
+    }(),
+  ]);
+}
+
 // 提取应用初始化逻辑到独立函数
 Future<void> _runApp({bool startMinimized = false}) async {
-  // 🚀 初始化 Flutter 绑定并保留原生启动页
-  final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
-  // flutter_native_splash 只有移动端有原生实现，桌面端直接跳过。
-  final isDesktopHost =
-      Platform.isWindows || Platform.isLinux || Platform.isMacOS;
-  if (!isDesktopHost) {
-    FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
-  }
-
   // 🚀 大厂标准：初始化日志系统
   Log.database.info('App starting...');
   Log.performance.debug('Flutter binding initialized');
@@ -277,11 +285,11 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
   // 🚀 大厂标准：记录应用启动开始
   PerformanceMonitorService().trackAppLaunch('init_start');
 
-  // 🚀 大厂标准：启用功能开关
-  // 首帧前只读本地缓存（毫秒级）；远程刷新挪到首帧之后，配置了
-  // FEATURE_FLAG_URL 的构建不会因为一次 HTTP 把开屏卡到超时（5 秒）。
-  await FeatureFlagService().loadLocal();
-  Log.service.info('Feature flag service initialized');
+  // 🚀 大厂标准：启用功能开关 + 首帧必需准备 + 启动锁全部并行发起，总耗时等于最慢的一项。
+  final featureFlagsReady = FeatureFlagService().loadLocal();
+  final essentialsFuture = loadStartupEssentials();
+  final appLockController = AppLockController(service: AppLockService());
+  final appLockReady = appLockController.initialize();
 
   // 🚀 大厂标准：设置结构化日志上下文
   StructuredLogger().setContext(
@@ -303,19 +311,6 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
     },
   );
 
-  // ⚡ 首帧前的六项准备互不依赖：日期格式、图片/附件/缩略图缓存、
-  // 上次的首屏快照、主题语言配置。一次全部发起再统一等待（总耗时 = 最慢的
-  // 一项）。此前快照与配置是在前四项 await 完之后才起跑的，等于在最慢项之上
-  // 又加了一轮「快照/配置里较慢的那个」。
-  final essentialsFuture = loadStartupEssentials();
-
-  // 启动锁必须在 runApp 之前定下来：有锁时第一帧就应该是锁屏，否则会先闪
-  // 一帧首页笔记再被盖住。读启动锁记录、探测指纹和上面那组首屏准备互不依赖，
-  // 这里和 essentialsFuture 一起发起：这两项的耗时藏在等首屏准备的时间里，
-  // 不再在首屏准备之后又串行加一轮。
-  final appLockController = AppLockController(service: AppLockService());
-  final appLockReady = appLockController.initialize();
-
   // 初始化timeago库，添加中文支持
   timeago.setLocaleMessages('zh', timeago.ZhCnMessages());
   timeago.setDefaultLocale('zh');
@@ -327,16 +322,18 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
     ..maximumSize = 300
     ..maximumSizeBytes = 300 << 20;
 
-  // 冷启动首帧先用上次的首屏快照渲染，避免先闪一条「欢迎笔记」再被真实数据
-  // 顶掉；主题 / 语言也必须在 runApp 之前定下来：MaterialApp 首帧若用默认
-  // 配置（themeSelection = system）渲染，系统是深色模式时用户会先看到一帧
-  // 深色，等配置读完再闪回自己选的浅色主题。
+  // 并行等待首帧所需的全部本地异步初始化。
+  await featureFlagsReady;
+  Log.service.info('Feature flag service initialized');
   final essentials = await essentialsFuture;
   final cachedFeed = essentials.feedSnapshot;
   final initialConfig = essentials.appConfig;
-
-  // 等启动锁的初始化落地（早已和首屏准备并行跑起来了）。
   await appLockReady;
+
+  // Windows 外围集成（托盘 / 热键 / 通知 / 开机自启）后台并行就绪，不卡首帧。
+  if (PlatformCapabilities.isDesktop) {
+    unawaited(_initDesktopBackgroundServices());
+  }
 
   // 🚀 大厂标准：记录初始化完成
   PerformanceMonitorService().trackAppLaunch('init_completed');
@@ -891,12 +888,6 @@ class _MyAppState extends State<MyApp> {
               );
             }
 
-            // 🚀 使用缓存主题，避免重复创建（大厂优化）
-            final theme =
-                _ThemeCache.getTheme(themeMode, false, fontFamily); // 亮色主题
-            final darkTheme =
-                _ThemeCache.getTheme(themeMode, true, fontFamily); // 深色主题
-
             // 根据主题选择设置ThemeMode
             ThemeMode appThemeMode;
             if (themeSelection == AppConfig.THEME_SYSTEM) {
@@ -907,6 +898,21 @@ class _MyAppState extends State<MyApp> {
               appThemeMode = ThemeMode.dark;
             } else {
               appThemeMode = ThemeMode.system;
+            }
+
+            // 🚀 按需构建亮/暗 ThemeData，固定亮色或固定深色模式下首帧少建一整套 ThemeData
+            final ThemeData theme;
+            final ThemeData? darkTheme;
+            if (appThemeMode == ThemeMode.light) {
+              theme = _ThemeCache.getTheme(themeMode, false, fontFamily);
+              darkTheme = null;
+            } else if (appThemeMode == ThemeMode.dark) {
+              final dark = _ThemeCache.getTheme(themeMode, true, fontFamily);
+              theme = dark;
+              darkTheme = dark;
+            } else {
+              theme = _ThemeCache.getTheme(themeMode, false, fontFamily);
+              darkTheme = _ThemeCache.getTheme(themeMode, true, fontFamily);
             }
 
             // 解析locale字符串为Locale对象

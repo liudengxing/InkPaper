@@ -232,7 +232,7 @@ class _NotePreviewDocument extends md.Document {
   // Fenced code is already parsed as literal text before this inline pass.
   @override
   List<md.Node> parseInline(String text) {
-    if (text.contains('`')) {
+    if (text.contains('`') || (!text.contains('**') && !text.contains('~~'))) {
       return super.parseInline(text);
     }
     return super.parseInline(
@@ -536,8 +536,7 @@ class _PreviewWalker {
       _break();
       // 待办项本身就有勾选框，再补一个 `-` 会变成「- ☐ 任务」
       final isTodo = child.attributes['class'] == 'task-list-item' ||
-          child.textContent.trimLeft().startsWith('☐') ||
-          child.textContent.trimLeft().startsWith('☑');
+          _startsWithVisualCheckbox(child);
       final marker = ordered
           ? '${child.attributes[_sourceListMarker] ?? '$index.'} '
           : (isTodo ? '' : '- ');
@@ -553,6 +552,28 @@ class _PreviewWalker {
       _walkListItem(child.children, styles, depth);
       _break();
     }
+  }
+
+  /// 只探查列表项的首个非空叶子文本节点，避免对嵌套列表调用两次全子树 textContent。
+  static bool _startsWithVisualCheckbox(md.Element element) {
+    String? firstNonEmptyText(md.Node node) {
+      if (node is md.Text) {
+        final trimmed = node.text.trimLeft();
+        return trimmed.isEmpty ? null : trimmed;
+      }
+      if (node is md.Element && node.children != null) {
+        for (final child in node.children!) {
+          final found = firstNonEmptyText(child);
+          if (found != null) {
+            return found;
+          }
+        }
+      }
+      return null;
+    }
+
+    final first = firstNonEmptyText(element);
+    return first != null && (first.startsWith('☐') || first.startsWith('☑'));
   }
 
   /// 列表项内部：段落不再制造块间距（否则每项之间都会空一行），
@@ -724,7 +745,9 @@ class NotePreviewCache {
   static const int _maxLongEntries = 4;
   static const int _maxLongChars = 1200000;
 
-  static final LinkedHashMap<String, _PreviewEntry> _entries =
+  static final LinkedHashMap<String, _PreviewEntry> _shortEntries =
+      LinkedHashMap<String, _PreviewEntry>();
+  static final LinkedHashMap<String, _PreviewEntry> _longEntries =
       LinkedHashMap<String, _PreviewEntry>();
 
   static int _chars = 0;
@@ -742,7 +765,7 @@ class NotePreviewCache {
 
   /// 当前驻留条目数。
   @visibleForTesting
-  static int get entryCount => _entries.length;
+  static int get entryCount => _shortEntries.length + _longEntries.length;
 
   /// 当前驻留条目的估算字符占用，便于核对预算是否生效。
   @visibleForTesting
@@ -750,7 +773,8 @@ class NotePreviewCache {
 
   /// 当前驻留键。键里不应出现正文，用于核对缓存没有替笔记长期持有原文。
   @visibleForTesting
-  static List<String> get debugKeys => _entries.keys.toList();
+  static List<String> get debugKeys =>
+      <String>[..._shortEntries.keys, ..._longEntries.keys];
 
   static NotePreview resolve(
     String content, {
@@ -804,11 +828,17 @@ class NotePreviewCache {
   }
 
   static NotePreview? _read(String key) {
-    final cached = _entries.remove(key);
-    if (cached != null) {
+    final shortHit = _shortEntries.remove(key);
+    if (shortHit != null) {
       _hits++;
-      _entries[key] = cached; // 重新插入队尾，维持 LRU 顺序
-      return cached.preview;
+      _shortEntries[key] = shortHit; // 重新插入队尾，维持 LRU 顺序
+      return shortHit.preview;
+    }
+    final longHit = _longEntries.remove(key);
+    if (longHit != null) {
+      _hits++;
+      _longEntries[key] = longHit;
+      return longHit.preview;
     }
 
     _misses++;
@@ -826,63 +856,56 @@ class NotePreviewCache {
       cost: _costOf(preview),
       isLong: isLong,
     );
-    _entries[key] = entry;
     if (isLong) {
+      _longEntries[key] = entry;
       _longChars += entry.cost;
     } else {
+      _shortEntries[key] = entry;
       _chars += entry.cost;
     }
-    _trim(keep: key);
+    _trim(keep: key, isLong: isLong);
     return preview;
   }
 
   static void _remove(String key) {
-    final old = _entries.remove(key);
-    if (old == null) {
+    final oldShort = _shortEntries.remove(key);
+    if (oldShort != null) {
+      _chars -= oldShort.cost;
       return;
     }
-    if (old.isLong) {
-      _longChars -= old.cost;
-    } else {
-      _chars -= old.cost;
+    final oldLong = _longEntries.remove(key);
+    if (oldLong != null) {
+      _longChars -= oldLong.cost;
     }
   }
 
-  /// 从最久未使用的一端淘汰，直到条数和两套预算都满足。
+  /// 从最久未使用的一端 O(1) 淘汰，直到当前桶条数和预算都满足。
   ///
-  /// 只淘汰「超了的那一桶」：全文预览超标时不该顺手把卡片预览挤掉。刚写入的
-  /// [keep] 不参与淘汰——单条就超预算时宁可短暂超一点，也不能存了又删。
-  static void _trim({required String keep}) {
-    var longCount = _entries.values.where((entry) => entry.isLong).length;
-    while (true) {
-      final longExcess =
-          longCount > _maxLongEntries || _longChars > _maxLongChars;
-      final shortExcess =
-          _entries.length - longCount > _maxEntries || _chars > _maxChars;
-      if (!longExcess && !shortExcess) {
-        return;
+  /// 短卡片与长全文分桶维护，全文预览超标时不挤掉卡片预览；刚写入的 [keep]
+  /// 不参与淘汰。
+  static void _trim({required String keep, required bool isLong}) {
+    final bucket = isLong ? _longEntries : _shortEntries;
+    final maxEntries = isLong ? _maxLongEntries : _maxEntries;
+    final maxChars = isLong ? _maxLongChars : _maxChars;
+    while (bucket.length > maxEntries ||
+        (isLong ? _longChars : _chars) > maxChars) {
+      String? victim;
+      for (final key in bucket.keys) {
+        if (key != keep) {
+          victim = key;
+          break;
+        }
       }
-      final victim = _oldestKey(long: longExcess, keep: keep);
       if (victim == null) {
         return;
       }
-      if (_entries[victim]!.isLong) {
-        longCount--;
-      }
-      _remove(victim);
-    }
-  }
-
-  static String? _oldestKey({required bool long, required String keep}) {
-    for (final key in _entries.keys) {
-      if (key == keep) {
-        continue;
-      }
-      if (_entries[key]!.isLong == long) {
-        return key;
+      final removed = bucket.remove(victim)!;
+      if (isLong) {
+        _longChars -= removed.cost;
+      } else {
+        _chars -= removed.cost;
       }
     }
-    return null;
   }
 
   /// 一条预览的估算占用。区间和链接各带一个 Set / 字符串引用，按权重折算成字符。
@@ -894,7 +917,8 @@ class NotePreviewCache {
       preview.spacerOffsets.length * 2;
 
   static void clear() {
-    _entries.clear();
+    _shortEntries.clear();
+    _longEntries.clear();
     _chars = 0;
     _longChars = 0;
     _hits = 0;

@@ -110,6 +110,25 @@ class DatabaseService {
       version: schemaVersion,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
+        // 性能与并发参数：WAL + NORMAL 同步在 Windows FFI 下将写事务提速 2-5x，
+        // 16MB 页缓存 + 内存临时表减少大库排序落盘；返回行的 PRAGMA 须用 rawQuery。
+        try {
+          await db.rawQuery('PRAGMA journal_mode = WAL');
+        } on Object {
+          // 内存库或只读环境不支持 WAL 时静默跳过
+        }
+        try {
+          await db.rawQuery('PRAGMA busy_timeout = 5000');
+        } on Object {
+          // 忽略不支持 busy_timeout 的底层实现
+        }
+        try {
+          await db.execute('PRAGMA synchronous = NORMAL');
+          await db.execute('PRAGMA temp_store = MEMORY');
+          await db.execute('PRAGMA cache_size = -16000');
+        } on Object {
+          // 忽略不支持的调优参数
+        }
       },
       onCreate: (Database db, int version) => createSchema(db),
       onUpgrade: (db, oldVersion, newVersion) =>
@@ -125,11 +144,50 @@ class DatabaseService {
       'CREATE INDEX IF NOT EXISTS idx_notes_reminder_time '
       'ON notes(reminder_time) WHERE reminder_time IS NOT NULL';
 
+  static const String createNotesActiveCreatedIdIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_active_created_id '
+      'ON notes(createdAt DESC, id DESC) '
+      "WHERE IFNULL(rowStatus, 'NORMAL') <> 'DELETED'";
+
+  static const String createNotesDeletedAtIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_deleted_at '
+      'ON notes(deleted_at DESC) '
+      "WHERE IFNULL(rowStatus, 'NORMAL') = 'DELETED'";
+
+  static const String createNotesActiveFeedCreatedIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_active_feed_created '
+      "ON notes(IFNULL(isPinned, 0) DESC, substr(replace(createdAt, ' ', 'T'), 1, 23) DESC, id DESC) "
+      "WHERE IFNULL(rowStatus, 'NORMAL') <> 'DELETED'";
+
+  static const String createNotesActiveFeedUpdatedIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_active_feed_updated '
+      "ON notes(IFNULL(isPinned, 0) DESC, substr(replace(updatedAt, ' ', 'T'), 1, 23) DESC, id DESC) "
+      "WHERE IFNULL(rowStatus, 'NORMAL') <> 'DELETED'";
+
+  static const String createNotesActiveMonthDayIndexSql =
+      'CREATE INDEX IF NOT EXISTS idx_notes_active_month_day '
+      'ON notes(substr(createdAt, 6, 5), createdAt DESC) '
+      "WHERE IFNULL(rowStatus, 'NORMAL') <> 'DELETED'";
+
   /// 补齐新装漏建或运行期新增的二级索引（幂等，已存在时为毫秒级无操作）。
   static Future<void> _ensureRuntimeIndexes(Database db) async {
     await db.execute(createNotesRemoteIdIndexSql);
     await db.execute(createNotesReminderIndexSql);
     await db.execute(createEditHistoryIndexSql);
+    // 表达式/部分索引需 SQLite >= 3.9（Android API 24+ 与 Windows 均支持），低版本安全降级。
+    for (final sql in const <String>[
+      createNotesActiveCreatedIdIndexSql,
+      createNotesDeletedAtIndexSql,
+      createNotesActiveFeedCreatedIndexSql,
+      createNotesActiveFeedUpdatedIndexSql,
+      createNotesActiveMonthDayIndexSql,
+    ]) {
+      try {
+        await db.execute(sql);
+      } on Object {
+        // 兼容极老版本 SQLite，不阻塞开库
+      }
+    }
   }
 
   static const int schemaVersion = AppConfig.databaseVersion;
@@ -203,6 +261,19 @@ class DatabaseService {
     ''');
     await db.execute(createNotesRemoteIdIndexSql);
     await db.execute(createNotesReminderIndexSql);
+    for (final sql in const <String>[
+      createNotesActiveCreatedIdIndexSql,
+      createNotesDeletedAtIndexSql,
+      createNotesActiveFeedCreatedIndexSql,
+      createNotesActiveFeedUpdatedIndexSql,
+      createNotesActiveMonthDayIndexSql,
+    ]) {
+      try {
+        await db.execute(sql);
+      } on Object {
+        // 兼容极老版本 SQLite
+      }
+    }
 
     // 软删过滤视图（v10）
     await db.execute(createActiveNotesViewSql);
@@ -1265,8 +1336,8 @@ class DatabaseService {
 
   /// 查询「往年同月同日」的笔记，按创建时间倒序（最近的年份在前）。
   ///
-  /// createdAt 在库里存的是本地时区的 ISO8601 文本，SQLite 的 strftime
-  /// 可以直接按月-日匹配，不必把整库笔记读进内存再过滤。
+  /// createdAt 在库里存的是 ISO8601 文本（yyyy-MM-dd...），用 substr 配合
+  /// `idx_notes_active_month_day` 走索引检索，避免全表扫描 + 逐行 strftime 解析。
   Future<List<Note>> getNotesOnMonthDay({
     required int month,
     required int day,
@@ -1275,12 +1346,13 @@ class DatabaseService {
   }) async {
     final db = executor ?? await database;
     String two(int value) => value.toString().padLeft(2, '0');
+    final yearStr = excludeYear.toString().padLeft(4, '0');
     final maps = await db.rawQuery(
       'SELECT * FROM $viewActiveNotes '
-      "WHERE strftime('%m-%d', createdAt) = ? "
-      "AND strftime('%Y', createdAt) <> ? "
+      'WHERE substr(createdAt, 6, 5) = ? '
+      'AND substr(createdAt, 1, 4) <> ? '
       'ORDER BY createdAt DESC',
-      ['${two(month)}-${two(day)}', two(excludeYear)],
+      ['${two(month)}-${two(day)}', yearStr],
     );
     return maps.map(Note.fromMap).toList();
   }
@@ -1427,12 +1499,56 @@ class DatabaseService {
 
   // 批量保存笔记（upsert：存在则更新，不存在则插入，已软删的行不会被复活）
   Future<void> saveNotes(List<Note> notes) async {
+    if (notes.isEmpty) {
+      return;
+    }
     final db = await database;
     await db.transaction((txn) async {
+      final existingStatus = <String, String>{};
+      final uniqueIds = notes.map((n) => n.id).toSet().toList();
+      const chunkSize = 900;
+      for (var start = 0; start < uniqueIds.length; start += chunkSize) {
+        final end = (start + chunkSize > uniqueIds.length)
+            ? uniqueIds.length
+            : start + chunkSize;
+        final chunk = uniqueIds.sublist(start, end);
+        final placeholders = List<String>.filled(chunk.length, '?').join(',');
+        final rows = await txn.query(
+          'notes',
+          columns: ['id', 'rowStatus'],
+          where: 'id IN ($placeholders)',
+          whereArgs: chunk,
+        );
+        for (final row in rows) {
+          final id = row['id']?.toString();
+          if (id != null && id.isNotEmpty) {
+            existingStatus[id] = row['rowStatus']?.toString() ?? 'NORMAL';
+          }
+        }
+      }
+      final batch = txn.batch();
+      var queued = 0;
       for (final note in notes) {
-        await upsertNote(txn, note);
+        final status = existingStatus[note.id];
+        if (status == null) {
+          batch.insert('notes', note.toMap());
+          existingStatus[note.id] = note.rowStatus;
+          queued++;
+        } else if (status != 'DELETED') {
+          batch.update(
+            'notes',
+            note.toMap(),
+            where: "id = ? AND IFNULL(rowStatus, 'NORMAL') <> 'DELETED'",
+            whereArgs: [note.id],
+          );
+          queued++;
+        }
+      }
+      if (queued > 0) {
+        await batch.commit(noResult: true);
       }
     });
+    _bumpNotesRevision();
   }
 
   /// 在事务里执行一段「自己拼 SQL 写 notes 表」的操作，提交后让语料版本号自增。
@@ -1470,8 +1586,12 @@ class DatabaseService {
       await txn.delete('reminder_notifications');
       await txn.delete(tablePendingOperations);
       await txn.delete('notes');
-      for (final note in notes) {
-        await txn.insert('notes', note.toMap());
+      if (notes.isNotEmpty) {
+        final batch = txn.batch();
+        for (final note in notes) {
+          batch.insert('notes', note.toMap());
+        }
+        await batch.commit(noResult: true);
       }
     });
     _bumpNotesRevision();
@@ -1590,14 +1710,37 @@ class DatabaseService {
       return;
     }
     final db = await database;
-    final placeholders = List.filled(serverIds.length, '?').join(',');
-    // 软删行由删除同步与 GC 负责，这里不参与剪枝
-    final removed = await db.delete(
+    final serverIdSet = serverIds.toSet();
+    // 先查本地已同步活跃 ID 再分块删除，避免 serverIds 超过 999 时触发 SQLite 变量上限异常。
+    final localRows = await db.query(
       'notes',
-      where: "is_synced = 1 AND IFNULL(rowStatus, 'NORMAL') <> 'DELETED' "
-          'AND id NOT IN ($placeholders)',
-      whereArgs: serverIds,
+      columns: ['id'],
+      where: "is_synced = 1 AND IFNULL(rowStatus, 'NORMAL') <> 'DELETED'",
     );
+    final toDelete = <String>[
+      for (final row in localRows)
+        if (row['id'] case final String id when !serverIdSet.contains(id)) id,
+    ];
+    if (toDelete.isEmpty) {
+      return;
+    }
+    var removed = 0;
+    const chunkSize = 900;
+    await db.transaction((txn) async {
+      for (var start = 0; start < toDelete.length; start += chunkSize) {
+        final end = (start + chunkSize > toDelete.length)
+            ? toDelete.length
+            : start + chunkSize;
+        final chunk = toDelete.sublist(start, end);
+        final placeholders = List<String>.filled(chunk.length, '?').join(',');
+        removed += await txn.delete(
+          'notes',
+          where: "is_synced = 1 AND IFNULL(rowStatus, 'NORMAL') <> 'DELETED' "
+              'AND id IN ($placeholders)',
+          whereArgs: chunk,
+        );
+      }
+    });
     if (removed > 0) {
       _bumpNotesRevision();
     }
@@ -2103,14 +2246,19 @@ class DatabaseService {
     // 最近一次导入的「原 id → 当前库里 id」映射。
     // asNewNotes 会换新 id；录音等附加数据靠它找回关联的笔记。
     lastImportIdMap.clear();
+    if (notes.isEmpty) {
+      return 0;
+    }
 
     await db.transaction((txn) async {
-      for (final note in notes) {
-        try {
-          if (asNewNotes) {
+      if (asNewNotes) {
+        final batch = txn.batch();
+        final baseStamp = DateTime.now().millisecondsSinceEpoch;
+        for (final note in notes) {
+          try {
             // 作为新笔记导入，使用新ID
             final newNote = note.copyWith(
-              id: 'local_${DateTime.now().millisecondsSinceEpoch}_$imported',
+              id: 'local_${baseStamp}_$imported',
               isSynced: false,
               relations: const [],
               clearLastSyncTime: true,
@@ -2118,44 +2266,133 @@ class DatabaseService {
               // 服务端 memo，上传时互相覆盖。
               clearRemoteId: true,
             );
-
-            await upsertNote(txn, newNote);
+            batch.insert('notes', newNote.toMap());
             lastImportIdMap[note.id] = newNote.id;
             imported++;
-          } else if (overwriteExisting) {
+          } on Object catch (e) {
+            debugPrint('导入单条笔记失败: $e');
+          }
+        }
+        if (imported > 0) {
+          await batch.commit(noResult: true);
+        }
+        return;
+      }
+
+      // 批量预查已存在 id 与 remote_id 占用，避免每条笔记 2~4 次串行 SQL 往返。
+      const chunkSize = 900;
+      final existingStatus = <String, String>{};
+      final uniqueIds = notes.map((n) => n.id).toSet().toList();
+      for (var start = 0; start < uniqueIds.length; start += chunkSize) {
+        final end = (start + chunkSize > uniqueIds.length)
+            ? uniqueIds.length
+            : start + chunkSize;
+        final chunk = uniqueIds.sublist(start, end);
+        final placeholders = List<String>.filled(chunk.length, '?').join(',');
+        final rows = await txn.query(
+          'notes',
+          columns: ['id', 'rowStatus'],
+          where: 'id IN ($placeholders)',
+          whereArgs: chunk,
+        );
+        for (final row in rows) {
+          final id = row['id']?.toString();
+          if (id != null && id.isNotEmpty) {
+            existingStatus[id] = row['rowStatus']?.toString() ?? 'NORMAL';
+          }
+        }
+      }
+
+      final remoteIdOwners = <String, Set<String>>{};
+      final uniqueRemoteIds = notes
+          .map((n) => n.remoteId)
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+      for (var start = 0; start < uniqueRemoteIds.length; start += chunkSize) {
+        final end = (start + chunkSize > uniqueRemoteIds.length)
+            ? uniqueRemoteIds.length
+            : start + chunkSize;
+        final chunk = uniqueRemoteIds.sublist(start, end);
+        final placeholders = List<String>.filled(chunk.length, '?').join(',');
+        final rows = await txn.query(
+          'notes',
+          columns: ['id', 'remote_id'],
+          where: 'remote_id IN ($placeholders)',
+          whereArgs: chunk,
+        );
+        for (final row in rows) {
+          final id = row['id']?.toString();
+          final remoteId = row['remote_id']?.toString();
+          if (id != null &&
+              id.isNotEmpty &&
+              remoteId != null &&
+              remoteId.isNotEmpty) {
+            (remoteIdOwners[remoteId] ??= <String>{}).add(id);
+          }
+        }
+      }
+
+      Note detachConflicting(Note note) {
+        final remoteId = note.remoteId;
+        if (remoteId == null || remoteId.isEmpty) {
+          return note;
+        }
+        final owners = remoteIdOwners[remoteId];
+        final hasConflict =
+            owners != null && owners.any((ownerId) => ownerId != note.id);
+        if (hasConflict) {
+          return note.copyWith(clearRemoteId: true);
+        }
+        (remoteIdOwners[remoteId] ??= <String>{}).add(note.id);
+        return note;
+      }
+
+      final batch = txn.batch();
+      var queued = 0;
+      for (final note in notes) {
+        try {
+          final status = existingStatus[note.id];
+          if (overwriteExisting) {
             // 存在则更新、不存在则插入（已软删的行保持删除状态）
-            await upsertNote(
-              txn,
-              await _detachConflictingRemoteId(txn, note),
-            );
+            final sanitized = detachConflicting(note);
+            if (status == null) {
+              batch.insert('notes', sanitized.toMap());
+              existingStatus[note.id] = sanitized.rowStatus;
+              queued++;
+            } else if (status != 'DELETED') {
+              batch.update(
+                'notes',
+                sanitized.toMap(),
+                where: "id = ? AND IFNULL(rowStatus, 'NORMAL') <> 'DELETED'",
+                whereArgs: [note.id],
+              );
+              queued++;
+            }
             lastImportIdMap[note.id] = note.id;
             imported++;
-          } else {
-            // 检查是否存在相同ID的笔记
-            final exists = Sqflite.firstIntValue(
-                  await txn.rawQuery(
-                    'SELECT COUNT(*) FROM notes WHERE id = ?',
-                    [note.id],
-                  ),
-                ) ??
-                0;
-
+          } else if (status == null) {
             // 只有不存在时才插入
-            if (exists == 0) {
-              await upsertNote(
-                txn,
-                await _detachConflictingRemoteId(txn, note),
-              );
-              lastImportIdMap[note.id] = note.id;
-              imported++;
-            }
+            final sanitized = detachConflicting(note);
+            batch.insert('notes', sanitized.toMap());
+            existingStatus[note.id] = sanitized.rowStatus;
+            lastImportIdMap[note.id] = note.id;
+            queued++;
+            imported++;
           }
         } on Object catch (e) {
           debugPrint('导入单条笔记失败: $e');
         }
       }
+      if (queued > 0) {
+        await batch.commit(noResult: true);
+      }
     });
 
+    if (imported > 0) {
+      _bumpNotesRevision();
+    }
     return imported;
   }
 
@@ -2164,28 +2401,6 @@ class DatabaseService {
   /// 只有真正落库的笔记才有条目；`asNewNotes` 会换新 id，调用方据此
   /// 把录音等附加数据的 noteId 改写成新 id 再入库。
   final Map<String, String> lastImportIdMap = {};
-
-  /// 同一个服务端 uid 只能被一条本地笔记认领。
-  ///
-  /// 导入（合并/覆盖）时如果库里已有别的 id 绑定了这个 uid，就把 uid 从
-  /// 导入的这条上摘掉，否则两条记录会抢同一个 memo，上传时互相覆盖。
-  static Future<Note> _detachConflictingRemoteId(
-    DatabaseExecutor txn,
-    Note note,
-  ) async {
-    final remoteId = note.remoteId;
-    if (remoteId == null || remoteId.isEmpty) {
-      return note;
-    }
-    final clash = Sqflite.firstIntValue(
-          await txn.rawQuery(
-            'SELECT COUNT(*) FROM notes WHERE remote_id = ? AND id <> ?',
-            [remoteId, note.id],
-          ),
-        ) ??
-        0;
-    return clash > 0 ? note.copyWith(clearRemoteId: true) : note;
-  }
 
   // 批量更新笔记（增量同步专用）
   Future<void> updateNotesBatch(List<Note> notes) async {

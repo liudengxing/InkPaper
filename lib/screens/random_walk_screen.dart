@@ -304,7 +304,9 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
         false;
     final focus = _path.lastOrNull?.note;
     final paper = widget.embedded
-        ? DesktopTokens.paperSurface(context)
+        ? (DesktopTokens.isLiquidGlass(context)
+            ? Colors.transparent
+            : DesktopTokens.paperSurface(context))
         : RandomWalkCanvas.paperColor(theme);
     final walkBody = SafeArea(
       child: switch ((focus, _loading, _failed)) {

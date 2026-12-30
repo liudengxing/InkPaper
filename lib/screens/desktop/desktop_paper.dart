@@ -166,30 +166,34 @@ Future<T?> showDesktopPaperMenu<T>({
   }
 
   final isGlass = DesktopTokens.isLiquidGlass(context);
-  final isDark = Theme.of(context).brightness == Brightness.dark;
+  if (isGlass) {
+    return Navigator.of(context).push<T>(
+      _DesktopGlassMenuRoute<T>(
+        position: position,
+        entries: entries,
+        minWidth: minWidth,
+        maxWidth: maxWidth,
+        accent: accent,
+        danger: danger,
+        sectionTitleColor: SettingsPalette.sectionTitle(context),
+        dividerColor: SettingsPalette.divider(context),
+        iconColor: SettingsPalette.icon(context),
+        onSurfaceColor: colors.onSurface,
+        hoverColor: DesktopTokens.hover(context),
+      ),
+    );
+  }
+
   return showMenu<T>(
     context: context,
     position: position,
-    color: isGlass
-        ? (isDark
-            ? const Color(0xE01A2230)
-            : Colors.white.withValues(alpha: 0.92))
-        : DesktopTokens.elevatedSurface(context),
+    color: DesktopTokens.elevatedSurface(context),
     surfaceTintColor: Colors.transparent,
-    shadowColor: isGlass
-        ? (isDark ? Colors.black : const Color(0xFF0E2235))
-            .withValues(alpha: isDark ? 0.45 : 0.18)
-        : Theme.of(context).colorScheme.shadow.withValues(alpha: 0.08),
-    elevation: isGlass ? 12 : 6,
+    shadowColor: Theme.of(context).colorScheme.shadow.withValues(alpha: 0.08),
+    elevation: 6,
     shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(
-        isGlass ? DesktopLiquidGlassTokens.menuRadius : 10,
-      ),
-      side: BorderSide(
-        color: isGlass
-            ? Colors.white.withValues(alpha: isDark ? 0.24 : 0.92)
-            : DesktopTokens.noteCardBorder(context),
-      ),
+      borderRadius: BorderRadius.circular(10),
+      side: BorderSide(color: DesktopTokens.noteCardBorder(context)),
     ),
     constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
     items: [
@@ -201,6 +205,244 @@ Future<T?> showDesktopPaperMenu<T>({
         },
     ],
   );
+}
+
+/// 液态玻璃真模糊弹出菜单路由（`BackdropFilter` + 连续超椭圆 + 镜面高光描边）。
+class _DesktopGlassMenuRoute<T> extends PopupRoute<T> {
+  _DesktopGlassMenuRoute({
+    required this.position,
+    required this.entries,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.accent,
+    required this.danger,
+    required this.sectionTitleColor,
+    required this.dividerColor,
+    required this.iconColor,
+    required this.onSurfaceColor,
+    required this.hoverColor,
+  });
+
+  final RelativeRect position;
+  final List<DesktopPaperMenuEntry<T>> entries;
+  final double minWidth;
+  final double maxWidth;
+  final Color accent;
+  final Color danger;
+  final Color sectionTitleColor;
+  final Color dividerColor;
+  final Color iconColor;
+  final Color onSurfaceColor;
+  final Color hoverColor;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  String? get barrierLabel => '关闭菜单';
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 160);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 110);
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final tint = isDark ? const Color(0xC4171C24) : const Color(0xCCFFFFFF);
+    final shadows = isDark
+        ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+        : DesktopLiquidGlassTokens.floatingPillShadow;
+
+    final menuBody = LiquidGlassSurface(
+      borderRadius: DesktopLiquidGlassTokens.menuRadius,
+      blurSigma: 24,
+      tintColor: tint,
+      specularIntensity: 1.05,
+      shadows: shadows,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: minWidth,
+            maxWidth: maxWidth,
+          ),
+          child: IntrinsicWidth(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (final entry in entries)
+                    switch (entry) {
+                      DesktopPaperMenuHeader<T>() => Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                          child: Text(
+                            entry.title,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.2,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.75,
+                              color: sectionTitleColor,
+                            ),
+                          ),
+                        ),
+                      DesktopPaperMenuDivider<T>() => Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 4,
+                          ),
+                          child: Container(height: 1, color: dividerColor),
+                        ),
+                      DesktopPaperMenuItem<T>() => Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: InkWell(
+                            key: ValueKey(
+                              'desktop-paper-menu-item-${entry.label}',
+                            ),
+                            onTap: () => Navigator.of(context).pop(entry.value),
+                            hoverColor: hoverColor,
+                            focusColor: accent.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            child: SizedBox(
+                              height: 36,
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 8),
+                                child: Row(
+                                  children: <Widget>[
+                                    if (entry.glyph != null) ...<Widget>[
+                                      SettingsIcon(
+                                        entry.glyph!,
+                                        size: 17,
+                                        color: entry.destructive
+                                            ? danger
+                                            : entry.selected
+                                                ? accent
+                                                : iconColor,
+                                      ),
+                                      const SizedBox(width: 10),
+                                    ],
+                                    Expanded(
+                                      child: Text(
+                                        entry.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          height: 1.25,
+                                          fontWeight: entry.selected
+                                              ? FontWeight.w600
+                                              : FontWeight.w400,
+                                          color: entry.destructive
+                                              ? danger
+                                              : entry.selected
+                                                  ? accent
+                                                  : onSurfaceColor.withValues(
+                                                      alpha: 0.88,
+                                                    ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (entry.selected)
+                                      Padding(
+                                        padding: const EdgeInsets.only(left: 4),
+                                        child: SettingsIcon(
+                                          SettingsGlyph.check,
+                                          size: 14,
+                                          color: accent,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    },
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+
+    return SafeArea(
+      child: CustomSingleChildLayout(
+        delegate: _DesktopGlassMenuLayoutDelegate(position: position),
+        child: FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.96, end: 1.0).animate(curved),
+            alignment: Alignment.topCenter,
+            child: menuBody,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopGlassMenuLayoutDelegate extends SingleChildLayoutDelegate {
+  const _DesktopGlassMenuLayoutDelegate({required this.position});
+
+  final RelativeRect position;
+
+  static const double _edgePadding = 8;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    return BoxConstraints.loose(
+      Size(
+        (constraints.maxWidth - _edgePadding * 2).clamp(0, double.infinity),
+        (constraints.maxHeight - _edgePadding * 2).clamp(0, double.infinity),
+      ),
+    );
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    var x = position.left;
+    if (position.left > position.right && x + childSize.width > size.width) {
+      x = size.width - position.right - childSize.width;
+    }
+    var y = position.top;
+    if (y + childSize.height > size.height - _edgePadding) {
+      y = size.height - childSize.height - _edgePadding;
+    }
+    final maxX = (size.width - childSize.width - _edgePadding)
+        .clamp(_edgePadding, double.infinity);
+    final maxY = (size.height - childSize.height - _edgePadding)
+        .clamp(_edgePadding, double.infinity);
+    return Offset(
+      x.clamp(_edgePadding, maxX),
+      y.clamp(_edgePadding, maxY),
+    );
+  }
+
+  @override
+  bool shouldRelayout(covariant _DesktopGlassMenuLayoutDelegate oldDelegate) =>
+      oldDelegate.position != position;
 }
 
 // ── 图标按钮 ─────────────────────────────────────────────────────────────────

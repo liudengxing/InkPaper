@@ -13,6 +13,7 @@ import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/database_platform.dart';
 import 'package:inkpaper/platform/desktop_autostart_service.dart';
+import 'package:inkpaper/platform/desktop_backdrop_service.dart';
 import 'package:inkpaper/platform/desktop_hotkey_service.dart';
 import 'package:inkpaper/platform/desktop_notification_service.dart';
 import 'package:inkpaper/platform/desktop_tray_service.dart';
@@ -552,6 +553,8 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
     try {
       await DesktopWindowService.instance
           .applyRestoredGeometry(showOnReady: !startMinimized);
+      // setTitleBarStyle(hidden) 会重置 DWM 边距，这里立即补同步一次 Win11 透视底景。
+      await DesktopBackdropService.instance.reapply();
     } on Object catch (error) {
       Log.custom('DesktopWindow').warning('恢复窗口几何失败: $error');
     }

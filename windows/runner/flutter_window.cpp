@@ -22,6 +22,36 @@ constexpr DWORD kBackdropNone = 1;       // DWMSBT_NONE
 constexpr DWORD kBackdropMica = 2;       // DWMSBT_MAINWINDOW
 constexpr DWORD kBackdropAcrylic = 3;    // DWMSBT_TRANSIENTWINDOW
 
+// Reset any legacy Win10 SetWindowCompositionAttribute accent policy so it
+// never overrides or conflicts with Win11 DWMWA_SYSTEMBACKDROP_TYPE.
+void DisableLegacyCompositionAccent(HWND hwnd) {
+  HMODULE user32 = ::GetModuleHandleA("user32.dll");
+  if (user32 == nullptr) {
+    return;
+  }
+  struct AccentPolicy {
+    int accent_state;
+    int flags;
+    int gradient_color;
+    int animation_id;
+  };
+  struct WindowCompositionAttribData {
+    int attrib;
+    PVOID data;
+    ULONG size;
+  };
+  using SetWindowCompositionAttributeFn =
+      BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
+  auto set_comp_attr = reinterpret_cast<SetWindowCompositionAttributeFn>(
+      ::GetProcAddress(user32, "SetWindowCompositionAttribute"));
+  if (set_comp_attr == nullptr) {
+    return;
+  }
+  AccentPolicy policy = {0, 0, 0, 0};  // ACCENT_DISABLED
+  WindowCompositionAttribData data = {19, &policy, sizeof(policy)};
+  set_comp_attr(hwnd, &data);
+}
+
 }  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
@@ -125,6 +155,8 @@ bool FlutterWindow::ApplySystemBackdrop(const std::string& mode, bool dark) {
     return false;
   }
 
+  DisableLegacyCompositionAccent(hwnd);
+
   const BOOL use_dark = dark ? TRUE : FALSE;
   ::DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark,
                           sizeof(use_dark));
@@ -137,6 +169,10 @@ bool FlutterWindow::ApplySystemBackdrop(const std::string& mode, bool dark) {
     const HRESULT hr = ::DwmSetWindowAttribute(
         hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type, sizeof(backdrop_type));
     if (SUCCEEDED(hr)) {
+      ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                         SWP_NOOWNERZORDER | SWP_NOACTIVATE |
+                         SWP_FRAMECHANGED);
       return true;
     }
     // Fallback cleanly on Windows 10 or unsupported backdrop modes.
@@ -150,6 +186,9 @@ bool FlutterWindow::ApplySystemBackdrop(const std::string& mode, bool dark) {
                           sizeof(none_backdrop));
   const MARGINS reset_margins = {0, 0, 0, 0};
   ::DwmExtendFrameIntoClientArea(hwnd, &reset_margins);
+  ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER |
+                     SWP_NOACTIVATE | SWP_FRAMECHANGED);
   return true;
 }
 

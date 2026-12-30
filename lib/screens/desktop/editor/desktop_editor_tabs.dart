@@ -345,7 +345,9 @@ class _EditorTabTile extends StatelessWidget {
           clipBehavior: isGlass ? Clip.antiAlias : Clip.none,
           child: InkWell(
             onTap: onSelect,
-            hoverColor: DesktopTokens.hover(context),
+            hoverColor: isGlass
+                ? Colors.white.withValues(alpha: isDark ? 0.09 : 0.50)
+                : DesktopTokens.hover(context),
             borderRadius: tileRadius,
             child: Padding(
               padding: const EdgeInsets.only(left: 10, right: 4),

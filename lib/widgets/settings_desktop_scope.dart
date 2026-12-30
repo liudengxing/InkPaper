@@ -14,6 +14,7 @@ class SettingsDesktopScope extends InheritedWidget {
     required this.openLocation,
     required this.closeCurrent,
     required super.child,
+    this.transparentBackground = false,
     super.key,
   });
 
@@ -23,11 +24,15 @@ class SettingsDesktopScope extends InheritedWidget {
   /// 关闭当前设置子页；已经是根页时由外壳退出设置工作区。
   final VoidCallback closeCurrent;
 
+  /// 是否由外层桌面液态玻璃岛承载背景，内层 `SettingsScaffold` 保持透明。
+  final bool transparentBackground;
+
   static SettingsDesktopScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<SettingsDesktopScope>();
 
   @override
   bool updateShouldNotify(SettingsDesktopScope oldWidget) =>
       openLocation != oldWidget.openLocation ||
-      closeCurrent != oldWidget.closeCurrent;
+      closeCurrent != oldWidget.closeCurrent ||
+      transparentBackground != oldWidget.transparentBackground;
 }

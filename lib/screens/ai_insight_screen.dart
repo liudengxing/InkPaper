@@ -319,7 +319,9 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
     final l10n = AppLocalizationsSimple.of(context);
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final backgroundColor = widget.embedded
-        ? DesktopTokens.paperSurface(context)
+        ? (DesktopTokens.isLiquidGlass(context)
+            ? Colors.transparent
+            : DesktopTokens.paperSurface(context))
         : (isDarkMode
             ? AppTheme.darkBackgroundColor
             : AppTheme.backgroundColor);

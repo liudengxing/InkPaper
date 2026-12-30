@@ -599,7 +599,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final backgroundColor = widget.embedded
-        ? DesktopTokens.paperSurface(context)
+        ? (DesktopTokens.isLiquidGlass(context)
+            ? Colors.transparent
+            : DesktopTokens.paperSurface(context))
         : (isDarkMode
             ? AppTheme.darkBackgroundColor
             : AppTheme.backgroundColor);

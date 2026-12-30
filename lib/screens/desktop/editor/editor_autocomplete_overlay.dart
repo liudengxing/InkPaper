@@ -16,6 +16,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_slash_commands.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_tag_suggestions.dart';
@@ -303,6 +304,8 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
   Widget build(BuildContext context) {
     final surface = DesktopTokens.elevatedSurface(context);
     final hairline = DesktopTokens.hairline(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final shadow =
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12);
     // 非受控（自己持有焦点）用内部下标；受控模式完全跟随宿主的 selectedIndex。
@@ -311,48 +314,68 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
         : (widget.selectedIndex >= 0 && widget.selectedIndex < widget.itemCount
             ? widget.selectedIndex
             : -1);
-    final body = Material(
-      color: Colors.transparent,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: widget.width ?? 320,
-          maxHeight: 280,
-        ),
-        decoration: BoxDecoration(
-          color: surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: hairline),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: shadow,
-              blurRadius: 18,
-              offset: const Offset(0, 6),
+    final listContent = widget.itemCount == 0
+        ? _EmptyBody(message: widget.emptyMessage)
+        : ListView.separated(
+            controller: _scrollController,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            shrinkWrap: true,
+            physics: const ClampingScrollPhysics(),
+            itemCount: widget.itemCount,
+            separatorBuilder: (_, __) => const SizedBox(height: 2),
+            itemBuilder: (context, index) => widget.rowBuilder(
+              context,
+              index,
+              index == activeIndex,
+              () => widget.onAcceptIndex(index),
+              (hovered) {
+                if (hovered) {
+                  widget.onHighlightChanged?.call(index);
+                }
+              },
             ),
-          ],
-        ),
-        child: widget.itemCount == 0
-            ? _EmptyBody(message: widget.emptyMessage)
-            : ListView.separated(
-                controller: _scrollController,
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                shrinkWrap: true,
-                physics: const ClampingScrollPhysics(),
-                itemCount: widget.itemCount,
-                separatorBuilder: (_, __) => const SizedBox(height: 2),
-                itemBuilder: (context, index) => widget.rowBuilder(
-                  context,
-                  index,
-                  index == activeIndex,
-                  () => widget.onAcceptIndex(index),
-                  (hovered) {
-                    if (hovered) {
-                      widget.onHighlightChanged?.call(index);
-                    }
-                  },
-                ),
+          );
+    final body = isGlass
+        ? ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: widget.width ?? 320,
+              maxHeight: 280,
+            ),
+            child: LiquidGlassSurface(
+              borderRadius: 14,
+              tintColor:
+                  isDark ? const Color(0xC8181E27) : const Color(0xD2FFFFFF),
+              shadows: isDark
+                  ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                  : DesktopLiquidGlassTokens.floatingPillShadow,
+              child: Material(
+                type: MaterialType.transparency,
+                child: listContent,
               ),
-      ),
-    );
+            ),
+          )
+        : Material(
+            color: Colors.transparent,
+            child: Container(
+              constraints: BoxConstraints(
+                maxWidth: widget.width ?? 320,
+                maxHeight: 280,
+              ),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: hairline),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: shadow,
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: listContent,
+            ),
+          );
     if (!widget.autofocus) {
       // 受控模式：不挂 Focus / 不抢焦点，键盘交互由正文编辑区转发。
       return body;

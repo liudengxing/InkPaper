@@ -127,6 +127,7 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
             child: SettingsDesktopScope(
               openLocation: _openLocation,
               closeCurrent: _closeCurrent,
+              transparentBackground: isGlass,
               child: Navigator(
                 key: _paneNavKey,
                 onGenerateRoute: (settings) => MaterialPageRoute<void>(
@@ -145,14 +146,14 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
                 children: [
                   LiquidGlassSurface(
                     tintColor: DesktopTokens.navSurface(context),
-                    blurSigma: 24,
+                    enableBlur: false,
                     child: rail,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: LiquidGlassSurface(
                       tintColor: DesktopTokens.paperSurface(context),
-                      blurSigma: 20,
+                      enableBlur: false,
                       child: content,
                     ),
                   ),
@@ -278,47 +279,93 @@ class _SettingsRailItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final iconColor = selected ? accent : DesktopTokens.icon(context);
+    final radius = BorderRadius.circular(isGlass ? 12 : 6);
 
     return Semantics(
       button: true,
       selected: selected,
       label: entry.label,
-      child: Material(
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: ValueKey('desktop-settings-rail-${entry.location}'),
-          onTap: onTap,
-          hoverColor: DesktopTokens.hover(context),
-          focusColor: accent.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(6),
-          child: SizedBox(
-            height: 40,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 4, right: 10),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 2,
-                    height: 16,
-                    child: ColoredBox(
-                      color: selected ? accent : Colors.transparent,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  SettingsIcon(entry.glyph, size: 18, color: iconColor),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      entry.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopText.navItem(context, selected: selected),
-                    ),
+      child: DecoratedBox(
+        decoration: isGlass && selected
+            ? BoxDecoration(
+                borderRadius: radius,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: isDark
+                      ? <Color>[
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.24),
+                            Colors.white.withValues(alpha: 0.14),
+                          ),
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.18),
+                            Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ]
+                      : <Color>[
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.13),
+                            Colors.white.withValues(alpha: 0.92),
+                          ),
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.17),
+                            Colors.white.withValues(alpha: 0.72),
+                          ),
+                        ],
+                ),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.92),
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: accent.withValues(alpha: isDark ? 0.24 : 0.14),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
                   ),
                 ],
+              )
+            : const BoxDecoration(),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: ValueKey('desktop-settings-rail-${entry.location}'),
+            onTap: onTap,
+            hoverColor: DesktopTokens.hover(context),
+            focusColor: accent.withValues(alpha: 0.10),
+            borderRadius: radius,
+            child: SizedBox(
+              height: 40,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4, right: 10),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 2,
+                      height: 16,
+                      child: ColoredBox(
+                        color:
+                            selected && !isGlass ? accent : Colors.transparent,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    SettingsIcon(entry.glyph, size: 18, color: iconColor),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        entry.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DesktopText.navItem(context, selected: selected),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

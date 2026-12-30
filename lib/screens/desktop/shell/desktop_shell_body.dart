@@ -104,14 +104,15 @@ class DesktopShellBody extends StatelessWidget {
     Widget wrapGlassPane({
       required Widget child,
       required Color tintColor,
-      double blurSigma = 22,
     }) {
       if (!isGlass) {
         return child;
       }
+      // 顶层结构玻璃岛底层为静态平滑银雾或系统 DWM 合成器，关闭冗余全屏 BackdropFilter
+      // 可消除每帧 3 次全窗口高斯模糊 GPU 开销，保留超椭圆裁切、通透层级与鼠标追光高光边。
       return LiquidGlassSurface(
         tintColor: tintColor,
-        blurSigma: blurSigma,
+        enableBlur: false,
         child: child,
       );
     }
@@ -131,7 +132,6 @@ class DesktopShellBody extends StatelessWidget {
 
         final editor = wrapGlassPane(
           tintColor: DesktopTokens.paperSurface(context),
-          blurSigma: 20,
           child: DesktopEditorConnector(
             editorKey: editorKey,
             onCreated: onEditorCreated,
@@ -165,7 +165,6 @@ class DesktopShellBody extends StatelessWidget {
           width: navWidth,
           child: wrapGlassPane(
             tintColor: DesktopTokens.navSurface(context),
-            blurSigma: 24,
             child: DesktopNavConnector(
               collapsed: collapsed,
               webDavSyncing: syncing,
@@ -188,7 +187,6 @@ class DesktopShellBody extends StatelessWidget {
         if (workspaceView != DesktopWorkspaceView.notes) {
           final framedWorkspace = wrapGlassPane(
             tintColor: DesktopTokens.paperSurface(context),
-            blurSigma: 20,
             child: workspacePanel,
           );
           final row = Row(
@@ -213,7 +211,6 @@ class DesktopShellBody extends StatelessWidget {
           width: listWidth,
           child: wrapGlassPane(
             tintColor: DesktopTokens.listSurface(context),
-            blurSigma: 18,
             child: DesktopNoteListConnector(
               searchController: searchController,
               searchFocusNode: searchFocusNode,

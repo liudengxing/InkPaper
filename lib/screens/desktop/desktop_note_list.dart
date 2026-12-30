@@ -111,6 +111,7 @@ class DesktopNoteList extends StatefulWidget {
 
 class _DesktopNoteListState extends State<DesktopNoteList> {
   final ScrollController _scrollController = ScrollController();
+  final ValueNotifier<bool> _showTopFade = ValueNotifier<bool>(false);
   bool _filtersExpanded = false;
   bool _lastShowFilters = false;
   bool _lastHasActiveIndicator = false;
@@ -162,6 +163,7 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     widget.searchController.removeListener(_onSearchStateChanged);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _showTopFade.dispose();
     super.dispose();
   }
 
@@ -198,6 +200,10 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
       return;
     }
     final position = _scrollController.position;
+    final wantsTopFade = position.pixels > 4;
+    if (_showTopFade.value != wantsTopFade) {
+      _showTopFade.value = wantsTopFade;
+    }
     if (position.extentAfter < 360 && !widget.loading && widget.hasMore) {
       widget.onLoadMore();
     }
@@ -505,19 +511,32 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     if (!isGlass) {
       return listView;
     }
-    return ShaderMask(
-      shaderCallback: (bounds) => const LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: <Color>[
-          Colors.white,
-          Colors.white,
-          Colors.transparent,
-        ],
-        stops: <double>[0.0, 0.94, 1.0],
-      ).createShader(bounds),
-      blendMode: BlendMode.dstIn,
+    return ValueListenableBuilder<bool>(
+      valueListenable: _showTopFade,
       child: listView,
+      builder: (context, showTopFade, child) => ShaderMask(
+        shaderCallback: (bounds) => LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: showTopFade
+              ? const <Color>[
+                  Colors.transparent,
+                  Colors.white,
+                  Colors.white,
+                  Colors.transparent,
+                ]
+              : const <Color>[
+                  Colors.white,
+                  Colors.white,
+                  Colors.transparent,
+                ],
+          stops: showTopFade
+              ? const <double>[0.0, 0.055, 0.94, 1.0]
+              : const <double>[0.0, 0.94, 1.0],
+        ).createShader(bounds),
+        blendMode: BlendMode.dstIn,
+        child: child,
+      ),
     );
   }
 }

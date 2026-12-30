@@ -15,6 +15,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:inkpaper/platform/desktop_speech_service.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
@@ -128,6 +129,40 @@ class EditorVoiceBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final kind = _kind;
     final scheme = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildTopRow(context, kind),
+        if (_previewText.trim().isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          _buildPreview(context),
+        ],
+        const SizedBox(height: 8),
+        _buildActions(context, kind),
+      ],
+    );
+
+    if (isGlass) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: width),
+        child: LiquidGlassSurface(
+          borderRadius: 16,
+          tintColor: isDark ? const Color(0xC4181E27) : const Color(0xCCFFFFFF),
+          shadows: isDark
+              ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+              : DesktopLiquidGlassTokens.floatingPillShadow,
+          padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+          child: Material(
+            type: MaterialType.transparency,
+            child: content,
+          ),
+        ),
+      );
+    }
+
     return Container(
       constraints: BoxConstraints(maxWidth: width),
       decoration: BoxDecoration(
@@ -143,19 +178,7 @@ class EditorVoiceBar extends StatelessWidget {
         ],
       ),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _buildTopRow(context, kind),
-          if (_previewText.trim().isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
-            _buildPreview(context),
-          ],
-          const SizedBox(height: 8),
-          _buildActions(context, kind),
-        ],
-      ),
+      child: content,
     );
   }
 

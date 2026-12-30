@@ -622,7 +622,9 @@ class SettingsScaffold extends StatelessWidget {
   Widget _buildDesktopEmbedded(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final surface = colors.surface;
+    final transparentBg =
+        SettingsDesktopScope.maybeOf(context)?.transparentBackground ?? false;
+    final surface = transparentBg ? Colors.transparent : colors.surface;
     final canPop = Navigator.of(context).canPop();
     final wantsBack = showBack ?? canPop;
     final bodyPadding = EdgeInsets.fromLTRB(

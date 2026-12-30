@@ -2,13 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
+import 'package:inkpaper/platform/desktop_speech_service.dart';
 import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_autocomplete_overlay.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_floating_toolbar.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_tag_suggestions.dart';
+import 'package:inkpaper/screens/desktop/editor/editor_voice_bar.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_title_bar.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
+import 'package:inkpaper/widgets/settings_desktop_scope.dart';
+import 'package:inkpaper/widgets/settings_kit.dart';
 
 class _MemoryLayoutStore implements DesktopLayoutStore {
   final Map<String, double> doubles = <String, double>{};
@@ -216,6 +222,10 @@ void main() {
     expect(find.text('纯净银雾'), findsOneWidget);
     expect(find.text('透视桌面（Mica）'), findsOneWidget);
     expect(find.text('透视桌面（Acrylic）'), findsOneWidget);
+    final menuGlass = tester.widget<LiquidGlassSurface>(
+      find.byType(LiquidGlassSurface).last,
+    );
+    expect(menuGlass.enableBlur, isTrue);
 
     await tester.tap(find.text('透视桌面（Acrylic）'));
     await tester.pumpAndSettle();
@@ -397,5 +407,87 @@ void main() {
     );
     expect(decoration.gradient, isNotNull);
     expect(decoration.boxShadow, DesktopLiquidGlassTokens.selectedCardShadow);
+  });
+
+  testWidgets(
+      'EditorVoiceBar, EditorAutocompleteOverlay, and embedded SettingsScaffold integrate with Liquid Glass',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          brightness: Brightness.light,
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+        ),
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: Scaffold(
+            body: Column(
+              children: <Widget>[
+                const EditorVoiceBar(
+                  state: DesktopSpeechState.recording,
+                  elapsed: Duration(seconds: 12),
+                  partialText: '正在记录液态玻璃体验',
+                  finalText: '',
+                  amplitude: 0.5,
+                ),
+                EditorAutocompleteOverlay(
+                  items: const <TagSuggestion>[
+                    TagSuggestion(
+                      fullPath: '设计',
+                      label: '设计',
+                      depth: 0,
+                      matchedIndexes: <int>[],
+                      score: 100,
+                    ),
+                  ],
+                  selectedIndex: 0,
+                  takeFocus: false,
+                  onSelect: (_) {},
+                  onDismiss: () {},
+                ),
+                Expanded(
+                  child: SettingsDesktopScope(
+                    openLocation: (_) async {},
+                    closeCurrent: () {},
+                    transparentBackground: true,
+                    child: const SettingsScaffold(
+                      title: '外观偏好',
+                      children: <Widget>[Text('内容')],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final voiceGlass = tester.widget<LiquidGlassSurface>(
+      find.descendant(
+        of: find.byType(EditorVoiceBar),
+        matching: find.byType(LiquidGlassSurface),
+      ),
+    );
+    expect(voiceGlass.enableBlur, isTrue);
+
+    final acGlass = tester.widget<LiquidGlassSurface>(
+      find.descendant(
+        of: find.byType(EditorAutocompleteOverlay),
+        matching: find.byType(LiquidGlassSurface),
+      ),
+    );
+    expect(acGlass.enableBlur, isTrue);
+
+    final settingsBg = tester.widget<ColoredBox>(
+      find
+          .descendant(
+            of: find.byType(SettingsScaffold),
+            matching: find.byType(ColoredBox),
+          )
+          .first,
+    );
+    expect(settingsBg.color, Colors.transparent);
   });
 }

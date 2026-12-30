@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_split_view.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -94,8 +95,11 @@ class DesktopLayoutController extends ChangeNotifier {
   static const String keyLivePreviewMigrated =
       'desktop.layout.livePreviewV2Migrated';
 
-  /// 浅色纸面皮肤持久化键（`cleanWhite` / `warmPaper`）。
+  /// 浅色/液态玻璃纸面皮肤持久化键（`cleanWhite` / `warmPaper` / `liquidGlass`）。
   static const String keyPaperSkin = 'desktop.layout.paperSkin';
+
+  /// 液态玻璃底景模式持久化键（`aurora` / `desktopMica` / `desktopAcrylic`）。
+  static const String keyGlassBackdropMode = 'desktop.layout.glassBackdropMode';
 
   // ── 安全默认值与可拖范围（对齐纸本审美规范 4.1） ──────────────────────────
   static const double defaultNavWidth = DesktopTokens.navExpandedWidth;
@@ -113,6 +117,7 @@ class DesktopLayoutController extends ChangeNotifier {
   bool _zenMode = false;
   EditorViewMode _viewMode = EditorViewMode.edit;
   DesktopPaperSkin _paperSkin = DesktopPaperSkin.cleanWhite;
+  DesktopGlassBackdropMode _glassBackdropMode = DesktopGlassBackdropMode.aurora;
   bool _loaded = false;
   bool _disposed = false;
 
@@ -137,8 +142,11 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 编辑器三态视图：纯编辑 / 左右分栏 / 纯阅读预览。
   EditorViewMode get viewMode => _viewMode;
 
-  /// 当前浅色纸面皮肤（素白 / 暖纸）。
+  /// 当前浅色/液态玻璃皮肤（素白 / 暖纸 / 液态玻璃）。
   DesktopPaperSkin get paperSkin => _paperSkin;
+
+  /// 当前液态玻璃底景模式（内置极光 / 透视桌面 Mica / 透视桌面 Acrylic）。
+  DesktopGlassBackdropMode get glassBackdropMode => _glassBackdropMode;
 
   /// 兼容旧接口：当前是否处于纯阅读预览（等价于 `viewMode == preview`）。
   bool get previewMode => _viewMode == EditorViewMode.preview;
@@ -157,6 +165,7 @@ class DesktopLayoutController extends ChangeNotifier {
       final legacyPreview = await _store.readBool(keyPreviewMode);
       final migrated = await _store.readBool(keyLivePreviewMigrated) ?? false;
       final storedSkinName = await _store.readString(keyPaperSkin);
+      final storedBackdropName = await _store.readString(keyGlassBackdropMode);
       if (nav != null) {
         _navWidth = _clamp(nav, minNavWidth, maxNavWidth);
       }
@@ -191,6 +200,11 @@ class DesktopLayoutController extends ChangeNotifier {
       }
       if (storedSkinName != null) {
         _paperSkin = DesktopPaperSkin.fromPersistenceName(storedSkinName);
+      }
+      if (storedBackdropName != null) {
+        _glassBackdropMode = DesktopGlassBackdropMode.fromPersistenceName(
+          storedBackdropName,
+        );
       }
     } on Object {
       // 存储不可用 / 缺字段：保留字段默认值，不阻塞界面。
@@ -274,13 +288,23 @@ class DesktopLayoutController extends ChangeNotifier {
     _safeNotify();
   }
 
-  /// 切换浅色纸面皮肤（素白 / 暖纸）。
+  /// 切换桌面皮肤（素白 / 暖纸 / 液态玻璃）。
   void setPaperSkin(DesktopPaperSkin skin) {
     if (_paperSkin == skin) {
       return;
     }
     _paperSkin = skin;
     unawaited(_persistString(keyPaperSkin, skin.persistenceName));
+    _safeNotify();
+  }
+
+  /// 切换液态玻璃底景模式（内置极光 / 透视桌面 Mica / 透视桌面 Acrylic）。
+  void setGlassBackdropMode(DesktopGlassBackdropMode mode) {
+    if (_glassBackdropMode == mode) {
+      return;
+    }
+    _glassBackdropMode = mode;
+    unawaited(_persistString(keyGlassBackdropMode, mode.persistenceName));
     _safeNotify();
   }
 

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/platform/desktop_autostart_service.dart';
+import 'package:inkpaper/platform/desktop_backdrop_service.dart';
 import 'package:inkpaper/platform/desktop_hotkey_service.dart';
 import 'package:inkpaper/platform/desktop_notification_service.dart';
 import 'package:inkpaper/platform/desktop_speech_service.dart';
@@ -1188,12 +1189,29 @@ class _DesktopShellState extends State<DesktopShell>
                 child: Focus(
                   focusNode: _shellFocusNode,
                   autofocus: true,
-                  child: Selector<DesktopLayoutController, DesktopPaperSkin>(
-                    selector: (_, layout) => layout.paperSkin,
-                    builder: (context, paperSkin, _) {
+                  child: Selector<
+                      DesktopLayoutController,
+                      ({
+                        DesktopPaperSkin paperSkin,
+                        DesktopGlassBackdropMode backdropMode,
+                      })>(
+                    selector: (_, layout) => (
+                      paperSkin: layout.paperSkin,
+                      backdropMode: layout.glassBackdropMode,
+                    ),
+                    builder: (context, skinState, _) {
+                      final paperSkin = skinState.paperSkin;
+                      final backdropMode = skinState.backdropMode;
                       final isDark =
                           Theme.of(context).brightness == Brightness.dark;
                       final isGlass = paperSkin == DesktopPaperSkin.liquidGlass;
+                      unawaited(
+                        DesktopBackdropService.instance.apply(
+                          skin: paperSkin,
+                          isDark: isDark,
+                          mode: backdropMode,
+                        ),
+                      );
                       final shellContent = Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1233,6 +1251,9 @@ class _DesktopShellState extends State<DesktopShell>
                                     zenMode: layoutState.zenMode,
                                     appearance: appearance,
                                     onSelectAppearance: _selectAppearance,
+                                    glassBackdropMode: backdropMode,
+                                    onSelectGlassBackdropMode:
+                                        _layout.setGlassBackdropMode,
                                     syncState: _syncing
                                         ? DesktopTitleSyncState.syncing
                                         : (lastSyncFailed ||
@@ -1335,21 +1356,36 @@ class _DesktopShellState extends State<DesktopShell>
                       );
                       return DesktopPaperSkinScope(
                         skin: paperSkin,
-                        child: Scaffold(
-                          backgroundColor: isGlass
-                              ? (isDark
-                                  ? DesktopDarkLiquidGlassTokens.backdropBase
-                                  : DesktopLiquidGlassTokens.backdropBase)
-                              : Theme.of(context).colorScheme.surface,
-                          body: isGlass
-                              ? Stack(
-                                  fit: StackFit.expand,
-                                  children: <Widget>[
-                                    const DesktopLiquidGlassBackdrop(),
-                                    shellContent,
-                                  ],
-                                )
-                              : shellContent,
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable: DesktopBackdropService
+                              .instance.systemBackdropActive,
+                          builder: (context, systemBackdropActive, _) {
+                            final useTransparentBg =
+                                isGlass && systemBackdropActive;
+                            return Scaffold(
+                              backgroundColor: isGlass
+                                  ? (useTransparentBg
+                                      ? Colors.transparent
+                                      : (isDark
+                                          ? DesktopDarkLiquidGlassTokens
+                                              .backdropBase
+                                          : DesktopLiquidGlassTokens
+                                              .backdropBase))
+                                  : Theme.of(context).colorScheme.surface,
+                              body: isGlass
+                                  ? Stack(
+                                      fit: StackFit.expand,
+                                      children: <Widget>[
+                                        DesktopLiquidGlassBackdrop(
+                                          systemBackdropActive:
+                                              useTransparentBg,
+                                        ),
+                                        shellContent,
+                                      ],
+                                    )
+                                  : shellContent,
+                            );
+                          },
                         ),
                       );
                     },

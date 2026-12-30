@@ -69,6 +69,19 @@ void main() {
     addTearDown(restored.dispose);
     await restored.load();
     expect(restored.paperSkin, DesktopPaperSkin.liquidGlass);
+
+    controller.setGlassBackdropMode(DesktopGlassBackdropMode.desktopAcrylic);
+    expect(
+      store.strings[DesktopLayoutController.keyGlassBackdropMode],
+      DesktopGlassBackdropMode.desktopAcrylic.persistenceName,
+    );
+    final restored2 = DesktopLayoutController(store: store);
+    addTearDown(restored2.dispose);
+    await restored2.load();
+    expect(
+      restored2.glassBackdropMode,
+      DesktopGlassBackdropMode.desktopAcrylic,
+    );
   });
 
   testWidgets(
@@ -147,10 +160,10 @@ void main() {
     expect(darkInk, DesktopDarkLiquidGlassTokens.inkPrimary);
   });
 
-  testWidgets(
-      'DesktopTitleBar exposes 液态玻璃 & 深色液态玻璃 at bottom with seamless bar and refraction pill',
+  testWidgets('DesktopTitleBar exposes 液态玻璃, 深色液态玻璃, and 玻璃底景 options',
       (tester) async {
     final selected = <DesktopAppearance>[];
+    final selectedBackdrops = <DesktopGlassBackdropMode>[];
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(
@@ -166,6 +179,7 @@ void main() {
                 DesktopTitleBar(
                   appearance: DesktopAppearance.liquidGlass,
                   onSelectAppearance: selected.add,
+                  onSelectGlassBackdropMode: selectedBackdrops.add,
                 ),
               ],
             ),
@@ -198,14 +212,27 @@ void main() {
     expect(find.text('墨夜'), findsOneWidget);
     expect(find.text('液态玻璃'), findsOneWidget);
     expect(find.text('深色液态玻璃'), findsOneWidget);
+    expect(find.text('玻璃底景'), findsOneWidget);
+    expect(find.text('内置极光'), findsOneWidget);
+    expect(find.text('透视桌面（Mica）'), findsOneWidget);
+    expect(find.text('透视桌面（Acrylic）'), findsOneWidget);
 
+    await tester.tap(find.text('透视桌面（Acrylic）'));
+    await tester.pumpAndSettle();
+    expect(
+      selectedBackdrops,
+      <DesktopGlassBackdropMode>[DesktopGlassBackdropMode.desktopAcrylic],
+    );
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('深色液态玻璃'));
     await tester.pumpAndSettle();
     expect(selected, <DesktopAppearance>[DesktopAppearance.darkLiquidGlass]);
   });
 
   testWidgets(
-      'EditorFloatingToolbar renders LiquidGlassRefractionPill in glass mode',
+      'EditorFloatingToolbar renders LiquidGlassBlendCluster in glass mode',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -242,7 +269,28 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.byType(LiquidGlassRefractionPill), findsOneWidget);
+    expect(find.byType(LiquidGlassBlendCluster), findsOneWidget);
+  });
+
+  testWidgets('LiquidGlassSurface clips with ClipRSuperellipse squircle',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 240,
+            height: 160,
+            child: LiquidGlassSurface(
+              child: Center(child: Text('Squircle Glass')),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(ClipRSuperellipse), findsOneWidget);
   });
 
   testWidgets(

@@ -2,9 +2,12 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
+#include <string>
 
 #include "win32_window.h"
 
@@ -38,8 +41,15 @@ class FlutterWindow : public Win32Window {
   static constexpr UINT kStartupShowFallbackMs = 6000;
   bool fallback_timer_armed_ = false;
 
+  // Applies Win11 DWM Mica/Acrylic system backdrop or resets to opaque.
+  bool ApplySystemBackdrop(const std::string& mode, bool dark);
+
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Platform channel for toggling Win11 DWM Mica/Acrylic backdrop from Dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      backdrop_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -85,6 +85,8 @@ class DesktopTitleBar extends StatelessWidget {
     this.isMaximized = false,
     this.appearance = DesktopAppearance.cleanWhite,
     this.onSelectAppearance,
+    this.glassBackdropMode = DesktopGlassBackdropMode.aurora,
+    this.onSelectGlassBackdropMode,
     this.brandLabel = 'InkPaper',
     this.commandHint = '搜索或输入命令…',
     this.zenMode = false,
@@ -110,11 +112,17 @@ class DesktopTitleBar extends StatelessWidget {
   /// 窗口当前是否处于最大化态（最大化按钮图标随之切换为还原）。
   final bool isMaximized;
 
-  /// 当前外观（素白 / 暖纸 / 墨夜）。
+  /// 当前外观（素白 / 暖纸 / 墨夜 / 液态玻璃 / 深色液态玻璃）。
   final DesktopAppearance appearance;
 
   /// 外观切换回调；非空且非禅模式时在窗口按钮左侧渲染快捷菜单按钮。
   final ValueChanged<DesktopAppearance>? onSelectAppearance;
+
+  /// 当前液态玻璃底景模式（内置极光 / 透视桌面 Mica / 透视桌面 Acrylic）。
+  final DesktopGlassBackdropMode glassBackdropMode;
+
+  /// 液态玻璃底景切换回调；处于液态玻璃皮肤且非空时在外观菜单底部展示底景子分组。
+  final ValueChanged<DesktopGlassBackdropMode>? onSelectGlassBackdropMode;
 
   /// 品牌标识文案。
   final String brandLabel;
@@ -380,6 +388,8 @@ class DesktopTitleBar extends StatelessWidget {
           _AppearanceMenuButton(
             appearance: appearance,
             onSelected: onSelectAppearance!,
+            glassBackdropMode: glassBackdropMode,
+            onSelectGlassBackdropMode: onSelectGlassBackdropMode,
           ),
         _CaptionButton(
           tooltip: '最小化',
@@ -570,15 +580,19 @@ class _SyncDot extends StatelessWidget {
   }
 }
 
-/// 顶栏三态外观快捷切换按钮（素白 / 暖纸 / 墨夜）。
+/// 顶栏外观与玻璃底景快捷切换按钮。
 class _AppearanceMenuButton extends StatefulWidget {
   const _AppearanceMenuButton({
     required this.appearance,
     required this.onSelected,
+    this.glassBackdropMode = DesktopGlassBackdropMode.aurora,
+    this.onSelectGlassBackdropMode,
   });
 
   final DesktopAppearance appearance;
   final ValueChanged<DesktopAppearance> onSelected;
+  final DesktopGlassBackdropMode glassBackdropMode;
+  final ValueChanged<DesktopGlassBackdropMode>? onSelectGlassBackdropMode;
 
   @override
   State<_AppearanceMenuButton> createState() => _AppearanceMenuButtonState();
@@ -612,20 +626,38 @@ class _AppearanceMenuButtonState extends State<_AppearanceMenuButton> {
       rect.translate(0, rect.height + 6),
       Offset.zero & overlayBox.size,
     );
-    final selected = await showDesktopPaperMenu<DesktopAppearance>(
+    final showGlassBackdrops = widget.onSelectGlassBackdropMode != null &&
+        (widget.appearance == DesktopAppearance.liquidGlass ||
+            widget.appearance == DesktopAppearance.darkLiquidGlass);
+    final selected = await showDesktopPaperMenu<Object>(
       context: context,
       position: position,
-      entries: <DesktopPaperMenuEntry<DesktopAppearance>>[
+      entries: <DesktopPaperMenuEntry<Object>>[
         for (final item in DesktopAppearance.values)
-          DesktopPaperMenuItem<DesktopAppearance>(
+          DesktopPaperMenuItem<Object>(
             value: item,
             label: item.label,
             selected: item == widget.appearance,
           ),
+        if (showGlassBackdrops) ...<DesktopPaperMenuEntry<Object>>[
+          const DesktopPaperMenuDivider<Object>(),
+          const DesktopPaperMenuHeader<Object>('玻璃底景'),
+          for (final mode in DesktopGlassBackdropMode.values)
+            DesktopPaperMenuItem<Object>(
+              value: mode,
+              label: mode.label,
+              selected: mode == widget.glassBackdropMode,
+            ),
+        ],
       ],
     );
-    if (selected != null && mounted) {
+    if (!mounted || selected == null) {
+      return;
+    }
+    if (selected is DesktopAppearance) {
       widget.onSelected(selected);
+    } else if (selected is DesktopGlassBackdropMode) {
+      widget.onSelectGlassBackdropMode?.call(selected);
     }
   }
 

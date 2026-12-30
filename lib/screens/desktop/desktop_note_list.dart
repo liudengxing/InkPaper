@@ -715,12 +715,19 @@ class _NoteListTile extends StatefulWidget {
 
 class _NoteListTileState extends State<_NoteListTile> {
   bool _hovered = false;
+  final ValueNotifier<Offset?> _hoverPos = ValueNotifier<Offset?>(null);
   String? _cachedContent;
   String _cachedTitle = '无标题';
   String _cachedSnippet = '';
   int _cachedTodoTotal = 0;
   int _cachedTodoPending = 0;
   int _cachedTodoCompleted = 0;
+
+  @override
+  void dispose() {
+    _hoverPos.dispose();
+    super.dispose();
+  }
 
   void _ensureContentMetrics(String content) {
     if (_cachedContent == content) {
@@ -829,8 +836,18 @@ class _NoteListTileState extends State<_NoteListTile> {
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onEnter: (event) {
+        if (isGlass) {
+          _hoverPos.value = event.localPosition;
+        }
+        setState(() => _hovered = true);
+      },
+      onHover:
+          isGlass ? (event) => _hoverPos.value = event.localPosition : null,
+      onExit: (_) {
+        _hoverPos.value = null;
+        setState(() => _hovered = false);
+      },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
@@ -856,125 +873,180 @@ class _NoteListTileState extends State<_NoteListTile> {
         onTertiaryTapDown: widget.onMiddleClick == null
             ? null
             : (_) => widget.onMiddleClick!(),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: cardColor,
-            gradient: glassGradient,
-            borderRadius: cardRadius,
-            border: Border.all(color: borderColor),
-            boxShadow: cardShadow,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  if (note.isPinned)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: SettingsIcon(
-                        SettingsGlyph.pin,
-                        size: 13,
-                        color: accent,
+        child: CustomPaint(
+          foregroundPainter: isGlass
+              ? _NoteCardCursorRimPainter(
+                  cursorNotifier: _hoverPos,
+                  radius: DesktopLiquidGlassTokens.cardRadius,
+                  isDark: isDark,
+                )
+              : null,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: cardColor,
+              gradient: glassGradient,
+              borderRadius: cardRadius,
+              border: Border.all(color: borderColor),
+              boxShadow: cardShadow,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (note.isPinned)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: SettingsIcon(
+                          SettingsGlyph.pin,
+                          size: 13,
+                          color: accent,
+                        ),
+                      ),
+                    Expanded(
+                      child: Text.rich(
+                        TextSpan(
+                          children: highlightSearchTerms(
+                            title,
+                            query,
+                            baseStyle: titleStyle,
+                            highlightStyle: titleStyle.copyWith(
+                              color: accent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  Expanded(
+                  ],
+                ),
+                if (snippet.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
                     child: Text.rich(
                       TextSpan(
                         children: highlightSearchTerms(
-                          title,
+                          snippet,
                           query,
-                          baseStyle: titleStyle,
-                          highlightStyle: titleStyle.copyWith(
+                          baseStyle: snippetStyle,
+                          highlightStyle: snippetStyle.copyWith(
                             color: accent,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                       ),
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                ],
-              ),
-              if (snippet.isNotEmpty)
                 Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text.rich(
-                    TextSpan(
-                      children: highlightSearchTerms(
-                        snippet,
-                        query,
-                        baseStyle: snippetStyle,
-                        highlightStyle: snippetStyle.copyWith(
-                          color: accent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      DesktopNoteText.formatTime(note.updatedAt),
-                      style: DesktopText.rowMeta(context),
-                    ),
-                    if (hasTodo)
-                      _MiniBadge(
-                        glyph: pending == 0
-                            ? SettingsGlyph.checkCircle
-                            : SettingsGlyph.checklist,
-                        text: pending == 0
-                            ? '完成 $completed/$completed'
-                            : '$pending 待办',
-                        color: pending == 0
-                            ? SettingsPalette.subtitle(context)
-                            : accent,
-                      ),
-                    for (final tag in tags.take(2))
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: DesktopTokens.tagPillBg(context),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          '#$tag',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: DesktopText.rowMeta(context).copyWith(
-                            color: accent,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    if (tags.length > 2)
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
                       Text(
-                        '+${tags.length - 2}',
+                        DesktopNoteText.formatTime(note.updatedAt),
                         style: DesktopText.rowMeta(context),
                       ),
-                  ],
+                      if (hasTodo)
+                        _MiniBadge(
+                          glyph: pending == 0
+                              ? SettingsGlyph.checkCircle
+                              : SettingsGlyph.checklist,
+                          text: pending == 0
+                              ? '完成 $completed/$completed'
+                              : '$pending 待办',
+                          color: pending == 0
+                              ? SettingsPalette.subtitle(context)
+                              : accent,
+                        ),
+                      for (final tag in tags.take(2))
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: DesktopTokens.tagPillBg(context),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '#$tag',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: DesktopText.rowMeta(context).copyWith(
+                              color: accent,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      if (tags.length > 2)
+                        Text(
+                          '+${tags.length - 2}',
+                          style: DesktopText.rowMeta(context),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+class _NoteCardCursorRimPainter extends CustomPainter {
+  _NoteCardCursorRimPainter({
+    required this.cursorNotifier,
+    required this.radius,
+    required this.isDark,
+  }) : super(repaint: cursorNotifier);
+
+  final ValueNotifier<Offset?> cursorNotifier;
+  final double radius;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cursor = cursorNotifier.value;
+    if (cursor == null || size.isEmpty) {
+      return;
+    }
+    final rect = Rect.fromLTWH(0.6, 0.6, size.width - 1.2, size.height - 1.2);
+    final superellipse =
+        RSuperellipse.fromRectAndRadius(rect, Radius.circular(radius));
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4
+      ..shader = RadialGradient(
+        center: Alignment(
+          (cursor.dx / size.width) * 2 - 1,
+          (cursor.dy / size.height) * 2 - 1,
+        ),
+        radius: 0.9,
+        colors: <Color>[
+          Colors.white.withValues(alpha: isDark ? 0.56 : 1.0),
+          Colors.white.withValues(alpha: isDark ? 0.16 : 0.36),
+          Colors.white.withValues(alpha: 0),
+        ],
+        stops: const <double>[0.0, 0.48, 1.0],
+      ).createShader(rect);
+    canvas.drawRSuperellipse(superellipse, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NoteCardCursorRimPainter oldDelegate) =>
+      oldDelegate.radius != radius ||
+      oldDelegate.isDark != isDark ||
+      oldDelegate.cursorNotifier != cursorNotifier;
 }
 
 class _MiniBadge extends StatelessWidget {

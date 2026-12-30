@@ -1,8 +1,28 @@
 #include "flutter_window.h"
 
+#include <dwmapi.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+
+#ifndef DWMWA_SYSTEMBACKDROP_TYPE
+#define DWMWA_SYSTEMBACKDROP_TYPE 38
+#endif
+
+constexpr DWORD kBackdropNone = 1;       // DWMSBT_NONE
+constexpr DWORD kBackdropMica = 2;       // DWMSBT_MAINWINDOW
+constexpr DWORD kBackdropAcrylic = 3;    // DWMSBT_TRANSIENTWINDOW
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project,
                              bool start_hidden)
@@ -28,6 +48,42 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  backdrop_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "inkpaper/desktop_backdrop",
+          &flutter::StandardMethodCodec::GetInstance());
+  backdrop_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "setBackdrop") {
+          std::string mode = "none";
+          bool dark = false;
+          if (const auto* args =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto mode_it = args->find(flutter::EncodableValue("mode"));
+            if (mode_it != args->end()) {
+              if (const auto* mode_str =
+                      std::get_if<std::string>(&mode_it->second)) {
+                mode = *mode_str;
+              }
+            }
+            auto dark_it = args->find(flutter::EncodableValue("dark"));
+            if (dark_it != args->end()) {
+              if (const auto* dark_bool =
+                      std::get_if<bool>(&dark_it->second)) {
+                dark = *dark_bool;
+              }
+            }
+          }
+          const bool ok = ApplySystemBackdrop(mode, dark);
+          result->Success(flutter::EncodableValue(ok));
+          return;
+        }
+        result->NotImplemented();
+      });
+
   // Do not show the window on the first Flutter frame here.
   // DesktopWindowService.applyRestoredGeometry shows and focuses the window
   // after hiding the native titlebar and applying restored bounds/maximized
@@ -48,6 +104,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (backdrop_channel_) {
+    backdrop_channel_->SetMethodCallHandler(nullptr);
+    backdrop_channel_ = nullptr;
+  }
   if (fallback_timer_armed_ && GetHandle() != nullptr) {
     KillTimer(GetHandle(), kStartupShowFallbackTimerId);
     fallback_timer_armed_ = false;
@@ -57,6 +117,40 @@ void FlutterWindow::OnDestroy() {
   }
 
   Win32Window::OnDestroy();
+}
+
+bool FlutterWindow::ApplySystemBackdrop(const std::string& mode, bool dark) {
+  HWND hwnd = GetHandle();
+  if (hwnd == nullptr) {
+    return false;
+  }
+
+  const BOOL use_dark = dark ? TRUE : FALSE;
+  ::DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &use_dark,
+                          sizeof(use_dark));
+
+  if (mode == "mica" || mode == "acrylic") {
+    const MARGINS extend_margins = {-1, -1, -1, -1};
+    ::DwmExtendFrameIntoClientArea(hwnd, &extend_margins);
+    const DWORD backdrop_type =
+        (mode == "acrylic") ? kBackdropAcrylic : kBackdropMica;
+    const HRESULT hr = ::DwmSetWindowAttribute(
+        hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop_type, sizeof(backdrop_type));
+    if (SUCCEEDED(hr)) {
+      return true;
+    }
+    // Fallback cleanly on Windows 10 or unsupported backdrop modes.
+    const MARGINS reset_margins = {0, 0, 0, 0};
+    ::DwmExtendFrameIntoClientArea(hwnd, &reset_margins);
+    return false;
+  }
+
+  const DWORD none_backdrop = kBackdropNone;
+  ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none_backdrop,
+                          sizeof(none_backdrop));
+  const MARGINS reset_margins = {0, 0, 0, 0};
+  ::DwmExtendFrameIntoClientArea(hwnd, &reset_margins);
+  return true;
 }
 
 LRESULT

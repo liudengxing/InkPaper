@@ -10,6 +10,7 @@
 // ============================================================================
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/utils/time_utils.dart';
@@ -266,81 +267,100 @@ class _TrashHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final meta = DesktopText.meta(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final emptyButton = onEmptyTrash == null
+        ? null
+        : DesktopPaperIconButton(
+            tooltip: '清空回收站',
+            glyph: SettingsGlyph.trash,
+            color: DesktopTokens.danger(context),
+            onTap: onEmptyTrash,
+          );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: isGlass
+              ? const EdgeInsets.fromLTRB(18, 14, 16, 12)
+              : const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text('最近删除', style: DesktopText.title(context)),
-                    const SizedBox(height: 3),
-                    Text(
-                      '共 $itemCount 条 · 保留 $retentionDays 天',
-                      style: meta,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text('最近删除', style: DesktopText.title(context)),
+                        const SizedBox(height: 3),
+                        Text(
+                          '共 $itemCount 条 · 保留 $retentionDays 天',
+                          style: meta,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  if (emptyButton != null)
+                    if (isGlass)
+                      LiquidGlassRefractionPill(
+                        borderRadius: 999,
+                        enableStretch: false,
+                        child: emptyButton,
+                      )
+                    else
+                      emptyButton,
+                ],
               ),
-              if (onEmptyTrash != null)
-                DesktopPaperIconButton(
-                  tooltip: '清空回收站',
-                  glyph: SettingsGlyph.trash,
-                  color: DesktopTokens.danger(context),
-                  onTap: onEmptyTrash,
+              if (onToggleAll != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      _SelectAllCheckbox(
+                        checked: allSelected,
+                        onTap: onToggleAll,
+                        label: '全选',
+                      ),
+                      if (selectionCount > 0) ...<Widget>[
+                        Text(
+                          '已选 $selectionCount 条',
+                          style: DesktopText.rowMeta(context),
+                        ),
+                        _HeaderActionButton(
+                          tooltip: '恢复选中的笔记',
+                          glyph: SettingsGlyph.history,
+                          label: '批量恢复',
+                          onTap: onRestoreMany,
+                        ),
+                        _HeaderActionButton(
+                          tooltip: '彻底删除选中的笔记',
+                          glyph: SettingsGlyph.trash,
+                          label: '批量删除',
+                          destructive: true,
+                          onTap: onPurgeMany,
+                        ),
+                        TextButton(
+                          onPressed: onClearSelection,
+                          style: TextButton.styleFrom(
+                            foregroundColor: DesktopTokens.muted(context),
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                          child: const Text('取消选择'),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
             ],
           ),
-          if (onToggleAll != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  _SelectAllCheckbox(
-                    checked: allSelected,
-                    onTap: onToggleAll,
-                    label: '全选',
-                  ),
-                  if (selectionCount > 0) ...<Widget>[
-                    Text(
-                      '已选 $selectionCount 条',
-                      style: DesktopText.rowMeta(context),
-                    ),
-                    _HeaderActionButton(
-                      tooltip: '恢复选中的笔记',
-                      glyph: SettingsGlyph.history,
-                      label: '批量恢复',
-                      onTap: onRestoreMany,
-                    ),
-                    _HeaderActionButton(
-                      tooltip: '彻底删除选中的笔记',
-                      glyph: SettingsGlyph.trash,
-                      label: '批量删除',
-                      destructive: true,
-                      onTap: onPurgeMany,
-                    ),
-                    TextButton(
-                      onPressed: onClearSelection,
-                      style: TextButton.styleFrom(
-                        foregroundColor: DesktopTokens.muted(context),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      child: const Text('取消选择'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-        ],
-      ),
+        ),
+        if (isGlass) DesktopTokens.hairlineDivider(context),
+      ],
     );
   }
 }
@@ -410,22 +430,28 @@ class _TrashRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 14 : 8);
     final borderColor = selected
         ? DesktopTokens.accent(context)
-        : DesktopTokens.hairline(context);
+        : (isGlass
+            ? DesktopTokens.contentCardBorder(context)
+            : DesktopTokens.hairline(context));
     final remaining = item.remainingDays;
 
     return Material(
-      color: DesktopTokens.elevatedSurface(context),
-      borderRadius: BorderRadius.circular(8),
+      color: isGlass
+          ? DesktopTokens.contentCardSurface(context)
+          : DesktopTokens.elevatedSurface(context),
+      borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onToggleSelect,
         hoverColor: DesktopTokens.hover(context),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: radius,
         child: Container(
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: radius,
             border: Border.all(color: borderColor),
           ),
           padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
@@ -601,6 +627,8 @@ class _RowCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
     return Tooltip(
       message: checked ? '取消选择' : '选择',
       waitDuration: const Duration(milliseconds: 450),
@@ -612,17 +640,18 @@ class _RowCheckbox extends StatelessWidget {
           cursor: SystemMouseCursors.click,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: radius,
             child: Container(
               width: 18,
               height: 18,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: radius,
                 border: Border.all(
                   color: checked ? accent : DesktopTokens.hairline(context),
+                  width: isGlass ? 1.4 : 1.0,
                 ),
                 color: checked
-                    ? DesktopTokens.selectedWash(context)
+                    ? (isGlass ? accent : DesktopTokens.selectedWash(context))
                     : Colors.transparent,
               ),
               child: checked
@@ -630,7 +659,7 @@ class _RowCheckbox extends StatelessWidget {
                       child: SettingsIcon(
                         SettingsGlyph.check,
                         size: 12,
-                        color: accent,
+                        color: isGlass ? Colors.white : accent,
                       ),
                     )
                   : null,

@@ -377,6 +377,19 @@ class _FilterChip extends StatelessWidget {
     final textColor = selected
         ? accent
         : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
+    final resolvedFill = isGlass
+        ? (selected
+            ? accent.withValues(alpha: isDark ? 0.24 : 0.14)
+            : DesktopTokens.contentCardSurface(context))
+        : (selected
+            ? DesktopTokens.selectedWash(context)
+            : DesktopTokens.noteCardSurface(context));
+    final resolvedBorder = isGlass
+        ? (selected ? accent : DesktopTokens.contentCardBorder(context))
+        : borderColor;
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
@@ -387,22 +400,22 @@ class _FilterChip extends StatelessWidget {
           label: tooltip,
           selected: selected,
           child: Material(
-            color: selected
-                ? DesktopTokens.selectedWash(context)
-                : DesktopTokens.noteCardSurface(context),
-            borderRadius: BorderRadius.circular(6),
+            color: resolvedFill,
+            borderRadius: radius,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
               hoverColor: DesktopTokens.hover(context),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: radius,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 28),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isGlass ? 12 : 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: borderColor),
+                  borderRadius: radius,
+                  border: Border.all(color: resolvedBorder),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -518,6 +531,9 @@ class _TimeRangeChipState extends State<_TimeRangeChip> {
     final active = widget.range.kind != DesktopDateRangeKind.all;
     final label = _labels[widget.range.kind] ?? '时间范围';
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
     final textColor = active
         ? accent
         : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
@@ -533,25 +549,35 @@ class _TimeRangeChipState extends State<_TimeRangeChip> {
             label: '按时间范围筛选：$label',
             selected: active,
             child: Material(
-              color: active
-                  ? DesktopTokens.selectedWash(context)
-                  : DesktopTokens.noteCardSurface(context),
-              borderRadius: BorderRadius.circular(6),
+              color: isGlass
+                  ? (active
+                      ? accent.withValues(alpha: isDark ? 0.24 : 0.14)
+                      : DesktopTokens.contentCardSurface(context))
+                  : (active
+                      ? DesktopTokens.selectedWash(context)
+                      : DesktopTokens.noteCardSurface(context)),
+              borderRadius: radius,
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: _openMenu,
                 hoverColor: DesktopTokens.hover(context),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: radius,
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 28),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isGlass ? 12 : 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: radius,
                     border: Border.all(
-                      color: active
-                          ? DesktopTokens.selectedBorder(context)
-                          : DesktopTokens.noteCardBorder(context),
+                      color: isGlass
+                          ? (active
+                              ? accent
+                              : DesktopTokens.contentCardBorder(context))
+                          : (active
+                              ? DesktopTokens.selectedBorder(context)
+                              : DesktopTokens.noteCardBorder(context)),
                     ),
                   ),
                   child: Row(

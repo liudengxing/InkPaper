@@ -522,7 +522,8 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
   Widget _buildSearchField(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final accent = DesktopTokens.accent(context);
-    final borderRadius = BorderRadius.circular(8);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final borderRadius = BorderRadius.circular(isGlass ? 999 : 8);
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
       child: SizedBox(
@@ -541,7 +542,9 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           decoration: InputDecoration(
             isDense: true,
             filled: true,
-            fillColor: DesktopTokens.noteCardSurface(context),
+            fillColor: isGlass
+                ? DesktopTokens.contentCardSurface(context)
+                : DesktopTokens.noteCardSurface(context),
             hoverColor: Colors.transparent,
             hintText: '搜索笔记（Ctrl+F）',
             hintStyle: DesktopText.meta(context).copyWith(fontSize: 12.5),

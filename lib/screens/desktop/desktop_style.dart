@@ -2,49 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
-/// 桌面端浅色纸面皮肤（深色模式独立由主题 Brightness 控制）。
-enum DesktopPaperSkin {
-  /// 素白：冷中性极简纸面（默认）。
-  cleanWhite,
-
-  /// 暖纸：柔和微暖阅读纸面。
-  warmPaper,
-
-  /// 液态玻璃：iOS 26 / macOS 风格通透悬浮磨砂玻璃与镜面高光质感。
-  liquidGlass;
-
-  String get persistenceName => name;
-
-  static DesktopPaperSkin fromPersistenceName(String? value) {
-    for (final skin in DesktopPaperSkin.values) {
-      if (skin.name == value) {
-        return skin;
-      }
-    }
-    return DesktopPaperSkin.cleanWhite;
-  }
-}
-
-/// 在桌面壳子树内注入当前浅色纸面皮肤；未挂载时默认回退为 [DesktopPaperSkin.cleanWhite]。
-class DesktopPaperSkinScope extends InheritedWidget {
-  const DesktopPaperSkinScope({
-    required this.skin,
-    required super.child,
-    super.key,
-  });
-
-  final DesktopPaperSkin skin;
-
-  static DesktopPaperSkin of(BuildContext context) {
-    final scope =
-        context.dependOnInheritedWidgetOfExactType<DesktopPaperSkinScope>();
-    return scope?.skin ?? DesktopPaperSkin.cleanWhite;
-  }
-
-  @override
-  bool updateShouldNotify(covariant DesktopPaperSkinScope oldWidget) =>
-      skin != oldWidget.skin;
-}
+export 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart'
+    show DesktopPaperSkin, DesktopPaperSkinScope;
 
 /// 桌面三栏壳的版式与配色，对齐「素白工作台 · Clean Paper Desk」规范 v2.0
 /// （`docs/windows/WINDOWS_UI_AESTHETIC_SPEC.md`）：纯白书写面、中性浅灰分层、
@@ -210,6 +169,31 @@ class DesktopTokens {
     return _isWarmPaper(context)
         ? DesktopWarmPaperTokens.noteCardBorder
         : const Color(0xFFE5E7EB);
+  }
+
+  /// 非列表内容卡片底面（AI 洞察视角卡、问笔记建议/气泡/输入框、待办分组、回收站、
+  /// 筛选胶囊、设置分组卡等）：
+  /// - 液态玻璃下提供清透半白 / 深烟熏晶面，避免复用列表行透明的 [noteCardSurface]；
+  /// - 素白 / 暖纸 / 深色沿用 [noteCardSurface] 保持零变化。
+  static Color contentCardSurface(BuildContext context) {
+    if (isLiquidGlass(context)) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return dark
+          ? DesktopDarkLiquidGlassTokens.contentCardSurface
+          : DesktopLiquidGlassTokens.contentCardSurface;
+    }
+    return noteCardSurface(context);
+  }
+
+  /// 非列表内容卡片细描边。
+  static Color contentCardBorder(BuildContext context) {
+    if (isLiquidGlass(context)) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return dark
+          ? DesktopDarkLiquidGlassTokens.contentCardBorder
+          : DesktopLiquidGlassTokens.contentCardBorder;
+    }
+    return noteCardBorder(context);
   }
 
   /// 右栏纯净书写纸面：浅色 #FFFFFF，液态玻璃高净度磨砂层，深色 #1E1E21。

@@ -21,6 +21,7 @@ import 'package:inkpaper/platform/desktop_window_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/routes/app_router.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_typography.dart';
 import 'package:inkpaper/services/analytics/analytics_coordinator.dart';
 import 'package:inkpaper/services/analytics/analytics_worker_entry.dart';
@@ -1023,14 +1024,30 @@ class _MyAppState extends State<MyApp> {
                 if (!PlatformCapabilities.isWindows) {
                   return content;
                 }
-                // WP-14：桌面端在根层挂载纸本 Toast 宿主，高频操作反馈由
-                // SnackBarUtils 自动路由到右下角悬浮卡片。
-                return DesktopToastScope(
-                  controller: _desktopToastController,
-                  child: DesktopToastOverlay(
-                    controller: _desktopToastController,
-                    child: content,
-                  ),
+                // WP-14 + 液态玻璃全局传递：桌面端在根层同步当前皮肤与 iOS 26 主题，
+                // 让根 Navigator 弹窗、push 二级路由与右下角 Toast 统一呈现液态玻璃质感。
+                return ValueListenableBuilder<DesktopPaperSkin>(
+                  valueListenable: DesktopPaperSkinScope.activeSkin,
+                  builder: (context, skin, _) {
+                    final isGlass = skin == DesktopPaperSkin.liquidGlass;
+                    final baseTheme = Theme.of(context);
+                    final effectiveTheme = isGlass
+                        ? DesktopLiquidGlassTheme.apply(baseTheme)
+                        : baseTheme;
+                    return DesktopPaperSkinScope(
+                      skin: skin,
+                      child: Theme(
+                        data: effectiveTheme,
+                        child: DesktopToastScope(
+                          controller: _desktopToastController,
+                          child: DesktopToastOverlay(
+                            controller: _desktopToastController,
+                            child: content,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
                 );
               },
             );

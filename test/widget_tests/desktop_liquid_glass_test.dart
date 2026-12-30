@@ -6,14 +6,23 @@ import 'package:inkpaper/platform/desktop_speech_service.dart';
 import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/desktop_typography.dart';
 import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_autocomplete_overlay.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_floating_toolbar.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_tag_suggestions.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_voice_bar.dart';
+import 'package:inkpaper/screens/desktop/list/desktop_batch_action_bar.dart';
+import 'package:inkpaper/screens/desktop/list/desktop_filter_bar.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_pushed_route_frame.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_shortcuts_dialog.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_title_bar.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
+import 'package:inkpaper/screens/desktop/views/desktop_sync_conflict_view.dart';
+import 'package:inkpaper/screens/desktop/views/desktop_todo_view.dart';
+import 'package:inkpaper/screens/desktop/views/desktop_trash_view.dart';
 import 'package:inkpaper/widgets/settings_desktop_scope.dart';
+import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 
 class _MemoryLayoutStore implements DesktopLayoutStore {
@@ -493,5 +502,276 @@ void main() {
           .first,
     );
     expect(settingsBg.color, Colors.transparent);
+  });
+
+  testWidgets(
+      'DesktopLiquidGlassTheme strips green accent across SettingsKit and SettingsDialog',
+      (tester) async {
+    final lightBase = ThemeData(
+      brightness: Brightness.light,
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+    );
+    final darkBase = ThemeData(
+      brightness: Brightness.dark,
+      colorScheme: ColorScheme.fromSeed(
+        brightness: Brightness.dark,
+        seedColor: const Color(0xFF47B995),
+      ),
+    );
+
+    final lightGlassTheme = DesktopLiquidGlassTheme.apply(lightBase);
+    final darkGlassTheme = DesktopLiquidGlassTheme.apply(darkBase);
+    expect(
+      lightGlassTheme.colorScheme.primary,
+      DesktopLiquidGlassTokens.systemAccent,
+    );
+    expect(
+      darkGlassTheme.colorScheme.primary,
+      DesktopDarkLiquidGlassTokens.systemAccent,
+    );
+    expect(
+      darkGlassTheme.colorScheme.secondary,
+      DesktopDarkLiquidGlassTokens.systemAccent,
+    );
+
+    late Color resolvedAccent;
+    late Color resolvedOnAccent;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: darkGlassTheme,
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: SettingsDesktopScope(
+            openLocation: (_) async {},
+            closeCurrent: () {},
+            transparentBackground: true,
+            child: SettingsScaffold(
+              title: '偏好设置',
+              children: <Widget>[
+                Builder(
+                  builder: (context) {
+                    resolvedAccent = SettingsPalette.accent(context);
+                    resolvedOnAccent = SettingsPalette.onAccent(context);
+                    return SettingsSection(
+                      title: '外观',
+                      children: <Widget>[
+                        SettingsSwitchRow(
+                          title: '跟随系统主题',
+                          glyph: SettingsGlyph.tune,
+                          value: true,
+                          onChanged: (_) {},
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                SettingsPrimaryButton(
+                  label: '保存设置',
+                  onPressed: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(resolvedAccent, DesktopDarkLiquidGlassTokens.systemAccent);
+    expect(resolvedOnAccent, Colors.white);
+    final switchWidget = tester.widget<Switch>(find.byType(Switch));
+    expect(
+      switchWidget.trackColor!.resolve(const <WidgetState>{
+        WidgetState.selected,
+      }),
+      DesktopDarkLiquidGlassTokens.systemAccent,
+    );
+
+    // SettingsDialog renders inside LiquidGlassSurface in glass mode.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: lightGlassTheme,
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: Scaffold(
+            body: SettingsDialog(
+              title: '液态玻璃弹窗',
+              children: <Widget>[
+                SettingsChoiceRow(
+                  label: '选项一',
+                  selected: true,
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LiquidGlassSurface), findsOneWidget);
+  });
+
+  testWidgets(
+      'Secondary desktop views, pushed route frame, and overlays adapt to Liquid Glass',
+      (tester) async {
+    final glassTheme = DesktopLiquidGlassTheme.apply(
+      ThemeData(
+        brightness: Brightness.light,
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2C9678)),
+      ),
+    );
+
+    // 1. DesktopPushedRouteFrame wraps content in Backdrop + LiquidGlassSurface.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: glassTheme,
+        home: const DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: DesktopPushedRouteFrame(
+            title: '洞察历史',
+            child: Center(child: Text('二级路由内容')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(DesktopLiquidGlassBackdrop), findsOneWidget);
+    expect(find.byType(LiquidGlassSurface), findsOneWidget);
+
+    // 2. Todo / Trash / SyncConflict / BatchActionBar / FilterBar / Shortcuts / Toast.
+    final toastController = DesktopToastController();
+    addTearDown(toastController.dispose);
+    toastController.show(
+      title: '已保存修改',
+      duration: const Duration(seconds: 30),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: glassTheme,
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: DesktopToastOverlay(
+            controller: toastController,
+            child: Scaffold(
+              body: Column(
+                children: <Widget>[
+                  DesktopFilterBar(
+                    filter: const DesktopNoteFilter(),
+                    onChanged: (_) {},
+                  ),
+                  Expanded(
+                    child: DesktopTodoView(
+                      entries: const <DesktopTodoEntry>[
+                        DesktopTodoEntry(
+                          noteId: 'n1',
+                          noteTitle: '计划',
+                          todoText: '排查液态玻璃全页面',
+                          lineIndex: 0,
+                          checked: true,
+                          tagLabels: <String>['设计'],
+                        ),
+                      ],
+                      onToggleTodo: (_) {},
+                      onOpenNote: (_) {},
+                    ),
+                  ),
+                  DesktopBatchActionBar(
+                    selectedIds: const <String>{'n1'},
+                    onAddTags: (_) {},
+                    onPin: (_) {},
+                    onExportMarkdown: (_) {},
+                    onDelete: (_) {},
+                    onClearSelection: () {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    // BatchActionBar + Toast card each render a LiquidGlassSurface.
+    expect(find.byType(LiquidGlassSurface), findsNWidgets(2));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: glassTheme,
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: Scaffold(
+            body: DesktopTrashView(
+              items: const <DesktopTrashItem>[
+                DesktopTrashItem(
+                  id: 't1',
+                  title: '已删除笔记',
+                  snippet: '摘要',
+                  remainingDays: 29,
+                ),
+              ],
+              onRestore: (_) {},
+              onRestoreMany: (_) {},
+              onPurge: (_) {},
+              onPurgeMany: (_) {},
+              onEmptyTrash: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LiquidGlassRefractionPill), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: glassTheme,
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: Scaffold(
+            body: DesktopSyncConflictView(
+              entries: const <SyncConflictEntry>[
+                SyncConflictEntry(
+                  id: 'c1',
+                  title: '冲突笔记',
+                  localContent: '本地内容',
+                  remoteContent: '远端内容',
+                ),
+              ],
+              onKeepLocal: (_) {},
+              onKeepRemote: (_) {},
+              onMergeAndSave: (_, __) {},
+              onKeepBoth: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: glassTheme,
+        home: const DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: Scaffold(
+            body: DesktopShortcutsDialog(
+              groups: defaultDesktopShortcutGroups,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(LiquidGlassSurface), findsOneWidget);
   });
 }

@@ -3,6 +3,185 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
+/// 桌面端浅色/液态玻璃纸面皮肤（深色模式独立由主题 Brightness 控制）。
+enum DesktopPaperSkin {
+  /// 素白：冷中性极简纸面（默认）。
+  cleanWhite,
+
+  /// 暖纸：柔和微暖阅读纸面。
+  warmPaper,
+
+  /// 液态玻璃：iOS 26 / macOS 风格通透悬浮磨砂玻璃与镜面高光质感。
+  liquidGlass;
+
+  String get persistenceName => name;
+
+  static DesktopPaperSkin fromPersistenceName(String? value) {
+    for (final skin in DesktopPaperSkin.values) {
+      if (skin.name == value) {
+        return skin;
+      }
+    }
+    return DesktopPaperSkin.cleanWhite;
+  }
+}
+
+/// 在桌面壳子树内注入当前纸面皮肤；未挂载时默认回退为 [DesktopPaperSkin.cleanWhite]。
+///
+/// 同时维护一个进程级 [activeSkin] 通知器供 Windows 根层 `MaterialApp.builder`
+/// 订阅，确保根 Navigator 弹出的对话框、二级 push 路由与 Toast 浮层同样获得
+/// 完整的液态玻璃皮肤与 iOS 系统蓝主题。
+class DesktopPaperSkinScope extends InheritedWidget {
+  const DesktopPaperSkinScope({
+    required this.skin,
+    required super.child,
+    super.key,
+  });
+
+  /// 当前桌面壳生效的皮肤（由 `DesktopShell` 同步，仅 Windows 根 builder 监听）。
+  static final ValueNotifier<DesktopPaperSkin> activeSkin =
+      ValueNotifier<DesktopPaperSkin>(DesktopPaperSkin.cleanWhite);
+
+  final DesktopPaperSkin skin;
+
+  static DesktopPaperSkin of(BuildContext context) {
+    final scope =
+        context.dependOnInheritedWidgetOfExactType<DesktopPaperSkinScope>();
+    return scope?.skin ?? DesktopPaperSkin.cleanWhite;
+  }
+
+  /// 当前上下文是否处于液态玻璃皮肤（同时涵盖浅色与深色液态玻璃）。
+  static bool isLiquidGlass(BuildContext context) =>
+      of(context) == DesktopPaperSkin.liquidGlass;
+
+  @override
+  bool updateShouldNotify(covariant DesktopPaperSkinScope oldWidget) =>
+      skin != oldWidget.skin;
+}
+
+/// 将任意基础 [ThemeData] 转换为纯正 iOS 26 / macOS Tahoe 液态玻璃主题：
+/// 彻底剥离 InkPaper 主题绿，统一为 Apple System Blue（浅 `#007AFF` / 深 `#0A84FF`），
+/// 覆盖所有设置页、弹层、输入框、开关、复选框、按钮、进度条与文本选区。
+class DesktopLiquidGlassTheme {
+  const DesktopLiquidGlassTheme._();
+
+  static ThemeData apply(ThemeData base) {
+    final isDark = base.brightness == Brightness.dark;
+    final accent = isDark
+        ? DesktopDarkLiquidGlassTokens.systemAccent
+        : DesktopLiquidGlassTokens.systemAccent;
+    final colors = base.colorScheme.copyWith(
+      primary: accent,
+      onPrimary: Colors.white,
+      primaryContainer: accent.withValues(alpha: isDark ? 0.24 : 0.14),
+      onPrimaryContainer: isDark ? Colors.white : accent,
+      secondary: accent,
+      onSecondary: Colors.white,
+      secondaryContainer: accent.withValues(alpha: isDark ? 0.20 : 0.12),
+      onSecondaryContainer: isDark ? Colors.white : accent,
+      tertiary: accent,
+      onTertiary: Colors.white,
+      surfaceTint: Colors.transparent,
+    );
+
+    return base.copyWith(
+      primaryColor: accent,
+      colorScheme: colors,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: accent,
+        selectionColor: accent.withValues(alpha: isDark ? 0.34 : 0.22),
+        selectionHandleColor: accent,
+      ),
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: accent,
+        linearTrackColor:
+            colors.onSurface.withValues(alpha: isDark ? 0.14 : 0.08),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return accent;
+          }
+          return Colors.transparent;
+        }),
+        checkColor: const WidgetStatePropertyAll<Color>(Colors.white),
+        side: BorderSide(
+          color: colors.onSurface.withValues(alpha: isDark ? 0.34 : 0.26),
+          width: 1.4,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
+            return accent;
+          }
+          return colors.onSurface.withValues(alpha: 0.45);
+        }),
+      ),
+      sliderTheme: base.sliderTheme.copyWith(
+        activeTrackColor: accent,
+        thumbColor: Colors.white,
+        overlayColor: accent.withValues(alpha: 0.14),
+        inactiveTrackColor:
+            colors.onSurface.withValues(alpha: isDark ? 0.16 : 0.12),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: accent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: ElevatedButton.styleFrom(
+          backgroundColor: accent,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: accent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: colors.onSurface,
+          side: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.18)
+                : const Color(0x1E0F172A),
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      dialogTheme: base.dialogTheme.copyWith(
+        surfaceTintColor: Colors.transparent,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor:
+            isDark ? const Color(0xEE1C1F26) : const Color(0xF5F6F8FC),
+        surfaceTintColor: Colors.transparent,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+      ),
+    );
+  }
+}
+
 /// 液态玻璃底层背景来源（纯净银雾 / Windows 11 原生 DWM 透视桌面）。
 enum DesktopGlassBackdropMode {
   /// 极简轻盈银白基底（无彩色壁纸、无厚重框感，默认）。
@@ -54,6 +233,8 @@ class DesktopLiquidGlassTokens {
   static const Color noteCardSurface = Color(0x00FFFFFF);
   static const Color noteCardHoverSurface = Color(0x99FFFFFF);
   static const Color noteCardBorder = Color(0x120F172A);
+  static const Color contentCardSurface = Color(0xB8FFFFFF);
+  static const Color contentCardBorder = Color(0x160F172A);
   static const Color paperSurface = Color(0xFFFFFFFF);
   static const Color elevatedSurface = Color(0xC2FFFFFF);
   static const Color hairline = Color(0x120F172A);
@@ -128,6 +309,8 @@ class DesktopDarkLiquidGlassTokens {
   static const Color noteCardSurface = Color(0x00000000);
   static const Color noteCardHoverSurface = Color(0x14FFFFFF);
   static const Color noteCardBorder = Color(0x16FFFFFF);
+  static const Color contentCardSurface = Color(0x1CFFFFFF);
+  static const Color contentCardBorder = Color(0x1EFFFFFF);
   static const Color paperSurface = Color(0xFF13151A);
   static const Color elevatedSurface = Color(0xC21D202A);
   static const Color hairline = Color(0x18FFFFFF);

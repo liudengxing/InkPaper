@@ -12,6 +12,7 @@
 // ============================================================================
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
@@ -58,89 +59,105 @@ class DesktopBatchActionBar extends StatelessWidget {
     }
     final danger = DesktopTokens.danger(context);
     final ink = Theme.of(context).colorScheme.onSurface;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: DesktopTokens.elevatedSurface(context),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: DesktopTokens.noteCardBorder(context)),
-          boxShadow: DesktopTokens.elevatedShadow(context),
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              _BatchActionButton(
-                glyph: SettingsGlyph.tag,
-                label: '加标签',
-                tooltip: '为选中的 $selectedCount 条笔记添加标签',
-                color: ink,
-                onTap: () => onAddTags(selectedIds),
-              ),
-              _BatchActionButton(
-                glyph: SettingsGlyph.pin,
-                label: '置顶',
-                tooltip: '置顶 / 取消置顶选中的 $selectedCount 条笔记',
-                color: ink,
-                onTap: () => onPin(selectedIds),
-              ),
-              _BatchActionButton(
-                glyph: SettingsGlyph.download,
-                label: '导出 Markdown',
-                tooltip: '把选中的 $selectedCount 条笔记导出为 Markdown',
-                color: ink,
-                onTap: () => onExportMarkdown(selectedIds),
-              ),
-              _BatchActionButton(
-                glyph: SettingsGlyph.trash,
-                label: '删除',
-                tooltip: '删除选中的 $selectedCount 条笔记',
-                color: danger,
-                destructive: true,
-                onTap: () => onDelete(selectedIds),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '已选 $selectedCount 条',
-                style: DesktopText.meta(context).copyWith(
-                  color: DesktopTokens.muted(context),
-                ),
-              ),
-              const SizedBox(width: 4),
-              Tooltip(
-                message: '取消选择 (Esc)',
-                waitDuration: const Duration(milliseconds: 450),
-                child: Semantics(
-                  button: true,
-                  label: '取消选择 (Esc)',
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: onClearSelection,
-                      hoverColor: DesktopTokens.hover(context),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: SettingsIcon(
-                          SettingsGlyph.close,
-                          size: 15,
-                          color: DesktopTokens.icon(context),
-                        ),
-                      ),
+    final barContent = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          _BatchActionButton(
+            glyph: SettingsGlyph.tag,
+            label: '加标签',
+            tooltip: '为选中的 $selectedCount 条笔记添加标签',
+            color: ink,
+            onTap: () => onAddTags(selectedIds),
+          ),
+          _BatchActionButton(
+            glyph: SettingsGlyph.pin,
+            label: '置顶',
+            tooltip: '置顶 / 取消置顶选中的 $selectedCount 条笔记',
+            color: ink,
+            onTap: () => onPin(selectedIds),
+          ),
+          _BatchActionButton(
+            glyph: SettingsGlyph.download,
+            label: '导出 Markdown',
+            tooltip: '把选中的 $selectedCount 条笔记导出为 Markdown',
+            color: ink,
+            onTap: () => onExportMarkdown(selectedIds),
+          ),
+          _BatchActionButton(
+            glyph: SettingsGlyph.trash,
+            label: '删除',
+            tooltip: '删除选中的 $selectedCount 条笔记',
+            color: danger,
+            destructive: true,
+            onTap: () => onDelete(selectedIds),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '已选 $selectedCount 条',
+            style: DesktopText.meta(context).copyWith(
+              color: DesktopTokens.muted(context),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: '取消选择 (Esc)',
+            waitDuration: const Duration(milliseconds: 450),
+            child: Semantics(
+              button: true,
+              label: '取消选择 (Esc)',
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onClearSelection,
+                  hoverColor: DesktopTokens.hover(context),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: SettingsIcon(
+                      SettingsGlyph.close,
+                      size: 15,
+                      color: DesktopTokens.icon(context),
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: isGlass
+          ? LiquidGlassSurface(
+              borderRadius: 16,
+              tintColor:
+                  isDark ? const Color(0xD2181B24) : const Color(0xD6FFFFFF),
+              shadows: isDark
+                  ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                  : DesktopLiquidGlassTokens.floatingPillShadow,
+              enableCursorSpecular: false,
+              child: barContent,
+            )
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: DesktopTokens.elevatedSurface(context),
+                borderRadius: BorderRadius.circular(10),
+                border:
+                    Border.all(color: DesktopTokens.noteCardBorder(context)),
+                boxShadow: DesktopTokens.elevatedShadow(context),
+              ),
+              child: barContent,
+            ),
     );
   }
 }

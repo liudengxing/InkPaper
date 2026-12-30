@@ -11,6 +11,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/services/notes_qa_service.dart';
@@ -759,12 +760,55 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   /// 内嵌模式下的单行纸本工具行：上下文范围标签、范围筛选与清空对话。
   Widget _buildEmbeddedToolbar() {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final hasActiveRange = _range.isActive || _selectedTags.isNotEmpty;
+    final rangeButton = InkWell(
+      borderRadius: BorderRadius.circular(isGlass ? 999 : 6),
+      hoverColor: DesktopTokens.hover(context),
+      onTap: _isSending ? null : _pickRange,
+      child: SizedBox(
+        height: 30,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: isGlass ? 10 : 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SettingsIcon(
+                SettingsGlyph.filter,
+                size: 15,
+                color: accent,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                _rangeButtonLabel,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: accent,
+                  fontWeight:
+                      hasActiveRange ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final clearButton = _messages.isEmpty
+        ? null
+        : DesktopPaperIconButton(
+            tooltip: '清空对话',
+            glyph: SettingsGlyph.trash,
+            size: 30,
+            iconSize: 16,
+            color: accent,
+            onTap: _isSending ? null : _clearChat,
+          );
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        color: DesktopTokens.paperSurface(context),
+        color:
+            isGlass ? Colors.transparent : DesktopTokens.paperSurface(context),
         border: Border(
           bottom: BorderSide(color: DesktopTokens.hairline(context)),
         ),
@@ -785,47 +829,24 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                   ),
           ),
           const SizedBox(width: 8),
-          InkWell(
-            borderRadius: BorderRadius.circular(6),
-            hoverColor: DesktopTokens.hover(context),
-            onTap: _isSending ? null : _pickRange,
-            child: SizedBox(
-              height: 32,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SettingsIcon(
-                      SettingsGlyph.filter,
-                      size: 15,
-                      color: accent,
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _rangeButtonLabel,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: accent,
-                        fontWeight:
-                            hasActiveRange ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (_messages.isNotEmpty) ...[
+          if (isGlass)
+            LiquidGlassRefractionPill(
+              borderRadius: 999,
+              enableStretch: false,
+              child: rangeButton,
+            )
+          else
+            rangeButton,
+          if (clearButton != null) ...[
             const SizedBox(width: 6),
-            DesktopPaperIconButton(
-              tooltip: '清空对话',
-              glyph: SettingsGlyph.trash,
-              size: 30,
-              iconSize: 16,
-              color: accent,
-              onTap: _isSending ? null : _clearChat,
-            ),
+            if (isGlass)
+              LiquidGlassRefractionPill(
+                borderRadius: 999,
+                enableStretch: false,
+                child: clearButton,
+              )
+            else
+              clearButton,
           ],
         ],
       ),
@@ -906,13 +927,17 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
           padding: const EdgeInsets.only(bottom: 10),
           child: widget.embedded
               ? Material(
-                  color: DesktopTokens.noteCardSurface(context),
-                  borderRadius: BorderRadius.circular(10),
+                  color: DesktopTokens.contentCardSurface(context),
+                  borderRadius: BorderRadius.circular(
+                    DesktopTokens.isLiquidGlass(context) ? 14 : 10,
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => _send(suggestion),
                     hoverColor: DesktopTokens.hover(context),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(
+                      DesktopTokens.isLiquidGlass(context) ? 14 : 10,
+                    ),
                     child: Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
@@ -920,9 +945,11 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                         vertical: 12,
                       ),
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(
+                          DesktopTokens.isLiquidGlass(context) ? 14 : 10,
+                        ),
                         border: Border.all(
-                          color: DesktopTokens.noteCardBorder(context),
+                          color: DesktopTokens.contentCardBorder(context),
                         ),
                       ),
                       child: Row(
@@ -1007,7 +1034,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         ? DesktopTokens.inkSecondary(context)
         : (isDarkMode ? Colors.grey[400] : Colors.grey[600]);
     final cardColor = widget.embedded
-        ? DesktopTokens.noteCardSurface(context)
+        ? DesktopTokens.contentCardSurface(context)
         : (isDarkMode ? AppTheme.darkCardColor : Colors.white);
     final giftAccent =
         isDarkMode ? const Color(0xFFFF7B66) : const Color(0xFFE0533C);
@@ -1244,7 +1271,7 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
         ? DesktopTokens.accent(context)
         : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
     final cardColor = widget.embedded
-        ? DesktopTokens.noteCardSurface(context)
+        ? DesktopTokens.contentCardSurface(context)
         : (isDarkMode ? AppTheme.darkCardColor : Colors.white);
 
     if (message.isUser) {
@@ -1461,8 +1488,9 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
   }
 
   Widget _buildInputBar(bool isDarkMode) {
+    final isGlass = widget.embedded && DesktopTokens.isLiquidGlass(context);
     final cardColor = widget.embedded
-        ? DesktopTokens.noteCardSurface(context)
+        ? DesktopTokens.contentCardSurface(context)
         : (isDarkMode ? AppTheme.darkCardColor : Colors.white);
     final textColor = widget.embedded
         ? DesktopTokens.inkPrimary(context)
@@ -1470,6 +1498,103 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
     final accent = widget.embedded
         ? DesktopTokens.accent(context)
         : (isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor);
+    final sendButton = GestureDetector(
+      onTap: _isSending ? null : _send,
+      child: Container(
+        width: isGlass ? 34 : 40,
+        height: isGlass ? 34 : 40,
+        decoration: BoxDecoration(
+          color: _isSending ? accent.withValues(alpha: 0.4) : accent,
+          shape: BoxShape.circle,
+        ),
+        child: widget.embedded
+            ? Center(
+                child: SettingsIcon(
+                  _isSending ? SettingsGlyph.clock : SettingsGlyph.arrowUp,
+                  size: isGlass ? 16 : 18,
+                  color: Colors.white,
+                ),
+              )
+            : Icon(
+                _isSending
+                    ? Icons.hourglass_top_rounded
+                    : Icons.arrow_upward_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
+      ),
+    );
+    final textField = TextField(
+      controller: _inputController,
+      focusNode: _inputFocusNode,
+      minLines: 1,
+      maxLines: 4,
+      textInputAction: TextInputAction.send,
+      onSubmitted: (_) => _send(),
+      style: TextStyle(fontSize: 14, color: textColor),
+      decoration: InputDecoration(
+        hintText: widget.annualLetterMode
+            ? (AppLocalizationsSimple.of(context)?.annualLetterFollowUpHint ??
+                '读完信后，想接着聊点什么…')
+            : (AppLocalizationsSimple.of(context)?.askNotesHint ?? '问问你的笔记…'),
+        hintStyle: TextStyle(
+          fontSize: 14,
+          color: widget.embedded
+              ? DesktopTokens.inkTertiary(context)
+              : Colors.grey[500],
+        ),
+        border: InputBorder.none,
+        isDense: true,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 16,
+          vertical: 12,
+        ),
+      ),
+    );
+
+    if (isGlass) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(32, 8, 32, 16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 780),
+              child: LiquidGlassSurface(
+                borderRadius: 24,
+                tintColor: isDarkMode
+                    ? const Color(0xC81C1F28)
+                    : const Color(0xD2FFFFFF),
+                shadows: isDarkMode
+                    ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                    : DesktopLiquidGlassTokens.floatingPillShadow,
+                enableCursorSpecular: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 120),
+                          child: textField,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: sendButton,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -1487,64 +1612,11 @@ class _NoteChatScreenState extends State<NoteChatScreen> {
                         : Colors.black.withValues(alpha: 0.06)),
               ),
             ),
-            child: TextField(
-              controller: _inputController,
-              focusNode: _inputFocusNode,
-              minLines: 1,
-              maxLines: 4,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => _send(),
-              style: TextStyle(fontSize: 14, color: textColor),
-              decoration: InputDecoration(
-                hintText: widget.annualLetterMode
-                    ? (AppLocalizationsSimple.of(context)
-                            ?.annualLetterFollowUpHint ??
-                        '读完信后，想接着聊点什么…')
-                    : (AppLocalizationsSimple.of(context)?.askNotesHint ??
-                        '问问你的笔记…'),
-                hintStyle: TextStyle(
-                  fontSize: 14,
-                  color: widget.embedded
-                      ? DesktopTokens.inkTertiary(context)
-                      : Colors.grey[500],
-                ),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-              ),
-            ),
+            child: textField,
           ),
         ),
         const SizedBox(width: 8),
-        GestureDetector(
-          onTap: _isSending ? null : _send,
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: _isSending ? accent.withValues(alpha: 0.4) : accent,
-              shape: BoxShape.circle,
-            ),
-            child: widget.embedded
-                ? Center(
-                    child: SettingsIcon(
-                      _isSending ? SettingsGlyph.clock : SettingsGlyph.arrowUp,
-                      size: 18,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(
-                    _isSending
-                        ? Icons.hourglass_top_rounded
-                        : Icons.arrow_upward_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-          ),
-        ),
+        sendButton,
       ],
     );
 

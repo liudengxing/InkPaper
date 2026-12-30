@@ -6,6 +6,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/insight_lens.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_pushed_route_frame.dart';
@@ -424,11 +425,20 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
 
   /// 内嵌模式下的单行纸本工具行：仅在结果态提供返回视角列表操作。
   Widget _buildEmbeddedToolbar() {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final backButton = DesktopPaperIconButton(
+      tooltip: '返回视角列表',
+      glyph: SettingsGlyph.chevronLeft,
+      size: 30,
+      iconSize: 16,
+      onTap: _backToPicker,
+    );
     return Container(
       height: 44,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: DesktopTokens.paperSurface(context),
+        color:
+            isGlass ? Colors.transparent : DesktopTokens.paperSurface(context),
         border: Border(
           bottom: BorderSide(color: DesktopTokens.hairline(context)),
         ),
@@ -436,13 +446,14 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          DesktopPaperIconButton(
-            tooltip: '返回视角列表',
-            glyph: SettingsGlyph.chevronLeft,
-            size: 30,
-            iconSize: 16,
-            onTap: _backToPicker,
-          ),
+          if (isGlass)
+            LiquidGlassRefractionPill(
+              borderRadius: 999,
+              enableStretch: false,
+              child: backButton,
+            )
+          else
+            backButton,
         ],
       ),
     );
@@ -542,10 +553,9 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
 
-  /// 卡片底：浅色纯白，深色用卡片色。不用 surfaceContainerHighest ——
-  /// 深色下它偏蓝，和 flomo 的中性灰不是一回事。
+  /// 卡片底：浅色纯白，深色用卡片色；桌面液态玻璃下走清透晶面卡片。
   Color get _cardFill => widget.embedded
-      ? DesktopTokens.noteCardSurface(context)
+      ? DesktopTokens.contentCardSurface(context)
       : (_isDark ? AppTheme.darkCardColor : Colors.white);
 
   List<BoxShadow> get _cardShadow => (widget.embedded || _isDark)
@@ -559,19 +569,24 @@ class _AiInsightScreenState extends State<AiInsightScreen> {
         ];
 
   /// 所有行共用的白卡外壳：12dp 圆角 + 极浅阴影，点按有水波纹。
-  /// 桌面内嵌模式下对齐 Clean Paper Desk v2.0：10px 圆角 + 1px 发丝描边 + 无阴影。
+  /// 桌面内嵌模式下对齐 Clean Paper Desk / Liquid Glass 卡片规格。
   Widget _rowCard({
     required Widget child,
     required VoidCallback? onTap,
     VoidCallback? onLongPress,
   }) {
-    final radius = widget.embedded ? 10.0 : _cardRadius;
+    final isGlass = widget.embedded && DesktopTokens.isLiquidGlass(context);
+    final radius = widget.embedded ? (isGlass ? 14.0 : 10.0) : _cardRadius;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: _cardFill,
         borderRadius: BorderRadius.circular(radius),
         border: widget.embedded
-            ? Border.all(color: DesktopTokens.noteCardBorder(context))
+            ? Border.all(
+                color: isGlass
+                    ? DesktopTokens.contentCardBorder(context)
+                    : DesktopTokens.noteCardBorder(context),
+              )
             : null,
         boxShadow: _cardShadow,
       ),

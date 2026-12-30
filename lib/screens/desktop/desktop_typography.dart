@@ -31,6 +31,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:inkpaper/models/app_config_model.dart';
 import 'package:inkpaper/models/imported_interface_font.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -554,8 +555,92 @@ class _DesktopToastCardState extends State<_DesktopToastCard> {
   Widget build(BuildContext context) {
     final icon = _resolveIcon(context);
     final colors = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasAction = widget.entry.actionLabel != null &&
         widget.entry.actionLabel!.isNotEmpty;
+
+    final cardContent = Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: SettingsIcon(
+              icon.glyph,
+              size: 17,
+              color: icon.color,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  widget.entry.title,
+                  style: DesktopText.body(context),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (widget.entry.description != null &&
+                    widget.entry.description!.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      widget.entry.description!,
+                      style: DesktopText.meta(context),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                if (hasAction)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: _ToastActionButton(
+                      label: widget.entry.actionLabel!,
+                      onTap: () {
+                        widget.entry.onAction?.call();
+                        widget.onDismiss();
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Tooltip(
+            message: '关闭',
+            child: Semantics(
+              button: true,
+              label: '关闭提示',
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  mouseCursor: SystemMouseCursors.click,
+                  hoverColor: DesktopTokens.hover(context),
+                  onTap: widget.onDismiss,
+                  child: const SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: Center(
+                      child: SettingsIcon(
+                        SettingsGlyph.close,
+                        size: 14,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
 
     return MouseRegion(
       onEnter: (_) => _pause(),
@@ -573,101 +658,33 @@ class _DesktopToastCardState extends State<_DesktopToastCard> {
         ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 340),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: DesktopTokens.elevatedSurface(context),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: SettingsPalette.divider(context)),
-              boxShadow: <BoxShadow>[
-                BoxShadow(
-                  color: colors.onSurface.withValues(alpha: 0.12),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 1),
-                    child: SettingsIcon(
-                      icon.glyph,
-                      size: 17,
-                      color: icon.color,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          widget.entry.title,
-                          style: DesktopText.body(context),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (widget.entry.description != null &&
-                            widget.entry.description!.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              widget.entry.description!,
-                              style: DesktopText.meta(context),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        if (hasAction)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: _ToastActionButton(
-                              label: widget.entry.actionLabel!,
-                              onTap: () {
-                                widget.entry.onAction?.call();
-                                widget.onDismiss();
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Tooltip(
-                    message: '关闭',
-                    child: Semantics(
-                      button: true,
-                      label: '关闭提示',
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          mouseCursor: SystemMouseCursors.click,
-                          hoverColor: DesktopTokens.hover(context),
-                          onTap: widget.onDismiss,
-                          child: const SizedBox(
-                            width: 26,
-                            height: 26,
-                            child: Center(
-                              child: SettingsIcon(
-                                SettingsGlyph.close,
-                                size: 14,
-                              ),
-                            ),
-                          ),
-                        ),
+          child: isGlass
+              ? LiquidGlassSurface(
+                  borderRadius: 14,
+                  tintColor: isDark
+                      ? const Color(0xD2181B24)
+                      : const Color(0xD6FFFFFF),
+                  shadows: isDark
+                      ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                      : DesktopLiquidGlassTokens.floatingPillShadow,
+                  enableCursorSpecular: false,
+                  child: cardContent,
+                )
+              : DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: DesktopTokens.elevatedSurface(context),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: SettingsPalette.divider(context)),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: colors.onSurface.withValues(alpha: 0.12),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
                       ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          ),
+                  child: cardContent,
+                ),
         ),
       ),
     );

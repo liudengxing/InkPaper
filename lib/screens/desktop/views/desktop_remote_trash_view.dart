@@ -19,6 +19,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/utils/time_utils.dart';
@@ -493,65 +494,79 @@ class _BatchBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: DesktopTokens.elevatedSurface(context),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: DesktopTokens.hairline(context)),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.10),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            children: [
-              Text(
-                restoring ? '正在恢复 $count 条…' : '已选 $count 条',
-                style: DesktopText.meta(context),
-              ),
-              const Spacer(),
-              _BatchButton(
-                label: restoring ? '恢复中…' : '恢复选中',
-                tooltip: '把选中的 $count 条归档恢复到本机',
-                onTap: onRestore,
-              ),
-              const SizedBox(width: 4),
-              Tooltip(
-                message: '取消选择',
-                waitDuration: const Duration(milliseconds: 450),
-                child: Semantics(
-                  button: true,
-                  label: '取消选择',
-                  child: Material(
-                    color: Colors.transparent,
-                    borderRadius: BorderRadius.circular(8),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: onClear,
-                      hoverColor: DesktopTokens.hover(context),
-                      child: Padding(
-                        padding: const EdgeInsets.all(6),
-                        child: SettingsIcon(
-                          SettingsGlyph.close,
-                          size: 15,
-                          color: DesktopTokens.icon(context),
-                        ),
-                      ),
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final barContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        children: [
+          Text(
+            restoring ? '正在恢复 $count 条…' : '已选 $count 条',
+            style: DesktopText.meta(context),
+          ),
+          const Spacer(),
+          _BatchButton(
+            label: restoring ? '恢复中…' : '恢复选中',
+            tooltip: '把选中的 $count 条归档恢复到本机',
+            onTap: onRestore,
+          ),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: '取消选择',
+            waitDuration: const Duration(milliseconds: 450),
+            child: Semantics(
+              button: true,
+              label: '取消选择',
+              child: Material(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onClear,
+                  hoverColor: DesktopTokens.hover(context),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: SettingsIcon(
+                      SettingsGlyph.close,
+                      size: 15,
+                      color: DesktopTokens.icon(context),
                     ),
                   ),
                 ),
               ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: isGlass
+          ? LiquidGlassSurface(
+              borderRadius: 16,
+              tintColor:
+                  isDark ? const Color(0xD2181B24) : const Color(0xD6FFFFFF),
+              shadows: isDark
+                  ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                  : DesktopLiquidGlassTokens.floatingPillShadow,
+              enableCursorSpecular: false,
+              child: barContent,
+            )
+          : DecoratedBox(
+              decoration: BoxDecoration(
+                color: DesktopTokens.elevatedSurface(context),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: DesktopTokens.hairline(context)),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.10),
+                    blurRadius: 16,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: barContent,
+            ),
     );
   }
 }
@@ -571,6 +586,7 @@ class _BatchButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
     final onAccent = DesktopTokens.onAccent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
@@ -579,13 +595,16 @@ class _BatchButton extends StatelessWidget {
         label: tooltip,
         child: Material(
           color: onTap == null ? accent.withValues(alpha: 0.55) : accent,
-          borderRadius: BorderRadius.circular(6),
+          borderRadius: BorderRadius.circular(isGlass ? 999 : 6),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
             hoverColor: accent.withValues(alpha: 0.85),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              padding: EdgeInsets.symmetric(
+                horizontal: isGlass ? 14 : 12,
+                vertical: 7,
+              ),
               child: Text(
                 label,
                 style: DesktopText.navItem(context, selected: true).copyWith(
@@ -759,6 +778,8 @@ class _RowCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
     return Tooltip(
       message: checked ? '取消选择' : '选择',
       waitDuration: const Duration(milliseconds: 450),
@@ -770,17 +791,18 @@ class _RowCheckbox extends StatelessWidget {
           cursor: SystemMouseCursors.click,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: radius,
             child: Container(
               width: 18,
               height: 18,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: radius,
                 border: Border.all(
                   color: checked ? accent : DesktopTokens.hairline(context),
+                  width: isGlass ? 1.4 : 1.0,
                 ),
                 color: checked
-                    ? DesktopTokens.selectedWash(context)
+                    ? (isGlass ? accent : DesktopTokens.selectedWash(context))
                     : Colors.transparent,
               ),
               child: checked
@@ -788,7 +810,7 @@ class _RowCheckbox extends StatelessWidget {
                       child: SettingsIcon(
                         SettingsGlyph.check,
                         size: 12,
-                        color: accent,
+                        color: isGlass ? Colors.white : accent,
                       ),
                     )
                   : null,

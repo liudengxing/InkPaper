@@ -20,7 +20,6 @@ import 'package:inkpaper/services/note_recording_repository.dart';
 import 'package:inkpaper/services/obsidian_source_registry_store.dart';
 import 'package:inkpaper/services/preferences_service.dart';
 import 'package:inkpaper/services/recording_backup_restore_service.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -1476,7 +1475,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
             ElevatedButton(
               onPressed: () => Navigator.pop(context, 'local'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryColor,
+                backgroundColor: SettingsPalette.accent(context),
               ),
               child: Text(
                 AppLocalizationsSimple.of(context)?.saveToDevice ?? '保存到本地',
@@ -1671,7 +1670,7 @@ class _LocalBackupRestoreScreenState extends State<LocalBackupRestoreScreen>
               }
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryColor,
+              backgroundColor: SettingsPalette.accent(context),
             ),
             child: Text(l10n?.shareNow ?? '立即分享'),
           ),

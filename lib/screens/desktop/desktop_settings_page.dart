@@ -207,13 +207,25 @@ class _SettingsRail extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
             child: Row(
               children: [
-                DesktopPaperIconButton(
-                  key: const ValueKey('desktop-settings-exit'),
-                  tooltip: '返回笔记',
-                  glyph: SettingsGlyph.chevronLeft,
-                  onTap: onExit,
-                ),
-                const SizedBox(width: 4),
+                if (isGlass)
+                  LiquidGlassRefractionPill(
+                    borderRadius: 999,
+                    enableStretch: false,
+                    child: DesktopPaperIconButton(
+                      key: const ValueKey('desktop-settings-exit'),
+                      tooltip: '返回笔记',
+                      glyph: SettingsGlyph.chevronLeft,
+                      onTap: onExit,
+                    ),
+                  )
+                else
+                  DesktopPaperIconButton(
+                    key: const ValueKey('desktop-settings-exit'),
+                    tooltip: '返回笔记',
+                    glyph: SettingsGlyph.chevronLeft,
+                    onTap: onExit,
+                  ),
+                SizedBox(width: isGlass ? 8 : 4),
                 Expanded(
                   child: Semantics(
                     header: true,

@@ -18,7 +18,6 @@ import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_nav_panel.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_settings_page.dart';
-import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/screens/desktop/desktop_tag_actions.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_command_palette.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_shell_actions.dart';
@@ -168,11 +167,14 @@ class _DesktopShellState extends State<DesktopShell>
         .addPostFrameCallback((_) => unawaited(_bootstrap()));
   }
 
-  /// 布局控制器变化：只有禅模式开关才需要重建壳层（宽度 / 视图模式由
-  /// [DesktopShellBody] 与编辑区自己订阅），避免拖拽改宽时重建整棵壳。
+  /// 布局控制器变化：同步全局活动皮肤（供根层弹窗 / 路由 / Toast 继承），
+  /// 并仅在禅模式切换时重建壳层（栏宽与视图由各自连接器精准订阅）。
   void _onLayoutChanged() {
     if (!mounted) {
       return;
+    }
+    if (DesktopPaperSkinScope.activeSkin.value != _layout.paperSkin) {
+      DesktopPaperSkinScope.activeSkin.value = _layout.paperSkin;
     }
     if (_layout.zenMode != _lastZenMode) {
       _lastZenMode = _layout.zenMode;
@@ -1354,38 +1356,45 @@ class _DesktopShellState extends State<DesktopShell>
                           ),
                         ],
                       );
+                      final baseTheme = Theme.of(context);
+                      final effectiveTheme = isGlass
+                          ? DesktopLiquidGlassTheme.apply(baseTheme)
+                          : baseTheme;
                       return DesktopPaperSkinScope(
                         skin: paperSkin,
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: DesktopBackdropService
-                              .instance.systemBackdropActive,
-                          builder: (context, systemBackdropActive, _) {
-                            final useTransparentBg =
-                                isGlass && systemBackdropActive;
-                            return Scaffold(
-                              backgroundColor: isGlass
-                                  ? (useTransparentBg
-                                      ? Colors.transparent
-                                      : (isDark
-                                          ? DesktopDarkLiquidGlassTokens
-                                              .backdropBase
-                                          : DesktopLiquidGlassTokens
-                                              .backdropBase))
-                                  : Theme.of(context).colorScheme.surface,
-                              body: isGlass
-                                  ? Stack(
-                                      fit: StackFit.expand,
-                                      children: <Widget>[
-                                        DesktopLiquidGlassBackdrop(
-                                          systemBackdropActive:
-                                              useTransparentBg,
-                                        ),
-                                        shellContent,
-                                      ],
-                                    )
-                                  : shellContent,
-                            );
-                          },
+                        child: Theme(
+                          data: effectiveTheme,
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: DesktopBackdropService
+                                .instance.systemBackdropActive,
+                            builder: (context, systemBackdropActive, _) {
+                              final useTransparentBg =
+                                  isGlass && systemBackdropActive;
+                              return Scaffold(
+                                backgroundColor: isGlass
+                                    ? (useTransparentBg
+                                        ? Colors.transparent
+                                        : (isDark
+                                            ? DesktopDarkLiquidGlassTokens
+                                                .backdropBase
+                                            : DesktopLiquidGlassTokens
+                                                .backdropBase))
+                                    : Theme.of(context).colorScheme.surface,
+                                body: isGlass
+                                    ? Stack(
+                                        fit: StackFit.expand,
+                                        children: <Widget>[
+                                          DesktopLiquidGlassBackdrop(
+                                            systemBackdropActive:
+                                                useTransparentBg,
+                                          ),
+                                          shellContent,
+                                        ],
+                                      )
+                                    : shellContent,
+                              );
+                            },
+                          ),
                         ),
                       );
                     },

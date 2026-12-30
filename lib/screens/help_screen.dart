@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
+import 'package:inkpaper/widgets/settings_desktop_scope.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:inkpaper/widgets/sidebar.dart';
@@ -50,9 +51,12 @@ class _HelpScreenState extends State<HelpScreen> {
   Widget build(BuildContext context) {
     final categories = _getCategories(context);
     final isSubPage = widget.showBackButton;
+    final transparentBg =
+        SettingsDesktopScope.maybeOf(context)?.transparentBackground ?? false;
 
     return Scaffold(
       key: _scaffoldKey,
+      backgroundColor: transparentBg ? Colors.transparent : null,
       // 抽屉是 SettingsScaffold 没有的能力：只留一层壳给侧栏，其余版式仍走
       // 纸本目录的 SettingsScaffold。
       drawer: isSubPage ? null : const Sidebar(),

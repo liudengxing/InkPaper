@@ -15,6 +15,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -423,7 +424,27 @@ class _DesktopShortcutsDialogState extends State<DesktopShortcutsDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filteredGroups = _filteredGroups;
+
+    final dialogContent = Focus(
+      autofocus: true,
+      onKeyEvent: _handleKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildHeader(context),
+          _buildFilterField(context),
+          Flexible(
+            child: filteredGroups.isEmpty
+                ? _buildEmptyState(context)
+                : _buildList(context, filteredGroups),
+          ),
+        ],
+      ),
+    );
 
     return Material(
       type: MaterialType.transparency,
@@ -445,37 +466,32 @@ class _DesktopShortcutsDialogState extends State<DesktopShortcutsDialog> {
               minWidth: 320,
               maxHeight: 520,
             ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: DesktopTokens.elevatedSurface(context),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: SettingsPalette.divider(context)),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: colors.onSurface.withValues(alpha: 0.12),
-                    blurRadius: 22,
-                    offset: const Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Focus(
-                autofocus: true,
-                onKeyEvent: _handleKey,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    _buildHeader(context),
-                    _buildFilterField(context),
-                    Flexible(
-                      child: filteredGroups.isEmpty
-                          ? _buildEmptyState(context)
-                          : _buildList(context, filteredGroups),
+            child: isGlass
+                ? LiquidGlassSurface(
+                    tintColor: isDark
+                        ? const Color(0xD2181B24)
+                        : const Color(0xD6FFFFFF),
+                    shadows: isDark
+                        ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                        : DesktopLiquidGlassTokens.floatingPillShadow,
+                    child: dialogContent,
+                  )
+                : DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: DesktopTokens.elevatedSurface(context),
+                      borderRadius: BorderRadius.circular(12),
+                      border:
+                          Border.all(color: SettingsPalette.divider(context)),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: colors.onSurface.withValues(alpha: 0.12),
+                          blurRadius: 22,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-            ),
+                    child: dialogContent,
+                  ),
           ),
         ),
       ),
@@ -643,13 +659,28 @@ Future<void> showDesktopShortcutsDialog(
   BuildContext context, {
   List<DesktopShortcutGroup>? groups,
 }) {
+  final skin = DesktopPaperSkinScope.of(context);
+  final isGlass = skin == DesktopPaperSkin.liquidGlass;
   return showDialog<void>(
     context: context,
     barrierColor:
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08),
-    builder: (dialogContext) => DesktopShortcutsDialog(
-      groups: groups ?? defaultDesktopShortcutGroups,
-      onClose: () => Navigator.of(dialogContext).maybePop(),
-    ),
+    builder: (dialogContext) {
+      final dialog = DesktopShortcutsDialog(
+        groups: groups ?? defaultDesktopShortcutGroups,
+        onClose: () => Navigator.of(dialogContext).maybePop(),
+      );
+      if (DesktopPaperSkinScope.of(dialogContext) == skin) {
+        return dialog;
+      }
+      final baseTheme = Theme.of(dialogContext);
+      return DesktopPaperSkinScope(
+        skin: skin,
+        child: Theme(
+          data: isGlass ? DesktopLiquidGlassTheme.apply(baseTheme) : baseTheme,
+          child: dialog,
+        ),
+      );
+    },
   );
 }

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
 import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/widgets/memos_markdown_renderer.dart';
@@ -247,12 +248,15 @@ class _RandomWalkCanvasState extends State<RandomWalkCanvas>
             for (var i = 1; i < widget.path.length; i++)
               (widget.path[i - 1], widget.path[i]),
           };
+          final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
           return Stack(
             fit: StackFit.expand,
             children: [
               CustomPaint(
                 painter: _PaperPainter(
-                  RandomWalkCanvas.paperColor(theme),
+                  isGlass
+                      ? Colors.transparent
+                      : RandomWalkCanvas.paperColor(theme),
                   theme.colorScheme.onSurface.withValues(alpha: 0.08),
                 ),
               ),
@@ -366,18 +370,44 @@ class _WalkDock extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
     final paper = RandomWalkCanvas.paperColor(theme);
     final l10n = AppLocalizationsSimple.of(context) ??
         AppLocalizationsSimple(Localizations.localeOf(context));
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [paper.withValues(alpha: 0), paper, paper],
-          stops: const [0, 0.58, 1],
+    final zoomButtons = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: l10n.randomWalkZoomOut,
+          onPressed: onZoomOut,
+          icon: const Icon(Icons.remove_rounded, size: 19),
         ),
-      ),
+        IconButton(
+          tooltip: l10n.randomWalkCenter,
+          onPressed: onCenter,
+          icon: const Icon(
+            Icons.center_focus_strong_rounded,
+            size: 19,
+          ),
+        ),
+        IconButton(
+          tooltip: l10n.randomWalkZoomIn,
+          onPressed: onZoomIn,
+          icon: const Icon(Icons.add_rounded, size: 19),
+        ),
+      ],
+    );
+    return DecoratedBox(
+      decoration: isGlass
+          ? const BoxDecoration()
+          : BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [paper.withValues(alpha: 0), paper, paper],
+                stops: const [0, 0.58, 1],
+              ),
+            ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
         child: Column(
@@ -396,42 +426,38 @@ class _WalkDock extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Material(
-                  color: colors.surface,
-                  elevation: 2,
-                  shadowColor: colors.shadow.withValues(alpha: 0.12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(
-                      color: colors.onSurface.withValues(alpha: 0.12),
+                if (isGlass)
+                  LiquidGlassRefractionPill(
+                    borderRadius: 999,
+                    enableStretch: false,
+                    child: zoomButtons,
+                  )
+                else
+                  Material(
+                    color: colors.surface,
+                    elevation: 2,
+                    shadowColor: colors.shadow.withValues(alpha: 0.12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(
+                        color: colors.onSurface.withValues(alpha: 0.12),
+                      ),
                     ),
+                    child: zoomButtons,
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: l10n.randomWalkZoomOut,
-                        onPressed: onZoomOut,
-                        icon: const Icon(Icons.remove_rounded, size: 19),
-                      ),
-                      IconButton(
-                        tooltip: l10n.randomWalkCenter,
-                        onPressed: onCenter,
-                        icon: const Icon(
-                          Icons.center_focus_strong_rounded,
-                          size: 19,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: l10n.randomWalkZoomIn,
-                        onPressed: onZoomIn,
-                        icon: const Icon(Icons.add_rounded, size: 19),
-                      ),
-                    ],
-                  ),
-                ),
                 const SizedBox(width: 12),
-                Flexible(child: action),
+                Flexible(
+                  child: isGlass
+                      ? LiquidGlassRefractionPill(
+                          borderRadius: 999,
+                          enableStretch: false,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: action,
+                          ),
+                        )
+                      : action,
+                ),
               ],
             ),
           ],
@@ -449,7 +475,9 @@ class _PaperPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = paper);
+    if (paper.a > 0) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = paper);
+    }
     final brush = Paint()..color = dot;
     for (var x = 12.0; x < size.width; x += 20) {
       for (var y = 12.0; y < size.height; y += 20) {
@@ -494,7 +522,10 @@ class _WalkCard extends StatelessWidget {
     final date = MaterialLocalizations.of(context)
         .formatShortDate(note.createdAt.toLocal());
     final dark = theme.brightness == Brightness.dark;
-    final card = dark ? AppTheme.darkSurfaceColor : AppTheme.surfaceColor;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final card = isGlass
+        ? (dark ? const Color(0xCC1E222B) : const Color(0xE6FFFFFF))
+        : (dark ? AppTheme.darkSurfaceColor : AppTheme.surfaceColor);
     final accent = SettingsPalette.accent(context);
     final preview = note.preview.replaceFirst(_quoteMarker, '');
     final border = RoundedRectangleBorder(

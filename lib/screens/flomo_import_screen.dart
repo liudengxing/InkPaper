@@ -10,7 +10,6 @@ import 'package:inkpaper/providers/app_provider.dart';
 import 'package:inkpaper/services/flomo_import_directory_service.dart';
 import 'package:inkpaper/services/flomo_import_service.dart';
 import 'package:inkpaper/services/preferences_service.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/utils/snackbar_utils.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
@@ -1987,7 +1986,7 @@ class _DuplicateConfirmDialogState extends State<_DuplicateConfirmDialog> {
                 ),
               ),
               controlAffinity: ListTileControlAffinity.leading,
-              activeColor: AppTheme.primaryColor,
+              activeColor: SettingsPalette.accent(context),
             ),
           ),
           const Divider(height: 1),
@@ -2021,7 +2020,7 @@ class _DuplicateConfirmDialogState extends State<_DuplicateConfirmDialog> {
                     });
                   },
                   controlAffinity: ListTileControlAffinity.leading,
-                  activeColor: AppTheme.primaryColor,
+                  activeColor: SettingsPalette.accent(context),
                   title: Row(
                     children: <Widget>[
                       Container(
@@ -2101,7 +2100,7 @@ class _DuplicateConfirmDialogState extends State<_DuplicateConfirmDialog> {
                   child: ElevatedButton(
                     onPressed: () => Navigator.of(context).pop(_skippedKeys),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primaryColor,
+                      backgroundColor: SettingsPalette.accent(context),
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
                     child: Text(

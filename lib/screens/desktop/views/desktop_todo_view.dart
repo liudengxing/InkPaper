@@ -315,55 +315,66 @@ class _TodoHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text('待办中心', style: DesktopText.title(context)),
-          const SizedBox(height: 3),
-          Text(
-            '共 $totalCount 项 · 未完成 $pendingCount 项',
-            style: DesktopText.meta(context),
-          ),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: isGlass
+              ? const EdgeInsets.fromLTRB(18, 14, 16, 12)
+              : const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              for (final value in DesktopTodoStatusFilter.values)
-                _FilterChip(
-                  label: _statusLabels[value]!,
-                  selected: status == value,
-                  onTap: () => onStatusChanged(value),
-                ),
-            ],
-          ),
-          if (availableTags.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 6),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
+              Text('待办中心', style: DesktopText.title(context)),
+              const SizedBox(height: 3),
+              Text(
+                '共 $totalCount 项 · 未完成 $pendingCount 项',
+                style: DesktopText.meta(context),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
-                  for (var i = 0; i < availableTags.length; i++) ...<Widget>[
-                    if (i > 0) const SizedBox(width: 6),
-                    _TagChip(
-                      label: availableTags[i],
-                      selected: selectedTag == availableTags[i],
-                      onTap: () => onTagChanged(
-                        selectedTag == availableTags[i]
-                            ? null
-                            : availableTags[i],
-                      ),
+                  for (final value in DesktopTodoStatusFilter.values)
+                    _FilterChip(
+                      label: _statusLabels[value]!,
+                      selected: status == value,
+                      onTap: () => onStatusChanged(value),
                     ),
-                  ],
                 ],
               ),
-            ),
-          ],
-        ],
-      ),
+              if (availableTags.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: <Widget>[
+                      for (var i = 0;
+                          i < availableTags.length;
+                          i++) ...<Widget>[
+                        if (i > 0) const SizedBox(width: 6),
+                        _TagChip(
+                          label: availableTags[i],
+                          selected: selectedTag == availableTags[i],
+                          onTap: () => onTagChanged(
+                            selectedTag == availableTags[i]
+                                ? null
+                                : availableTags[i],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (isGlass) DesktopTokens.hairlineDivider(context),
+      ],
     );
   }
 }
@@ -382,7 +393,19 @@ class _FilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
-    final borderColor = selected ? accent : DesktopTokens.hairline(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
+    final borderColor = selected
+        ? accent
+        : (isGlass
+            ? DesktopTokens.contentCardBorder(context)
+            : DesktopTokens.hairline(context));
+    final fillColor = isGlass
+        ? (selected
+            ? accent.withValues(alpha: isDark ? 0.24 : 0.14)
+            : DesktopTokens.contentCardSurface(context))
+        : (selected ? DesktopTokens.selectedWash(context) : Colors.transparent);
     final textColor = selected
         ? accent
         : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
@@ -396,23 +419,21 @@ class _FilterChip extends StatelessWidget {
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           child: Material(
-            color: selected
-                ? DesktopTokens.selectedWash(context)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            color: fillColor,
+            borderRadius: radius,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
               hoverColor: DesktopTokens.hover(context),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: radius,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 28),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isGlass ? 12 : 10,
                   vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: radius,
                   border: Border.all(color: borderColor),
                 ),
                 child: Text(
@@ -443,7 +464,19 @@ class _TagChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
-    final borderColor = selected ? accent : DesktopTokens.hairline(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
+    final borderColor = selected
+        ? accent
+        : (isGlass
+            ? DesktopTokens.contentCardBorder(context)
+            : DesktopTokens.hairline(context));
+    final fillColor = isGlass
+        ? (selected
+            ? accent.withValues(alpha: isDark ? 0.24 : 0.14)
+            : DesktopTokens.contentCardSurface(context))
+        : (selected ? DesktopTokens.selectedWash(context) : Colors.transparent);
     final textColor = selected
         ? accent
         : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.82);
@@ -457,23 +490,21 @@ class _TagChip extends StatelessWidget {
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           child: Material(
-            color: selected
-                ? DesktopTokens.selectedWash(context)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            color: fillColor,
+            borderRadius: radius,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
               hoverColor: DesktopTokens.hover(context),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: radius,
               child: Container(
                 constraints: const BoxConstraints(minHeight: 28),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isGlass ? 12 : 10,
                   vertical: 4,
                 ),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: radius,
                   border: Border.all(color: borderColor),
                 ),
                 child: Row(
@@ -516,14 +547,22 @@ class _TodoGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 14 : 8);
     return Material(
-      color: DesktopTokens.elevatedSurface(context),
-      borderRadius: BorderRadius.circular(8),
+      color: isGlass
+          ? DesktopTokens.contentCardSurface(context)
+          : DesktopTokens.elevatedSurface(context),
+      borderRadius: radius,
       clipBehavior: Clip.antiAlias,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: DesktopTokens.hairline(context)),
+          borderRadius: radius,
+          border: Border.all(
+            color: isGlass
+                ? DesktopTokens.contentCardBorder(context)
+                : DesktopTokens.hairline(context),
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -660,6 +699,8 @@ class _TodoCheckbox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
     return Tooltip(
       message: checked ? '标记为未完成' : '标记为完成',
       waitDuration: const Duration(milliseconds: 450),
@@ -671,18 +712,19 @@ class _TodoCheckbox extends StatelessWidget {
           cursor: SystemMouseCursors.click,
           child: InkWell(
             onTap: onTap,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: radius,
             child: Container(
               width: 18,
               height: 18,
               margin: const EdgeInsets.only(top: 2),
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: radius,
                 border: Border.all(
                   color: checked ? accent : DesktopTokens.hairline(context),
+                  width: isGlass ? 1.4 : 1.0,
                 ),
                 color: checked
-                    ? DesktopTokens.selectedWash(context)
+                    ? (isGlass ? accent : DesktopTokens.selectedWash(context))
                     : Colors.transparent,
               ),
               child: checked
@@ -690,7 +732,7 @@ class _TodoCheckbox extends StatelessWidget {
                       child: SettingsIcon(
                         SettingsGlyph.check,
                         size: 12,
-                        color: accent,
+                        color: isGlass ? Colors.white : accent,
                       ),
                     )
                   : null,

@@ -6,6 +6,7 @@ import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/webdav_config.dart';
 import 'package:inkpaper/models/webdav_transfer_result.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_remote_trash_section.dart';
 import 'package:inkpaper/services/webdav_folder_sync.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -733,14 +734,10 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     final failed = !result.success;
     final theme = Theme.of(context);
     final statusColor = failed
-        ? (theme.brightness == Brightness.dark
-            ? const Color(0xFFE08A78)
-            : const Color(0xFFB4533F))
+        ? SettingsPalette.danger(context)
         : ((result.rateLimited || result.errors > 0)
             ? const Color(0xFFB07A2A)
-            : (theme.brightness == Brightness.dark
-                ? const Color(0xFF4FB394)
-                : AppTheme.primaryColor));
+            : SettingsPalette.accent(context));
     final statusText = failed
         ? '失败'
         : (result.rateLimited ? '限流暂停' : (result.errors > 0 ? '部分完成' : '成功'));
@@ -785,6 +782,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
       detail.write(' · 错误 ${result.errors}');
     }
 
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
     return Padding(
       padding: const EdgeInsets.only(top: SettingsMetrics.sectionGap),
       child: Padding(
@@ -792,8 +790,11 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
         child: Container(
           padding: const EdgeInsets.fromLTRB(13, 11, 12, 12),
           decoration: BoxDecoration(
-            color: statusColor.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(2),
+            color: statusColor.withValues(alpha: isGlass ? 0.08 : 0.05),
+            borderRadius: BorderRadius.circular(isGlass ? 12 : 2),
+            border: isGlass
+                ? Border.all(color: statusColor.withValues(alpha: 0.18))
+                : null,
           ),
           child: IntrinsicHeight(
             child: Row(
@@ -1347,8 +1348,7 @@ class _WebDavSettingsScreenState extends State<WebDavSettingsScreen> {
     final secondaryColor = isDarkMode
         ? AppTheme.darkTextSecondaryColor
         : AppTheme.textSecondaryColor;
-    final primaryColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final primaryColor = SettingsPalette.accent(context);
 
     showDialog(
       context: context,
@@ -1851,8 +1851,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
     final backgroundColor = isDarkMode ? AppTheme.darkCardColor : Colors.white;
     final textColor =
         isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
-    final primaryColor =
-        isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
+    final primaryColor = SettingsPalette.accent(context);
     final secondaryColor = isDarkMode
         ? AppTheme.darkTextSecondaryColor
         : AppTheme.textSecondaryColor;

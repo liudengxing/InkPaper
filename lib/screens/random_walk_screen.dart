@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/services/random_walk_index.dart';
@@ -427,45 +428,71 @@ class _RandomWalkScreenState extends State<RandomWalkScreen> {
               ],
             ),
       body: widget.embedded
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  height: 44,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: DesktopTokens.paperSurface(context),
-                    border: Border(
-                      bottom: BorderSide(
-                        color: DesktopTokens.hairline(context),
+          ? Builder(
+              builder: (context) {
+                final isGlass = DesktopTokens.isLiquidGlass(context);
+                final toolbarActions = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    DesktopPaperIconButton(
+                      tooltip: l10n.randomWalkBack,
+                      glyph: SettingsGlyph.chevronLeft,
+                      size: 30,
+                      iconSize: 16,
+                      onTap: _busy || _path.length < 2 ? null : _back,
+                    ),
+                    const SizedBox(width: 4),
+                    DesktopPaperIconButton(
+                      tooltip: l10n.randomWalkJump,
+                      glyph: SettingsGlyph.shuffle,
+                      size: 30,
+                      iconSize: 16,
+                      onTap: _busy || _loading || _failed || !canJump
+                          ? null
+                          : _jump,
+                    ),
+                  ],
+                );
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      height: 44,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        color: isGlass
+                            ? Colors.transparent
+                            : DesktopTokens.paperSurface(context),
+                        border: Border(
+                          bottom: BorderSide(
+                            color: DesktopTokens.hairline(context),
+                          ),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          if (isGlass)
+                            LiquidGlassRefractionPill(
+                              borderRadius: 999,
+                              enableStretch: false,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 2,
+                                ),
+                                child: toolbarActions,
+                              ),
+                            )
+                          else
+                            toolbarActions,
+                        ],
                       ),
                     ),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      DesktopPaperIconButton(
-                        tooltip: l10n.randomWalkBack,
-                        glyph: SettingsGlyph.chevronLeft,
-                        size: 30,
-                        iconSize: 16,
-                        onTap: _busy || _path.length < 2 ? null : _back,
-                      ),
-                      const SizedBox(width: 6),
-                      DesktopPaperIconButton(
-                        tooltip: l10n.randomWalkJump,
-                        glyph: SettingsGlyph.shuffle,
-                        size: 30,
-                        iconSize: 16,
-                        onTap: _busy || _loading || _failed || !canJump
-                            ? null
-                            : _jump,
-                      ),
-                    ],
-                  ),
-                ),
-                Expanded(child: walkBody),
-              ],
+                    Expanded(child: walkBody),
+                  ],
+                );
+              },
             )
           : walkBody,
     );

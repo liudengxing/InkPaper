@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
-import 'package:inkpaper/screens/desktop/desktop_style.dart';
 
 /// Windows 11 原生 DWM 桌面透视材质（Mica / Acrylic）桥接服务。
 ///

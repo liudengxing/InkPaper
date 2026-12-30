@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
 import 'package:inkpaper/models/sidebar_config.dart';
 import 'package:inkpaper/providers/app_provider.dart';
-import 'package:inkpaper/themes/app_theme.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 import 'package:inkpaper/widgets/settings_kit.dart';
 import 'package:provider/provider.dart';
@@ -198,7 +197,7 @@ class _SidebarCustomizationScreenState
           ),
           duration: const Duration(seconds: 2),
           behavior: SnackBarBehavior.floating,
-          backgroundColor: AppTheme.primaryColor,
+          backgroundColor: SettingsPalette.accent(context),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),

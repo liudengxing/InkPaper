@@ -490,35 +490,45 @@ class _ConflictHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: Row(
-        children: [
-          Text('同步冲突', style: DesktopText.title(context)),
-          const SizedBox(width: 8),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-            decoration: BoxDecoration(
-              color: DesktopTokens.warning(context).withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              '$count 待处理',
-              style: DesktopText.meta(context).copyWith(
-                color: DesktopTokens.warning(context),
-                fontWeight: FontWeight.w600,
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: isGlass
+              ? const EdgeInsets.fromLTRB(18, 14, 16, 10)
+              : const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Row(
+            children: [
+              Text('同步冲突', style: DesktopText.title(context)),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                decoration: BoxDecoration(
+                  color: DesktopTokens.warning(context).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(isGlass ? 999 : 6),
+                ),
+                child: Text(
+                  '$count 待处理',
+                  style: DesktopText.meta(context).copyWith(
+                    color: DesktopTokens.warning(context),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-            ),
+              const Spacer(),
+              if (onRefresh != null)
+                DesktopPaperIconButton(
+                  tooltip: '重新读取冲突日志',
+                  glyph: SettingsGlyph.refresh,
+                  onTap: onRefresh,
+                ),
+            ],
           ),
-          const Spacer(),
-          if (onRefresh != null)
-            DesktopPaperIconButton(
-              tooltip: '重新读取冲突日志',
-              glyph: SettingsGlyph.refresh,
-              onTap: onRefresh,
-            ),
-        ],
-      ),
+        ),
+        if (isGlass) DesktopTokens.hairlineDivider(context),
+      ],
     );
   }
 }
@@ -820,10 +830,16 @@ class _DiffPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: DesktopTokens.hairline(context)),
+        color: isGlass ? DesktopTokens.contentCardSurface(context) : null,
+        borderRadius: BorderRadius.circular(isGlass ? 14 : 10),
+        border: Border.all(
+          color: isGlass
+              ? DesktopTokens.contentCardBorder(context)
+              : DesktopTokens.hairline(context),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1099,6 +1115,11 @@ class _MergeEditor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 12 : 8);
+    final borderColor = isGlass
+        ? DesktopTokens.contentCardBorder(context)
+        : DesktopTokens.hairline(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1110,20 +1131,22 @@ class _MergeEditor extends StatelessWidget {
           maxLines: 12,
           style: DesktopText.body(context),
           decoration: InputDecoration(
-            filled: false,
+            filled: isGlass,
+            fillColor:
+                isGlass ? DesktopTokens.contentCardSurface(context) : null,
             hoverColor: Colors.transparent,
             hintText: '在此整理合并后的正文，保存后写回本机笔记',
             hintStyle: DesktopText.rowSnippet(context),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: DesktopTokens.hairline(context)),
+              borderRadius: radius,
+              borderSide: BorderSide(color: borderColor),
             ),
             enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: DesktopTokens.hairline(context)),
+              borderRadius: radius,
+              borderSide: BorderSide(color: borderColor),
             ),
             focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: radius,
               borderSide: BorderSide(
                 color: DesktopTokens.accent(context),
                 width: 1.2,
@@ -1198,9 +1221,16 @@ class _DecisionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onTap != null;
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 999 : 6);
     final foreground = !enabled
         ? DesktopTokens.faint(context)
         : (primary ? DesktopTokens.onAccent(context) : accent);
+    final bgColor = primary && enabled
+        ? accent
+        : (isGlass && enabled
+            ? DesktopTokens.contentCardSurface(context)
+            : Colors.transparent);
     return Tooltip(
       message: tooltip,
       waitDuration: const Duration(milliseconds: 450),
@@ -1209,8 +1239,13 @@ class _DecisionButton extends StatelessWidget {
         enabled: enabled,
         label: tooltip,
         child: Material(
-          color: primary && enabled ? accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
+          color: bgColor,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: isGlass && !primary && enabled
+                ? BorderSide(color: DesktopTokens.contentCardBorder(context))
+                : BorderSide.none,
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -1218,7 +1253,10 @@ class _DecisionButton extends StatelessWidget {
                 ? accent.withValues(alpha: 0.85)
                 : DesktopTokens.hover(context),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: EdgeInsets.symmetric(
+                horizontal: isGlass ? 16 : 14,
+                vertical: 8,
+              ),
               child: Text(
                 label,
                 style: DesktopText.navItem(context, selected: primary)

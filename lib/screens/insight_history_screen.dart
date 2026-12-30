@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
+import 'package:inkpaper/screens/desktop/shell/desktop_pushed_route_frame.dart';
 import 'package:inkpaper/services/database_service.dart';
 import 'package:inkpaper/services/insight_history_service.dart';
 import 'package:inkpaper/themes/app_theme.dart';
@@ -50,7 +53,12 @@ class _InsightHistoryScreenState extends State<InsightHistoryScreen> {
   Future<void> _open(InsightReportEntry entry) async {
     final deleted = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
-        builder: (_) => InsightReportScreen(entryId: entry.id),
+        builder: (_) => PlatformCapabilities.isDesktop
+            ? DesktopPushedRouteFrame(
+                title: entry.title.isEmpty ? entry.lensName : entry.title,
+                child: InsightReportScreen(entryId: entry.id),
+              )
+            : InsightReportScreen(entryId: entry.id),
       ),
     );
     if (deleted ?? false) {
@@ -61,8 +69,12 @@ class _InsightHistoryScreenState extends State<InsightHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final backgroundColor = isGlass
+        ? Colors.transparent
+        : (isDarkMode
+            ? AppTheme.darkBackgroundColor
+            : AppTheme.backgroundColor);
     final textColor =
         isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
     return Scaffold(
@@ -157,12 +169,24 @@ class _HistoryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
     final muted = theme.colorScheme.onSurfaceVariant;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: isDark ? AppTheme.darkCardColor : Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        boxShadow: isDark
+        color: isGlass
+            ? (isDark
+                ? DesktopDarkLiquidGlassTokens.contentCardSurface
+                : DesktopLiquidGlassTokens.contentCardSurface)
+            : (isDark ? AppTheme.darkCardColor : Colors.white),
+        borderRadius: BorderRadius.circular(isGlass ? 14 : 12),
+        border: isGlass
+            ? Border.all(
+                color: isDark
+                    ? DesktopDarkLiquidGlassTokens.contentCardBorder
+                    : DesktopLiquidGlassTokens.contentCardBorder,
+              )
+            : null,
+        boxShadow: (isDark || isGlass)
             ? const []
             : [
                 BoxShadow(
@@ -306,8 +330,12 @@ class _InsightReportScreenState extends State<InsightReportScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDarkMode = theme.brightness == Brightness.dark;
-    final backgroundColor =
-        isDarkMode ? AppTheme.darkBackgroundColor : AppTheme.backgroundColor;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final backgroundColor = isGlass
+        ? Colors.transparent
+        : (isDarkMode
+            ? AppTheme.darkBackgroundColor
+            : AppTheme.backgroundColor);
     final textColor =
         isDarkMode ? AppTheme.darkTextPrimaryColor : AppTheme.textPrimaryColor;
     final iconColor =

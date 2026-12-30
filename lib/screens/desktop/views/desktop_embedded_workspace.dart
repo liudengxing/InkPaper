@@ -65,15 +65,16 @@ class DesktopEmbeddedWorkspace extends StatelessWidget {
             ),
           );
 
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     return ColoredBox(
-      color: DesktopTokens.isLiquidGlass(context)
-          ? Colors.transparent
-          : DesktopTokens.paperSurface(context),
+      color: isGlass ? Colors.transparent : DesktopTokens.paperSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+            padding: isGlass
+                ? const EdgeInsets.fromLTRB(18, 12, 16, 10)
+                : const EdgeInsets.fromLTRB(12, 10, 12, 8),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[

@@ -24,6 +24,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/widgets/settings_desktop_scope.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
 
@@ -88,10 +89,14 @@ class SettingsPalette {
           ? Theme.of(context).colorScheme.secondary
           : Theme.of(context).colorScheme.primary;
 
-  static Color onAccent(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-          ? const Color(0xFF0E1512)
-          : Colors.white;
+  static Color onAccent(BuildContext context) {
+    if (DesktopPaperSkinScope.isLiquidGlass(context)) {
+      return Colors.white;
+    }
+    return Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF0E1512)
+        : Colors.white;
+  }
 
   /// 全应用唯一危险语义色（删除、卸载、不可逆操作）。
   static Color danger(BuildContext context) =>
@@ -187,6 +192,8 @@ Future<bool?> showSettingsConfirmDialog(
   final isZh = Localizations.localeOf(context).languageCode == 'zh';
   final okText = confirmLabel ?? (isZh ? '确定' : 'Confirm');
   final cancelText = cancelLabel ?? (isZh ? '取消' : 'Cancel');
+  final inheritedSkin = DesktopPaperSkinScope.of(context);
+  final inheritedGlass = inheritedSkin == DesktopPaperSkin.liquidGlass;
   return showDialog<bool>(
     context: context,
     builder: (dialogContext) {
@@ -195,7 +202,7 @@ Future<bool?> showSettingsConfirmDialog(
           : SettingsPalette.accent(dialogContext);
       final onButton =
           destructive ? Colors.white : SettingsPalette.onAccent(dialogContext);
-      return SettingsDialog(
+      final dialog = SettingsDialog(
         title: title,
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -235,7 +242,9 @@ Future<bool?> showSettingsConfirmDialog(
                     foregroundColor: onButton,
                     elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(
+                        inheritedGlass ? 999 : 10,
+                      ),
                     ),
                   ),
                   child: Text(okText),
@@ -243,6 +252,19 @@ Future<bool?> showSettingsConfirmDialog(
               ],
             ),
           ],
+        ),
+      );
+      if (DesktopPaperSkinScope.of(dialogContext) == inheritedSkin) {
+        return dialog;
+      }
+      final baseTheme = Theme.of(dialogContext);
+      return DesktopPaperSkinScope(
+        skin: inheritedSkin,
+        child: Theme(
+          data: inheritedGlass
+              ? DesktopLiquidGlassTheme.apply(baseTheme)
+              : baseTheme,
+          child: dialog,
         ),
       );
     },
@@ -263,6 +285,17 @@ class _SettingsDialogFirstChild extends InheritedWidget {
       false;
 }
 
+class _InSettingsDialogScope extends InheritedWidget {
+  const _InSettingsDialogScope({required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_InSettingsDialogScope>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(covariant _InSettingsDialogScope oldWidget) => false;
+}
+
 class SettingsDialog extends StatelessWidget {
   const SettingsDialog({
     required this.title,
@@ -281,15 +314,9 @@ class SettingsDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Dialog(
-      backgroundColor: colors.surface,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      insetPadding: const EdgeInsets.all(SettingsMetrics.dialogInset),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(SettingsMetrics.dialogRadius),
-        side: BorderSide(color: colors.onSurface.withValues(alpha: 0.08)),
-      ),
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final body = _InSettingsDialogScope(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
           maxWidth: SettingsMetrics.dialogMaxWidth,
@@ -345,6 +372,32 @@ class SettingsDialog extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (isGlass) {
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: const EdgeInsets.all(SettingsMetrics.dialogInset),
+        child: LiquidGlassSurface(
+          tintColor: isDark ? const Color(0xD2181B24) : const Color(0xD6FFFFFF),
+          shadows: isDark
+              ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+              : DesktopLiquidGlassTokens.floatingPillShadow,
+          child: body,
+        ),
+      );
+    }
+    return Dialog(
+      backgroundColor: colors.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.all(SettingsMetrics.dialogInset),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(SettingsMetrics.dialogRadius),
+        side: BorderSide(color: colors.onSurface.withValues(alpha: 0.08)),
+      ),
+      child: body,
     );
   }
 }
@@ -624,7 +677,9 @@ class SettingsScaffold extends StatelessWidget {
     final colors = theme.colorScheme;
     final transparentBg =
         SettingsDesktopScope.maybeOf(context)?.transparentBackground ?? false;
-    final surface = transparentBg ? Colors.transparent : colors.surface;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final surface =
+        (transparentBg || isGlass) ? Colors.transparent : colors.surface;
     final canPop = Navigator.of(context).canPop();
     final wantsBack = showBack ?? canPop;
     final bodyPadding = EdgeInsets.fromLTRB(
@@ -638,19 +693,37 @@ class SettingsScaffold extends StatelessWidget {
       children: children,
     );
 
-    return ColoredBox(
-      color: surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(28, isGlass ? 18 : 20, 20, isGlass ? 12 : 8),
+      child: Row(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(28, 20, 20, 8),
-            child: Row(
-              children: [
-                if (wantsBack)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: IconButton(
+          if (wantsBack)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: isGlass
+                  ? LiquidGlassRefractionPill(
+                      borderRadius: 999,
+                      enableStretch: false,
+                      child: IconButton(
+                        key: const ValueKey('desktop-settings-back'),
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).backButtonTooltip,
+                        onPressed: () => Navigator.of(context).maybePop(),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 32,
+                          height: 32,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        icon: SettingsIcon(
+                          SettingsGlyph.chevronLeft,
+                          size: 18,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    )
+                  : IconButton(
                       key: const ValueKey('desktop-settings-back'),
                       tooltip: MaterialLocalizations.of(
                         context,
@@ -667,29 +740,46 @@ class SettingsScaffold extends StatelessWidget {
                         color: colors.onSurface,
                       ),
                     ),
-                  ),
-                if (leading != null) leading!,
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w600,
-                        height: 1.25,
-                        letterSpacing: 0.2,
-                        color: colors.onSurface,
-                      ),
-                    ),
-                  ),
+            ),
+          if (leading != null) leading!,
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  height: 1.25,
+                  letterSpacing: 0.2,
+                  color: colors.onSurface,
                 ),
-                ...?actions,
-              ],
+              ),
             ),
           ),
+          ...?actions,
+        ],
+      ),
+    );
+
+    return ColoredBox(
+      color: surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (isGlass)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: SettingsPalette.divider(context)),
+                ),
+              ),
+              child: header,
+            )
+          else
+            header,
           Expanded(
             child: Align(
               alignment: Alignment.topLeft,
@@ -805,11 +895,17 @@ class SettingsSection extends StatelessWidget {
     }
 
     final title = this.title;
+    final inDialog = _InSettingsDialogScope.of(context);
+    final useGlassGroup = DesktopPaperSkinScope.isLiquidGlass(context) &&
+        SettingsDesktopScope.maybeOf(context) != null &&
+        !inDialog &&
+        rows.isNotEmpty;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final topGap = (title == null &&
             trailing == null &&
             _SettingsDialogFirstChild.of(context))
         ? 0.0
-        : SettingsMetrics.sectionGap;
+        : (useGlassGroup ? 20.0 : SettingsMetrics.sectionGap);
     return Padding(
       padding: EdgeInsets.only(top: topGap),
       child: Column(
@@ -817,11 +913,11 @@ class SettingsSection extends StatelessWidget {
         children: [
           if (title != null || trailing != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(
-                4,
+              padding: EdgeInsets.fromLTRB(
+                useGlassGroup ? 12 : 4,
                 0,
-                4,
-                SettingsMetrics.titleToFirstRow,
+                useGlassGroup ? 12 : 4,
+                useGlassGroup ? 7 : SettingsMetrics.titleToFirstRow,
               ),
               child: Row(
                 children: [
@@ -850,7 +946,44 @@ class SettingsSection extends StatelessWidget {
                 ],
               ),
             ),
-          ...rows,
+          if (useGlassGroup)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: isDark
+                    ? DesktopDarkLiquidGlassTokens.contentCardSurface
+                    : DesktopLiquidGlassTokens.contentCardSurface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isDark
+                      ? DesktopDarkLiquidGlassTokens.contentCardBorder
+                      : DesktopLiquidGlassTokens.contentCardBorder,
+                ),
+                boxShadow: isDark
+                    ? const <BoxShadow>[]
+                    : const <BoxShadow>[
+                        BoxShadow(
+                          color: Color(0x0A0F172A),
+                          blurRadius: 10,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: divided ? 10 : 14,
+                    vertical: divided ? 2 : 12,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: rows,
+                  ),
+                ),
+              ),
+            )
+          else
+            ...rows,
         ],
       ),
     );
@@ -1352,6 +1485,7 @@ class SettingsSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
     return Transform.scale(
       scale: 0.8,
       alignment: AlignmentDirectional.centerEnd,
@@ -1360,13 +1494,18 @@ class SettingsSwitch extends StatelessWidget {
         value: value,
         onChanged: onChanged,
         materialTapTargetSize: MaterialTapTargetSize.padded,
-        thumbColor: const WidgetStatePropertyAll(Color(0xFFFFFDF8)),
+        thumbColor: WidgetStatePropertyAll(
+          isGlass ? Colors.white : const Color(0xFFFFFDF8),
+        ),
         thumbIcon: const WidgetStatePropertyAll(Icon(null)),
         trackColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
+            if (isGlass) {
+              return SettingsPalette.accent(context);
+            }
             return isDark ? const Color(0xFF4FB394) : colors.primary;
           }
-          return colors.onSurface.withValues(alpha: 0.14);
+          return colors.onSurface.withValues(alpha: isGlass ? 0.16 : 0.14);
         }),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
@@ -1399,13 +1538,17 @@ class SettingsInfo extends StatelessWidget {
             : const Color(0xFFB4533F))
         : SettingsPalette.accent(context);
 
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
       child: Container(
         padding: const EdgeInsets.fromLTRB(13, 10, 12, 10),
         decoration: BoxDecoration(
-          color: accent.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(2),
+          color: accent.withValues(alpha: isGlass ? 0.08 : 0.05),
+          borderRadius: BorderRadius.circular(isGlass ? 10 : 2),
+          border: isGlass
+              ? Border.all(color: accent.withValues(alpha: 0.16))
+              : null,
         ),
         child: IntrinsicHeight(
           child: Row(
@@ -1470,12 +1613,18 @@ class SettingsField extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final borderColor = colors.onSurface.withValues(alpha: 0.12);
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final borderColor = isGlass
+        ? (isDark
+            ? DesktopDarkLiquidGlassTokens.contentCardBorder
+            : DesktopLiquidGlassTokens.contentCardBorder)
+        : colors.onSurface.withValues(alpha: 0.12);
     final accent = SettingsPalette.accent(context);
 
     OutlineInputBorder border(Color color, [double width = 1]) =>
         OutlineInputBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(isGlass ? 12 : 10),
           borderSide: BorderSide(color: color, width: width),
         );
 
@@ -1541,7 +1690,9 @@ class SettingsField extends StatelessWidget {
                   vertical: 13,
                 ),
                 filled: true,
-                fillColor: colors.onSurface.withValues(alpha: 0.022),
+                fillColor: isGlass
+                    ? Colors.white.withValues(alpha: isDark ? 0.08 : 0.72)
+                    : colors.onSurface.withValues(alpha: 0.022),
                 border: border(borderColor),
                 enabledBorder: border(borderColor),
                 focusedBorder: border(accent, 1.2),
@@ -1593,13 +1744,15 @@ class SettingsPrimaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = SettingsPalette.accent(context);
     final onAccent = SettingsPalette.onAccent(context);
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final radius = BorderRadius.circular(isGlass ? 12 : 10);
     final disabled = onPressed == null || busy;
     return SizedBox(
       height: 48,
       child: Material(
         color: (color ?? accent).withValues(alpha: disabled ? 0.35 : 1),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: radius,
           side: bordered && color == null && !disabled
               ? BorderSide(color: accent.withValues(alpha: 0.12))
               : BorderSide.none,
@@ -1607,7 +1760,7 @@ class SettingsPrimaryButton extends StatelessWidget {
         child: InkWell(
           onTap: disabled ? null : onPressed,
           customBorder: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: radius,
           ),
           child: Center(
             child: Row(
@@ -1678,27 +1831,36 @@ class SettingsSecondaryButton extends StatelessWidget {
             : const Color(0xFFB4533F))
         : colors.onSurface.withValues(alpha: 0.82);
     final disabled = onPressed == null || busy;
+    final isGlass = DesktopPaperSkinScope.isLiquidGlass(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final radius = BorderRadius.circular(isGlass ? 12 : 10);
 
     return SizedBox(
       height: dense ? 40 : 44,
       child: Material(
         color: Colors.transparent,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: radius,
         child: InkWell(
           onTap: disabled ? null : onPressed,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: radius,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              color: dense && !disabled
-                  ? colors.onSurface.withValues(alpha: 0.035)
-                  : null,
+              borderRadius: radius,
+              color: isGlass && !disabled
+                  ? Colors.white.withValues(alpha: isDark ? 0.10 : 0.68)
+                  : (dense && !disabled
+                      ? colors.onSurface.withValues(alpha: 0.035)
+                      : null),
               border: Border.all(
                 color: disabled
                     ? colors.onSurface.withValues(alpha: 0.06)
-                    : dense
-                        ? colors.onSurface.withValues(alpha: 0.16)
-                        : colors.onSurface.withValues(alpha: 0.14),
+                    : isGlass
+                        ? (isDark
+                            ? Colors.white.withValues(alpha: 0.18)
+                            : const Color(0x1E0F172A))
+                        : (dense
+                            ? colors.onSurface.withValues(alpha: 0.16)
+                            : colors.onSurface.withValues(alpha: 0.14)),
               ),
             ),
             child: Padding(

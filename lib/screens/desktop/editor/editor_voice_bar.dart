@@ -130,7 +130,6 @@ class EditorVoiceBar extends StatelessWidget {
     final kind = _kind;
     final scheme = Theme.of(context).colorScheme;
     final isGlass = DesktopTokens.isLiquidGlass(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -150,10 +149,9 @@ class EditorVoiceBar extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: width),
         child: LiquidGlassSurface(
           borderRadius: 16,
-          tintColor: isDark ? const Color(0xC4181E27) : const Color(0xCCFFFFFF),
-          shadows: isDark
-              ? DesktopDarkLiquidGlassTokens.floatingPillShadow
-              : DesktopLiquidGlassTokens.floatingPillShadow,
+          enableBevelLensing: true,
+          tintColor: DesktopTokens.elevatedSurface(context),
+          shadows: DesktopTokens.elevatedShadow(context),
           padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
           child: Material(
             type: MaterialType.transparency,

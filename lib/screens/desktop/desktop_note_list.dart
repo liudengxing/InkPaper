@@ -212,11 +212,112 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
   @override
   Widget build(BuildContext context) {
     final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasBatch = widget.multiSelectIds.isNotEmpty &&
         widget.onBatchDelete != null &&
         widget.onClearMultiSelect != null;
+
+    if (isGlass) {
+      // iOS 26 / macOS Tahoe：顶部标题与筛选操作以悬浮液态玻璃胶囊压在全高滚动列表上方，
+      // 滚动笔记卡片时卡片直接从玻璃底下穿过并产生真实 Vibrancy 模糊与边缘折射透镜感。
+      final filterExtra = _shouldShowFilters
+          ? (widget.onFilterChanged != null ? 86.0 : 48.0)
+          : 0.0;
+      final statusExtra = widget.statusMessage != null ? 28.0 : 0.0;
+      final topInset = 64.0 + filterExtra + statusExtra;
+      final headerTint =
+          isDark ? const Color(0x5A171922) : const Color(0x4CFFFFFF);
+
+      return ColoredBox(
+        color: Colors.transparent,
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Positioned.fill(
+              child: _buildList(
+                context,
+                topInset: topInset,
+                bottomInset: hasBatch ? 68 : 22,
+              ),
+            ),
+            Positioned(
+              top: 8,
+              left: 8,
+              right: 8,
+              child: LiquidGlassSurface(
+                borderRadius: 18,
+                blurSigma: 16,
+                enableBevelLensing: true,
+                specularIntensity: 1.18,
+                tintColor: headerTint,
+                shadows: isDark
+                    ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                    : DesktopLiquidGlassTokens.floatingPillShadow,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    _buildHeader(context, floatingGlass: true),
+                    ClipRect(
+                      child: AnimatedAlign(
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        heightFactor: _shouldShowFilters ? 1.0 : 0.0,
+                        child: IgnorePointer(
+                          ignoring: !_shouldShowFilters,
+                          child: ExcludeSemantics(
+                            excluding: !_shouldShowFilters,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                _buildSearchField(context),
+                                if (widget.onFilterChanged != null)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      10,
+                                      0,
+                                      10,
+                                      8,
+                                    ),
+                                    child: DesktopFilterBar(
+                                      filter: widget.filter,
+                                      onChanged: widget.onFilterChanged!,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (widget.statusMessage != null) _buildStatusRow(context),
+                  ],
+                ),
+              ),
+            ),
+            if (hasBatch)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 8,
+                child: DesktopBatchActionBar(
+                  selectedIds: widget.multiSelectIds,
+                  totalCount: widget.totalCount,
+                  onAddTags: widget.onBatchAddTags ?? (_) {},
+                  onPin: widget.onBatchPin ?? (_) {},
+                  onExportMarkdown: widget.onBatchExportMarkdown ?? (_) {},
+                  onDelete: widget.onBatchDelete!,
+                  onClearSelection: widget.onClearMultiSelect!,
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
     return ColoredBox(
-      color: isGlass ? Colors.transparent : DesktopTokens.listSurface(context),
+      color: DesktopTokens.listSurface(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -280,10 +381,12 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     );
   }
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, {bool floatingGlass = false}) {
     final count = widget.totalCount;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 10, 8),
+      padding: floatingGlass
+          ? const EdgeInsets.fromLTRB(12, 8, 8, 8)
+          : const EdgeInsets.fromLTRB(12, 12, 10, 8),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isCompactHeader = constraints.maxWidth < 224;
@@ -447,7 +550,11 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     );
   }
 
-  Widget _buildList(BuildContext context) {
+  Widget _buildList(
+    BuildContext context, {
+    double topInset = 10,
+    double bottomInset = 10,
+  }) {
     if (widget.notes.isEmpty) {
       if (widget.loading || widget.searching) {
         return Center(
@@ -469,7 +576,12 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     final showFooter = widget.hasMore || widget.loading || widget.searching;
     final listView = ListView.builder(
       controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(10, 10, 10, isGlass ? 18 : 10),
+      padding: EdgeInsets.fromLTRB(
+        10,
+        topInset,
+        10,
+        isGlass ? bottomInset : 10,
+      ),
       itemCount: items.length + (showFooter ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= items.length) {
@@ -531,7 +643,7 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
                   Colors.transparent,
                 ],
           stops: showTopFade
-              ? const <double>[0.0, 0.055, 0.94, 1.0]
+              ? const <double>[0.0, 0.018, 0.94, 1.0]
               : const <double>[0.0, 0.94, 1.0],
         ).createShader(bounds),
         blendMode: BlendMode.dstIn,
@@ -813,24 +925,12 @@ class _NoteListTileState extends State<_NoteListTile> {
             colors: highlighted
                 ? (isDark
                     ? <Color>[
-                        Color.alphaBlend(
-                          accent.withValues(alpha: 0.24),
-                          const Color(0xD8222C3C),
-                        ),
-                        Color.alphaBlend(
-                          accent.withValues(alpha: 0.16),
-                          const Color(0xC21A2230),
-                        ),
+                        Colors.white.withValues(alpha: 0.20),
+                        Colors.white.withValues(alpha: 0.11),
                       ]
                     : <Color>[
-                        Color.alphaBlend(
-                          accent.withValues(alpha: 0.11),
-                          Colors.white.withValues(alpha: 0.96),
-                        ),
-                        Color.alphaBlend(
-                          accent.withValues(alpha: 0.15),
-                          Colors.white.withValues(alpha: 0.78),
-                        ),
+                        Colors.white.withValues(alpha: 0.98),
+                        Colors.white.withValues(alpha: 0.86),
                       ])
                 : (isDark
                     ? <Color>[
@@ -838,8 +938,8 @@ class _NoteListTileState extends State<_NoteListTile> {
                         Colors.white.withValues(alpha: _hovered ? 0.07 : 0.04),
                       ]
                     : <Color>[
-                        Colors.white.withValues(alpha: _hovered ? 0.96 : 0.90),
-                        Colors.white.withValues(alpha: _hovered ? 0.84 : 0.72),
+                        Colors.white.withValues(alpha: _hovered ? 0.94 : 0.84),
+                        Colors.white.withValues(alpha: _hovered ? 0.80 : 0.66),
                       ]),
           )
         : null;
@@ -1000,7 +1100,9 @@ class _NoteListTileState extends State<_NoteListTile> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: DesktopText.rowMeta(context).copyWith(
-                              color: accent,
+                              color: isGlass
+                                  ? DesktopTokens.inkSecondary(context)
+                                  : accent,
                               fontWeight: FontWeight.w500,
                             ),
                           ),

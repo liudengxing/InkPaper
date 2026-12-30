@@ -305,7 +305,6 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
     final surface = DesktopTokens.elevatedSurface(context);
     final hairline = DesktopTokens.hairline(context);
     final isGlass = DesktopTokens.isLiquidGlass(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final shadow =
         Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.12);
     // 非受控（自己持有焦点）用内部下标；受控模式完全跟随宿主的 selectedIndex。
@@ -343,11 +342,9 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
             ),
             child: LiquidGlassSurface(
               borderRadius: 14,
-              tintColor:
-                  isDark ? const Color(0xC8181E27) : const Color(0xD2FFFFFF),
-              shadows: isDark
-                  ? DesktopDarkLiquidGlassTokens.floatingPillShadow
-                  : DesktopLiquidGlassTokens.floatingPillShadow,
+              enableBevelLensing: true,
+              tintColor: DesktopTokens.elevatedSurface(context),
+              shadows: DesktopTokens.elevatedShadow(context),
               child: Material(
                 type: MaterialType.transparency,
                 child: listContent,

@@ -649,11 +649,10 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
               constraints: const BoxConstraints(maxWidth: 560, maxHeight: 420),
               child: isGlass
                   ? LiquidGlassSurface(
-                      borderRadius: DesktopLiquidGlassTokens.modalRadius,
-                      blurSigma: 30,
+                      blurSigma: 22,
+                      enableBevelLensing: true,
                       tintColor: DesktopTokens.elevatedSurface(context),
-                      specularIntensity: 1.15,
-                      borderWidth: 1.25,
+                      specularIntensity: 1.2,
                       shadows: DesktopTokens.elevatedShadow(context),
                       child: paletteBody,
                     )

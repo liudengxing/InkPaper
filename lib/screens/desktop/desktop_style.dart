@@ -102,10 +102,22 @@ class DesktopTokens {
         : const Color(0xFFE5E7EB);
   }
 
-  static Color accent(BuildContext context) => SettingsPalette.accent(context);
+  static Color accent(BuildContext context) {
+    if (isLiquidGlass(context)) {
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      return dark
+          ? DesktopDarkLiquidGlassTokens.systemAccent
+          : DesktopLiquidGlassTokens.systemAccent;
+    }
+    return SettingsPalette.accent(context);
+  }
 
-  static Color onAccent(BuildContext context) =>
-      SettingsPalette.onAccent(context);
+  static Color onAccent(BuildContext context) {
+    if (isLiquidGlass(context)) {
+      return Colors.white;
+    }
+    return SettingsPalette.onAccent(context);
+  }
 
   static Color icon(BuildContext context) => SettingsPalette.icon(context);
 
@@ -245,37 +257,33 @@ class DesktopTokens {
     ];
   }
 
-  /// 选中极浅底（导航项 / 选中笔记卡片）：浅色 accent 7%，液态玻璃 13%/18%，深色 accent 11%。
+  /// 选中极浅底（导航项 / 选中笔记卡片）：素白/暖纸用 accent 7%；液态玻璃用纯净 iOS 晶白/烟熏抬升，无绿色染色。
   static Color selectedWash(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (isLiquidGlass(context)) {
-      return dark
-          ? Color.alphaBlend(
-              accent(context).withValues(alpha: 0.22),
-              const Color(0xCC1E2634),
-            )
-          : Color.alphaBlend(
-              accent(context).withValues(alpha: 0.13),
-              Colors.white.withValues(alpha: 0.84),
-            );
+      return dark ? const Color(0xD6262932) : const Color(0xF5FFFFFF);
     }
     return accent(context).withValues(alpha: dark ? 0.11 : 0.07);
   }
 
-  /// 选中卡片细描边：浅色 accent 35%，液态玻璃柔光青边，深色 accent 40%。
+  /// 选中卡片细描边：素白/暖纸用 accent 35%；液态玻璃用纯净强镜面高光边 + iOS 微蓝提示。
   static Color selectedBorder(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (isLiquidGlass(context)) {
-      return accent(context).withValues(alpha: dark ? 0.50 : 0.36);
+      return dark
+          ? Colors.white.withValues(alpha: 0.44)
+          : const Color(0x70007AFF);
     }
     return accent(context).withValues(alpha: dark ? 0.40 : 0.35);
   }
 
-  /// 标签胶囊底色：浅色 accent 8%，液态玻璃 11%/18%，深色 accent 14%。
+  /// 标签胶囊底色：素白/暖纸用 accent 8%；液态玻璃用无色中性磨砂玻璃微底（对齐 iOS 26）。
   static Color tagPillBg(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (isLiquidGlass(context)) {
-      return accent(context).withValues(alpha: dark ? 0.18 : 0.11);
+      return dark
+          ? Colors.white.withValues(alpha: 0.11)
+          : const Color(0x0E0F172A);
     }
     return accent(context).withValues(alpha: dark ? 0.14 : 0.08);
   }
@@ -386,14 +394,16 @@ class DesktopText {
         color: SettingsPalette.subtitle(context),
       );
 
-  /// 导航项文字：未选 onSurface 86%，选中换成强调色 + w600，不铺整行底色。
+  /// 导航项文字：未选 onSurface 86%；液态玻璃选中保持高对比纯粹墨色（靠水晶胶囊与图标蓝区分），普通皮肤用强调色。
   static TextStyle navItem(BuildContext context, {required bool selected}) =>
       TextStyle(
         fontSize: 14,
         height: 1.3,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
         color: selected
-            ? SettingsPalette.accent(context)
+            ? (DesktopTokens.isLiquidGlass(context)
+                ? DesktopTokens.inkPrimary(context)
+                : DesktopTokens.accent(context))
             : Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.86),
       );
 

@@ -98,6 +98,7 @@ void main() {
     late Color glassNav;
     late Color glassPaper;
     late Color glassInk;
+    late Color glassAccent;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -114,6 +115,7 @@ void main() {
               glassNav = DesktopTokens.navSurface(context);
               glassPaper = DesktopTokens.paperSurface(context);
               glassInk = DesktopTokens.inkPrimary(context);
+              glassAccent = DesktopTokens.accent(context);
               return const SizedBox.shrink();
             },
           ),
@@ -126,6 +128,7 @@ void main() {
     expect(glassNav, DesktopLiquidGlassTokens.navSurface);
     expect(glassPaper, DesktopLiquidGlassTokens.paperSurface);
     expect(glassInk, DesktopLiquidGlassTokens.inkPrimary);
+    expect(glassAccent, DesktopLiquidGlassTokens.systemAccent);
 
     late bool darkGlass;
     late bool darkIsDarkGlass;
@@ -393,6 +396,11 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(ShaderMask), findsOneWidget);
+    final headerGlass = tester.widget<LiquidGlassSurface>(
+      find.byType(LiquidGlassSurface).first,
+    );
+    expect(headerGlass.enableBlur, isTrue);
+    expect(headerGlass.enableBevelLensing, isTrue);
     final selectedTile = find.byKey(const ValueKey('desktop-note-tile-n1'));
     final animated = tester.widget<AnimatedContainer>(
       find.descendant(

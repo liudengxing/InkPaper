@@ -12,6 +12,7 @@ import 'package:inkpaper/platform/desktop_clipboard_service.dart';
 import 'package:inkpaper/platform/desktop_speech_service.dart';
 import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/providers/app_provider.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_text.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
@@ -1974,121 +1975,143 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   Widget build(BuildContext context) {
     final note = widget.note;
     final mode = _viewMode;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    final editorStack = Stack(
+      key: _editorStackKey,
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          child: _buildEditorArea(
+            context,
+            note,
+            mode,
+            topPadding: isGlass ? 66 : 16,
+          ),
+        ),
+        if (isGlass)
+          Positioned(
+            top: 8,
+            left: 12,
+            right: 12,
+            child: LiquidGlassSurface(
+              borderRadius: 18,
+              blurSigma: 16,
+              enableBevelLensing: true,
+              specularIntensity: 1.18,
+              tintColor:
+                  isDark ? const Color(0x5A171922) : const Color(0x4CFFFFFF),
+              shadows: isDark
+                  ? DesktopDarkLiquidGlassTokens.floatingPillShadow
+                  : DesktopLiquidGlassTokens.floatingPillShadow,
+              child: _buildHeader(context, note, floatingGlass: true),
+            ),
+          ),
+        if (_findOpen)
+          Positioned(
+            top: isGlass ? 62 : 8,
+            left: 12,
+            right: 12,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: EditorFindReplaceBar(
+                key: ValueKey<int>(_findSession),
+                controller: _controller,
+                initiallyShowReplace: _findShowReplace,
+                onCurrentMatch: _handleFindCurrentMatch,
+                onReplaceApplied: _handleFindReplaceApplied,
+                onClose: closeFind,
+              ),
+            ),
+          ),
+        // Wave 2：`#` 标签补全 / `/` 斜杠命令浮层（不抢焦点，锚定光标）。
+        if (_autocompleteTrigger != null) _buildAutocompleteLayer(context),
+        // v2.0：底部居中悬浮格式条（纯编辑 / 分栏且无 AI/语音浮条时显示）。
+        if (mode != EditorViewMode.preview && !_aiBarOpen && !_voiceBarOpen)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 18,
+            child: Center(
+              child: EditorFloatingToolbar(
+                voiceActive: _voiceBarOpen,
+                onH1: () => _toggleLinePrefix('# '),
+                onH2: () => _toggleLinePrefix('## '),
+                onBold: () => _wrapSelection('**', '**', placeholder: '加粗文字'),
+                onItalic: () => _wrapSelection('*', '*', placeholder: '斜体文字'),
+                onUnderline: () =>
+                    _wrapSelection('<u>', '</u>', placeholder: '下划线文字'),
+                onStrikethrough: () =>
+                    _wrapSelection('~~', '~~', placeholder: '删除线文字'),
+                onInlineCode: () =>
+                    _wrapSelection('`', '`', placeholder: 'code'),
+                onLink: _insertLink,
+                onImage: () => unawaited(_pickImages()),
+                onVoice: () => unawaited(_handleVoiceTap()),
+                onAi: _handleFloatingAiTap,
+                onMoreAction: _handleFloatingMoreAction,
+              ),
+            ),
+          ),
+        // Wave 2：Ctrl+J 行内 AI 写作条（浮在编辑区底部居中）。
+        if (_aiBarOpen)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: Center(
+              child: EditorInlineAiBar(
+                key: ValueKey<int>(_aiSession),
+                selectedText: _aiSelectedText,
+                continueWrite: _aiContinueWrite,
+                onReplace: _applyInlineAiReplace,
+                onInsertBelow: _applyInlineAiInsertBelow,
+                onDiscard: _closeInlineAi,
+                onClose: _closeInlineAi,
+                aiRequest: _requestInlineAi,
+              ),
+            ),
+          ),
+        // Wave 4 / WP-13：离线语音速记浮条（浮在编辑区底部居中）。
+        if (_voiceBarOpen)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 12,
+            child: Center(
+              child: EditorVoiceBar(
+                state: _speech.state,
+                elapsed: _speech.elapsed,
+                partialText: _speech.partialText,
+                finalText: _speech.finalText,
+                amplitude: _voiceLevel,
+                availability: _voiceAvailability,
+                errorMessage: _voiceError,
+                onStop: () => unawaited(_stopVoiceCapture()),
+                onInsert: _insertVoiceText,
+                onCancel: _closeVoiceBar,
+                onClose: _closeVoiceBar,
+                onRequestOpenModelSettings: _openVoiceModelSettings,
+              ),
+            ),
+          ),
+      ],
+    );
 
     final column = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHeader(context, note),
-        DesktopTokens.hairlineDivider(context),
+        if (!isGlass) ...[
+          _buildHeader(context, note),
+          DesktopTokens.hairlineDivider(context),
+        ],
         if (_externalConflict) _buildExternalConflictBanner(context),
         if (mode == EditorViewMode.preview) ...[
           _buildPreviewHint(context),
           DesktopTokens.hairlineDivider(context),
         ],
-        Expanded(
-          child: Stack(
-            key: _editorStackKey,
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: _buildEditorArea(context, note, mode),
-              ),
-              if (_findOpen)
-                Positioned(
-                  top: 8,
-                  left: 12,
-                  right: 12,
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: EditorFindReplaceBar(
-                      key: ValueKey<int>(_findSession),
-                      controller: _controller,
-                      initiallyShowReplace: _findShowReplace,
-                      onCurrentMatch: _handleFindCurrentMatch,
-                      onReplaceApplied: _handleFindReplaceApplied,
-                      onClose: closeFind,
-                    ),
-                  ),
-                ),
-              // Wave 2：`#` 标签补全 / `/` 斜杠命令浮层（不抢焦点，锚定光标）。
-              if (_autocompleteTrigger != null)
-                _buildAutocompleteLayer(context),
-              // v2.0：底部居中悬浮格式条（纯编辑 / 分栏且无 AI/语音浮条时显示）。
-              if (mode != EditorViewMode.preview &&
-                  !_aiBarOpen &&
-                  !_voiceBarOpen)
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 18,
-                  child: Center(
-                    child: EditorFloatingToolbar(
-                      voiceActive: _voiceBarOpen,
-                      onH1: () => _toggleLinePrefix('# '),
-                      onH2: () => _toggleLinePrefix('## '),
-                      onBold: () =>
-                          _wrapSelection('**', '**', placeholder: '加粗文字'),
-                      onItalic: () =>
-                          _wrapSelection('*', '*', placeholder: '斜体文字'),
-                      onUnderline: () =>
-                          _wrapSelection('<u>', '</u>', placeholder: '下划线文字'),
-                      onStrikethrough: () =>
-                          _wrapSelection('~~', '~~', placeholder: '删除线文字'),
-                      onInlineCode: () =>
-                          _wrapSelection('`', '`', placeholder: 'code'),
-                      onLink: _insertLink,
-                      onImage: () => unawaited(_pickImages()),
-                      onVoice: () => unawaited(_handleVoiceTap()),
-                      onAi: _handleFloatingAiTap,
-                      onMoreAction: _handleFloatingMoreAction,
-                    ),
-                  ),
-                ),
-              // Wave 2：Ctrl+J 行内 AI 写作条（浮在编辑区底部居中）。
-              if (_aiBarOpen)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 12,
-                  child: Center(
-                    child: EditorInlineAiBar(
-                      key: ValueKey<int>(_aiSession),
-                      selectedText: _aiSelectedText,
-                      continueWrite: _aiContinueWrite,
-                      onReplace: _applyInlineAiReplace,
-                      onInsertBelow: _applyInlineAiInsertBelow,
-                      onDiscard: _closeInlineAi,
-                      onClose: _closeInlineAi,
-                      aiRequest: _requestInlineAi,
-                    ),
-                  ),
-                ),
-              // Wave 4 / WP-13：离线语音速记浮条（浮在编辑区底部居中）。
-              if (_voiceBarOpen)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 12,
-                  child: Center(
-                    child: EditorVoiceBar(
-                      state: _speech.state,
-                      elapsed: _speech.elapsed,
-                      partialText: _speech.partialText,
-                      finalText: _speech.finalText,
-                      amplitude: _voiceLevel,
-                      availability: _voiceAvailability,
-                      errorMessage: _voiceError,
-                      onStop: () => unawaited(_stopVoiceCapture()),
-                      onInsert: _insertVoiceText,
-                      onCancel: _closeVoiceBar,
-                      onClose: _closeVoiceBar,
-                      onRequestOpenModelSettings: _openVoiceModelSettings,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        Expanded(child: editorStack),
       ],
     );
 
@@ -2171,7 +2194,11 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     );
   }
 
-  Widget _buildHeader(BuildContext context, Note? note) {
+  Widget _buildHeader(
+    BuildContext context,
+    Note? note, {
+    bool floatingGlass = false,
+  }) {
     final warning = DesktopTokens.warning(context);
     final viewMode = _viewMode;
     final statusColor = _saving
@@ -2246,7 +2273,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 40),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
+            padding: floatingGlass
+                ? const EdgeInsets.fromLTRB(16, 6, 10, 6)
+                : const EdgeInsets.fromLTRB(22, 6, 12, 6),
             child: Row(
               children: [
                 Expanded(child: breadcrumb),
@@ -2558,8 +2587,9 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
   Widget _buildEditorArea(
     BuildContext context,
     Note? note,
-    EditorViewMode mode,
-  ) {
+    EditorViewMode mode, {
+    double topPadding = 16,
+  }) {
     final noteFontFamily = context.select<AppProvider?, String?>(
       (p) => p?.appConfig.noteBodyFontFamily,
     );
@@ -2572,6 +2602,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
       noteFontFamily: noteFontFamily,
       focusNode: _focusNode,
       fieldKey: const Key('desktop-editor-field'),
+      topPadding: topPadding,
       inputFormatters: const <TextInputFormatter>[
         MarkdownPairCloserFormatter(),
       ],

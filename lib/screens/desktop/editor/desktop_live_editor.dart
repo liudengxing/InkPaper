@@ -182,6 +182,7 @@ class DesktopLiveEditor extends StatefulWidget {
     this.onPasteImage,
     this.onImageTap,
     this.headerWidget,
+    this.topPadding = 16,
     super.key,
   });
 
@@ -198,6 +199,7 @@ class DesktopLiveEditor extends StatefulWidget {
   final Future<bool> Function()? onPasteImage;
   final ValueChanged<String>? onImageTap;
   final Widget? headerWidget;
+  final double topPadding;
 
   @override
   State<DesktopLiveEditor> createState() => _DesktopLiveEditorState();
@@ -2536,7 +2538,7 @@ class _DesktopLiveEditorState extends State<DesktopLiveEditor> {
 
               return SingleChildScrollView(
                 controller: widget.scrollController,
-                padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
+                padding: EdgeInsets.fromLTRB(22, widget.topPadding, 22, 92),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: BoxConstraints(

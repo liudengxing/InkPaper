@@ -73,7 +73,7 @@ Future<T?> showDesktopPaperMenu<T>({
 }) {
   final theme = Theme.of(context);
   final colors = theme.colorScheme;
-  final accent = SettingsPalette.accent(context);
+  final accent = DesktopTokens.accent(context);
   final danger = DesktopTokens.danger(context);
 
   PopupMenuItem<T> header(String title) {
@@ -257,16 +257,16 @@ class _DesktopGlassMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tint = isDark ? const Color(0xC4171C24) : const Color(0xCCFFFFFF);
+    final tint = isDark ? const Color(0x6E161820) : const Color(0x66FFFFFF);
     final shadows = isDark
         ? DesktopDarkLiquidGlassTokens.floatingPillShadow
         : DesktopLiquidGlassTokens.floatingPillShadow;
 
     final menuBody = LiquidGlassSurface(
       borderRadius: DesktopLiquidGlassTokens.menuRadius,
-      blurSigma: 24,
+      enableBevelLensing: true,
       tintColor: tint,
-      specularIntensity: 1.05,
+      specularIntensity: 1.15,
       shadows: shadows,
       child: Material(
         type: MaterialType.transparency,
@@ -472,7 +472,7 @@ class DesktopPaperIconButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = SettingsPalette.accent(context);
+    final accent = DesktopTokens.accent(context);
     final resolved =
         color ?? (selected ? accent : SettingsPalette.icon(context));
     return Tooltip(

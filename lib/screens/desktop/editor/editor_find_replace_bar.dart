@@ -374,7 +374,7 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
         child: isGlass
             ? LiquidGlassSurface(
                 borderRadius: DesktopLiquidGlassTokens.menuRadius,
-                blurSigma: 26,
+                enableBevelLensing: true,
                 tintColor: DesktopTokens.elevatedSurface(context),
                 shadows: DesktopTokens.elevatedShadow(context),
                 child: inner,

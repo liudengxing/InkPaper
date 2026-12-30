@@ -297,34 +297,22 @@ class _SettingsRailItem extends StatelessWidget {
                   end: Alignment.bottomCenter,
                   colors: isDark
                       ? <Color>[
-                          Color.alphaBlend(
-                            accent.withValues(alpha: 0.24),
-                            Colors.white.withValues(alpha: 0.14),
-                          ),
-                          Color.alphaBlend(
-                            accent.withValues(alpha: 0.18),
-                            Colors.white.withValues(alpha: 0.08),
-                          ),
+                          Colors.white.withValues(alpha: 0.19),
+                          Colors.white.withValues(alpha: 0.10),
                         ]
                       : <Color>[
-                          Color.alphaBlend(
-                            accent.withValues(alpha: 0.13),
-                            Colors.white.withValues(alpha: 0.92),
-                          ),
-                          Color.alphaBlend(
-                            accent.withValues(alpha: 0.17),
-                            Colors.white.withValues(alpha: 0.72),
-                          ),
+                          Colors.white.withValues(alpha: 0.90),
+                          Colors.white.withValues(alpha: 0.62),
                         ],
                 ),
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.92),
+                  color: Colors.white.withValues(alpha: isDark ? 0.30 : 0.96),
                 ),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
-                    color: accent.withValues(alpha: isDark ? 0.24 : 0.14),
+                    color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
                     blurRadius: 12,
-                    offset: const Offset(0, 4),
+                    offset: const Offset(0, 3),
                   ),
                 ],
               )

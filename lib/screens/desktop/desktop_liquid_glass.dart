@@ -1,11 +1,12 @@
+import 'dart:typed_data' show Float64List;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
-/// 液态玻璃底层背景来源（纯净银雾 / Windows 11 原生 DWM 透视桌面）。
+/// 液态玻璃底层背景来源（纯净光影 / Windows 11 原生 DWM 透视桌面）。
 enum DesktopGlassBackdropMode {
-  /// 极简中性银雾画布 + 物理微粒防色带（无彩色壁纸干扰，全系统一致，默认）。
+  /// 纯净无色建筑光影画布 + 物理微粒防色带（零彩色污染，全系统一致，默认）。
   aurora('纯净银雾'),
 
   /// Windows 11 原生 DWM Mica 材质（柔和采样真实桌面壁纸）。
@@ -43,44 +44,47 @@ enum DesktopGlassBackdropMode {
 class DesktopLiquidGlassTokens {
   const DesktopLiquidGlassTokens._();
 
-  // ── 浅色纯净银雾底图（中性冷银建筑底色，让纯白通透玻璃岛自然浮起） ────────
-  static const Color backdropBase = Color(0xFFE3E7EE);
-  static const Color backdropTop = Color(0xFFEDF0F5);
-  static const Color backdropBottom = Color(0xFFE8ECF2);
+  // ── iOS 26 系统蓝强调色（无 InkPaper 绿色主题染色） ─────────────────────────
+  static const Color systemAccent = Color(0xFF007AFF);
 
-  // ── 浅色玻璃表面透明度（侧栏轻透、列表凹槽留呼吸感、卡片晶白、书写面高净度） ─
+  // ── 浅色无色建筑光影底图（纯冷银与天光斜影，让玻璃通透感一眼可见且零彩色干扰） ─
+  static const Color backdropBase = Color(0xFFD9DFE8);
+  static const Color backdropTop = Color(0xFFEBEFF5);
+  static const Color backdropBottom = Color(0xFFE2E7F0);
+
+  // ── 浅色通透水晶玻璃表面（低白度通透侧栏与悬浮条 + 晶白悬浮卡片） ───────────
   static const Color titleBarSurface = Color(0x00FFFFFF);
-  static const Color navSurface = Color(0xA6FFFFFF);
-  static const Color listSurface = Color(0x72FFFFFF);
-  static const Color noteCardSurface = Color(0xE8FFFFFF);
-  static const Color noteCardHoverSurface = Color(0xF7FFFFFF);
-  static const Color noteCardBorder = Color(0xF5FFFFFF);
-  static const Color paperSurface = Color(0xDEFFFFFF);
-  static const Color elevatedSurface = Color(0xCCFFFFFF);
+  static const Color navSurface = Color(0x5CFFFFFF);
+  static const Color listSurface = Color(0x46FFFFFF);
+  static const Color noteCardSurface = Color(0xCCFFFFFF);
+  static const Color noteCardHoverSurface = Color(0xEBFFFFFF);
+  static const Color noteCardBorder = Color(0xEBFFFFFF);
+  static const Color paperSurface = Color(0xCCFFFFFF);
+  static const Color elevatedSurface = Color(0x58FFFFFF);
   static const Color hairline = Color(0xA8FFFFFF);
-  static const Color subtleDivider = Color(0x16151B22);
+  static const Color subtleDivider = Color(0x160F172A);
 
   // ── 浅色清晰墨色 ───────────────────────────────────────────────────────
-  static const Color inkPrimary = Color(0xFF151B22);
-  static const Color inkSecondary = Color(0xFF475361);
-  static const Color inkTertiary = Color(0xFF748190);
+  static const Color inkPrimary = Color(0xFF0F1116);
+  static const Color inkSecondary = Color(0xFF47505E);
+  static const Color inkTertiary = Color(0xFF758090);
 
   // ── 几何圆角 ───────────────────────────────────────────────────────────
-  static const double paneRadius = 20;
-  static const double cardRadius = 15;
+  static const double paneRadius = 22;
+  static const double cardRadius = 16;
   static const double pillRadius = 999;
-  static const double menuRadius = 15;
+  static const double menuRadius = 16;
   static const double modalRadius = 22;
 
   // ── 浅色玻璃漫反射投影 ─────────────────────────────────────────────────
   static const List<BoxShadow> paneShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x14102234),
-      blurRadius: 26,
-      offset: Offset(0, 8),
+      color: Color(0x1A0B1220),
+      blurRadius: 28,
+      offset: Offset(0, 10),
     ),
     BoxShadow(
-      color: Color(0x080F1D2C),
+      color: Color(0x0C0B1220),
       blurRadius: 6,
       offset: Offset(0, 2),
     ),
@@ -88,12 +92,12 @@ class DesktopLiquidGlassTokens {
 
   static const List<BoxShadow> floatingPillShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x200E2235),
-      blurRadius: 28,
+      color: Color(0x260A1322),
+      blurRadius: 30,
       offset: Offset(0, 10),
     ),
     BoxShadow(
-      color: Color(0x0D0E2235),
+      color: Color(0x120A1322),
       blurRadius: 6,
       offset: Offset(0, 2),
     ),
@@ -101,7 +105,7 @@ class DesktopLiquidGlassTokens {
 
   static const List<BoxShadow> cardShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x0F122234),
+      color: Color(0x120D1726),
       blurRadius: 14,
       offset: Offset(0, 4),
     ),
@@ -109,9 +113,14 @@ class DesktopLiquidGlassTokens {
 
   static const List<BoxShadow> selectedCardShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x222C9678),
+      color: Color(0x24007AFF),
       blurRadius: 18,
       offset: Offset(0, 6),
+    ),
+    BoxShadow(
+      color: Color(0x120B1220),
+      blurRadius: 6,
+      offset: Offset(0, 2),
     ),
   ];
 }
@@ -120,37 +129,40 @@ class DesktopLiquidGlassTokens {
 class DesktopDarkLiquidGlassTokens {
   const DesktopDarkLiquidGlassTokens._();
 
-  // ── 深色纯净炭灰底图（无彩色光斑，纯净曜石炭灰衬托烟熏玻璃边缘高光） ───────
-  static const Color backdropBase = Color(0xFF0C0F14);
-  static const Color backdropTop = Color(0xFF13171F);
-  static const Color backdropBottom = Color(0xFF0F131A);
+  // ── iOS 26 深色系统蓝 ──────────────────────────────────────────────────
+  static const Color systemAccent = Color(0xFF0A84FF);
 
-  // ── 深色烟熏玻璃表面 ───────────────────────────────────────────────────
+  // ── 深色纯净曜石光影底图（无彩色光斑，纯净石墨光带衬托烟熏水晶边缘高光） ────
+  static const Color backdropBase = Color(0xFF090B10);
+  static const Color backdropTop = Color(0xFF141820);
+  static const Color backdropBottom = Color(0xFF0E1118);
+
+  // ── 深色烟熏水晶玻璃表面 ───────────────────────────────────────────────
   static const Color titleBarSurface = Color(0x00000000);
-  static const Color navSurface = Color(0xA0161A21);
-  static const Color listSurface = Color(0x7811151B);
-  static const Color noteCardSurface = Color(0xBA1E232C);
-  static const Color noteCardHoverSurface = Color(0xD8272E3A);
-  static const Color noteCardBorder = Color(0x2EFFFFFF);
-  static const Color paperSurface = Color(0xCC161A22);
-  static const Color elevatedSurface = Color(0xCC1A202A);
-  static const Color hairline = Color(0x26FFFFFF);
+  static const Color navSurface = Color(0x6616181F);
+  static const Color listSurface = Color(0x4C111319);
+  static const Color noteCardSurface = Color(0xA61E212B);
+  static const Color noteCardHoverSurface = Color(0xCC282D3A);
+  static const Color noteCardBorder = Color(0x33FFFFFF);
+  static const Color paperSurface = Color(0xB814161D);
+  static const Color elevatedSurface = Color(0x74181B24);
+  static const Color hairline = Color(0x2EFFFFFF);
   static const Color subtleDivider = Color(0x1FFFFFFF);
 
   // ── 深色清晰墨色 ───────────────────────────────────────────────────────
-  static const Color inkPrimary = Color(0xFFF2F6FA);
-  static const Color inkSecondary = Color(0xFFAAB6C6);
-  static const Color inkTertiary = Color(0xFF7B899C);
+  static const Color inkPrimary = Color(0xFFF4F6FA);
+  static const Color inkSecondary = Color(0xFFAAB4C4);
+  static const Color inkTertiary = Color(0xFF7A8698);
 
   // ── 深色玻璃投影 ───────────────────────────────────────────────────────
   static const List<BoxShadow> paneShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x52000000),
-      blurRadius: 28,
-      offset: Offset(0, 10),
+      color: Color(0x5A000000),
+      blurRadius: 30,
+      offset: Offset(0, 12),
     ),
     BoxShadow(
-      color: Color(0x29000000),
+      color: Color(0x2E000000),
       blurRadius: 6,
       offset: Offset(0, 2),
     ),
@@ -158,12 +170,12 @@ class DesktopDarkLiquidGlassTokens {
 
   static const List<BoxShadow> floatingPillShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x66000000),
-      blurRadius: 30,
+      color: Color(0x6E000000),
+      blurRadius: 32,
       offset: Offset(0, 12),
     ),
     BoxShadow(
-      color: Color(0x33000000),
+      color: Color(0x38000000),
       blurRadius: 8,
       offset: Offset(0, 2),
     ),
@@ -171,7 +183,7 @@ class DesktopDarkLiquidGlassTokens {
 
   static const List<BoxShadow> cardShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x33000000),
+      color: Color(0x38000000),
       blurRadius: 14,
       offset: Offset(0, 4),
     ),
@@ -179,7 +191,7 @@ class DesktopDarkLiquidGlassTokens {
 
   static const List<BoxShadow> selectedCardShadow = <BoxShadow>[
     BoxShadow(
-      color: Color(0x3847B995),
+      color: Color(0x360A84FF),
       blurRadius: 18,
       offset: Offset(0, 6),
     ),
@@ -232,30 +244,20 @@ class _LiquidGlassBackdropPainter extends CustomPainter {
     final rect = Offset.zero & size;
 
     if (systemBackdropActive) {
-      // 系统 DWM Mica / Acrylic 生效时，保持主底图透明，仅铺一层极淡柔光薄膜增强文字对比度。
+      // 系统 DWM Mica / Acrylic 生效时，底图近乎全透明，让真实的桌面壁纸与背后窗口清晰穿透。
       final veilPaint = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark
-              ? <Color>[
-                  const Color(0xFF0E1520).withValues(alpha: 0.24),
-                  const Color(0xFF101824).withValues(alpha: 0.16),
-                ]
-              : <Color>[
-                  Colors.white.withValues(alpha: 0.22),
-                  const Color(0xFFEAF2F8).withValues(alpha: 0.14),
-                ],
-        ).createShader(rect);
+        ..color = isDark
+            ? const Color(0xFF0A0D12).withValues(alpha: 0.08)
+            : Colors.white.withValues(alpha: 0.05);
       canvas.drawRect(rect, veilPaint);
-      _paintMicroGrain(canvas, size, isDark: isDark, alphaScale: 0.65);
+      _paintMicroGrain(canvas, size, isDark: isDark, alphaScale: 0.45);
       return;
     }
 
     final basePaint = Paint()
       ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
         colors: isDark
             ? const <Color>[
                 DesktopDarkLiquidGlassTokens.backdropTop,
@@ -267,34 +269,107 @@ class _LiquidGlassBackdropPainter extends CustomPainter {
                 DesktopLiquidGlassTokens.backdropBase,
                 DesktopLiquidGlassTokens.backdropBottom,
               ],
-        stops: const <double>[0.0, 0.54, 1.0],
+        stops: const <double>[0.0, 0.52, 1.0],
       ).createShader(rect);
     canvas.drawRect(rect, basePaint);
 
-    // 极克制的无色顶光漫射（模拟自然天光轻洒在玻璃面板顶部，无任何彩色色斑）。
-    final longest = size.longestSide <= 0 ? 1200.0 : size.longestSide;
-    final skylightCenter = Offset(size.width * 0.5, -size.height * 0.14);
-    final skylightPaint = Paint()
-      ..shader = RadialGradient(
-        colors: isDark
-            ? <Color>[
-                const Color(0xFFD8E0EC).withValues(alpha: 0.055),
-                const Color(0xFFD8E0EC).withValues(alpha: 0.015),
-                Colors.transparent,
-              ]
-            : <Color>[
-                Colors.white.withValues(alpha: 0.55),
-                Colors.white.withValues(alpha: 0.18),
-                Colors.transparent,
-              ],
-        stops: const <double>[0.0, 0.45, 1.0],
-      ).createShader(
-        Rect.fromCircle(center: skylightCenter, radius: longest * 0.62),
+    // 100% 无色建筑光影带（纯白/冷银明暗斜射光束，零彩色污染）：
+    // 赋予静止底层柔和的物理天光纵深，让半透侧栏与玻璃岛边界一眼可见通透层次。
+    void paintLightShaft({
+      required double cx,
+      required double cy,
+      required double widthFactor,
+      required double angle,
+      required Color color,
+      required double alpha,
+    }) {
+      canvas.save();
+      canvas.translate(size.width * cx, size.height * cy);
+      canvas.rotate(angle);
+      final bandW = size.width * widthFactor;
+      final bandH = size.longestSide * 1.6;
+      final bandRect = Rect.fromCenter(
+        center: Offset.zero,
+        width: bandW,
+        height: bandH,
       );
-    canvas.drawRect(rect, skylightPaint);
+      final paint = Paint()
+        ..shader = LinearGradient(
+          colors: <Color>[
+            color.withValues(alpha: 0),
+            color.withValues(alpha: alpha),
+            color.withValues(alpha: alpha * 0.45),
+            color.withValues(alpha: 0),
+          ],
+          stops: const <double>[0.0, 0.42, 0.62, 1.0],
+        ).createShader(bandRect);
+      canvas.drawRect(bandRect, paint);
+      canvas.restore();
+    }
+
+    if (isDark) {
+      paintLightShaft(
+        cx: 0.16,
+        cy: 0.35,
+        widthFactor: 0.42,
+        angle: -0.46,
+        color: const Color(0xFFD8E0EC),
+        alpha: 0.085,
+      );
+      paintLightShaft(
+        cx: 0.68,
+        cy: 0.42,
+        widthFactor: 0.36,
+        angle: -0.46,
+        color: const Color(0xFFE8EEF7),
+        alpha: 0.065,
+      );
+      paintLightShaft(
+        cx: 0.44,
+        cy: 0.78,
+        widthFactor: 0.28,
+        angle: -0.46,
+        color: Colors.black,
+        alpha: 0.35,
+      );
+    } else {
+      // 柔和的纯白斜射天光 + 极克制冷银阴影带（像苹果零售店磨砂玻璃幕墙的自然漫射光）
+      paintLightShaft(
+        cx: 0.14,
+        cy: 0.32,
+        widthFactor: 0.36,
+        angle: -0.48,
+        color: Colors.white,
+        alpha: 0.78,
+      );
+      paintLightShaft(
+        cx: 0.40,
+        cy: 0.46,
+        widthFactor: 0.24,
+        angle: -0.48,
+        color: const Color(0xFF94A3B8),
+        alpha: 0.19,
+      );
+      paintLightShaft(
+        cx: 0.66,
+        cy: 0.38,
+        widthFactor: 0.34,
+        angle: -0.48,
+        color: Colors.white,
+        alpha: 0.72,
+      );
+      paintLightShaft(
+        cx: 0.88,
+        cy: 0.64,
+        widthFactor: 0.24,
+        angle: -0.48,
+        color: const Color(0xFF8C9BB0),
+        alpha: 0.16,
+      );
+    }
 
     // 物理磨砂微粒层：消除大屏 8-bit 渐变色带，赋予实体蚀刻磨砂触感（仅随尺寸重绘一次）。
-    _paintMicroGrain(canvas, size, isDark: isDark, alphaScale: 0.85);
+    _paintMicroGrain(canvas, size, isDark: isDark, alphaScale: 0.75);
   }
 
   static void _paintMicroGrain(
@@ -343,22 +418,134 @@ class _LiquidGlassBackdropPainter extends CustomPainter {
       oldDelegate.systemBackdropActive != systemBackdropActive;
 }
 
-/// 液态玻璃光学表面：
+/// 构造 Apple `CABackdropLayer` 风格的 Vibrancy 色彩矩阵（增饱和 + 微微提亮），
+/// 让穿透玻璃的文字、卡片与桌面壁纸保持通透鲜活，不再发灰发闷。
+List<double> _appleVibrancyMatrix({
+  required bool isDark,
+  double? saturationOverride,
+  double? gainOverride,
+  double? biasOverride,
+}) {
+  final s = saturationOverride ?? (isDark ? 1.45 : 1.62);
+  final g = gainOverride ?? (isDark ? 0.96 : 1.04);
+  final b = biasOverride ?? (isDark ? -4.0 : 7.0);
+  const rw = 0.2126;
+  const gw = 0.7152;
+  const bw = 0.0722;
+  final sr = (1 - s) * rw;
+  final sg = (1 - s) * gw;
+  final sb = (1 - s) * bw;
+  return <double>[
+    (sr + s) * g,
+    sg * g,
+    sb * g,
+    0,
+    b,
+    sr * g,
+    (sg + s) * g,
+    sb * g,
+    0,
+    b,
+    sr * g,
+    sg * g,
+    (sb + s) * g,
+    0,
+    b,
+    0,
+    0,
+    0,
+    1,
+    0,
+  ];
+}
+
+final Float64List _kBevelRefractionMatrix = Float64List.fromList(<double>[
+  1,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  -2.2,
+  0,
+  1,
+]);
+
+/// 裁出外缘 6.5px 的连续超椭圆环形倒角带，用来模拟真实厚玻璃弯曲边缘的局部折射透镜。
+class _BevelRingClipper extends CustomClipper<Path> {
+  const _BevelRingClipper({required this.borderRadius});
+
+  static const double _ringWidth = 6.5;
+
+  final double borderRadius;
+
+  @override
+  Path getClip(Size size) {
+    if (size.isEmpty) {
+      return Path();
+    }
+    final outerRadius = borderRadius.clamp(0.0, size.shortestSide / 2);
+    final outer = Path()
+      ..addRSuperellipse(
+        RSuperellipse.fromRectAndRadius(
+          Offset.zero & size,
+          Radius.circular(outerRadius),
+        ),
+      );
+    final inset = _ringWidth.clamp(1.0, size.shortestSide / 2 - 0.5);
+    final innerRect = Rect.fromLTRB(
+      inset,
+      inset,
+      (size.width - inset).clamp(inset, size.width),
+      (size.height - inset).clamp(inset, size.height),
+    );
+    if (innerRect.width <= 1 || innerRect.height <= 1) {
+      return outer;
+    }
+    final innerRadius = (outerRadius - inset * 0.85).clamp(
+      0.0,
+      innerRect.shortestSide / 2,
+    );
+    final inner = Path()
+      ..addRSuperellipse(
+        RSuperellipse.fromRectAndRadius(
+          innerRect,
+          Radius.circular(innerRadius),
+        ),
+      );
+    return Path.combine(PathOperation.difference, outer, inner);
+  }
+
+  @override
+  bool shouldReclip(covariant _BevelRingClipper oldClipper) =>
+      oldClipper.borderRadius != borderRadius;
+}
+
+/// 液态玻璃光学表面（对齐 iOS 26 / macOS Tahoe Liquid Glass）：
 /// - 连续曲率 Apple 超椭圆（`ClipRSuperellipse` + `RoundedSuperellipseBorder`）；
-/// - 可选 `BackdropFilter` 磨砂模糊 + 顶部折射高光渐变；
+/// - 可选 Apple Vibrancy 增饱和磨砂模糊（`ImageFilter.compose`）+ 6.5px 弯曲边缘折射透镜环；
+/// - 三层物理倒角描边（外轮廓发丝线 + 对向双壁强镜面高光 + 极微色散棱光 + 内发光/底内影）；
 /// - 鼠标跟随动态镜面高光描边（通过 `ValueNotifier<Offset?>` 驱动局部重绘，零树重建）。
 class LiquidGlassSurface extends StatefulWidget {
   const LiquidGlassSurface({
     required this.child,
     super.key,
     this.borderRadius = DesktopLiquidGlassTokens.paneRadius,
-    this.blurSigma = 22,
+    this.blurSigma = 18,
     this.enableBlur = true,
+    this.enableBevelLensing = false,
     this.enableCursorSpecular = true,
     this.tintColor,
     this.accentTint,
     this.specularIntensity = 1.0,
-    this.borderWidth = 1.15,
+    this.borderWidth = 1.35,
     this.shadows,
     this.padding,
   });
@@ -367,6 +554,9 @@ class LiquidGlassSurface extends StatefulWidget {
   final double borderRadius;
   final double blurSigma;
   final bool enableBlur;
+
+  /// 是否启用 6.5px 外缘折射透镜环（悬浮栏、浮层与菜单开启，清晰呈现边缘光学弯曲）。
+  final bool enableBevelLensing;
   final bool enableCursorSpecular;
   final Color? tintColor;
   final Color? accentTint;
@@ -404,20 +594,35 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     final shape = RoundedSuperellipseBorder(borderRadius: radius);
     final topSheen = Colors.white.withValues(
       alpha:
-          ((isDark ? 0.10 : 0.48) * widget.specularIntensity).clamp(0.0, 0.72),
+          ((isDark ? 0.11 : 0.34) * widget.specularIntensity).clamp(0.0, 0.56),
     );
     final midSheen = Colors.white.withValues(
       alpha:
-          ((isDark ? 0.02 : 0.08) * widget.specularIntensity).clamp(0.0, 0.30),
+          ((isDark ? 0.02 : 0.04) * widget.specularIntensity).clamp(0.0, 0.22),
     );
     final bottomGlow = (widget.accentTint ??
-            (isDark ? const Color(0xFF28303D) : const Color(0xFFE4E9F0)))
+            (isDark ? const Color(0xFF282E3A) : const Color(0xFFE8EDF5)))
         .withValues(
       alpha:
-          ((isDark ? 0.08 : 0.12) * widget.specularIntensity).clamp(0.0, 0.25),
+          ((isDark ? 0.08 : 0.14) * widget.specularIntensity).clamp(0.0, 0.26),
     );
 
-    Widget body = DecoratedBox(
+    final foreground = CustomPaint(
+      foregroundPainter: _LiquidGlassRimPainter(
+        borderRadius: widget.borderRadius,
+        strokeWidth: widget.borderWidth,
+        specularIntensity: widget.specularIntensity,
+        accentTint: widget.accentTint,
+        isDark: isDark,
+        showPrismaticCaustic: widget.enableBevelLensing,
+        cursorNotifier: widget.enableCursorSpecular ? _cursorLocal : null,
+      ),
+      child: widget.padding != null
+          ? Padding(padding: widget.padding!, child: widget.child)
+          : widget.child,
+    );
+
+    Widget surface = DecoratedBox(
       decoration: ShapeDecoration(
         shape: shape,
         gradient: LinearGradient(
@@ -428,32 +633,63 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
             Color.alphaBlend(midSheen, resolvedTint),
             Color.alphaBlend(bottomGlow, resolvedTint),
           ],
-          stops: const <double>[0.0, 0.42, 1.0],
+          stops: const <double>[0.0, 0.45, 1.0],
         ),
       ),
-      child: CustomPaint(
-        foregroundPainter: _LiquidGlassRimPainter(
-          borderRadius: widget.borderRadius,
-          strokeWidth: widget.borderWidth,
-          specularIntensity: widget.specularIntensity,
-          accentTint: widget.accentTint,
-          isDark: isDark,
-          cursorNotifier: widget.enableCursorSpecular ? _cursorLocal : null,
-        ),
-        child: widget.padding != null
-            ? Padding(padding: widget.padding!, child: widget.child)
-            : widget.child,
-      ),
+      child: foreground,
     );
 
     if (widget.enableBlur && widget.blurSigma > 0) {
-      body = BackdropFilter(
-        filter: ImageFilter.blur(
+      final vibrancyFilter = ImageFilter.compose(
+        outer: ImageFilter.blur(
           sigmaX: widget.blurSigma,
           sigmaY: widget.blurSigma,
+          tileMode: TileMode.clamp,
         ),
-        child: body,
+        inner: ColorFilter.matrix(_appleVibrancyMatrix(isDark: isDark)),
       );
+      surface = BackdropFilter(
+        filter: vibrancyFilter,
+        child: surface,
+      );
+
+      if (widget.enableBevelLensing) {
+        final bevelFilter = ImageFilter.compose(
+          outer: ImageFilter.blur(
+            sigmaX: 2.2,
+            sigmaY: 2.2,
+            tileMode: TileMode.clamp,
+          ),
+          inner: ImageFilter.compose(
+            outer: ColorFilter.matrix(
+              _appleVibrancyMatrix(
+                isDark: isDark,
+                saturationOverride: isDark ? 1.65 : 1.85,
+                gainOverride: isDark ? 1.04 : 1.09,
+                biasOverride: isDark ? 2.0 : 12.0,
+              ),
+            ),
+            inner: ImageFilter.matrix(_kBevelRefractionMatrix),
+          ),
+        );
+        surface = Stack(
+          fit: StackFit.passthrough,
+          children: <Widget>[
+            surface,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ClipPath(
+                  clipper: _BevelRingClipper(borderRadius: widget.borderRadius),
+                  child: BackdropFilter(
+                    filter: bevelFilter,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      }
     }
 
     Widget framed = DecoratedBox(
@@ -463,7 +699,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
       ),
       child: ClipRSuperellipse(
         borderRadius: radius,
-        child: body,
+        child: surface,
       ),
     );
 
@@ -480,16 +716,16 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
   }
 }
 
-/// 真实边缘光学折射液态玻璃胶囊（接入 `liquid_glass_renderer` 的 `ios27Regular` +
-/// 微色散 `dispersion` + `GlassGlow` 按压内部溢光 + `LiquidStretch` 果冻弹性反馈）。
+/// 真实通透水晶液态玻璃胶囊（iOS 26 Clear Glass + `liquid_glass_renderer` `GlassGlow`
+/// 按压内发光 + `LiquidStretch` 果冻弹性反馈 + Apple Vibrancy + 6.5px 弯曲折射透镜环）。
 class LiquidGlassRefractionPill extends StatelessWidget {
   const LiquidGlassRefractionPill({
     required this.child,
     super.key,
     this.borderRadius = 20,
-    this.refractionHeight = 10,
-    this.refractionAmount = 32,
-    this.dispersion = 0.18,
+    this.refractionHeight = 14,
+    this.refractionAmount = 42,
+    this.dispersion = 0.24,
     this.tintAmount,
     this.shadows,
     this.enableGlow = true,
@@ -515,15 +751,24 @@ class LiquidGlassRefractionPill extends StatelessWidget {
             ? DesktopDarkLiquidGlassTokens.floatingPillShadow
             : DesktopLiquidGlassTokens.floatingPillShadow);
 
-    Widget inner = Material(
-      color: Colors.transparent,
-      child: child,
+    Widget inner = LiquidGlassSurface(
+      borderRadius: borderRadius,
+      blurSigma: 14,
+      enableBevelLensing: true,
+      specularIntensity: 1.2,
+      borderWidth: 1.45,
+      tintColor: isDark ? const Color(0x52161922) : const Color(0x4AFFFFFF),
+      shadows: const <BoxShadow>[],
+      child: Material(
+        color: Colors.transparent,
+        child: child,
+      ),
     );
     if (enableGlow) {
       inner = GlassGlowLayer(
         child: GlassGlow(
-          glowColor: Colors.white.withValues(alpha: isDark ? 0.22 : 0.42),
-          glowRadius: 0.9,
+          glowColor: Colors.white.withValues(alpha: isDark ? 0.26 : 0.52),
+          glowRadius: 0.95,
           hitTestBehavior: HitTestBehavior.translucent,
           child: inner,
         ),
@@ -531,16 +776,14 @@ class LiquidGlassRefractionPill extends StatelessWidget {
     }
 
     Widget glass = LiquidGlassLayer(
-      settings: LiquidGlassSettings.ios27Regular(
-        brightness: brightness,
-        tintAmount: tintAmount ?? (isDark ? 0.38 : 0.32),
+      settings: LiquidGlassSettings.ios27Clear(
+        tintAmount: tintAmount ?? (isDark ? 0.08 : 0.05),
       ).copyWith(
         refractionHeight: refractionHeight,
         refractionAmount: refractionAmount,
         dispersion: dispersion,
       ),
-      defaultAppearance:
-          LiquidGlassAppearance.ios27Regular(brightness: brightness),
+      defaultAppearance: const LiquidGlassAppearance.ios27Clear(),
       child: LiquidGlass(
         shape: LiquidRoundedSuperellipse(borderRadius: borderRadius),
         shadows: resolvedShadows,
@@ -550,8 +793,8 @@ class LiquidGlassRefractionPill extends StatelessWidget {
 
     if (enableStretch) {
       glass = LiquidStretch(
-        interactionScale: 1.022,
-        stretch: 0.16,
+        interactionScale: 1.024,
+        stretch: 0.18,
         resistance: 0.12,
         hitTestBehavior: HitTestBehavior.translucent,
         child: glass,
@@ -562,8 +805,8 @@ class LiquidGlassRefractionPill extends StatelessWidget {
   }
 }
 
-/// 流体液滴融合胶囊组（`LiquidGlassLayer` + `LiquidGlassBlendGroup`）：
-/// 共享单次 Backdrop 采样，让相邻的多个液态玻璃胶囊在边界处呈现水银般的有机粘连融合。
+/// 流体液滴融合胶囊组（`LiquidGlassLayer` + `LiquidGlassBlendGroup` + Clear Crystal Optics）：
+/// 呈现 iOS 26 底部悬浮工具栏标志性的高通透水晶双胶囊与边缘折射光学。
 class LiquidGlassBlendCluster extends StatelessWidget {
   const LiquidGlassBlendCluster({
     required this.children,
@@ -571,9 +814,9 @@ class LiquidGlassBlendCluster extends StatelessWidget {
     this.spacing = 6,
     this.blend = 16,
     this.borderRadius = 20,
-    this.refractionHeight = 10,
-    this.refractionAmount = 32,
-    this.dispersion = 0.18,
+    this.refractionHeight = 14,
+    this.refractionAmount = 42,
+    this.dispersion = 0.24,
     this.tintAmount,
   });
 
@@ -595,16 +838,14 @@ class LiquidGlassBlendCluster extends StatelessWidget {
         : DesktopLiquidGlassTokens.floatingPillShadow;
 
     return LiquidGlassLayer(
-      settings: LiquidGlassSettings.ios27Regular(
-        brightness: brightness,
-        tintAmount: tintAmount ?? (isDark ? 0.38 : 0.32),
+      settings: LiquidGlassSettings.ios27Clear(
+        tintAmount: tintAmount ?? (isDark ? 0.08 : 0.05),
       ).copyWith(
         refractionHeight: refractionHeight,
         refractionAmount: refractionAmount,
         dispersion: dispersion,
       ),
-      defaultAppearance:
-          LiquidGlassAppearance.ios27Regular(brightness: brightness),
+      defaultAppearance: const LiquidGlassAppearance.ios27Clear(),
       child: LiquidGlassBlendGroup(
         blend: blend,
         child: Row(
@@ -613,8 +854,8 @@ class LiquidGlassBlendCluster extends StatelessWidget {
             for (var i = 0; i < children.length; i++) ...<Widget>[
               if (i > 0) SizedBox(width: spacing),
               LiquidStretch(
-                interactionScale: 1.022,
-                stretch: 0.16,
+                interactionScale: 1.024,
+                stretch: 0.18,
                 resistance: 0.12,
                 hitTestBehavior: HitTestBehavior.translucent,
                 child: LiquidGlass.grouped(
@@ -623,12 +864,23 @@ class LiquidGlassBlendCluster extends StatelessWidget {
                   child: GlassGlowLayer(
                     child: GlassGlow(
                       glowColor:
-                          Colors.white.withValues(alpha: isDark ? 0.22 : 0.42),
-                      glowRadius: 0.9,
+                          Colors.white.withValues(alpha: isDark ? 0.26 : 0.52),
+                      glowRadius: 0.95,
                       hitTestBehavior: HitTestBehavior.translucent,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: children[i],
+                      child: LiquidGlassSurface(
+                        borderRadius: borderRadius,
+                        blurSigma: 14,
+                        enableBevelLensing: true,
+                        specularIntensity: 1.25,
+                        borderWidth: 1.45,
+                        tintColor: isDark
+                            ? const Color(0x52161922)
+                            : const Color(0x46FFFFFF),
+                        shadows: const <BoxShadow>[],
+                        child: Material(
+                          color: Colors.transparent,
+                          child: children[i],
+                        ),
                       ),
                     ),
                   ),
@@ -642,7 +894,10 @@ class LiquidGlassBlendCluster extends StatelessWidget {
   }
 }
 
-/// 绘制液态玻璃标志性的连续曲率超椭圆镜面描边 + 鼠标跟随动态高光。
+/// 绘制 iOS 26 标志性的三层物理光学倒角描边：
+/// 1. 顶部柔和立体内发光 + 底部立体内倒角微影（赋予厚玻璃圆顶体积感）；
+/// 2. 对向双壁强镜面高光（左上与右下同时接光）+ 可选拐角极微色散棱光；
+/// 3. 鼠标跟随动态高光 + 极细外缘物理轮廓线。
 class _LiquidGlassRimPainter extends CustomPainter {
   _LiquidGlassRimPainter({
     required this.borderRadius,
@@ -650,6 +905,7 @@ class _LiquidGlassRimPainter extends CustomPainter {
     required this.specularIntensity,
     required this.isDark,
     this.accentTint,
+    this.showPrismaticCaustic = false,
     this.cursorNotifier,
   }) : super(repaint: cursorNotifier);
 
@@ -658,6 +914,7 @@ class _LiquidGlassRimPainter extends CustomPainter {
   final double specularIntensity;
   final bool isDark;
   final Color? accentTint;
+  final bool showPrismaticCaustic;
   final ValueNotifier<Offset?>? cursorNotifier;
 
   @override
@@ -678,18 +935,56 @@ class _LiquidGlassRimPainter extends CustomPainter {
     final superellipse =
         RSuperellipse.fromRectAndRadius(rect, Radius.circular(effectiveRadius));
 
-    final intensity = specularIntensity.clamp(0.2, 1.4);
-    final highlightTop = Colors.white.withValues(
-      alpha: ((isDark ? 0.34 : 0.94) * intensity).clamp(0.0, 1.0),
+    final intensity = specularIntensity.clamp(0.2, 1.5);
+
+    // 1) 内部 3D 圆顶体积感：顶部柔白内倒角光晕 + 底部微暗倒角阴影
+    if (size.shortestSide >= 18) {
+      final bevelInset = strokeWidth + 1.2;
+      final innerRect = Rect.fromLTWH(
+        bevelInset,
+        bevelInset,
+        (size.width - bevelInset * 2).clamp(0, double.infinity),
+        (size.height - bevelInset * 2).clamp(0, double.infinity),
+      );
+      final innerRadius = (effectiveRadius - 1.2).clamp(
+        0.0,
+        innerRect.shortestSide / 2,
+      );
+      final innerBevel = RSuperellipse.fromRectAndRadius(
+        innerRect,
+        Radius.circular(innerRadius),
+      );
+      final volumePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.4
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            Colors.white.withValues(
+              alpha: ((isDark ? 0.16 : 0.64) * intensity).clamp(0.0, 0.85),
+            ),
+            Colors.transparent,
+            Colors.transparent,
+            Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+          ],
+          stops: const <double>[0.0, 0.26, 0.74, 1.0],
+        ).createShader(innerRect);
+      canvas.drawRSuperellipse(innerBevel, volumePaint);
+    }
+
+    // 2) 对向双壁强镜面高光（iOS 26 Liquid Glass 核心辨识特征：左上 + 右下双壁反光）
+    final glintPeak = Colors.white.withValues(
+      alpha: ((isDark ? 0.46 : 0.98) * intensity).clamp(0.0, 1.0),
     );
-    final sideMid = Colors.white.withValues(
-      alpha: ((isDark ? 0.12 : 0.36) * intensity).clamp(0.0, 0.7),
+    final sideFalloff = Colors.white.withValues(
+      alpha: ((isDark ? 0.10 : 0.28) * intensity).clamp(0.0, 0.55),
     );
-    final lowMid = Colors.white.withValues(
-      alpha: ((isDark ? 0.06 : 0.22) * intensity).clamp(0.0, 0.5),
+    final waistMin = Colors.white.withValues(
+      alpha: ((isDark ? 0.04 : 0.12) * intensity).clamp(0.0, 0.35),
     );
-    final bottomBounce = (accentTint ?? Colors.white).withValues(
-      alpha: ((isDark ? 0.20 : 0.62) * intensity).clamp(0.0, 0.85),
+    final oppositeGlint = (accentTint ?? Colors.white).withValues(
+      alpha: ((isDark ? 0.32 : 0.84) * intensity).clamp(0.0, 0.96),
     );
 
     final rimPaint = Paint()
@@ -699,23 +994,43 @@ class _LiquidGlassRimPainter extends CustomPainter {
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         colors: <Color>[
-          highlightTop,
-          sideMid,
-          lowMid,
-          bottomBounce,
+          glintPeak,
+          sideFalloff,
+          waistMin,
+          sideFalloff,
+          oppositeGlint,
         ],
-        stops: const <double>[0.0, 0.36, 0.68, 1.0],
+        stops: const <double>[0.0, 0.24, 0.50, 0.76, 1.0],
       ).createShader(rect);
 
     canvas.drawRSuperellipse(superellipse, rimPaint);
 
-    // 鼠标跟随动态高光：仅在指针落于面板内时叠加一道柔白径向反光沿着超椭圆边缘流动。
+    // 3) 悬浮透镜专属：沿弯曲拐角叠加 0.9px 极微冷暖折射色散棱光（不染底色，仅强化玻璃光学真实感）
+    if (showPrismaticCaustic) {
+      final causticPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9
+        ..shader = LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          colors: <Color>[
+            const Color(0xFF7DD3FC).withValues(alpha: isDark ? 0.24 : 0.30),
+            Colors.transparent,
+            Colors.transparent,
+            const Color(0xFFD8B4FE).withValues(alpha: isDark ? 0.20 : 0.22),
+          ],
+          stops: const <double>[0.0, 0.28, 0.72, 1.0],
+        ).createShader(rect);
+      canvas.drawRSuperellipse(superellipse, causticPaint);
+    }
+
+    // 4) 鼠标跟随动态高光：仅在指针落于面板内时叠加一道柔白径向反光沿着超椭圆边缘流动
     final cursor = cursorNotifier?.value;
     if (cursor != null) {
       final glowRadius = (size.shortestSide * 0.55).clamp(110.0, 260.0);
       final cursorPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth + 0.55
+        ..strokeWidth = strokeWidth + 0.6
         ..shader = RadialGradient(
           center: Alignment(
             (cursor.dx / size.width) * 2 - 1,
@@ -723,8 +1038,8 @@ class _LiquidGlassRimPainter extends CustomPainter {
           ),
           radius: glowRadius / size.longestSide,
           colors: <Color>[
-            Colors.white.withValues(alpha: isDark ? 0.62 : 1.0),
-            Colors.white.withValues(alpha: isDark ? 0.20 : 0.42),
+            Colors.white.withValues(alpha: isDark ? 0.70 : 1.0),
+            Colors.white.withValues(alpha: isDark ? 0.22 : 0.45),
             Colors.white.withValues(alpha: 0),
           ],
           stops: const <double>[0.0, 0.45, 1.0],
@@ -732,11 +1047,11 @@ class _LiquidGlassRimPainter extends CustomPainter {
       canvas.drawRSuperellipse(superellipse, cursorPaint);
     }
 
-    // 极细外缘轮廓线：防止纯白/纯暗边缘与背景融化，保持物理玻璃厚度感
+    // 5) 极细外缘轮廓线：赋予实体玻璃厚度边界，在纯白底上也清晰立体
     final outerPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.6
-      ..color = isDark ? const Color(0x40000000) : const Color(0x16142334);
+      ..strokeWidth = 0.75
+      ..color = isDark ? const Color(0x70000000) : const Color(0x220F172A);
     canvas.drawRSuperellipse(superellipse, outerPaint);
   }
 
@@ -747,5 +1062,6 @@ class _LiquidGlassRimPainter extends CustomPainter {
       oldDelegate.specularIntensity != specularIntensity ||
       oldDelegate.isDark != isDark ||
       oldDelegate.accentTint != accentTint ||
+      oldDelegate.showPrismaticCaustic != showPrismaticCaustic ||
       oldDelegate.cursorNotifier != cursorNotifier;
 }

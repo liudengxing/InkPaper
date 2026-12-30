@@ -76,6 +76,7 @@ class EditorSplitView extends StatefulWidget {
     this.inputFormatters,
     this.onPasteImage,
     this.headerWidget,
+    this.topPadding = 16,
     super.key,
   });
 
@@ -119,6 +120,9 @@ class EditorSplitView extends StatefulWidget {
   /// 可选的文档头部组件（如标签胶囊与创建/更新时间），渲染在 740px 居中文档列顶部，
   /// 随正文一起滚动。
   final Widget? headerWidget;
+
+  /// 正文滚动区顶部留白（液态玻璃悬浮顶栏时留出穿透余量，让正文从玻璃底下滚过）。
+  final double topPadding;
 
   @override
   State<EditorSplitView> createState() => _EditorSplitViewState();
@@ -251,6 +255,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
             onPasteImage: widget.onPasteImage,
             onImageTap: widget.onImageTap,
             headerWidget: widget.headerWidget,
+            topPadding: widget.topPadding,
           );
         }
         return _buildEditor(context);
@@ -360,7 +365,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
       controller: _editorScroll,
       child: SingleChildScrollView(
         controller: _editorScroll,
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
+        padding: EdgeInsets.fromLTRB(22, widget.topPadding, 22, 92),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxContentWidth),
@@ -389,7 +394,7 @@ class _EditorSplitViewState extends State<EditorSplitView> {
       controller: _previewScroll,
       child: SingleChildScrollView(
         controller: _previewScroll,
-        padding: const EdgeInsets.fromLTRB(22, 16, 22, 76),
+        padding: EdgeInsets.fromLTRB(22, widget.topPadding, 22, 92),
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: _maxContentWidth),

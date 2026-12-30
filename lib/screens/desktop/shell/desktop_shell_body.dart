@@ -104,15 +104,18 @@ class DesktopShellBody extends StatelessWidget {
     Widget wrapGlassPane({
       required Widget child,
       required Color tintColor,
+      bool enableBlur = false,
+      double blurSigma = 18,
     }) {
       if (!isGlass) {
         return child;
       }
-      // 顶层结构玻璃岛底层为静态平滑银雾或系统 DWM 合成器，关闭冗余全屏 BackdropFilter
-      // 可消除每帧 3 次全窗口高斯模糊 GPU 开销，保留超椭圆裁切、通透层级与鼠标追光高光边。
+      // 仅对窄侧栏开启轻量 Vibrancy 磨砂，让底景天光透过侧栏产生真实光学模糊；
+      // 列表与大编辑区保持无全屏模糊（真实模糊折射集中在悬浮顶栏、底部工具栏与菜单上），兼顾高刷性能。
       return LiquidGlassSurface(
         tintColor: tintColor,
-        enableBlur: false,
+        enableBlur: enableBlur,
+        blurSigma: blurSigma,
         child: child,
       );
     }
@@ -165,6 +168,7 @@ class DesktopShellBody extends StatelessWidget {
           width: navWidth,
           child: wrapGlassPane(
             tintColor: DesktopTokens.navSurface(context),
+            enableBlur: true,
             child: DesktopNavConnector(
               collapsed: collapsed,
               webDavSyncing: syncing,

@@ -139,23 +139,28 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
             ),
           );
           if (isGlass) {
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 4, 6, 10),
-                  child: LiquidGlassSurface(
-                    tintColor: DesktopTokens.navSurface(context),
-                    child: rail,
-                  ),
+            return BackdropGroup(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    LiquidGlassSurface(
+                      tintColor: DesktopTokens.navSurface(context),
+                      useBackdropGroup: true,
+                      child: rail,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: LiquidGlassSurface(
+                        tintColor: DesktopTokens.paperSurface(context),
+                        useBackdropGroup: true,
+                        child: content,
+                      ),
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: ColoredBox(
-                    color: DesktopTokens.paperSurface(context),
-                    child: content,
-                  ),
-                ),
-              ],
+              ),
             );
           }
           return Row(

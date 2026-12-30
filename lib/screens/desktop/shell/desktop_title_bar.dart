@@ -382,6 +382,42 @@ class DesktopTitleBar extends StatelessWidget {
   // ── 右侧：外观快捷切换 + 窗口按钮 ──────────────────────────────────────
 
   Widget _buildRight(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final windowButtons = <Widget>[
+      _CaptionButton(
+        tooltip: '最小化',
+        semantics: '最小化窗口',
+        onTap: onMinimize,
+        compactGlass: isGlass,
+        child: const SettingsIcon(
+          SettingsGlyph.captionMinimize,
+          size: 15,
+        ),
+      ),
+      _CaptionButton(
+        tooltip: isMaximized ? '还原' : '最大化',
+        semantics: isMaximized ? '还原窗口' : '最大化窗口',
+        onTap: onMaximizeToggle,
+        compactGlass: isGlass,
+        child: SettingsIcon(
+          isMaximized
+              ? SettingsGlyph.captionRestore
+              : SettingsGlyph.captionMaximize,
+          size: 15,
+        ),
+      ),
+      _CaptionButton(
+        tooltip: '关闭',
+        semantics: '关闭窗口',
+        danger: true,
+        onTap: onClose,
+        compactGlass: isGlass,
+        child: const SettingsIcon(
+          SettingsGlyph.close,
+          size: 15,
+        ),
+      ),
+    ];
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
@@ -392,36 +428,24 @@ class DesktopTitleBar extends StatelessWidget {
             glassBackdropMode: glassBackdropMode,
             onSelectGlassBackdropMode: onSelectGlassBackdropMode,
           ),
-        _CaptionButton(
-          tooltip: '最小化',
-          semantics: '最小化窗口',
-          onTap: onMinimize,
-          child: const SettingsIcon(
-            SettingsGlyph.captionMinimize,
-            size: 16,
-          ),
-        ),
-        _CaptionButton(
-          tooltip: isMaximized ? '还原' : '最大化',
-          semantics: isMaximized ? '还原窗口' : '最大化窗口',
-          onTap: onMaximizeToggle,
-          child: SettingsIcon(
-            isMaximized
-                ? SettingsGlyph.captionRestore
-                : SettingsGlyph.captionMaximize,
-            size: 16,
-          ),
-        ),
-        _CaptionButton(
-          tooltip: '关闭',
-          semantics: '关闭窗口',
-          danger: true,
-          onTap: onClose,
-          child: const SettingsIcon(
-            SettingsGlyph.close,
-            size: 16,
-          ),
-        ),
+        if (isGlass)
+          Padding(
+            padding: const EdgeInsets.only(left: 4, right: 10),
+            child: Center(
+              child: LiquidGlassRefractionPill(
+                borderRadius: DesktopLiquidGlassTokens.pillRadius,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: windowButtons,
+                  ),
+                ),
+              ),
+            ),
+          )
+        else
+          ...windowButtons,
       ],
     );
   }
@@ -723,6 +747,7 @@ class _CaptionButton extends StatefulWidget {
     required this.child,
     this.onTap,
     this.danger = false,
+    this.compactGlass = false,
   });
 
   final String tooltip;
@@ -730,6 +755,7 @@ class _CaptionButton extends StatefulWidget {
   final Widget child;
   final VoidCallback? onTap;
   final bool danger;
+  final bool compactGlass;
 
   @override
   State<_CaptionButton> createState() => _CaptionButtonState();
@@ -764,17 +790,38 @@ class _CaptionButtonState extends State<_CaptionButton> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            child: Container(
-              width: kDesktopCaptionButtonWidth,
-              height: kDesktopTitleBarHeight,
-              color: background,
-              child: Center(
-                child: IconTheme(
-                  data: IconThemeData(color: contentColor),
-                  child: widget.child,
-                ),
-              ),
-            ),
+            child: widget.compactGlass
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 2,
+                    ),
+                    child: Container(
+                      width: 28,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: background,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Center(
+                        child: IconTheme(
+                          data: IconThemeData(color: contentColor),
+                          child: widget.child,
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    width: kDesktopCaptionButtonWidth,
+                    height: kDesktopTitleBarHeight,
+                    color: background,
+                    child: Center(
+                      child: IconTheme(
+                        data: IconThemeData(color: contentColor),
+                        child: widget.child,
+                      ),
+                    ),
+                  ),
           ),
         ),
       ),

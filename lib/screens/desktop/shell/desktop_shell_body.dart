@@ -101,15 +101,33 @@ class DesktopShellBody extends StatelessWidget {
       (w) => w.view,
     );
 
-    Widget navGlassWrap(Widget child) => isGlass
-        ? Padding(
-            padding: const EdgeInsets.fromLTRB(10, 4, 4, 10),
-            child: LiquidGlassSurface(
-              tintColor: DesktopTokens.navSurface(context),
-              child: child,
-            ),
-          )
-        : child;
+    Widget wrapGlassPane({
+      required Widget child,
+      required Color tintColor,
+    }) {
+      if (!isGlass) {
+        return child;
+      }
+      // 三栏共享同一外层 BackdropGroup，统一使用与左侧栏完全同源的 iOS 27 SDF
+      // 圆角玻璃岛材质（单层无叠框，共享单次底层采样兼顾帧率）。
+      return LiquidGlassSurface(
+        tintColor: tintColor,
+        useBackdropGroup: true,
+        child: child,
+      );
+    }
+
+    Widget frameGlassShell(Widget child) {
+      if (!isGlass) {
+        return child;
+      }
+      return BackdropGroup(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
+          child: child,
+        ),
+      );
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -124,10 +142,8 @@ class DesktopShellBody extends StatelessWidget {
         final listWidth =
             compact ? 260.0 : (collapsed ? 270.0 : layout.listWidth);
 
-        // macOS Tahoe HIG：正文编辑区与笔记列表保持无框平铺的高净度画布，
-        // 绝不再套一层圆角重框，杜绝「玻璃叠玻璃」厚重感。
-        final editor = ColoredBox(
-          color: DesktopTokens.paperSurface(context),
+        final editor = wrapGlassPane(
+          tintColor: DesktopTokens.paperSurface(context),
           child: DesktopEditorConnector(
             editorKey: editorKey,
             onCreated: onEditorCreated,
@@ -147,15 +163,23 @@ class DesktopShellBody extends StatelessWidget {
           ),
         );
 
-        // 禅模式：只留无界编辑区；导航 / 列表 / 分隔线全部收起。
+        // 禅模式：只留一块居中圆角玻璃编辑岛。
         if (zen) {
-          return editor;
+          return isGlass
+              ? BackdropGroup(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+                    child: editor,
+                  ),
+                )
+              : editor;
         }
 
         final nav = SizedBox(
-          width: isGlass ? navWidth + 14 : navWidth,
-          child: navGlassWrap(
-            DesktopNavConnector(
+          width: navWidth,
+          child: wrapGlassPane(
+            tintColor: DesktopTokens.navSurface(context),
+            child: DesktopNavConnector(
               collapsed: collapsed,
               webDavSyncing: syncing,
               trashCount: trashCount,
@@ -173,26 +197,31 @@ class DesktopShellBody extends StatelessWidget {
         );
 
         // 待办中心 / 最近删除 / 随机漫步 / AI 洞察 / 问笔记 / 冲突 / 远端回收站：
-        // 左侧悬浮玻璃侧栏常驻，右侧工作区无框铺满。
+        // 左栏与右工作区同为圆角玻璃岛。
         if (workspaceView != DesktopWorkspaceView.notes) {
-          return Row(
-            children: [
-              nav,
-              if (!isGlass) _paneHairline(context),
-              Expanded(
-                child: ColoredBox(
-                  color: DesktopTokens.paperSurface(context),
-                  child: workspacePanel,
+          return frameGlassShell(
+            Row(
+              children: [
+                nav,
+                if (isGlass)
+                  const SizedBox(width: 8)
+                else
+                  _paneHairline(context),
+                Expanded(
+                  child: wrapGlassPane(
+                    tintColor: DesktopTokens.paperSurface(context),
+                    child: workspacePanel,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         }
 
         final list = SizedBox(
           width: listWidth,
-          child: ColoredBox(
-            color: DesktopTokens.listSurface(context),
+          child: wrapGlassPane(
+            tintColor: DesktopTokens.listSurface(context),
             child: DesktopNoteListConnector(
               searchController: searchController,
               searchFocusNode: searchFocusNode,
@@ -211,49 +240,62 @@ class DesktopShellBody extends StatelessWidget {
             builder: (context, workspace, _) {
               final editing =
                   workspace.creatingDraft || workspace.selectedNoteId != null;
-              return Row(
-                children: [
-                  nav,
-                  if (!isGlass) _paneHairline(context),
-                  Expanded(child: editing ? editor : list),
-                ],
+              return frameGlassShell(
+                Row(
+                  children: [
+                    nav,
+                    if (isGlass)
+                      const SizedBox(width: 8)
+                    else
+                      _paneHairline(context),
+                    Expanded(child: editing ? editor : list),
+                  ],
+                ),
               );
             },
           );
         }
 
-        // 导航展开时才允许拖拽改宽；折叠成图标栏时保持极细发丝线。
+        // 导航展开时才允许拖拽改宽；液态玻璃用克制悬浮间距。
         final navDivider = collapsed
-            ? (isGlass ? const SizedBox(width: 4) : _paneHairline(context))
-            : DesktopResizableDivider(
-                currentWidth: layout.navWidth,
-                minWidth: kDesktopNavWidthMin,
-                maxWidth: kDesktopNavWidthMax,
-                defaultWidth: kDesktopNavWidthDefault,
-                onChanged: (w) => layout.setNavWidth(w, persist: false),
-                onDragEnd: layout.flushWidthPersistence,
-                onReset: () => layout.setNavWidth(kDesktopNavWidthDefault),
+            ? (isGlass ? const SizedBox(width: 8) : _paneHairline(context))
+            : Padding(
+                padding: EdgeInsets.symmetric(horizontal: isGlass ? 2.0 : 0),
+                child: DesktopResizableDivider(
+                  currentWidth: layout.navWidth,
+                  minWidth: kDesktopNavWidthMin,
+                  maxWidth: kDesktopNavWidthMax,
+                  defaultWidth: kDesktopNavWidthDefault,
+                  onChanged: (w) => layout.setNavWidth(w, persist: false),
+                  onDragEnd: layout.flushWidthPersistence,
+                  onReset: () => layout.setNavWidth(kDesktopNavWidthDefault),
+                ),
               );
         final listDivider = collapsed
-            ? _paneHairline(context)
-            : DesktopResizableDivider(
-                currentWidth: layout.listWidth,
-                minWidth: kDesktopListWidthMin,
-                maxWidth: kDesktopListWidthMax,
-                defaultWidth: kDesktopListWidthDefault,
-                onChanged: (w) => layout.setListWidth(w, persist: false),
-                onDragEnd: layout.flushWidthPersistence,
-                onReset: () => layout.setListWidth(kDesktopListWidthDefault),
+            ? (isGlass ? const SizedBox(width: 8) : _paneHairline(context))
+            : Padding(
+                padding: EdgeInsets.symmetric(horizontal: isGlass ? 2.0 : 0),
+                child: DesktopResizableDivider(
+                  currentWidth: layout.listWidth,
+                  minWidth: kDesktopListWidthMin,
+                  maxWidth: kDesktopListWidthMax,
+                  defaultWidth: kDesktopListWidthDefault,
+                  onChanged: (w) => layout.setListWidth(w, persist: false),
+                  onDragEnd: layout.flushWidthPersistence,
+                  onReset: () => layout.setListWidth(kDesktopListWidthDefault),
+                ),
               );
 
-        return Row(
-          children: [
-            nav,
-            navDivider,
-            list,
-            listDivider,
-            Expanded(child: editor),
-          ],
+        return frameGlassShell(
+          Row(
+            children: [
+              nav,
+              navDivider,
+              list,
+              listDivider,
+              Expanded(child: editor),
+            ],
+          ),
         );
       },
     );

@@ -244,7 +244,7 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
               right: 0,
               child: LiquidGlassFrostedStrip(
                 tintColor:
-                    isDark ? const Color(0xC217191F) : const Color(0xC2F6F7F9),
+                    isDark ? const Color(0x7817191F) : const Color(0x78FFFFFF),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,

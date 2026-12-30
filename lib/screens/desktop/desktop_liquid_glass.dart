@@ -335,6 +335,7 @@ class LiquidGlassSurface extends StatefulWidget {
     this.borderRadius = DesktopLiquidGlassTokens.paneRadius,
     this.blurSigma = 18,
     this.enableBlur = true,
+    this.useBackdropGroup = false,
     this.enableCursorSpecular = true,
     this.tintColor,
     this.accentTint,
@@ -348,6 +349,7 @@ class LiquidGlassSurface extends StatefulWidget {
   final double borderRadius;
   final double blurSigma;
   final bool enableBlur;
+  final bool useBackdropGroup;
   final bool enableCursorSpecular;
   final Color? tintColor;
   final Color? accentTint;
@@ -398,6 +400,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
     }
 
     Widget framed = LiquidGlassLayer(
+      useBackdropGroup: widget.useBackdropGroup,
       settings: LiquidGlassSettings.ios27Regular(
         brightness: brightness,
         tintAmount: tintAlpha,
@@ -405,7 +408,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
             ? (widget.blurSigma * 0.45).clamp(4.0, 18.0)
             : 0.0,
       ).copyWith(
-        highlight: (0.86 * widget.specularIntensity).clamp(0.45, 1.15),
+        highlight: (0.88 * widget.specularIntensity).clamp(0.45, 1.15),
         contourStrength: isDark ? 0.90 : 0.56,
         bevelShadowStrength: 0.045,
       ),

@@ -1997,7 +1997,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             right: 0,
             child: LiquidGlassFrostedStrip(
               tintColor:
-                  isDark ? const Color(0xC213151A) : const Color(0xC2FFFFFF),
+                  isDark ? const Color(0x7813151A) : const Color(0x78FFFFFF),
               child: _buildHeader(context, note),
             ),
           ),

@@ -213,7 +213,7 @@ void main() {
     expect(find.text('液态玻璃'), findsOneWidget);
     expect(find.text('深色液态玻璃'), findsOneWidget);
     expect(find.text('玻璃底景'), findsOneWidget);
-    expect(find.text('内置极光'), findsOneWidget);
+    expect(find.text('纯净银雾'), findsOneWidget);
     expect(find.text('透视桌面（Mica）'), findsOneWidget);
     expect(find.text('透视桌面（Acrylic）'), findsOneWidget);
 

@@ -145,7 +145,7 @@ class DesktopLayoutController extends ChangeNotifier {
   /// 当前浅色/液态玻璃皮肤（素白 / 暖纸 / 液态玻璃）。
   DesktopPaperSkin get paperSkin => _paperSkin;
 
-  /// 当前液态玻璃底景模式（内置极光 / 透视桌面 Mica / 透视桌面 Acrylic）。
+  /// 当前液态玻璃底景模式（纯净银雾 / 透视桌面 Mica / 透视桌面 Acrylic）。
   DesktopGlassBackdropMode get glassBackdropMode => _glassBackdropMode;
 
   /// 兼容旧接口：当前是否处于纯阅读预览（等价于 `viewMode == preview`）。
@@ -298,7 +298,7 @@ class DesktopLayoutController extends ChangeNotifier {
     _safeNotify();
   }
 
-  /// 切换液态玻璃底景模式（内置极光 / 透视桌面 Mica / 透视桌面 Acrylic）。
+  /// 切换液态玻璃底景模式（纯净银雾 / 透视桌面 Mica / 透视桌面 Acrylic）。
   void setGlassBackdropMode(DesktopGlassBackdropMode mode) {
     if (_glassBackdropMode == mode) {
       return;

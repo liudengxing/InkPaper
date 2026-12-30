@@ -370,7 +370,7 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
           ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: Image.asset(
-              'assets/images/logo.png',
+              'assets/images/logo.webp',
               width: 24,
               height: 24,
               errorBuilder: (_, __, ___) =>
@@ -406,96 +406,146 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
         widget.section == DesktopSection.tag &&
         activeTag == node.path;
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final radius = BorderRadius.circular(isGlass ? 12 : 8);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      child: Material(
-        color:
-            selected ? DesktopTokens.selectedWash(context) : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => widget.onSelectTag(node.path),
-          onSecondaryTapDown: (details) {
-            widget.onTagContextMenu(node.path, details.globalPosition);
-          },
-          hoverColor: DesktopTokens.hover(context),
-          focusColor: accent.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(8),
-          child: SizedBox(
-            height: 32,
-            child: Padding(
-              padding: EdgeInsets.only(left: 4.0 + 10.0 * depth, right: 10),
-              child: Row(
-                children: [
-                  Container(
-                    width: 2.5,
-                    height: 16,
-                    decoration: BoxDecoration(
-                      color: selected ? accent : Colors.transparent,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  SizedBox(
-                    width: 18,
-                    height: 24,
-                    child: hasChildren
-                        ? InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: () => widget.onToggleTagExpanded(node.path),
-                            child: Center(
-                              child: SettingsIcon(
-                                expanded
-                                    ? SettingsGlyph.chevronDown
-                                    : SettingsGlyph.chevronRight,
-                                size: 13,
-                                color: DesktopTokens.faint(context),
-                              ),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                  Text(
-                    '#',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      height: 1.2,
-                      color: selected
-                          ? accent
-                          : DesktopTokens.inkTertiary(context),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      node.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopText.body(context).copyWith(
-                        fontSize: 13.5,
-                        fontWeight:
-                            selected ? FontWeight.w600 : FontWeight.w400,
-                        color: selected
-                            ? accent
-                            : Theme.of(context)
-                                .colorScheme
-                                .onSurface
-                                .withValues(alpha: 0.86),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text(
-                    '${node.totalCount}',
-                    style: DesktopText.rowMeta(context).copyWith(
-                      color: selected
-                          ? accent.withValues(alpha: 0.85)
-                          : SettingsPalette.value(context),
-                    ),
+      child: DecoratedBox(
+        decoration: isGlass && selected
+            ? BoxDecoration(
+                borderRadius: radius,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: isDark
+                      ? <Color>[
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.24),
+                            Colors.white.withValues(alpha: 0.14),
+                          ),
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.18),
+                            Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ]
+                      : <Color>[
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.13),
+                            Colors.white.withValues(alpha: 0.92),
+                          ),
+                          Color.alphaBlend(
+                            accent.withValues(alpha: 0.17),
+                            Colors.white.withValues(alpha: 0.72),
+                          ),
+                        ],
+                ),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.92),
+                ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: accent.withValues(alpha: isDark ? 0.24 : 0.14),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
                   ),
                 ],
+              )
+            : const BoxDecoration(),
+        child: Material(
+          color: isGlass
+              ? Colors.transparent
+              : (selected
+                  ? DesktopTokens.selectedWash(context)
+                  : Colors.transparent),
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => widget.onSelectTag(node.path),
+            onSecondaryTapDown: (details) {
+              widget.onTagContextMenu(node.path, details.globalPosition);
+            },
+            hoverColor: DesktopTokens.hover(context),
+            focusColor: accent.withValues(alpha: 0.10),
+            borderRadius: radius,
+            child: SizedBox(
+              height: 32,
+              child: Padding(
+                padding: EdgeInsets.only(left: 4.0 + 10.0 * depth, right: 10),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 2.5,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color:
+                            selected && !isGlass ? accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    SizedBox(
+                      width: 18,
+                      height: 24,
+                      child: hasChildren
+                          ? InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: () =>
+                                  widget.onToggleTagExpanded(node.path),
+                              child: Center(
+                                child: SettingsIcon(
+                                  expanded
+                                      ? SettingsGlyph.chevronDown
+                                      : SettingsGlyph.chevronRight,
+                                  size: 13,
+                                  color: DesktopTokens.faint(context),
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    Text(
+                      '#',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2,
+                        color: selected
+                            ? accent
+                            : DesktopTokens.inkTertiary(context),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        node.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: DesktopText.body(context).copyWith(
+                          fontSize: 13.5,
+                          fontWeight:
+                              selected ? FontWeight.w600 : FontWeight.w400,
+                          color: selected
+                              ? accent
+                              : Theme.of(context)
+                                  .colorScheme
+                                  .onSurface
+                                  .withValues(alpha: 0.86),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      '${node.totalCount}',
+                      style: DesktopText.rowMeta(context).copyWith(
+                        color: selected
+                            ? accent.withValues(alpha: 0.85)
+                            : SettingsPalette.value(context),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

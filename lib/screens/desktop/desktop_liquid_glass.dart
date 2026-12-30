@@ -3,10 +3,10 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
-/// 液态玻璃底层背景来源（内置柔雾极光 / Windows 11 原生 DWM 透视桌面）。
+/// 液态玻璃底层背景来源（纯净银雾 / Windows 11 原生 DWM 透视桌面）。
 enum DesktopGlassBackdropMode {
-  /// 内置四角极光柔雾 + 物理微粒防色带画布（全系统一致，默认）。
-  aurora('内置极光'),
+  /// 极简中性银雾画布 + 物理微粒防色带（无彩色壁纸干扰，全系统一致，默认）。
+  aurora('纯净银雾'),
 
   /// Windows 11 原生 DWM Mica 材质（柔和采样真实桌面壁纸）。
   desktopMica('透视桌面（Mica）'),
@@ -32,35 +32,32 @@ enum DesktopGlassBackdropMode {
 
 /// Windows 桌面端「浅色液态玻璃（Liquid Glass）」视觉色板与光学参数。
 ///
-/// 对齐 iOS 26 / macOS Tahoe Liquid Glass 及主流开源实现：
-/// - 底层铺设低饱和度极光柔雾 + 物理微粒防色带噪点画布（`RepaintBoundary` 静态缓存），
-///   亦可在 Windows 11 切换为原生 DWM Mica / Acrylic 透视真实桌面壁纸；
+/// 对齐 iOS 26 / macOS Tahoe Liquid Glass 设计哲学：
+/// - 底层采用克制的中性银雾画布 + 顶光微渐与物理蚀刻微粒（`RepaintBoundary` 静态缓存），
+///   不铺花哨彩色壁纸，亦可于 Windows 11 切换原生 DWM Mica / Acrylic 透视真实桌面；
 /// - 宏观玻璃岛采用 Apple 连续曲率超椭圆（`ClipRSuperellipse` / `RSuperellipse`）、
-///   `BackdropFilter` 模糊，以及 **鼠标跟随动态镜面高光描边**（仅重绘局部 1.2px 边线）；
+///   `BackdropFilter` 模糊、明度层级与 **鼠标跟随动态镜面高光描边**；
 /// - 核心悬浮控件（底部格式条 / 顶栏命令胶囊）接入 `liquid_glass_renderer` 的
 ///   `ios27Regular` + 微色散（`dispersion`）+ `GlassGlow` 按压内发光 + `LiquidStretch`
-///   果冻弹性反馈 + `LiquidGlassBlendGroup` 流体液滴融合。
+///   果冻弹性反馈 + `LiquidGlassBlendGroup` 流体液滴融合，直接折射底层笔记内容。
 class DesktopLiquidGlassTokens {
   const DesktopLiquidGlassTokens._();
 
-  // ── 浅色环境底图（冷瓷珠光 + 四角均衡玉青/冰蓝/淡紫/暖珠光柔雾） ─────────
-  static const Color backdropBase = Color(0xFFE7EFF6);
-  static const Color backdropJadeOrb = Color(0xFF82DEC2);
-  static const Color backdropSkyOrb = Color(0xFF8CCBFF);
-  static const Color backdropAquaOrb = Color(0xFFA6E5DB);
-  static const Color backdropWisteriaOrb = Color(0xFFC8BEF8);
-  static const Color backdropPearlOrb = Color(0xFFF7DFCA);
+  // ── 浅色纯净银雾底图（中性冷银建筑底色，让纯白通透玻璃岛自然浮起） ────────
+  static const Color backdropBase = Color(0xFFE3E7EE);
+  static const Color backdropTop = Color(0xFFEDF0F5);
+  static const Color backdropBottom = Color(0xFFE8ECF2);
 
-  // ── 浅色玻璃表面透明度（底板清透、卡片晶白、书写面高净度） ────────────────
+  // ── 浅色玻璃表面透明度（侧栏轻透、列表凹槽留呼吸感、卡片晶白、书写面高净度） ─
   static const Color titleBarSurface = Color(0x00FFFFFF);
-  static const Color navSurface = Color(0x78FFFFFF);
-  static const Color listSurface = Color(0x54FFFFFF);
-  static const Color noteCardSurface = Color(0xCCFFFFFF);
-  static const Color noteCardHoverSurface = Color(0xEBFFFFFF);
-  static const Color noteCardBorder = Color(0xDBFFFFFF);
-  static const Color paperSurface = Color(0xC4FFFFFF);
-  static const Color elevatedSurface = Color(0xB8FFFFFF);
-  static const Color hairline = Color(0x96FFFFFF);
+  static const Color navSurface = Color(0xA6FFFFFF);
+  static const Color listSurface = Color(0x72FFFFFF);
+  static const Color noteCardSurface = Color(0xE8FFFFFF);
+  static const Color noteCardHoverSurface = Color(0xF7FFFFFF);
+  static const Color noteCardBorder = Color(0xF5FFFFFF);
+  static const Color paperSurface = Color(0xDEFFFFFF);
+  static const Color elevatedSurface = Color(0xCCFFFFFF);
+  static const Color hairline = Color(0xA8FFFFFF);
   static const Color subtleDivider = Color(0x16151B22);
 
   // ── 浅色清晰墨色 ───────────────────────────────────────────────────────
@@ -123,23 +120,20 @@ class DesktopLiquidGlassTokens {
 class DesktopDarkLiquidGlassTokens {
   const DesktopDarkLiquidGlassTokens._();
 
-  // ── 深色星云极光底图（深海曜石 + 翠玉/靛蓝/紫罗兰微光） ──────────────────
-  static const Color backdropBase = Color(0xFF0B1018);
-  static const Color backdropJadeOrb = Color(0xFF17725D);
-  static const Color backdropSkyOrb = Color(0xFF1C5394);
-  static const Color backdropAquaOrb = Color(0xFF165B6B);
-  static const Color backdropWisteriaOrb = Color(0xFF3E2D7A);
-  static const Color backdropPearlOrb = Color(0xFF4F314C);
+  // ── 深色纯净炭灰底图（无彩色光斑，纯净曜石炭灰衬托烟熏玻璃边缘高光） ───────
+  static const Color backdropBase = Color(0xFF0C0F14);
+  static const Color backdropTop = Color(0xFF13171F);
+  static const Color backdropBottom = Color(0xFF0F131A);
 
   // ── 深色烟熏玻璃表面 ───────────────────────────────────────────────────
   static const Color titleBarSurface = Color(0x00000000);
-  static const Color navSurface = Color(0x8A141A24);
-  static const Color listSurface = Color(0x6E111722);
-  static const Color noteCardSurface = Color(0xA61D2533);
-  static const Color noteCardHoverSurface = Color(0xCC253042);
+  static const Color navSurface = Color(0xA0161A21);
+  static const Color listSurface = Color(0x7811151B);
+  static const Color noteCardSurface = Color(0xBA1E232C);
+  static const Color noteCardHoverSurface = Color(0xD8272E3A);
   static const Color noteCardBorder = Color(0x2EFFFFFF);
-  static const Color paperSurface = Color(0xBA141B25);
-  static const Color elevatedSurface = Color(0xC21A2230);
+  static const Color paperSurface = Color(0xCC161A22);
+  static const Color elevatedSurface = Color(0xCC1A202A);
   static const Color hairline = Color(0x26FFFFFF);
   static const Color subtleDivider = Color(0x1FFFFFFF);
 
@@ -193,7 +187,8 @@ class DesktopDarkLiquidGlassTokens {
 }
 
 /// 液态玻璃底层环境光画布：
-/// - 内置极光模式：渲染四角极光柔雾 + 极细物理磨砂防色带微粒噪点（静态 `RepaintBoundary` 缓存）；
+/// - 纯净银雾模式：渲染克制的中性银雾/曜石炭灰底色 + 顶光微渐与物理磨砂微粒
+///   （静态 `RepaintBoundary` 缓存，零彩色壁纸干扰）；
 /// - 系统 DWM 透视模式（[systemBackdropActive] 为 true）：仅保留一层极淡通透玻璃雾膜与微粒，
 ///   让真实的 Windows 桌面壁纸与背后窗口透过窗口材质折射出来。
 class DesktopLiquidGlassBackdrop extends StatelessWidget {
@@ -259,118 +254,47 @@ class _LiquidGlassBackdropPainter extends CustomPainter {
 
     final basePaint = Paint()
       ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
         colors: isDark
             ? const <Color>[
-                Color(0xFF0A1219),
+                DesktopDarkLiquidGlassTokens.backdropTop,
                 DesktopDarkLiquidGlassTokens.backdropBase,
-                Color(0xFF121022),
+                DesktopDarkLiquidGlassTokens.backdropBottom,
               ]
             : const <Color>[
-                Color(0xFFE2F1EE),
+                DesktopLiquidGlassTokens.backdropTop,
                 DesktopLiquidGlassTokens.backdropBase,
-                Color(0xFFE9E6F6),
+                DesktopLiquidGlassTokens.backdropBottom,
               ],
-        stops: const <double>[0.0, 0.50, 1.0],
+        stops: const <double>[0.0, 0.54, 1.0],
       ).createShader(rect);
     canvas.drawRect(rect, basePaint);
 
-    final shortest = size.shortestSide <= 0 ? 800.0 : size.shortestSide;
-    void drawOrb(
-      Offset fractionalCenter,
-      double radiusFactor,
-      Color color,
-      double alpha,
-    ) {
-      final center = Offset(
-        size.width * fractionalCenter.dx,
-        size.height * fractionalCenter.dy,
+    // 极克制的无色顶光漫射（模拟自然天光轻洒在玻璃面板顶部，无任何彩色色斑）。
+    final longest = size.longestSide <= 0 ? 1200.0 : size.longestSide;
+    final skylightCenter = Offset(size.width * 0.5, -size.height * 0.14);
+    final skylightPaint = Paint()
+      ..shader = RadialGradient(
+        colors: isDark
+            ? <Color>[
+                const Color(0xFFD8E0EC).withValues(alpha: 0.055),
+                const Color(0xFFD8E0EC).withValues(alpha: 0.015),
+                Colors.transparent,
+              ]
+            : <Color>[
+                Colors.white.withValues(alpha: 0.55),
+                Colors.white.withValues(alpha: 0.18),
+                Colors.transparent,
+              ],
+        stops: const <double>[0.0, 0.45, 1.0],
+      ).createShader(
+        Rect.fromCircle(center: skylightCenter, radius: longest * 0.62),
       );
-      final radius = shortest * radiusFactor;
-      final paint = Paint()
-        ..shader = RadialGradient(
-          colors: <Color>[
-            color.withValues(alpha: alpha),
-            color.withValues(alpha: alpha * 0.36),
-            color.withValues(alpha: 0),
-          ],
-          stops: const <double>[0.0, 0.52, 1.0],
-        ).createShader(Rect.fromCircle(center: center, radius: radius));
-      canvas.drawCircle(center, radius, paint);
-    }
-
-    if (isDark) {
-      drawOrb(
-        const Offset(0.08, 0.14),
-        0.74,
-        DesktopDarkLiquidGlassTokens.backdropJadeOrb,
-        0.58,
-      );
-      drawOrb(
-        const Offset(0.84, 0.12),
-        0.74,
-        DesktopDarkLiquidGlassTokens.backdropSkyOrb,
-        0.58,
-      );
-      drawOrb(
-        const Offset(0.62, 0.54),
-        0.58,
-        DesktopDarkLiquidGlassTokens.backdropAquaOrb,
-        0.40,
-      );
-      drawOrb(
-        const Offset(0.24, 0.88),
-        0.68,
-        DesktopDarkLiquidGlassTokens.backdropWisteriaOrb,
-        0.54,
-      );
-      drawOrb(
-        const Offset(0.88, 0.88),
-        0.66,
-        DesktopDarkLiquidGlassTokens.backdropPearlOrb,
-        0.42,
-      );
-    } else {
-      // 左上：玉青品牌雾光（呼应 InkPaper 青墨绿，透射过侧栏玻璃）
-      drawOrb(
-        const Offset(0.08, 0.14),
-        0.74,
-        DesktopLiquidGlassTokens.backdropJadeOrb,
-        0.56,
-      );
-      // 右上：冰川天蓝（补强右半区顶栏与编辑器右上角的折射层次）
-      drawOrb(
-        const Offset(0.86, 0.12),
-        0.74,
-        DesktopLiquidGlassTokens.backdropSkyOrb,
-        0.58,
-      );
-      // 右中：淡青水色雾光（让右侧书写岛与悬浮工具条周围也有通透色彩过渡）
-      drawOrb(
-        const Offset(0.64, 0.52),
-        0.56,
-        DesktopLiquidGlassTokens.backdropAquaOrb,
-        0.40,
-      );
-      // 左下：淡紫罗兰雾（为中栏笔记卡片底部提供温柔折射）
-      drawOrb(
-        const Offset(0.24, 0.88),
-        0.68,
-        DesktopLiquidGlassTokens.backdropWisteriaOrb,
-        0.54,
-      );
-      // 右下：微暖珠光（平衡冷色调，久写不冰冷）
-      drawOrb(
-        const Offset(0.90, 0.88),
-        0.66,
-        DesktopLiquidGlassTokens.backdropPearlOrb,
-        0.58,
-      );
-    }
+    canvas.drawRect(rect, skylightPaint);
 
     // 物理磨砂微粒层：消除大屏 8-bit 渐变色带，赋予实体蚀刻磨砂触感（仅随尺寸重绘一次）。
-    _paintMicroGrain(canvas, size, isDark: isDark, alphaScale: 1.0);
+    _paintMicroGrain(canvas, size, isDark: isDark, alphaScale: 0.85);
   }
 
   static void _paintMicroGrain(
@@ -487,10 +411,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
           ((isDark ? 0.02 : 0.08) * widget.specularIntensity).clamp(0.0, 0.30),
     );
     final bottomGlow = (widget.accentTint ??
-            (isDark ? const Color(0xFF3E6899) : const Color(0xFFD6E9FA)))
+            (isDark ? const Color(0xFF28303D) : const Color(0xFFE4E9F0)))
         .withValues(
       alpha:
-          ((isDark ? 0.08 : 0.15) * widget.specularIntensity).clamp(0.0, 0.30),
+          ((isDark ? 0.08 : 0.12) * widget.specularIntensity).clamp(0.0, 0.25),
     );
 
     Widget body = DecoratedBox(

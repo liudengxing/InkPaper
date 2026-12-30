@@ -118,7 +118,7 @@ class DesktopTitleBar extends StatelessWidget {
   /// 外观切换回调；非空且非禅模式时在窗口按钮左侧渲染快捷菜单按钮。
   final ValueChanged<DesktopAppearance>? onSelectAppearance;
 
-  /// 当前液态玻璃底景模式（内置极光 / 透视桌面 Mica / 透视桌面 Acrylic）。
+  /// 当前液态玻璃底景模式（纯净银雾 / 透视桌面 Mica / 透视桌面 Acrylic）。
   final DesktopGlassBackdropMode glassBackdropMode;
 
   /// 液态玻璃底景切换回调；处于液态玻璃皮肤且非空时在外观菜单底部展示底景子分组。
@@ -277,7 +277,7 @@ class DesktopTitleBar extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(4),
                 child: Image.asset(
-                  'assets/images/logo.png',
+                  'assets/images/logo.webp',
                   width: 18,
                   height: 18,
                   fit: BoxFit.cover,

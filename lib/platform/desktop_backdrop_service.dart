@@ -11,7 +11,7 @@ import 'package:window_manager/window_manager.dart';
 ///
 /// 通过 `inkpaper/desktop_backdrop` 通道调用 `windows/runner/flutter_window.cpp`
 /// 中的 `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE)`，并同步窗口透明背景；
-/// 在非 Windows 平台、Windows 10 或测试环境下自动安全回退到内置极光底图，零黑屏风险。
+/// 在非 Windows 平台、Windows 10 或测试环境下自动安全回退到纯净银雾底图，零黑屏风险。
 class DesktopBackdropService {
   DesktopBackdropService._();
 

@@ -5,6 +5,7 @@ import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_note_list.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
+import 'package:inkpaper/screens/desktop/editor/desktop_editor_tabs.dart';
 import 'package:inkpaper/screens/desktop/editor/editor_floating_toolbar.dart';
 import 'package:inkpaper/screens/desktop/shell/desktop_title_bar.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_layout_controller.dart';
@@ -70,9 +71,11 @@ void main() {
     expect(restored.paperSkin, DesktopPaperSkin.liquidGlass);
   });
 
-  testWidgets('DesktopTokens.isLiquidGlass only activates in light mode',
+  testWidgets(
+      'DesktopTokens resolves both light and dark Liquid Glass palettes',
       (tester) async {
     late bool lightGlass;
+    late bool lightDarkGlass;
     late Color glassNav;
     late Color glassPaper;
     late Color glassInk;
@@ -88,6 +91,7 @@ void main() {
           child: Builder(
             builder: (context) {
               lightGlass = DesktopTokens.isLiquidGlass(context);
+              lightDarkGlass = DesktopTokens.isDarkLiquidGlass(context);
               glassNav = DesktopTokens.navSurface(context);
               glassPaper = DesktopTokens.paperSurface(context);
               glassInk = DesktopTokens.inkPrimary(context);
@@ -99,12 +103,16 @@ void main() {
     );
 
     expect(lightGlass, isTrue);
+    expect(lightDarkGlass, isFalse);
     expect(glassNav, DesktopLiquidGlassTokens.navSurface);
     expect(glassPaper, DesktopLiquidGlassTokens.paperSurface);
     expect(glassInk, DesktopLiquidGlassTokens.inkPrimary);
 
     late bool darkGlass;
+    late bool darkIsDarkGlass;
     late Color darkNav;
+    late Color darkPaper;
+    late Color darkInk;
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(
@@ -120,7 +128,10 @@ void main() {
             key: const ValueKey('dark-glass-probe'),
             builder: (context) {
               darkGlass = DesktopTokens.isLiquidGlass(context);
+              darkIsDarkGlass = DesktopTokens.isDarkLiquidGlass(context);
               darkNav = DesktopTokens.navSurface(context);
+              darkPaper = DesktopTokens.paperSurface(context);
+              darkInk = DesktopTokens.inkPrimary(context);
               return const SizedBox.shrink();
             },
           ),
@@ -129,11 +140,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(darkGlass, isFalse);
-    expect(darkNav, const Color(0xFF18181A));
+    expect(darkGlass, isTrue);
+    expect(darkIsDarkGlass, isTrue);
+    expect(darkNav, DesktopDarkLiquidGlassTokens.navSurface);
+    expect(darkPaper, DesktopDarkLiquidGlassTokens.paperSurface);
+    expect(darkInk, DesktopDarkLiquidGlassTokens.inkPrimary);
   });
 
-  testWidgets('DesktopTitleBar exposes 液态玻璃 appearance and renders glass blur',
+  testWidgets(
+      'DesktopTitleBar exposes 液态玻璃 & 深色液态玻璃 at bottom with seamless bar and refraction pill',
       (tester) async {
     final selected = <DesktopAppearance>[];
     await tester.pumpWidget(
@@ -161,26 +176,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(DesktopLiquidGlassBackdrop), findsOneWidget);
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byType(LiquidGlassRefractionPill), findsOneWidget);
+    expect(
+      DesktopAppearance.values,
+      const <DesktopAppearance>[
+        DesktopAppearance.cleanWhite,
+        DesktopAppearance.warmPaper,
+        DesktopAppearance.dark,
+        DesktopAppearance.liquidGlass,
+        DesktopAppearance.darkLiquidGlass,
+      ],
+    );
 
     final button = find.byTooltip('切换外观（当前：液态玻璃）');
     expect(button, findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
 
-    expect(DesktopAppearance.values.last, DesktopAppearance.liquidGlass);
     expect(find.text('素白'), findsOneWidget);
     expect(find.text('暖纸'), findsOneWidget);
     expect(find.text('墨夜'), findsOneWidget);
     expect(find.text('液态玻璃'), findsOneWidget);
+    expect(find.text('深色液态玻璃'), findsOneWidget);
 
-    await tester.tap(find.text('液态玻璃'));
+    await tester.tap(find.text('深色液态玻璃'));
     await tester.pumpAndSettle();
-    expect(selected, <DesktopAppearance>[DesktopAppearance.liquidGlass]);
+    expect(selected, <DesktopAppearance>[DesktopAppearance.darkLiquidGlass]);
   });
 
   testWidgets(
-      'EditorFloatingToolbar renders capsule LiquidGlassSurface in glass mode',
+      'EditorFloatingToolbar renders LiquidGlassRefractionPill in glass mode',
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -217,13 +242,47 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    final surface =
-        tester.widget<LiquidGlassSurface>(find.byType(LiquidGlassSurface));
-    expect(surface.borderRadius, DesktopLiquidGlassTokens.pillRadius);
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(find.byType(LiquidGlassRefractionPill), findsOneWidget);
   });
 
-  testWidgets('DesktopNoteList renders specular glass cards without overflow',
+  testWidgets(
+      'DesktopEditorTabs renders floating glass pill tabs in glass mode',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(
+            brightness: Brightness.dark,
+            seedColor: const Color(0xFF47B995),
+          ),
+        ),
+        home: DesktopPaperSkinScope(
+          skin: DesktopPaperSkin.liquidGlass,
+          child: Scaffold(
+            body: DesktopEditorTabs(
+              tabs: const <DesktopEditorTab>[
+                DesktopEditorTab(id: 'a', title: '笔记一'),
+                DesktopEditorTab(id: 'b', title: '笔记二', isDirty: true),
+              ],
+              activeId: 'b',
+              onSelect: (_) {},
+              onClose: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('笔记一'), findsOneWidget);
+    expect(find.text('笔记二'), findsOneWidget);
+    expect(tester.getSize(find.byType(DesktopEditorTabs)).height, 42);
+  });
+
+  testWidgets(
+      'DesktopNoteList renders specular glass cards and scroll fade without overflow',
       (tester) async {
     final controller = TextEditingController();
     final focusNode = FocusNode();
@@ -275,6 +334,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+    expect(find.byType(ShaderMask), findsOneWidget);
     final selectedTile = find.byKey(const ValueKey('desktop-note-tile-n1'));
     final animated = tester.widget<AnimatedContainer>(
       find.descendant(

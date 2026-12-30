@@ -459,10 +459,11 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     }
 
     final items = widget.notes;
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     final showFooter = widget.hasMore || widget.loading || widget.searching;
-    return ListView.builder(
+    final listView = ListView.builder(
       controller: _scrollController,
-      padding: const EdgeInsets.all(10),
+      padding: EdgeInsets.fromLTRB(10, 10, 10, isGlass ? 18 : 10),
       itemCount: items.length + (showFooter ? 1 : 0),
       itemBuilder: (context, index) {
         if (index >= items.length) {
@@ -500,6 +501,23 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           ),
         );
       },
+    );
+    if (!isGlass) {
+      return listView;
+    }
+    return ShaderMask(
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          Colors.white,
+          Colors.white,
+          Colors.transparent,
+        ],
+        stops: <double>[0.0, 0.94, 1.0],
+      ).createShader(bounds),
+      blendMode: BlendMode.dstIn,
+      child: listView,
     );
   }
 }
@@ -736,11 +754,14 @@ class _NoteListTileState extends State<_NoteListTile> {
     final tags = note.tags;
 
     final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final cardColor = highlighted
         ? DesktopTokens.selectedWash(context)
         : _hovered
             ? (isGlass
-                ? DesktopLiquidGlassTokens.noteCardHoverSurface
+                ? (isDark
+                    ? DesktopDarkLiquidGlassTokens.noteCardHoverSurface
+                    : DesktopLiquidGlassTokens.noteCardHoverSurface)
                 : Color.alphaBlend(
                     DesktopTokens.hover(context),
                     DesktopTokens.noteCardSurface(context),
@@ -750,7 +771,7 @@ class _NoteListTileState extends State<_NoteListTile> {
         ? DesktopTokens.selectedBorder(context)
         : _hovered
             ? (isGlass
-                ? Colors.white.withValues(alpha: 0.96)
+                ? Colors.white.withValues(alpha: isDark ? 0.34 : 0.98)
                 : Theme.of(context)
                     .colorScheme
                     .onSurface
@@ -764,26 +785,46 @@ class _NoteListTileState extends State<_NoteListTile> {
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: highlighted
-                ? <Color>[
-                    Color.alphaBlend(
-                      accent.withValues(alpha: 0.12),
-                      Colors.white.withValues(alpha: 0.90),
-                    ),
-                    Color.alphaBlend(
-                      accent.withValues(alpha: 0.16),
-                      Colors.white.withValues(alpha: 0.72),
-                    ),
-                  ]
-                : <Color>[
-                    Colors.white.withValues(alpha: _hovered ? 0.92 : 0.78),
-                    Colors.white.withValues(alpha: _hovered ? 0.76 : 0.56),
-                  ],
+                ? (isDark
+                    ? <Color>[
+                        Color.alphaBlend(
+                          accent.withValues(alpha: 0.24),
+                          const Color(0xD8222C3C),
+                        ),
+                        Color.alphaBlend(
+                          accent.withValues(alpha: 0.16),
+                          const Color(0xC21A2230),
+                        ),
+                      ]
+                    : <Color>[
+                        Color.alphaBlend(
+                          accent.withValues(alpha: 0.11),
+                          Colors.white.withValues(alpha: 0.96),
+                        ),
+                        Color.alphaBlend(
+                          accent.withValues(alpha: 0.15),
+                          Colors.white.withValues(alpha: 0.78),
+                        ),
+                      ])
+                : (isDark
+                    ? <Color>[
+                        Colors.white.withValues(alpha: _hovered ? 0.14 : 0.09),
+                        Colors.white.withValues(alpha: _hovered ? 0.07 : 0.04),
+                      ]
+                    : <Color>[
+                        Colors.white.withValues(alpha: _hovered ? 0.96 : 0.90),
+                        Colors.white.withValues(alpha: _hovered ? 0.84 : 0.72),
+                      ]),
           )
         : null;
     final cardShadow = isGlass
         ? (highlighted
-            ? DesktopLiquidGlassTokens.selectedCardShadow
-            : DesktopLiquidGlassTokens.cardShadow)
+            ? (isDark
+                ? DesktopDarkLiquidGlassTokens.selectedCardShadow
+                : DesktopLiquidGlassTokens.selectedCardShadow)
+            : (isDark
+                ? DesktopDarkLiquidGlassTokens.cardShadow
+                : DesktopLiquidGlassTokens.cardShadow))
         : null;
 
     return MouseRegion(

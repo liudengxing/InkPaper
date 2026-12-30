@@ -19,7 +19,6 @@
 // ============================================================================
 
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/gestures.dart' show kPrimaryButton, PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -64,8 +63,11 @@ enum DesktopAppearance {
   /// 墨夜（深色模式）。
   dark('墨夜'),
 
-  /// 液态玻璃（iOS 26 / macOS 风格通透悬浮磨砂玻璃）。
-  liquidGlass('液态玻璃');
+  /// 液态玻璃（浅色 iOS 26 / macOS Tahoe 通透悬浮玻璃）。
+  liquidGlass('液态玻璃'),
+
+  /// 深色液态玻璃（夜间星云极光 + 烟熏高光折射玻璃）。
+  darkLiquidGlass('深色液态玻璃');
 
   const DesktopAppearance(this.label);
 
@@ -173,41 +175,26 @@ class DesktopTitleBar extends StatelessWidget {
               kDesktopCommandBoxMaxWidth,
             );
             final isGlass = DesktopTokens.isLiquidGlass(context);
-            final titleBg = Container(
-              height: kDesktopTitleBarHeight,
-              decoration: BoxDecoration(
-                color: DesktopTokens.navSurface(context),
-                gradient: isGlass
-                    ? LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Colors.white.withValues(alpha: 0.68),
-                          Colors.white.withValues(alpha: 0.44),
-                        ],
-                      )
-                    : null,
-                border: Border(
-                  bottom: BorderSide(
-                    color: isGlass
-                        ? Colors.white.withValues(alpha: 0.72)
-                        : DesktopTokens.hairline(context),
-                  ),
-                ),
-              ),
-            );
             return Stack(
               children: <Widget>[
-                // 背景层：普通皮肤用 navSurface 纸面 + 发丝线；液态玻璃叠 BackdropFilter + 顶边高光。
+                // 背景层：普通皮肤用 navSurface 纸面 + 发丝线；液态玻璃采用 macOS Tahoe
+                // 无界融合顶栏，底层柔雾极光直接贯通顶部，只让控件本身以玻璃胶囊悬浮。
                 Positioned.fill(
-                  child: isGlass
-                      ? ClipRect(
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-                            child: titleBg,
-                          ),
-                        )
-                      : titleBg,
+                  child: Container(
+                    height: kDesktopTitleBarHeight,
+                    decoration: BoxDecoration(
+                      color: isGlass
+                          ? Colors.transparent
+                          : DesktopTokens.navSurface(context),
+                      border: isGlass
+                          ? null
+                          : Border(
+                              bottom: BorderSide(
+                                color: DesktopTokens.hairline(context),
+                              ),
+                            ),
+                    ),
+                  ),
                 ),
                 // 拖动 / 双击层：位于控件之下，Listener 在按下瞬间触发拖动，
                 // 不受手势竞技场约 18px slop 阈值影响，双击第二击不重复进入拖动。
@@ -825,15 +812,46 @@ class _HoverSurfaceState extends State<_HoverSurface> {
   @override
   Widget build(BuildContext context) {
     final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (isGlass) {
+      return Semantics(
+        label: widget.semantics,
+        button: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: _handleEnter,
+          onExit: _handleExit,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTap,
+            child: LiquidGlassRefractionPill(
+              borderRadius: 14,
+              refractionHeight: 7,
+              refractionAmount: 22,
+              tintAmount:
+                  _hovered ? (isDark ? 0.46 : 0.44) : (isDark ? 0.34 : 0.28),
+              shadows: <BoxShadow>[
+                BoxShadow(
+                  color: (isDark ? Colors.black : const Color(0xFF102030))
+                      .withValues(
+                    alpha: _hovered
+                        ? (isDark ? 0.38 : 0.12)
+                        : (isDark ? 0.28 : 0.07),
+                  ),
+                  blurRadius: _hovered ? 16 : 12,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+              child: widget.child,
+            ),
+          ),
+        ),
+      );
+    }
+
     final baseColor = DesktopTokens.noteCardSurface(context);
-    final bgColor = _hovered
-        ? (isGlass
-            ? DesktopLiquidGlassTokens.noteCardHoverSurface
-            : Color.alphaBlend(widget.hoverColor, baseColor))
-        : baseColor;
-    final radius = BorderRadius.circular(
-      isGlass ? DesktopLiquidGlassTokens.pillRadius : 8,
-    );
+    final bgColor =
+        _hovered ? Color.alphaBlend(widget.hoverColor, baseColor) : baseColor;
     return Semantics(
       label: widget.semantics,
       button: true,
@@ -845,35 +863,13 @@ class _HoverSurfaceState extends State<_HoverSurface> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 120),
+            duration: const Duration(milliseconds: 100),
             decoration: BoxDecoration(
               color: bgColor,
-              gradient: isGlass
-                  ? LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        Colors.white.withValues(alpha: _hovered ? 0.92 : 0.78),
-                        Colors.white.withValues(alpha: _hovered ? 0.76 : 0.56),
-                      ],
-                    )
-                  : null,
-              borderRadius: radius,
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: isGlass
-                    ? Colors.white.withValues(alpha: _hovered ? 0.96 : 0.84)
-                    : DesktopTokens.noteCardBorder(context),
+                color: DesktopTokens.noteCardBorder(context),
               ),
-              boxShadow: isGlass
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: const Color(0xFF102030)
-                            .withValues(alpha: _hovered ? 0.10 : 0.06),
-                        blurRadius: _hovered ? 14 : 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
-                  : null,
             ),
             child: widget.child,
           ),

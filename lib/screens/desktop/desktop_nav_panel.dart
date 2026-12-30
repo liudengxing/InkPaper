@@ -148,7 +148,7 @@ class _DesktopNavPanelState extends State<DesktopNavPanel> {
           if (widget.showBrand)
             _buildBrand(context)
           else
-            const SizedBox(height: 10),
+            SizedBox(height: isGlass ? 12 : 10),
           Expanded(
             child: Builder(
               builder: (context) {
@@ -756,6 +756,7 @@ class _NavItem extends StatelessWidget {
     final accent = DesktopTokens.accent(context);
     final isSelected = selected;
     final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final iconColor = isSelected ? accent : DesktopTokens.icon(context);
     final radius = BorderRadius.circular(isGlass ? 12 : 8);
 
@@ -822,23 +823,34 @@ class _NavItem extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: <Color>[
-                      Color.alphaBlend(
-                        accent.withValues(alpha: 0.14),
-                        Colors.white.withValues(alpha: 0.88),
-                      ),
-                      Color.alphaBlend(
-                        accent.withValues(alpha: 0.18),
-                        Colors.white.withValues(alpha: 0.68),
-                      ),
-                    ],
+                    colors: isDark
+                        ? <Color>[
+                            Color.alphaBlend(
+                              accent.withValues(alpha: 0.24),
+                              Colors.white.withValues(alpha: 0.14),
+                            ),
+                            Color.alphaBlend(
+                              accent.withValues(alpha: 0.18),
+                              Colors.white.withValues(alpha: 0.08),
+                            ),
+                          ]
+                        : <Color>[
+                            Color.alphaBlend(
+                              accent.withValues(alpha: 0.13),
+                              Colors.white.withValues(alpha: 0.92),
+                            ),
+                            Color.alphaBlend(
+                              accent.withValues(alpha: 0.17),
+                              Colors.white.withValues(alpha: 0.72),
+                            ),
+                          ],
                   ),
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.90),
+                    color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.92),
                   ),
                   boxShadow: <BoxShadow>[
                     BoxShadow(
-                      color: accent.withValues(alpha: 0.14),
+                      color: accent.withValues(alpha: isDark ? 0.24 : 0.14),
                       blurRadius: 12,
                       offset: const Offset(0, 4),
                     ),

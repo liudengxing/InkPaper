@@ -991,10 +991,16 @@ class _DesktopShellState extends State<DesktopShell>
       case DesktopAppearance.warmPaper:
         _layout.setPaperSkin(DesktopPaperSkin.warmPaper);
         unawaited(provider.setThemeSelection(AppConfig.THEME_LIGHT));
+      case DesktopAppearance.dark:
+        if (_layout.paperSkin == DesktopPaperSkin.liquidGlass) {
+          _layout.setPaperSkin(DesktopPaperSkin.cleanWhite);
+        }
+        unawaited(provider.setThemeSelection(AppConfig.THEME_DARK));
       case DesktopAppearance.liquidGlass:
         _layout.setPaperSkin(DesktopPaperSkin.liquidGlass);
         unawaited(provider.setThemeSelection(AppConfig.THEME_LIGHT));
-      case DesktopAppearance.dark:
+      case DesktopAppearance.darkLiquidGlass:
+        _layout.setPaperSkin(DesktopPaperSkin.liquidGlass);
         unawaited(provider.setThemeSelection(AppConfig.THEME_DARK));
     }
   }
@@ -1185,9 +1191,9 @@ class _DesktopShellState extends State<DesktopShell>
                   child: Selector<DesktopLayoutController, DesktopPaperSkin>(
                     selector: (_, layout) => layout.paperSkin,
                     builder: (context, paperSkin, _) {
-                      final isGlass =
-                          Theme.of(context).brightness != Brightness.dark &&
-                              paperSkin == DesktopPaperSkin.liquidGlass;
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final isGlass = paperSkin == DesktopPaperSkin.liquidGlass;
                       final shellContent = Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1206,18 +1212,18 @@ class _DesktopShellState extends State<DesktopShell>
                               builder: (context, isMaximized, _) {
                                 final window = DesktopWindowService.instance;
                                 final schedulerError = _schedulerError;
-                                final appearance =
-                                    Theme.of(context).brightness ==
-                                            Brightness.dark
-                                        ? DesktopAppearance.dark
-                                        : switch (paperSkin) {
-                                            DesktopPaperSkin.warmPaper =>
-                                              DesktopAppearance.warmPaper,
-                                            DesktopPaperSkin.liquidGlass =>
-                                              DesktopAppearance.liquidGlass,
-                                            DesktopPaperSkin.cleanWhite =>
-                                              DesktopAppearance.cleanWhite,
-                                          };
+                                final appearance = isDark
+                                    ? (isGlass
+                                        ? DesktopAppearance.darkLiquidGlass
+                                        : DesktopAppearance.dark)
+                                    : switch (paperSkin) {
+                                        DesktopPaperSkin.warmPaper =>
+                                          DesktopAppearance.warmPaper,
+                                        DesktopPaperSkin.liquidGlass =>
+                                          DesktopAppearance.liquidGlass,
+                                        DesktopPaperSkin.cleanWhite =>
+                                          DesktopAppearance.cleanWhite,
+                                      };
                                 return Selector<AppProvider, bool>(
                                   selector: (_, p) =>
                                       p.lastWebDavResult?.success == false,
@@ -1331,7 +1337,9 @@ class _DesktopShellState extends State<DesktopShell>
                         skin: paperSkin,
                         child: Scaffold(
                           backgroundColor: isGlass
-                              ? DesktopLiquidGlassTokens.backdropBase
+                              ? (isDark
+                                  ? DesktopDarkLiquidGlassTokens.backdropBase
+                                  : DesktopLiquidGlassTokens.backdropBase)
                               : Theme.of(context).colorScheme.surface,
                           body: isGlass
                               ? Stack(

@@ -166,15 +166,19 @@ Future<T?> showDesktopPaperMenu<T>({
   }
 
   final isGlass = DesktopTokens.isLiquidGlass(context);
+  final isDark = Theme.of(context).brightness == Brightness.dark;
   return showMenu<T>(
     context: context,
     position: position,
     color: isGlass
-        ? Colors.white.withValues(alpha: 0.90)
+        ? (isDark
+            ? const Color(0xE01A2230)
+            : Colors.white.withValues(alpha: 0.92))
         : DesktopTokens.elevatedSurface(context),
     surfaceTintColor: Colors.transparent,
     shadowColor: isGlass
-        ? const Color(0xFF0E2235).withValues(alpha: 0.18)
+        ? (isDark ? Colors.black : const Color(0xFF0E2235))
+            .withValues(alpha: isDark ? 0.45 : 0.18)
         : Theme.of(context).colorScheme.shadow.withValues(alpha: 0.08),
     elevation: isGlass ? 12 : 6,
     shape: RoundedRectangleBorder(
@@ -183,7 +187,7 @@ Future<T?> showDesktopPaperMenu<T>({
       ),
       side: BorderSide(
         color: isGlass
-            ? Colors.white.withValues(alpha: 0.92)
+            ? Colors.white.withValues(alpha: isDark ? 0.24 : 0.92)
             : DesktopTokens.noteCardBorder(context),
       ),
     ),
@@ -372,7 +376,11 @@ class DesktopTagPill extends StatelessWidget {
             ? BoxDecoration(
                 borderRadius: borderRadius,
                 border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.72),
+                  color: Colors.white.withValues(
+                    alpha: Theme.of(context).brightness == Brightness.dark
+                        ? 0.20
+                        : 0.72,
+                  ),
                   width: 0.8,
                 ),
               )

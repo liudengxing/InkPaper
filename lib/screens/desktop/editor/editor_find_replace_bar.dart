@@ -375,8 +375,8 @@ class _EditorFindReplaceBarState extends State<EditorFindReplaceBar> {
             ? LiquidGlassSurface(
                 borderRadius: DesktopLiquidGlassTokens.menuRadius,
                 blurSigma: 26,
-                tintColor: DesktopLiquidGlassTokens.elevatedSurface,
-                shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+                tintColor: DesktopTokens.elevatedSurface(context),
+                shadows: DesktopTokens.elevatedShadow(context),
                 child: inner,
               )
             : DecoratedBox(

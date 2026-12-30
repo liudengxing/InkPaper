@@ -651,10 +651,10 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
                   ? LiquidGlassSurface(
                       borderRadius: DesktopLiquidGlassTokens.modalRadius,
                       blurSigma: 30,
-                      tintColor: DesktopLiquidGlassTokens.elevatedSurface,
+                      tintColor: DesktopTokens.elevatedSurface(context),
                       specularIntensity: 1.15,
                       borderWidth: 1.25,
-                      shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+                      shadows: DesktopTokens.elevatedShadow(context),
                       child: paletteBody,
                     )
                   : DecoratedBox(

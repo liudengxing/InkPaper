@@ -152,13 +152,7 @@ class EditorFloatingToolbar extends StatelessWidget {
       ),
     );
     if (isGlass) {
-      return LiquidGlassSurface(
-        borderRadius: DesktopLiquidGlassTokens.pillRadius,
-        blurSigma: 28,
-        tintColor: DesktopLiquidGlassTokens.elevatedSurface,
-        specularIntensity: 1.15,
-        borderWidth: 1.25,
-        shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+      return LiquidGlassRefractionPill(
         child: content,
       );
     }

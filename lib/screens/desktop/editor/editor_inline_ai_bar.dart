@@ -264,8 +264,8 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
               ? LiquidGlassSurface(
                   borderRadius: DesktopLiquidGlassTokens.menuRadius,
                   blurSigma: 26,
-                  tintColor: DesktopLiquidGlassTokens.elevatedSurface,
-                  shadows: DesktopLiquidGlassTokens.floatingPillShadow,
+                  tintColor: DesktopTokens.elevatedSurface(context),
+                  shadows: DesktopTokens.elevatedShadow(context),
                   child: content,
                 )
               : DecoratedBox(

@@ -144,13 +144,14 @@ class _DesktopSettingsPageState extends State<DesktopSettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   LiquidGlassSurface(
+                    tintColor: DesktopTokens.navSurface(context),
                     blurSigma: 24,
                     child: rail,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: LiquidGlassSurface(
-                      tintColor: DesktopLiquidGlassTokens.paperSurface,
+                      tintColor: DesktopTokens.paperSurface(context),
                       blurSigma: 20,
                       child: content,
                     ),

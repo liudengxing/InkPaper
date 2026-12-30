@@ -140,57 +140,71 @@ class _DesktopEditorTabsState extends State<DesktopEditorTabs> {
     if (widget.tabs.length < 2) {
       return const SizedBox.shrink();
     }
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     return SizedBox(
-      height: 34,
+      height: isGlass ? 42 : 34,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: DesktopTokens.listSurface(context),
+          color:
+              isGlass ? Colors.transparent : DesktopTokens.listSurface(context),
           border: Border(
             bottom: BorderSide(color: DesktopTokens.hairline(context)),
           ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            Expanded(
-              child: Listener(
-                onPointerSignal: _handleWheelScroll,
-                child: SingleChildScrollView(
-                  controller: _scrollController,
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: <Widget>[
-                      for (final tab in widget.tabs)
-                        _EditorTabTile(
-                          tab: tab,
-                          active: tab.id == widget.activeId,
-                          onSelect: () => widget.onSelect(tab.id),
-                          onClose: () => widget.onClose(tab.id),
-                          onOpenMenu: (anchorContext, globalPosition) =>
-                              _openOverflowMenu(
-                            anchorContext,
-                            globalPosition,
-                            tab.id,
+        child: Padding(
+          padding: isGlass
+              ? const EdgeInsets.fromLTRB(10, 5, 6, 5)
+              : EdgeInsets.zero,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(
+                child: Listener(
+                  onPointerSignal: _handleWheelScroll,
+                  child: SingleChildScrollView(
+                    controller: _scrollController,
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: <Widget>[
+                        for (var i = 0; i < widget.tabs.length; i++) ...[
+                          if (isGlass && i > 0) const SizedBox(width: 4),
+                          _EditorTabTile(
+                            tab: widget.tabs[i],
+                            active: widget.tabs[i].id == widget.activeId,
+                            onSelect: () => widget.onSelect(widget.tabs[i].id),
+                            onClose: () => widget.onClose(widget.tabs[i].id),
+                            onOpenMenu: (anchorContext, globalPosition) =>
+                                _openOverflowMenu(
+                              anchorContext,
+                              globalPosition,
+                              widget.tabs[i].id,
+                            ),
                           ),
-                        ),
-                    ],
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            if (_hasOverflowMenu) ...<Widget>[
-              Container(
-                width: 1,
-                color: DesktopTokens.hairline(context),
-              ),
-              DesktopPaperMenuButton<_EditorTabMenuAction>(
-                tooltip: '标签页操作',
-                glyph: SettingsGlyph.chevronDown,
-                entries: _menuEntries,
-                onSelected: _handleMenuAction,
-              ),
+              if (_hasOverflowMenu) ...<Widget>[
+                if (!isGlass)
+                  Container(
+                    width: 1,
+                    color: DesktopTokens.hairline(context),
+                  )
+                else
+                  const SizedBox(width: 4),
+                Center(
+                  child: DesktopPaperMenuButton<_EditorTabMenuAction>(
+                    tooltip: '标签页操作',
+                    glyph: SettingsGlyph.chevronDown,
+                    entries: _menuEntries,
+                    onSelected: _handleMenuAction,
+                  ),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -246,10 +260,65 @@ class _EditorTabTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = DesktopTokens.accent(context);
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final borderSide = BorderSide(color: DesktopTokens.hairline(context));
     final textColor = active
         ? DesktopTokens.inkPrimary(context)
         : DesktopTokens.inkSecondary(context);
+
+    final decoration = isGlass
+        ? BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            color: active
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.white.withValues(alpha: 0.88))
+                : Colors.transparent,
+            gradient: active
+                ? LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: isDark
+                        ? <Color>[
+                            Colors.white.withValues(alpha: 0.18),
+                            Colors.white.withValues(alpha: 0.10),
+                          ]
+                        : <Color>[
+                            Colors.white.withValues(alpha: 0.96),
+                            Colors.white.withValues(alpha: 0.78),
+                          ],
+                  )
+                : null,
+            border: active
+                ? Border.all(
+                    color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.96),
+                  )
+                : null,
+            boxShadow: active
+                ? <BoxShadow>[
+                    BoxShadow(
+                      color: (isDark ? Colors.black : const Color(0xFF102030))
+                          .withValues(alpha: isDark ? 0.30 : 0.08),
+                      blurRadius: 10,
+                      offset: const Offset(0, 2),
+                    ),
+                  ]
+                : null,
+          )
+        : BoxDecoration(
+            color: active
+                ? DesktopTokens.paperSurface(context)
+                : DesktopTokens.listSurface(context),
+            border: Border(
+              right: borderSide,
+              bottom: active
+                  ? BorderSide(color: accent, width: 2)
+                  : BorderSide.none,
+            ),
+          );
+
+    final tileRadius = BorderRadius.circular(isGlass ? 10 : 0);
 
     return Listener(
       onPointerDown: (event) {
@@ -263,27 +332,21 @@ class _EditorTabTile extends StatelessWidget {
         }
       },
       child: Container(
-        constraints: const BoxConstraints(
+        constraints: BoxConstraints(
           minWidth: 96,
           maxWidth: 180,
-          minHeight: 34,
-          maxHeight: 34,
+          minHeight: isGlass ? 30 : 34,
+          maxHeight: isGlass ? 30 : 34,
         ),
-        decoration: BoxDecoration(
-          color: active
-              ? DesktopTokens.paperSurface(context)
-              : DesktopTokens.listSurface(context),
-          border: Border(
-            right: borderSide,
-            bottom:
-                active ? BorderSide(color: accent, width: 2) : BorderSide.none,
-          ),
-        ),
+        decoration: decoration,
         child: Material(
           type: MaterialType.transparency,
+          borderRadius: tileRadius,
+          clipBehavior: isGlass ? Clip.antiAlias : Clip.none,
           child: InkWell(
             onTap: onSelect,
             hoverColor: DesktopTokens.hover(context),
+            borderRadius: tileRadius,
             child: Padding(
               padding: const EdgeInsets.only(left: 10, right: 4),
               child: Row(

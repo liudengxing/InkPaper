@@ -130,7 +130,7 @@ class DesktopShellBody extends StatelessWidget {
             compact ? 260.0 : (collapsed ? 270.0 : layout.listWidth);
 
         final editor = wrapGlassPane(
-          tintColor: DesktopLiquidGlassTokens.paperSurface,
+          tintColor: DesktopTokens.paperSurface(context),
           blurSigma: 20,
           child: DesktopEditorConnector(
             editorKey: editorKey,
@@ -164,7 +164,7 @@ class DesktopShellBody extends StatelessWidget {
         final nav = SizedBox(
           width: navWidth,
           child: wrapGlassPane(
-            tintColor: DesktopLiquidGlassTokens.navSurface,
+            tintColor: DesktopTokens.navSurface(context),
             blurSigma: 24,
             child: DesktopNavConnector(
               collapsed: collapsed,
@@ -187,7 +187,7 @@ class DesktopShellBody extends StatelessWidget {
         // 左栏常驻，右侧主工作区直接渲染，不再全屏路由盖住导航。
         if (workspaceView != DesktopWorkspaceView.notes) {
           final framedWorkspace = wrapGlassPane(
-            tintColor: DesktopLiquidGlassTokens.paperSurface,
+            tintColor: DesktopTokens.paperSurface(context),
             blurSigma: 20,
             child: workspacePanel,
           );
@@ -212,7 +212,7 @@ class DesktopShellBody extends StatelessWidget {
         final list = SizedBox(
           width: listWidth,
           child: wrapGlassPane(
-            tintColor: DesktopLiquidGlassTokens.listSurface,
+            tintColor: DesktopTokens.listSurface(context),
             blurSigma: 18,
             child: DesktopNoteListConnector(
               searchController: searchController,

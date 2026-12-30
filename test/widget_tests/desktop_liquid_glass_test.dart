@@ -199,7 +199,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(DesktopLiquidGlassBackdrop), findsOneWidget);
-    expect(find.byType(LiquidGlassRefractionPill), findsOneWidget);
+    expect(find.byType(LiquidGlassRefractionPill), findsNWidgets(3));
     expect(
       DesktopAppearance.values,
       const <DesktopAppearance>[

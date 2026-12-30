@@ -11,6 +11,7 @@
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:inkpaper/screens/desktop/desktop_liquid_glass.dart';
 import 'package:inkpaper/screens/desktop/desktop_paper.dart';
 import 'package:inkpaper/screens/desktop/desktop_style.dart';
 import 'package:inkpaper/widgets/settings_icons.dart';
@@ -267,58 +268,84 @@ class _EditorTabTile extends StatelessWidget {
         ? DesktopTokens.inkPrimary(context)
         : DesktopTokens.inkSecondary(context);
 
-    final decoration = isGlass
-        ? BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            color: active
-                ? (isDark
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.white.withValues(alpha: 0.88))
-                : Colors.transparent,
-            gradient: active
-                ? LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: isDark
-                        ? <Color>[
-                            Colors.white.withValues(alpha: 0.18),
-                            Colors.white.withValues(alpha: 0.10),
-                          ]
-                        : <Color>[
-                            Colors.white.withValues(alpha: 0.96),
-                            Colors.white.withValues(alpha: 0.78),
-                          ],
-                  )
-                : null,
-            border: active
-                ? Border.all(
-                    color: Colors.white.withValues(alpha: isDark ? 0.28 : 0.96),
-                  )
-                : null,
-            boxShadow: active
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: (isDark ? Colors.black : const Color(0xFF102030))
-                          .withValues(alpha: isDark ? 0.30 : 0.08),
-                      blurRadius: 10,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          )
-        : BoxDecoration(
-            color: active
-                ? DesktopTokens.paperSurface(context)
-                : DesktopTokens.listSurface(context),
-            border: Border(
-              right: borderSide,
-              bottom: active
-                  ? BorderSide(color: accent, width: 2)
-                  : BorderSide.none,
-            ),
-          );
+    final tileRadius = BorderRadius.circular(isGlass ? 12 : 0);
+    final innerInk = Material(
+      type: MaterialType.transparency,
+      borderRadius: tileRadius,
+      clipBehavior: isGlass ? Clip.antiAlias : Clip.none,
+      child: InkWell(
+        onTap: onSelect,
+        hoverColor: isGlass
+            ? Colors.white.withValues(alpha: isDark ? 0.09 : 0.50)
+            : DesktopTokens.hover(context),
+        borderRadius: tileRadius,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 10, right: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (tab.isDirty)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _DirtyDot(active: active),
+                ),
+              Flexible(
+                child: Text(
+                  tab.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style:
+                      DesktopText.navItem(context, selected: active).copyWith(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: textColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              _TabCloseButton(onClose: onClose),
+            ],
+          ),
+        ),
+      ),
+    );
 
-    final tileRadius = BorderRadius.circular(isGlass ? 10 : 0);
+    final tileBody = isGlass && active
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: 96,
+              maxWidth: 180,
+              minHeight: 30,
+              maxHeight: 30,
+            ),
+            child: LiquidGlassRefractionPill(
+              borderRadius: 12,
+              enableStretch: false,
+              child: innerInk,
+            ),
+          )
+        : Container(
+            constraints: BoxConstraints(
+              minWidth: 96,
+              maxWidth: 180,
+              minHeight: isGlass ? 30 : 34,
+              maxHeight: isGlass ? 30 : 34,
+            ),
+            decoration: isGlass
+                ? BoxDecoration(borderRadius: tileRadius)
+                : BoxDecoration(
+                    color: active
+                        ? DesktopTokens.paperSurface(context)
+                        : DesktopTokens.listSurface(context),
+                    border: Border(
+                      right: borderSide,
+                      bottom: active
+                          ? BorderSide(color: accent, width: 2)
+                          : BorderSide.none,
+                    ),
+                  ),
+            child: innerInk,
+          );
 
     return Listener(
       onPointerDown: (event) {
@@ -331,55 +358,7 @@ class _EditorTabTile extends StatelessWidget {
           onOpenMenu(context, event.position);
         }
       },
-      child: Container(
-        constraints: BoxConstraints(
-          minWidth: 96,
-          maxWidth: 180,
-          minHeight: isGlass ? 30 : 34,
-          maxHeight: isGlass ? 30 : 34,
-        ),
-        decoration: decoration,
-        child: Material(
-          type: MaterialType.transparency,
-          borderRadius: tileRadius,
-          clipBehavior: isGlass ? Clip.antiAlias : Clip.none,
-          child: InkWell(
-            onTap: onSelect,
-            hoverColor: isGlass
-                ? Colors.white.withValues(alpha: isDark ? 0.09 : 0.50)
-                : DesktopTokens.hover(context),
-            borderRadius: tileRadius,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 10, right: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (tab.isDirty)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: _DirtyDot(active: active),
-                    ),
-                  Flexible(
-                    child: Text(
-                      tab.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: DesktopText.navItem(context, selected: active)
-                          .copyWith(
-                        fontSize: 13,
-                        fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                        color: textColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  _TabCloseButton(onClose: onClose),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
+      child: tileBody,
     );
   }
 }

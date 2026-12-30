@@ -42,10 +42,10 @@ class DesktopLiquidGlassTokens {
   // ── iOS 26 系统蓝强调色（无 InkPaper 绿色主题染色） ─────────────────────────
   static const Color systemAccent = Color(0xFF007AFF);
 
-  // ── 浅色轻盈基底 ───────────────────────────────────────────────────────
-  static const Color backdropBase = Color(0xFFF3F5F8);
-  static const Color backdropTop = Color(0xFFF7F8FA);
-  static const Color backdropBottom = Color(0xFFEEF1F5);
+  // ── 浅色轻盈银白基底（衬托单层 iOS 27 SDF 液态玻璃侧栏与顶栏悬浮胶囊） ──────
+  static const Color backdropBase = Color(0xFFE7ECF2);
+  static const Color backdropTop = Color(0xFFEDF1F6);
+  static const Color backdropBottom = Color(0xFFE1E6EE);
 
   // ── 浅色单层超薄表面 ───────────────────────────────────────────────────
   static const Color titleBarSurface = Color(0x00FFFFFF);
@@ -325,10 +325,9 @@ class LiquidGlassFrostedStrip extends StatelessWidget {
   }
 }
 
-/// 单层超薄液态玻璃表面（对齐 iOS 26 / macOS Tahoe Liquid Glass）：
-/// - 连续曲率 Apple 超椭圆（`ClipRSuperellipse`）；
-/// - 单层 Apple Vibrancy 增饱和磨砂模糊（`ImageFilter.compose`），零多层堆叠厚重感；
-/// - 极细 1px 镜面发丝描边 + 轻柔鼠标追光，无厚内框、无双层框。
+/// 单层超薄液态玻璃表面（直接复用 `liquid_glass_renderer` 的 iOS 27 SDF 着色器引擎，
+/// 与底部编辑工具条保持完全一致的锐利双壁镜面高光、亚像素外轮廓与柔和内倒角阴影，
+/// 彻底告别厚重自绘双框，并保留连续超椭圆裁切与悬停鼠标追光）。
 class LiquidGlassSurface extends StatefulWidget {
   const LiquidGlassSurface({
     required this.child,
@@ -372,75 +371,54 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final resolvedTint = widget.tintColor ??
-        (isDark
-            ? DesktopDarkLiquidGlassTokens.navSurface
-            : DesktopLiquidGlassTokens.navSurface);
+    final brightness = Theme.of(context).brightness;
+    final isDark = brightness == Brightness.dark;
     final resolvedShadows = widget.shadows ??
         (isDark
             ? DesktopDarkLiquidGlassTokens.paneShadow
             : DesktopLiquidGlassTokens.paneShadow);
+    final tintAlpha = widget.tintColor == null
+        ? (isDark ? 0.24 : 0.18)
+        : (widget.tintColor!.a * 0.34).clamp(0.08, 0.36);
 
-    final radius = BorderRadius.circular(widget.borderRadius);
-    final shape = RoundedSuperellipseBorder(borderRadius: radius);
-    final topSheen = Colors.white.withValues(
-      alpha:
-          ((isDark ? 0.05 : 0.18) * widget.specularIntensity).clamp(0.0, 0.30),
-    );
+    var content = widget.padding != null
+        ? Padding(padding: widget.padding!, child: widget.child)
+        : widget.child;
 
-    final foreground = CustomPaint(
-      foregroundPainter: _LiquidGlassRimPainter(
-        borderRadius: widget.borderRadius,
-        strokeWidth: widget.borderWidth,
-        specularIntensity: widget.specularIntensity,
-        accentTint: widget.accentTint,
-        isDark: isDark,
-        cursorNotifier: widget.enableCursorSpecular ? _cursorLocal : null,
-      ),
-      child: widget.padding != null
-          ? Padding(padding: widget.padding!, child: widget.child)
-          : widget.child,
-    );
-
-    Widget surface = DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: shape,
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            Color.alphaBlend(topSheen, resolvedTint),
-            resolvedTint,
-          ],
+    if (widget.enableCursorSpecular) {
+      content = CustomPaint(
+        foregroundPainter: _LiquidGlassCursorGlowPainter(
+          borderRadius: widget.borderRadius,
+          strokeWidth: widget.borderWidth,
+          isDark: isDark,
+          cursorNotifier: _cursorLocal,
         ),
-      ),
-      child: foreground,
-    );
-
-    if (widget.enableBlur && widget.blurSigma > 0) {
-      final vibrancyFilter = ImageFilter.compose(
-        outer: ImageFilter.blur(
-          sigmaX: widget.blurSigma,
-          sigmaY: widget.blurSigma,
-          tileMode: TileMode.clamp,
-        ),
-        inner: ColorFilter.matrix(_appleVibrancyMatrix(isDark: isDark)),
-      );
-      surface = BackdropFilter(
-        filter: vibrancyFilter,
-        child: surface,
+        child: content,
       );
     }
 
-    Widget framed = DecoratedBox(
-      decoration: ShapeDecoration(
-        shape: shape,
-        shadows: resolvedShadows,
+    Widget framed = LiquidGlassLayer(
+      settings: LiquidGlassSettings.ios27Regular(
+        brightness: brightness,
+        tintAmount: tintAlpha,
+        frost: widget.enableBlur
+            ? (widget.blurSigma * 0.45).clamp(4.0, 18.0)
+            : 0.0,
+      ).copyWith(
+        highlight: (0.86 * widget.specularIntensity).clamp(0.45, 1.15),
+        contourStrength: isDark ? 0.90 : 0.56,
+        bevelShadowStrength: 0.045,
       ),
-      child: ClipRSuperellipse(
-        borderRadius: radius,
-        child: surface,
+      defaultAppearance: LiquidGlassAppearance.ios27Regular(
+        brightness: brightness,
+      ),
+      child: LiquidGlass(
+        shape: LiquidRoundedSuperellipse(borderRadius: widget.borderRadius),
+        shadows: resolvedShadows,
+        child: Material(
+          type: MaterialType.transparency,
+          child: content,
+        ),
       ),
     );
 
@@ -457,16 +435,16 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface> {
   }
 }
 
-/// 单层轻薄水晶液态玻璃胶囊（不叠双层边框，直接走 `liquid_glass_renderer` `ios27Regular`
-/// 低白度微磨砂 + `GlassGlow` + `LiquidStretch`，轻盈如水滴）。
+/// 单层轻薄水晶液态玻璃胶囊（统一走 `liquid_glass_renderer` `ios27Regular` SDF 着色器
+/// + `GlassGlow` + `LiquidStretch`，与底部格式条质感完全同源）。
 class LiquidGlassRefractionPill extends StatelessWidget {
   const LiquidGlassRefractionPill({
     required this.child,
     super.key,
     this.borderRadius = 20,
-    this.refractionHeight = 12,
-    this.refractionAmount = 36,
-    this.dispersion = 0.14,
+    this.refractionHeight = 14,
+    this.refractionAmount = 40,
+    this.dispersion = 0.16,
     this.tintAmount,
     this.shadows,
     this.enableGlow = true,
@@ -499,7 +477,7 @@ class LiquidGlassRefractionPill extends StatelessWidget {
     if (enableGlow) {
       inner = GlassGlowLayer(
         child: GlassGlow(
-          glowColor: Colors.white.withValues(alpha: isDark ? 0.18 : 0.34),
+          glowColor: Colors.white.withValues(alpha: isDark ? 0.20 : 0.38),
           glowRadius: 0.85,
           hitTestBehavior: HitTestBehavior.translucent,
           child: inner,
@@ -508,13 +486,17 @@ class LiquidGlassRefractionPill extends StatelessWidget {
     }
 
     Widget glass = LiquidGlassLayer(
+      useBackdropGroup: true,
       settings: LiquidGlassSettings.ios27Regular(
         brightness: brightness,
-        tintAmount: tintAmount ?? (isDark ? 0.20 : 0.14),
+        tintAmount: tintAmount ?? (isDark ? 0.22 : 0.15),
       ).copyWith(
         refractionHeight: refractionHeight,
         refractionAmount: refractionAmount,
         dispersion: dispersion,
+        highlight: 0.90,
+        contourStrength: isDark ? 0.92 : 0.58,
+        bevelShadowStrength: 0.045,
       ),
       defaultAppearance:
           LiquidGlassAppearance.ios27Regular(brightness: brightness),
@@ -527,8 +509,8 @@ class LiquidGlassRefractionPill extends StatelessWidget {
 
     if (enableStretch) {
       glass = LiquidStretch(
-        interactionScale: 1.02,
-        stretch: 0.14,
+        interactionScale: 1.022,
+        stretch: 0.15,
         resistance: 0.12,
         hitTestBehavior: HitTestBehavior.translucent,
         child: glass,
@@ -548,9 +530,9 @@ class LiquidGlassBlendCluster extends StatelessWidget {
     this.spacing = 6,
     this.blend = 16,
     this.borderRadius = 20,
-    this.refractionHeight = 12,
-    this.refractionAmount = 36,
-    this.dispersion = 0.14,
+    this.refractionHeight = 14,
+    this.refractionAmount = 40,
+    this.dispersion = 0.16,
     this.tintAmount,
   });
 
@@ -574,11 +556,14 @@ class LiquidGlassBlendCluster extends StatelessWidget {
     return LiquidGlassLayer(
       settings: LiquidGlassSettings.ios27Regular(
         brightness: brightness,
-        tintAmount: tintAmount ?? (isDark ? 0.20 : 0.14),
+        tintAmount: tintAmount ?? (isDark ? 0.22 : 0.15),
       ).copyWith(
         refractionHeight: refractionHeight,
         refractionAmount: refractionAmount,
         dispersion: dispersion,
+        highlight: 0.90,
+        contourStrength: isDark ? 0.92 : 0.58,
+        bevelShadowStrength: 0.045,
       ),
       defaultAppearance:
           LiquidGlassAppearance.ios27Regular(brightness: brightness),
@@ -590,8 +575,8 @@ class LiquidGlassBlendCluster extends StatelessWidget {
             for (var i = 0; i < children.length; i++) ...<Widget>[
               if (i > 0) SizedBox(width: spacing),
               LiquidStretch(
-                interactionScale: 1.02,
-                stretch: 0.14,
+                interactionScale: 1.022,
+                stretch: 0.15,
                 resistance: 0.12,
                 hitTestBehavior: HitTestBehavior.translucent,
                 child: LiquidGlass.grouped(
@@ -600,7 +585,7 @@ class LiquidGlassBlendCluster extends StatelessWidget {
                   child: GlassGlowLayer(
                     child: GlassGlow(
                       glowColor:
-                          Colors.white.withValues(alpha: isDark ? 0.18 : 0.34),
+                          Colors.white.withValues(alpha: isDark ? 0.20 : 0.38),
                       glowRadius: 0.85,
                       hitTestBehavior: HitTestBehavior.translucent,
                       child: Material(
@@ -619,27 +604,24 @@ class LiquidGlassBlendCluster extends StatelessWidget {
   }
 }
 
-/// 极细单层 1px 镜面发丝描边 + 轻柔鼠标追光（杜绝厚边框与双层塑料框感）。
-class _LiquidGlassRimPainter extends CustomPainter {
-  _LiquidGlassRimPainter({
+/// 仅在鼠标悬停时叠加一道极轻柔的沿边动态反光（静态边框完全交给 iOS 27 SDF 着色器）。
+class _LiquidGlassCursorGlowPainter extends CustomPainter {
+  _LiquidGlassCursorGlowPainter({
     required this.borderRadius,
     required this.strokeWidth,
-    required this.specularIntensity,
     required this.isDark,
-    this.accentTint,
     this.cursorNotifier,
   }) : super(repaint: cursorNotifier);
 
   final double borderRadius;
   final double strokeWidth;
-  final double specularIntensity;
   final bool isDark;
-  final Color? accentTint;
   final ValueNotifier<Offset?>? cursorNotifier;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) {
+    final cursor = cursorNotifier?.value;
+    if (cursor == null || size.isEmpty) {
       return;
     }
     final inset = strokeWidth / 2;
@@ -654,64 +636,28 @@ class _LiquidGlassRimPainter extends CustomPainter {
         : borderRadius;
     final superellipse =
         RSuperellipse.fromRectAndRadius(rect, Radius.circular(effectiveRadius));
-
-    final intensity = specularIntensity.clamp(0.2, 1.25);
-    final glintPeak = Colors.white.withValues(
-      alpha: ((isDark ? 0.22 : 0.82) * intensity).clamp(0.0, 0.90),
-    );
-    final midSoft = Colors.white.withValues(
-      alpha: ((isDark ? 0.05 : 0.22) * intensity).clamp(0.0, 0.42),
-    );
-    final oppositeSoft = (accentTint ?? Colors.white).withValues(
-      alpha: ((isDark ? 0.14 : 0.50) * intensity).clamp(0.0, 0.68),
-    );
-
-    final rimPaint = Paint()
+    final glowRadius = (size.shortestSide * 0.5).clamp(90.0, 220.0);
+    final cursorPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: <Color>[glintPeak, midSoft, oppositeSoft],
-        stops: const <double>[0.0, 0.48, 1.0],
+      ..strokeWidth = strokeWidth + 0.35
+      ..shader = RadialGradient(
+        center: Alignment(
+          (cursor.dx / size.width) * 2 - 1,
+          (cursor.dy / size.height) * 2 - 1,
+        ),
+        radius: glowRadius / size.longestSide,
+        colors: <Color>[
+          Colors.white.withValues(alpha: isDark ? 0.38 : 0.85),
+          Colors.white.withValues(alpha: 0),
+        ],
       ).createShader(rect);
-    canvas.drawRSuperellipse(superellipse, rimPaint);
-
-    // 极轻外缘发丝线（仅 0.5px，勾勒玻璃物理边缘但不显厚）
-    final outerPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.5
-      ..color = isDark ? const Color(0x40000000) : const Color(0x140F172A);
-    canvas.drawRSuperellipse(superellipse, outerPaint);
-
-    // 鼠标跟随轻柔高光
-    final cursor = cursorNotifier?.value;
-    if (cursor != null) {
-      final glowRadius = (size.shortestSide * 0.5).clamp(90.0, 220.0);
-      final cursorPaint = Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth + 0.3
-        ..shader = RadialGradient(
-          center: Alignment(
-            (cursor.dx / size.width) * 2 - 1,
-            (cursor.dy / size.height) * 2 - 1,
-          ),
-          radius: glowRadius / size.longestSide,
-          colors: <Color>[
-            Colors.white.withValues(alpha: isDark ? 0.38 : 0.88),
-            Colors.white.withValues(alpha: 0),
-          ],
-        ).createShader(rect);
-      canvas.drawRSuperellipse(superellipse, cursorPaint);
-    }
+    canvas.drawRSuperellipse(superellipse, cursorPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _LiquidGlassRimPainter oldDelegate) =>
+  bool shouldRepaint(covariant _LiquidGlassCursorGlowPainter oldDelegate) =>
       oldDelegate.borderRadius != borderRadius ||
       oldDelegate.strokeWidth != strokeWidth ||
-      oldDelegate.specularIntensity != specularIntensity ||
       oldDelegate.isDark != isDark ||
-      oldDelegate.accentTint != accentTint ||
       oldDelegate.cursorNotifier != cursorNotifier;
 }

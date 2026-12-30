@@ -410,48 +410,104 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
                   ],
                 ),
               ),
-              _FilterToggleButton(
-                expanded: _shouldShowFilters,
-                hasActiveIndicator: _hasActiveFilterOrQuery,
-                onTap: _toggleFilters,
-              ),
-              if (!widget.isSearchMode)
-                DesktopPaperMenuButton<SortOrder>(
-                  tooltip: '排序方式',
-                  glyph: SettingsGlyph.sort,
-                  size: 28,
-                  iconSize: 16,
-                  entries: [
-                    const DesktopPaperMenuHeader<SortOrder>('排序方式'),
-                    const DesktopPaperMenuDivider<SortOrder>(),
-                    DesktopPaperMenuItem(
-                      value: SortOrder.updated,
-                      label: '最近编辑',
-                      glyph: SettingsGlyph.editNote,
-                      selected: widget.sortOrder == SortOrder.updated,
+              if (DesktopTokens.isLiquidGlass(context))
+                LiquidGlassRefractionPill(
+                  borderRadius: DesktopLiquidGlassTokens.pillRadius,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        _FilterToggleButton(
+                          expanded: _shouldShowFilters,
+                          hasActiveIndicator: _hasActiveFilterOrQuery,
+                          onTap: _toggleFilters,
+                        ),
+                        if (!widget.isSearchMode)
+                          DesktopPaperMenuButton<SortOrder>(
+                            tooltip: '排序方式',
+                            glyph: SettingsGlyph.sort,
+                            size: 28,
+                            iconSize: 16,
+                            entries: [
+                              const DesktopPaperMenuHeader<SortOrder>('排序方式'),
+                              const DesktopPaperMenuDivider<SortOrder>(),
+                              DesktopPaperMenuItem(
+                                value: SortOrder.updated,
+                                label: '最近编辑',
+                                glyph: SettingsGlyph.editNote,
+                                selected: widget.sortOrder == SortOrder.updated,
+                              ),
+                              DesktopPaperMenuItem(
+                                value: SortOrder.newest,
+                                label: '最新创建',
+                                glyph: SettingsGlyph.draft,
+                                selected: widget.sortOrder == SortOrder.newest,
+                              ),
+                              DesktopPaperMenuItem(
+                                value: SortOrder.oldest,
+                                label: '最早创建',
+                                glyph: SettingsGlyph.clock,
+                                selected: widget.sortOrder == SortOrder.oldest,
+                              ),
+                              DesktopPaperMenuItem(
+                                value: SortOrder.updatedOldest,
+                                label: '最久未编辑',
+                                glyph: SettingsGlyph.history,
+                                selected:
+                                    widget.sortOrder == SortOrder.updatedOldest,
+                              ),
+                            ],
+                            onSelected: widget.onSortChanged,
+                          ),
+                      ],
                     ),
-                    DesktopPaperMenuItem(
-                      value: SortOrder.newest,
-                      label: '最新创建',
-                      glyph: SettingsGlyph.draft,
-                      selected: widget.sortOrder == SortOrder.newest,
-                    ),
-                    DesktopPaperMenuItem(
-                      value: SortOrder.oldest,
-                      label: '最早创建',
-                      glyph: SettingsGlyph.clock,
-                      selected: widget.sortOrder == SortOrder.oldest,
-                    ),
-                    DesktopPaperMenuItem(
-                      value: SortOrder.updatedOldest,
-                      label: '最久未编辑',
-                      glyph: SettingsGlyph.history,
-                      selected: widget.sortOrder == SortOrder.updatedOldest,
-                    ),
-                  ],
-                  onSelected: widget.onSortChanged,
+                  ),
+                )
+              else ...[
+                _FilterToggleButton(
+                  expanded: _shouldShowFilters,
+                  hasActiveIndicator: _hasActiveFilterOrQuery,
+                  onTap: _toggleFilters,
                 ),
-              const SizedBox(width: 4),
+                if (!widget.isSearchMode)
+                  DesktopPaperMenuButton<SortOrder>(
+                    tooltip: '排序方式',
+                    glyph: SettingsGlyph.sort,
+                    size: 28,
+                    iconSize: 16,
+                    entries: [
+                      const DesktopPaperMenuHeader<SortOrder>('排序方式'),
+                      const DesktopPaperMenuDivider<SortOrder>(),
+                      DesktopPaperMenuItem(
+                        value: SortOrder.updated,
+                        label: '最近编辑',
+                        glyph: SettingsGlyph.editNote,
+                        selected: widget.sortOrder == SortOrder.updated,
+                      ),
+                      DesktopPaperMenuItem(
+                        value: SortOrder.newest,
+                        label: '最新创建',
+                        glyph: SettingsGlyph.draft,
+                        selected: widget.sortOrder == SortOrder.newest,
+                      ),
+                      DesktopPaperMenuItem(
+                        value: SortOrder.oldest,
+                        label: '最早创建',
+                        glyph: SettingsGlyph.clock,
+                        selected: widget.sortOrder == SortOrder.oldest,
+                      ),
+                      DesktopPaperMenuItem(
+                        value: SortOrder.updatedOldest,
+                        label: '最久未编辑',
+                        glyph: SettingsGlyph.history,
+                        selected: widget.sortOrder == SortOrder.updatedOldest,
+                      ),
+                    ],
+                    onSelected: widget.onSortChanged,
+                  ),
+              ],
+              const SizedBox(width: 6),
               _NewNoteHeaderButton(
                 compact: isCompactHeader,
                 onTap: widget.onNewNote,

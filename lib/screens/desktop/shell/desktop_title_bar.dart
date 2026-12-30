@@ -183,7 +183,7 @@ class DesktopTitleBar extends StatelessWidget {
               kDesktopCommandBoxMaxWidth,
             );
             final isGlass = DesktopTokens.isLiquidGlass(context);
-            return Stack(
+            final stack = Stack(
               children: <Widget>[
                 // 背景层：普通皮肤用 navSurface 纸面 + 发丝线；液态玻璃采用 macOS Tahoe
                 // 无界融合顶栏，底层柔雾极光直接贯通顶部，只让控件本身以玻璃胶囊悬浮。
@@ -234,6 +234,7 @@ class DesktopTitleBar extends StatelessWidget {
                 ),
               ],
             );
+            return isGlass ? BackdropGroup(child: stack) : stack;
           },
         ),
       ),
@@ -664,6 +665,12 @@ class _AppearanceMenuButtonState extends State<_AppearanceMenuButton> {
   @override
   Widget build(BuildContext context) {
     final tooltip = '切换外观（当前：${widget.appearance.label}）';
+    final isGlass = DesktopTokens.isLiquidGlass(context);
+    final iconWidget = SettingsIcon(
+      SettingsGlyph.theme,
+      size: 16,
+      color: DesktopTokens.icon(context),
+    );
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -677,19 +684,29 @@ class _AppearanceMenuButtonState extends State<_AppearanceMenuButton> {
             key: _anchorKey,
             behavior: HitTestBehavior.opaque,
             onTap: _open,
-            child: Container(
-              width: 38,
-              height: kDesktopTitleBarHeight,
-              color:
-                  _hovered ? DesktopTokens.hover(context) : Colors.transparent,
-              child: Center(
-                child: SettingsIcon(
-                  SettingsGlyph.theme,
-                  size: 16,
-                  color: DesktopTokens.icon(context),
-                ),
-              ),
-            ),
+            child: isGlass
+                ? SizedBox(
+                    width: 38,
+                    height: kDesktopTitleBarHeight,
+                    child: Center(
+                      child: LiquidGlassRefractionPill(
+                        borderRadius: DesktopLiquidGlassTokens.pillRadius,
+                        child: SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: Center(child: iconWidget),
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    width: 38,
+                    height: kDesktopTitleBarHeight,
+                    color: _hovered
+                        ? DesktopTokens.hover(context)
+                        : Colors.transparent,
+                    child: Center(child: iconWidget),
+                  ),
           ),
         ),
       ),
@@ -791,6 +808,7 @@ class _CaptionIconButtonState extends State<_CaptionIconButton> {
 
   @override
   Widget build(BuildContext context) {
+    final isGlass = DesktopTokens.isLiquidGlass(context);
     return Tooltip(
       message: widget.tooltip,
       child: Semantics(
@@ -803,13 +821,32 @@ class _CaptionIconButtonState extends State<_CaptionIconButton> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: widget.onTap,
-            child: Container(
-              width: 38,
-              height: kDesktopTitleBarHeight,
-              color:
-                  _hovered ? DesktopTokens.hover(context) : Colors.transparent,
-              child: Center(child: widget.child),
-            ),
+            child: isGlass
+                ? Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: SizedBox(
+                      width: 34,
+                      height: kDesktopTitleBarHeight,
+                      child: Center(
+                        child: LiquidGlassRefractionPill(
+                          borderRadius: DesktopLiquidGlassTokens.pillRadius,
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: Center(child: widget.child),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                : Container(
+                    width: 38,
+                    height: kDesktopTitleBarHeight,
+                    color: _hovered
+                        ? DesktopTokens.hover(context)
+                        : Colors.transparent,
+                    child: Center(child: widget.child),
+                  ),
           ),
         ),
       ),

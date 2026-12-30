@@ -1987,30 +1987,23 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
             context,
             note,
             mode,
-            topPadding: isGlass ? 66 : 16,
+            topPadding: isGlass ? 54 : 16,
           ),
         ),
         if (isGlass)
           Positioned(
-            top: 8,
-            left: 12,
-            right: 12,
-            child: LiquidGlassSurface(
-              borderRadius: 18,
-              blurSigma: 16,
-              enableBevelLensing: true,
-              specularIntensity: 1.18,
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LiquidGlassFrostedStrip(
               tintColor:
-                  isDark ? const Color(0x5A171922) : const Color(0x4CFFFFFF),
-              shadows: isDark
-                  ? DesktopDarkLiquidGlassTokens.floatingPillShadow
-                  : DesktopLiquidGlassTokens.floatingPillShadow,
-              child: _buildHeader(context, note, floatingGlass: true),
+                  isDark ? const Color(0xC213151A) : const Color(0xC2FFFFFF),
+              child: _buildHeader(context, note),
             ),
           ),
         if (_findOpen)
           Positioned(
-            top: isGlass ? 62 : 8,
+            top: isGlass ? 50 : 8,
             left: 12,
             right: 12,
             child: Align(
@@ -2194,11 +2187,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
     );
   }
 
-  Widget _buildHeader(
-    BuildContext context,
-    Note? note, {
-    bool floatingGlass = false,
-  }) {
+  Widget _buildHeader(BuildContext context, Note? note) {
     final warning = DesktopTokens.warning(context);
     final viewMode = _viewMode;
     final statusColor = _saving
@@ -2273,9 +2262,7 @@ class DesktopEditorPaneState extends State<DesktopEditorPane> {
         return ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 40),
           child: Padding(
-            padding: floatingGlass
-                ? const EdgeInsets.fromLTRB(16, 6, 10, 6)
-                : const EdgeInsets.fromLTRB(22, 6, 12, 6),
+            padding: const EdgeInsets.fromLTRB(22, 6, 12, 6),
             child: Row(
               children: [
                 Expanded(child: breadcrumb),

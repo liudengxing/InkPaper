@@ -650,9 +650,8 @@ class _DesktopCommandPaletteState extends State<DesktopCommandPalette> {
               child: isGlass
                   ? LiquidGlassSurface(
                       blurSigma: 22,
-                      enableBevelLensing: true,
                       tintColor: DesktopTokens.elevatedSurface(context),
-                      specularIntensity: 1.2,
+                      specularIntensity: 1.05,
                       shadows: DesktopTokens.elevatedShadow(context),
                       child: paletteBody,
                     )

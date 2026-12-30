@@ -342,7 +342,6 @@ class _AutocompletePanelState extends State<_AutocompletePanel> {
             ),
             child: LiquidGlassSurface(
               borderRadius: 14,
-              enableBevelLensing: true,
               tintColor: DesktopTokens.elevatedSurface(context),
               shadows: DesktopTokens.elevatedShadow(context),
               child: Material(

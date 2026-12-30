@@ -263,7 +263,6 @@ class _EditorInlineAiBarState extends State<EditorInlineAiBar> {
           child: isGlass
               ? LiquidGlassSurface(
                   borderRadius: DesktopLiquidGlassTokens.menuRadius,
-                  enableBevelLensing: true,
                   tintColor: DesktopTokens.elevatedSurface(context),
                   shadows: DesktopTokens.elevatedShadow(context),
                   child: content,

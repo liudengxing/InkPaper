@@ -218,15 +218,13 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
         widget.onClearMultiSelect != null;
 
     if (isGlass) {
-      // iOS 26 / macOS Tahoe：顶部标题与筛选操作以悬浮液态玻璃胶囊压在全高滚动列表上方，
-      // 滚动笔记卡片时卡片直接从玻璃底下穿过并产生真实 Vibrancy 模糊与边缘折射透镜感。
+      // macOS Tahoe Apple Notes 风格：中栏直接平铺于干净底色，顶部仅放一条无框超薄毛玻璃吸顶栏，
+      // 滚动时列表行顺滑从玻璃底下穿过，杜绝圆角盒套圆角盒的多层厚重感。
       final filterExtra = _shouldShowFilters
-          ? (widget.onFilterChanged != null ? 86.0 : 48.0)
+          ? (widget.onFilterChanged != null ? 124.0 : 48.0)
           : 0.0;
       final statusExtra = widget.statusMessage != null ? 28.0 : 0.0;
-      final topInset = 64.0 + filterExtra + statusExtra;
-      final headerTint =
-          isDark ? const Color(0x5A171922) : const Color(0x4CFFFFFF);
+      final topInset = 54.0 + filterExtra + statusExtra;
 
       return ColoredBox(
         color: Colors.transparent,
@@ -237,27 +235,21 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
               child: _buildList(
                 context,
                 topInset: topInset,
-                bottomInset: hasBatch ? 68 : 22,
+                bottomInset: hasBatch ? 68 : 20,
               ),
             ),
             Positioned(
-              top: 8,
-              left: 8,
-              right: 8,
-              child: LiquidGlassSurface(
-                borderRadius: 18,
-                blurSigma: 16,
-                enableBevelLensing: true,
-                specularIntensity: 1.18,
-                tintColor: headerTint,
-                shadows: isDark
-                    ? DesktopDarkLiquidGlassTokens.floatingPillShadow
-                    : DesktopLiquidGlassTokens.floatingPillShadow,
+              top: 0,
+              left: 0,
+              right: 0,
+              child: LiquidGlassFrostedStrip(
+                tintColor:
+                    isDark ? const Color(0xC217191F) : const Color(0xC2F6F7F9),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    _buildHeader(context, floatingGlass: true),
+                    _buildHeader(context),
                     ClipRect(
                       child: AnimatedAlign(
                         duration: const Duration(milliseconds: 180),
@@ -381,12 +373,10 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
     );
   }
 
-  Widget _buildHeader(BuildContext context, {bool floatingGlass = false}) {
+  Widget _buildHeader(BuildContext context) {
     final count = widget.totalCount;
     return Padding(
-      padding: floatingGlass
-          ? const EdgeInsets.fromLTRB(12, 8, 8, 8)
-          : const EdgeInsets.fromLTRB(12, 12, 10, 8),
+      padding: const EdgeInsets.fromLTRB(12, 12, 10, 8),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final isCompactHeader = constraints.maxWidth < 224;
@@ -597,25 +587,50 @@ class _DesktopNoteListState extends State<DesktopNoteList> {
           );
         }
         final note = items[index];
+        final isSelected = note.id == widget.selectedNoteId ||
+            widget.multiSelectIds.contains(note.id);
+        final nextSelected = index + 1 < items.length &&
+            (items[index + 1].id == widget.selectedNoteId ||
+                widget.multiSelectIds.contains(items[index + 1].id));
         return Padding(
-          padding: EdgeInsets.only(bottom: index == items.length - 1 ? 0 : 8),
-          child: _NoteListTile(
-            key: ValueKey('desktop-note-tile-${note.id}'),
-            note: note,
-            selected: note.id == widget.selectedNoteId,
-            multiSelected: widget.multiSelectIds.contains(note.id),
-            searchQuery: widget.searchQuery,
-            onTap: () => widget.onSelect(note),
-            onCtrlTap: widget.onCtrlSelect == null
-                ? null
-                : () => widget.onCtrlSelect!(note),
-            onShiftTap: widget.onShiftSelect == null
-                ? null
-                : () => widget.onShiftSelect!(note),
-            onSecondaryTap: (position) => widget.onContextMenu(note, position),
-            onMiddleClick: widget.onOpenInNewTab == null
-                ? null
-                : () => widget.onOpenInNewTab!(note),
+          padding: EdgeInsets.only(
+            bottom: index == items.length - 1 ? 0 : (isGlass ? 2 : 8),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              _NoteListTile(
+                key: ValueKey('desktop-note-tile-${note.id}'),
+                note: note,
+                selected: note.id == widget.selectedNoteId,
+                multiSelected: widget.multiSelectIds.contains(note.id),
+                searchQuery: widget.searchQuery,
+                onTap: () => widget.onSelect(note),
+                onCtrlTap: widget.onCtrlSelect == null
+                    ? null
+                    : () => widget.onCtrlSelect!(note),
+                onShiftTap: widget.onShiftSelect == null
+                    ? null
+                    : () => widget.onShiftSelect!(note),
+                onSecondaryTap: (position) =>
+                    widget.onContextMenu(note, position),
+                onMiddleClick: widget.onOpenInNewTab == null
+                    ? null
+                    : () => widget.onOpenInNewTab!(note),
+              ),
+              if (isGlass &&
+                  index < items.length - 1 &&
+                  !isSelected &&
+                  !nextSelected)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Container(
+                    height: 1,
+                    color: DesktopTokens.hairline(context),
+                  ),
+                ),
+            ],
           ),
         );
       },
@@ -909,48 +924,38 @@ class _NoteListTileState extends State<_NoteListTile> {
         ? DesktopTokens.selectedBorder(context)
         : _hovered
             ? (isGlass
-                ? Colors.white.withValues(alpha: isDark ? 0.34 : 0.98)
+                ? (isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.06))
                 : Theme.of(context)
                     .colorScheme
                     .onSurface
                     .withValues(alpha: 0.16))
-            : DesktopTokens.noteCardBorder(context);
+            : (isGlass
+                ? Colors.transparent
+                : DesktopTokens.noteCardBorder(context));
     final cardRadius = BorderRadius.circular(
       isGlass ? DesktopLiquidGlassTokens.cardRadius : 10,
     );
-    final glassGradient = isGlass
+    final glassGradient = isGlass && highlighted
         ? LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: highlighted
-                ? (isDark
-                    ? <Color>[
-                        Colors.white.withValues(alpha: 0.20),
-                        Colors.white.withValues(alpha: 0.11),
-                      ]
-                    : <Color>[
-                        Colors.white.withValues(alpha: 0.98),
-                        Colors.white.withValues(alpha: 0.86),
-                      ])
-                : (isDark
-                    ? <Color>[
-                        Colors.white.withValues(alpha: _hovered ? 0.14 : 0.09),
-                        Colors.white.withValues(alpha: _hovered ? 0.07 : 0.04),
-                      ]
-                    : <Color>[
-                        Colors.white.withValues(alpha: _hovered ? 0.94 : 0.84),
-                        Colors.white.withValues(alpha: _hovered ? 0.80 : 0.66),
-                      ]),
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? <Color>[
+                    const Color(0xFF252934),
+                    const Color(0xFF21252F),
+                  ]
+                : <Color>[
+                    Colors.white,
+                    const Color(0xFFFAFBFC),
+                  ],
           )
         : null;
-    final cardShadow = isGlass
-        ? (highlighted
-            ? (isDark
-                ? DesktopDarkLiquidGlassTokens.selectedCardShadow
-                : DesktopLiquidGlassTokens.selectedCardShadow)
-            : (isDark
-                ? DesktopDarkLiquidGlassTokens.cardShadow
-                : DesktopLiquidGlassTokens.cardShadow))
+    final cardShadow = isGlass && highlighted
+        ? (isDark
+            ? DesktopDarkLiquidGlassTokens.selectedCardShadow
+            : DesktopLiquidGlassTokens.selectedCardShadow)
         : null;
 
     return MouseRegion(
@@ -993,7 +998,7 @@ class _NoteListTileState extends State<_NoteListTile> {
             ? null
             : (_) => widget.onMiddleClick!(),
         child: CustomPaint(
-          foregroundPainter: isGlass
+          foregroundPainter: isGlass && highlighted
               ? _NoteCardCursorRimPainter(
                   cursorNotifier: _hoverPos,
                   radius: DesktopLiquidGlassTokens.cardRadius,

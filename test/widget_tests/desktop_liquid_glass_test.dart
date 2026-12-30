@@ -396,11 +396,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(find.byType(ShaderMask), findsOneWidget);
-    final headerGlass = tester.widget<LiquidGlassSurface>(
-      find.byType(LiquidGlassSurface).first,
-    );
-    expect(headerGlass.enableBlur, isTrue);
-    expect(headerGlass.enableBevelLensing, isTrue);
+    expect(find.byType(LiquidGlassFrostedStrip), findsOneWidget);
     final selectedTile = find.byKey(const ValueKey('desktop-note-tile-n1'));
     final animated = tester.widget<AnimatedContainer>(
       find.descendant(

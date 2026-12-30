@@ -266,13 +266,13 @@ class DesktopTokens {
     return accent(context).withValues(alpha: dark ? 0.11 : 0.07);
   }
 
-  /// 选中卡片细描边：素白/暖纸用 accent 35%；液态玻璃用纯净强镜面高光边 + iOS 微蓝提示。
+  /// 选中卡片细描边：素白/暖纸用 accent 35%；液态玻璃用极细发丝边（无粗框感）。
   static Color selectedBorder(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (isLiquidGlass(context)) {
       return dark
-          ? Colors.white.withValues(alpha: 0.44)
-          : const Color(0x70007AFF);
+          ? Colors.white.withValues(alpha: 0.18)
+          : const Color(0x180F172A);
     }
     return accent(context).withValues(alpha: dark ? 0.40 : 0.35);
   }

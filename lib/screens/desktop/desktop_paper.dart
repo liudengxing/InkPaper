@@ -257,16 +257,15 @@ class _DesktopGlassMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
   ) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final tint = isDark ? const Color(0x6E161820) : const Color(0x66FFFFFF);
+    final tint = isDark ? const Color(0xC2181B24) : const Color(0xC8FFFFFF);
     final shadows = isDark
         ? DesktopDarkLiquidGlassTokens.floatingPillShadow
         : DesktopLiquidGlassTokens.floatingPillShadow;
 
     final menuBody = LiquidGlassSurface(
       borderRadius: DesktopLiquidGlassTokens.menuRadius,
-      enableBevelLensing: true,
       tintColor: tint,
-      specularIntensity: 1.15,
+      specularIntensity: 1.05,
       shadows: shadows,
       child: Material(
         type: MaterialType.transparency,

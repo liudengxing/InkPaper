@@ -149,7 +149,6 @@ class EditorVoiceBar extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: width),
         child: LiquidGlassSurface(
           borderRadius: 16,
-          enableBevelLensing: true,
           tintColor: DesktopTokens.elevatedSurface(context),
           shadows: DesktopTokens.elevatedShadow(context),
           padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),

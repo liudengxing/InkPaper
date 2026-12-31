@@ -26,7 +26,7 @@
     跳过 `flutter test`。
 
 .PARAMETER TestFiles
-    自定义测试文件列表；默认 `test/widget_tests/desktop_shell_test.dart` 与 `test/unit/webdav_folder_sync_test.dart`。
+    自定义测试文件列表；默认 `test/widget_tests/desktop_shell_test.dart`、`test/unit/webdav_folder_sync_test.dart` 与 `test/services/mcp`。
 
 .EXAMPLE
     pwsh -NoProfile -File scripts\windows\build_release.ps1
@@ -40,7 +40,8 @@ param(
     [switch]$SkipTests,
     [string[]]$TestFiles = @(
         'test/widget_tests/desktop_shell_test.dart',
-        'test/unit/webdav_folder_sync_test.dart'
+        'test/unit/webdav_folder_sync_test.dart',
+        'test/services/mcp'
     )
 )
 
@@ -220,6 +221,47 @@ try {
         if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
             throw "构建命令成功但未找到产物：$exe"
         }
+
+        # ---- 6. 编译 MCP stdio 桥接器并附带配套 SKILL.md -----------------------
+        $releaseDir = Split-Path -Parent $exe
+        $mcpBridgeSrc = Join-Path $root 'tool\inkpaper_mcp_bridge.dart'
+        $mcpBridgeExe = Join-Path $releaseDir 'inkpaper-mcp.exe'
+        if (Test-Path -LiteralPath $mcpBridgeSrc -PathType Leaf) {
+            $dartCmd = Get-Command dart -ErrorAction SilentlyContinue
+            if ($null -eq $dartCmd) {
+                throw '未找到 dart 命令，无法编译 inkpaper-mcp.exe。'
+            }
+            $dartExe = if (-not [string]::IsNullOrWhiteSpace($dartCmd.Source)) { $dartCmd.Source } else { $dartCmd.Path }
+            Write-Host ''
+            Write-Host '==> dart compile exe tool\inkpaper_mcp_bridge.dart' -ForegroundColor Cyan
+            Add-LogLine ''
+            Add-LogLine '==> dart compile exe tool\inkpaper_mcp_bridge.dart'
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $mcpLines = @(& $dartExe 'compile' 'exe' $mcpBridgeSrc '-o' $mcpBridgeExe 2>&1 | ForEach-Object { "$_" })
+                $mcpCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $prevPref
+            }
+            foreach ($line in $mcpLines) {
+                Write-Host $line
+                Add-LogLine $line
+            }
+            if ($mcpCode -ne 0 -or -not (Test-Path -LiteralPath $mcpBridgeExe -PathType Leaf)) {
+                throw "编译 inkpaper-mcp.exe 失败（exit $mcpCode）"
+            }
+        }
+        $mcpSkillSrc = Join-Path $root 'skills\inkpaper\SKILL.md'
+        if (Test-Path -LiteralPath $mcpSkillSrc -PathType Leaf) {
+            $mcpSkillDestDir = Join-Path $releaseDir 'skills\inkpaper'
+            if (-not (Test-Path -LiteralPath $mcpSkillDestDir)) {
+                New-Item -ItemType Directory -Path $mcpSkillDestDir -Force | Out-Null
+            }
+            Copy-Item -LiteralPath $mcpSkillSrc -Destination (Join-Path $mcpSkillDestDir 'SKILL.md') -Force
+        }
+
         $exeItem = Get-Item -LiteralPath $exe
         $elapsed = (Get-Date) - $script:StartedAt
 

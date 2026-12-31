@@ -30,6 +30,8 @@ import 'package:inkpaper/services/app_lock/app_lock_service.dart';
 import 'package:inkpaper/services/cold_start_probes.dart';
 import 'package:inkpaper/services/deep_link_entrypoints.dart';
 import 'package:inkpaper/services/feature_flag_service.dart';
+import 'package:inkpaper/services/local_voice_input_service.dart';
+import 'package:inkpaper/services/mcp/mcp_controller.dart';
 import 'package:inkpaper/services/notification_service.dart';
 import 'package:inkpaper/services/observability_service.dart';
 import 'package:inkpaper/services/performance_monitor_service.dart';
@@ -47,7 +49,9 @@ import 'package:inkpaper/utils/error_handler.dart';
 import 'package:inkpaper/utils/local_file_uri.dart';
 import 'package:inkpaper/utils/logger.dart';
 import 'package:inkpaper/utils/memos_content_helper.dart';
+import 'package:inkpaper/utils/note_preview_builder.dart';
 import 'package:inkpaper/utils/responsive_utils.dart';
+import 'package:inkpaper/utils/share_utils.dart';
 import 'package:inkpaper/utils/shared_payload_utils.dart';
 import 'package:inkpaper/utils/startup_essentials.dart';
 import 'package:inkpaper/utils/tag_path_utils.dart';
@@ -317,12 +321,11 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
   timeago.setLocaleMessages('zh', timeago.ZhCnMessages());
   timeago.setDefaultLocale('zh');
 
-  // 图片纹理缓存上限：默认 100MB/1000 张，在「列表缩略图 → 详情多图 →
-  // 查看器大图」之间来回切换时，刚解好的图很容易被挤掉，回到列表/详情又要
-  // 重新解码。适量上调后跨页面复用更稳定（三档解码宽度已统一，命中率更高）。
+  // 图片纹理缓存上限：桌面端保留 300MB/300 张；移动端已有 480/1080 两档
+  // ThumbCache，收敛到 128MB/200 张避免与语音模型叠加后被系统 LMK 强杀。
   PaintingBinding.instance.imageCache
-    ..maximumSize = 300
-    ..maximumSizeBytes = 300 << 20;
+    ..maximumSize = PlatformCapabilities.isMobile ? 200 : 300
+    ..maximumSizeBytes = (PlatformCapabilities.isMobile ? 128 : 300) << 20;
 
   // 并行等待首帧所需的全部本地异步初始化。
   await featureFlagsReady;
@@ -571,6 +574,15 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
   // 这里只是尽量升级到最新配置，失败静默。
   unawaited(FeatureFlagService().refreshRemote());
 
+  // MCP 本地服务（仅在 Windows 桌面端且用户开启自动启动时拉起，不阻塞冷启动）。
+  unawaited(
+    McpController.instance.initialize(
+      appProvider: appProvider,
+      appLockController: appLockController,
+      serverVersion: AppInfoService.version,
+    ),
+  );
+
   // 语音模型云端清单（catalog）：首帧后恢复本地缓存（有缓存秒开、没有则静默
   // 拉一次云端，超时/无网回退编译期兜底清单），让全应用都能拿到云端模型列表与参数。
   unawaited(() async {
@@ -613,6 +625,11 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
       ThumbCache.instance.pauseBackfill();
       AnalyticsCoordinator.instance.onAppPaused();
       unawaited(appLockController.onAppPaused());
+      if (PlatformCapabilities.isMobile) {
+        ShareUtils.clearImageCache();
+        LocalVoiceInputService.releaseIdleShared();
+        unawaited(appProvider.databaseService.shrinkMemory());
+      }
     },
     onResume: () {
       ThumbCache.instance.resumeBackfill();
@@ -620,6 +637,10 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
       unawaited(appLockController.onAppResumed());
     },
   );
+
+  // 系统发出内存紧张信号（Android onTrimMemory / iOS memoryWarning）时主动释放
+  // 图片纹理、分享图缓存、空闲语音引擎、Markdown 预览与派生索引，降低后台被杀率。
+  WidgetsBinding.instance.addObserver(_MemoryPressureObserver(appProvider));
 
   // 匿名统计启动（V1.1：先看授权）。
   //
@@ -664,6 +685,22 @@ Future<void> _initializeApp({bool startMinimized = false}) async {
             appRouter.router.routerDelegate.navigatorKey.currentState,
       ),
     );
+  }
+}
+
+class _MemoryPressureObserver with WidgetsBindingObserver {
+  _MemoryPressureObserver(this._appProvider);
+
+  final AppProvider _appProvider;
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
+    ShareUtils.clearImageCache();
+    LocalVoiceInputService.releaseIdleShared();
+    NotePreviewCache.clear();
+    _appProvider.releaseMemoryCaches();
+    unawaited(_appProvider.databaseService.shrinkMemory());
   }
 }
 

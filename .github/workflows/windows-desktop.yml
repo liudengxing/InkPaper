@@ -89,7 +89,7 @@ jobs:
         shell: pwsh
         run: |
           $root = (Get-Location).Path
-          $files = Get-ChildItem -Path test/unit,test/widget_tests -Recurse -File -Filter *_test.dart |
+          $files = Get-ChildItem -Path test/unit,test/widget_tests,test/services/mcp -Recurse -File -Filter *_test.dart |
             ForEach-Object { $_.FullName.Substring($root.Length + 1).Replace('\', '/') } |
             Sort-Object
           Write-Host "Running $($files.Count) test file(s):"

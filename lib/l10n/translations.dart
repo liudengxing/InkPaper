@@ -3159,6 +3159,261 @@ class Translations {
       'en':
           'Excludes highlights, thoughts, and archives imported via WeRead sync',
     },
+
+    // ===== MCP 服务 =====
+    'mcpService': {'zh': 'MCP 服务', 'en': 'MCP Service'},
+    'mcpServiceSubtitle': {
+      'zh': '在本机提供 MCP 接口，让外部 AI 检索笔记、认知地图与六视角洞察',
+      'en':
+          'Expose a local MCP interface so external AI tools can search notes, cognitive maps, and insights',
+    },
+    'mcpDesktopIntro': {
+      'zh':
+          '在本机 127.0.0.1 启动 MCP 服务，供 Cursor、Claude Desktop、Antigravity 等外部 AI 客户端安全访问你的笔记与认知地图。',
+      'en':
+          'Start an MCP server on local 127.0.0.1 so Cursor, Claude Desktop, Antigravity, and other AI clients can securely access your notes and cognitive map.',
+    },
+    'mcpDesktopOnlyNotice': {
+      'zh': 'MCP 本地服务仅支持 Windows 桌面端；手机端通过 WebDAV 同步与桌面端共享笔记',
+      'en':
+          'The local MCP server is only supported on Windows desktop; mobile devices share notes with desktop via WebDAV sync.',
+    },
+    'mcpSectionService': {'zh': '服务', 'en': 'Service'},
+    'mcpEnableService': {'zh': '启用 MCP 服务', 'en': 'Enable MCP Service'},
+    'mcpEnableServiceSubtitle': {
+      'zh': '仅监听本机回环地址，不会向局域网或公网开放',
+      'en':
+          'Listens only on localhost and is never exposed to LAN or the public internet',
+    },
+    'mcpUnsupportedPlatform': {
+      'zh': '当前平台不支持启动本地 MCP 服务',
+      'en': 'Local MCP service is not supported on this platform',
+    },
+    'mcpCurrentStatus': {'zh': '当前状态', 'en': 'Status'},
+    'mcpStatusRunning': {'zh': '运行中', 'en': 'Running'},
+    'mcpStatusStopped': {'zh': '已停止', 'en': 'Stopped'},
+    'mcpStatusNotStarted': {'zh': '未启动', 'en': 'Not started'},
+    'mcpStatusEndpointTapToCopy': {
+      'zh': '{url}（点击复制）',
+      'en': '{url} (tap to copy)',
+    },
+    'mcpCopiedEndpoint': {'zh': '已复制服务地址', 'en': 'Endpoint URL copied'},
+    'mcpAutoStart': {'zh': '随桌面端自动启动', 'en': 'Auto-start with desktop app'},
+    'mcpAutoStartSubtitle': {
+      'zh': '启动 Windows 桌面端时自动拉起已启用的 MCP 服务',
+      'en':
+          'Automatically launch the enabled MCP server when Windows desktop starts',
+    },
+    'mcpListenPort': {'zh': '本地监听端口', 'en': 'Local listening port'},
+    'mcpListenPortRunningSubtitle': {
+      'zh': '修改端口后将自动重启服务',
+      'en': 'Changing the port will automatically restart the server',
+    },
+    'mcpListenPortStoppedSubtitle': {
+      'zh': '默认 {defaultPort}，范围 {minPort}–{maxPort}',
+      'en': 'Default {defaultPort}, range {minPort}–{maxPort}',
+    },
+    'mcpSectionSecurity': {'zh': '安全与隐私', 'en': 'Security & Privacy'},
+    'mcpAllowWrite': {'zh': '允许 AI 写入', 'en': 'Allow AI write access'},
+    'mcpAllowWriteSubtitle': {
+      'zh': '默认只读；开启后支持新建/追加/局部替换/待办勾选与保存洞察报告，修改前自动保存编辑历史快照，不开放删除',
+      'en':
+          'Read-only by default. When enabled, allows create, append, partial edit, todo toggle, and saving insight reports. Snapshots are saved before edits; delete is never allowed.',
+    },
+    'mcpNotifyOnWrite': {
+      'zh': 'AI 写入时发送桌面通知',
+      'en': 'Notify on AI writes',
+    },
+    'mcpNotifyOnWriteSubtitle': {
+      'zh': '外部 AI 新建、修改笔记或保存洞察报告时弹出桌面通知',
+      'en':
+          'Show a desktop notification when an external AI creates or modifies notes or saves an insight report',
+    },
+    'mcpRequireUnlocked': {
+      'zh': '启动锁锁定时拒绝访问',
+      'en': 'Deny access when app is locked',
+    },
+    'mcpRequireUnlockedSubtitle': {
+      'zh': '当应用处于锁定状态时，拒绝所有 MCP 请求',
+      'en': 'Reject all MCP requests while the app lock is engaged',
+    },
+    'mcpMaskSensitiveData': {
+      'zh': '敏感凭据自动脱敏',
+      'en': 'Mask sensitive credentials',
+    },
+    'mcpMaskSensitiveDataSubtitle': {
+      'zh': '返回内容前自动隐藏疑似 API Key、密码与令牌',
+      'en':
+          'Automatically redact suspected API keys, passwords, and tokens before returning content',
+    },
+    'mcpExcludedTags': {'zh': '排除隐私标签', 'en': 'Excluded privacy tags'},
+    'mcpExcludedTagsSubtitle': {
+      'zh': '带有这些标签的笔记不会暴露给外部 AI 客户端',
+      'en': 'Notes with these tags are never exposed to external AI clients',
+    },
+    'mcpExcludedTagsNone': {'zh': '无', 'en': 'None'},
+    'mcpExcludedTagsMore': {
+      'zh': '{preview} 等 {count} 个',
+      'en': '{preview} ({count} total)',
+    },
+    'mcpBearerToken': {
+      'zh': '访问令牌（Bearer Token）',
+      'en': 'Access Token (Bearer Token)',
+    },
+    'mcpBearerTokenSubtitle': {
+      'zh': '点击可复制或重新生成令牌',
+      'en': 'Tap to copy or regenerate the token',
+    },
+    'mcpTokenNotGenerated': {'zh': '未生成', 'en': 'Not generated'},
+    'mcpSectionClients': {
+      'zh': '接入外部 AI 客户端',
+      'en': 'Connect External AI Clients',
+    },
+    'mcpCopyHttpConfig': {
+      'zh': '复制 Streamable HTTP 配置 JSON',
+      'en': 'Copy Streamable HTTP Config JSON',
+    },
+    'mcpCopyHttpConfigSubtitle': {
+      'zh': '适用于 Cursor、Antigravity 等原生支持 HTTP MCP 的客户端',
+      'en':
+          'For clients with native HTTP MCP support such as Cursor and Antigravity',
+    },
+    'mcpCopiedHttpConfig': {
+      'zh': '已复制 Streamable HTTP 配置 JSON',
+      'en': 'Streamable HTTP config JSON copied',
+    },
+    'mcpCopyStdioConfig': {
+      'zh': '复制 stdio 桥接配置 JSON',
+      'en': 'Copy stdio Bridge Config JSON',
+    },
+    'mcpCopyStdioConfigSubtitle': {
+      'zh': '适用于 Claude Desktop 等仅支持 stdio 的客户端',
+      'en': 'For stdio-only clients such as Claude Desktop',
+    },
+    'mcpCopiedStdioConfig': {
+      'zh': '已复制 stdio 桥接配置 JSON',
+      'en': 'stdio bridge config JSON copied',
+    },
+    'mcpCopySkill': {
+      'zh': '一键复制配套 SKILL.md',
+      'en': 'Copy SKILL.md',
+    },
+    'mcpCopySkillSubtitle': {
+      'zh': '复制配套技能说明，方便导入 Claude Code / Cursor / Antigravity',
+      'en':
+          'Copy the companion skill guide for Claude Code, Cursor, or Antigravity',
+    },
+    'mcpCopiedSkill': {
+      'zh': '已复制 SKILL.md',
+      'en': 'SKILL.md copied',
+    },
+    'mcpCopiedSkillWithPath': {
+      'zh': '已复制 SKILL.md（文件位置：{path}）',
+      'en': 'SKILL.md copied (file: {path})',
+    },
+    'mcpSectionAuditLog': {'zh': '最近调用记录', 'en': 'Recent Calls'},
+    'mcpAuditLogCount': {'zh': '最近 {count} 条', 'en': 'Latest {count}'},
+    'mcpAuditLogEmpty': {'zh': '暂无调用记录', 'en': 'No call records yet'},
+    'mcpAuditLogEmptySubtitle': {
+      'zh': '外部客户端访问 MCP 工具后，最近的调用日志会显示在这里',
+      'en':
+          'Recent call logs will appear here after external clients invoke MCP tools',
+    },
+    'mcpClearAuditLog': {'zh': '清空日志', 'en': 'Clear logs'},
+    'mcpAuditLogCleared': {'zh': '已清空 MCP 调用日志', 'en': 'MCP call logs cleared'},
+    'mcpOperationFailed': {
+      'zh': '操作失败：{error}',
+      'en': 'Operation failed: {error}',
+    },
+    'mcpPortFieldLabel': {
+      'zh': '端口号（{minPort}–{maxPort}）',
+      'en': 'Port ({minPort}–{maxPort})',
+    },
+    'mcpPortInvalid': {
+      'zh': '请输入 {minPort} 到 {maxPort} 之间的整数',
+      'en': 'Enter an integer between {minPort} and {maxPort}',
+    },
+    'mcpPortUpdated': {
+      'zh': '监听端口已更新为 {port}',
+      'en': 'Listening port updated to {port}',
+    },
+    'mcpExcludedTagsHint': {
+      'zh': '使用逗号或换行分隔标签名，可不带 # 号',
+      'en': 'Separate tag names with commas or newlines; # is optional',
+    },
+    'mcpExcludedTagsPlaceholder': {
+      'zh': '例如：私密, 密码, 账单',
+      'en': 'e.g., private, passwords, billing',
+    },
+    'mcpExcludedTagsCleared': {
+      'zh': '已清空排除标签',
+      'en': 'Excluded tags cleared',
+    },
+    'mcpExcludedTagsUpdated': {
+      'zh': '已更新排除标签（{count} 个）',
+      'en': 'Excluded tags updated ({count})',
+    },
+    'mcpTokenShow': {'zh': '显示令牌', 'en': 'Show token'},
+    'mcpTokenHide': {'zh': '隐藏令牌', 'en': 'Hide token'},
+    'mcpTokenCopy': {'zh': '复制 Token', 'en': 'Copy Token'},
+    'mcpTokenCopied': {'zh': '已复制 Bearer Token', 'en': 'Bearer Token copied'},
+    'mcpTokenRegenerate': {'zh': '重新生成 Token', 'en': 'Regenerate Token'},
+    'mcpTokenRegenerateTitle': {
+      'zh': '重新生成访问令牌',
+      'en': 'Regenerate Access Token',
+    },
+    'mcpTokenRegenerateMessage': {
+      'zh': '重新生成后，旧令牌将立即失效，已连接的外部 AI 客户端需要更新配置才能继续访问。确定继续吗？',
+      'en':
+          'The current token will be invalidated immediately, and connected AI clients will need to update their configuration. Continue?',
+    },
+    'mcpTokenRegenerated': {
+      'zh': '已重新生成 Bearer Token',
+      'en': 'Bearer Token regenerated',
+    },
+    'mcpTokenRegenerateFailed': {
+      'zh': '重新生成失败：{error}',
+      'en': 'Failed to regenerate token: {error}',
+    },
+    'mcpTestConnection': {'zh': '测试连接', 'en': 'Test Connection'},
+    'mcpTestConnectionSubtitle': {
+      'zh': '检查本地 /health 与 tools/list 接口连通性',
+      'en': 'Check local /health and tools/list endpoint connectivity',
+    },
+    'mcpIncludedTags': {
+      'zh': '仅允许指定标签（白名单）',
+      'en': 'Allowlisted tags only',
+    },
+    'mcpIncludedTagsEmpty': {
+      'zh': '未启用（允许全部非排除标签）',
+      'en': 'Disabled (all non-excluded tags allowed)',
+    },
+    'mcpIncludedTagsHint': {
+      'zh': '使用逗号或换行分隔标签名，留空表示不启用白名单',
+      'en':
+          'Separate tag names with commas or newlines; leave empty to disable',
+    },
+    'mcpAutoWriteClaude': {
+      'zh': '一键写入 Claude Desktop 配置',
+      'en': 'Write Claude Desktop config',
+    },
+    'mcpAutoWriteCursor': {
+      'zh': '一键写入 Cursor 配置',
+      'en': 'Write Cursor config',
+    },
+    'mcpClientConfigured': {
+      'zh': '已配置 · {path}',
+      'en': 'Configured · {path}',
+    },
+    'mcpClientNotConfigured': {
+      'zh': '未配置 · {path}',
+      'en': 'Not configured · {path}',
+    },
+    'mcpClientPreviewTitle': {
+      'zh': '预览 {client} 配置',
+      'en': 'Preview {client} config',
+    },
+    'mcpClientConfirmWrite': {'zh': '写入配置', 'en': 'Write Config'},
   };
 
   /// 获取翻译文本

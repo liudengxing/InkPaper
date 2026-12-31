@@ -40,6 +40,9 @@ enum DesktopTrayAction {
   /// 打开快速速记（悬浮速记框，预留）。
   quickCapture,
 
+  /// 启停本地 MCP 服务。
+  toggleMcp,
+
   /// 退出应用。
   exit,
 }
@@ -126,6 +129,7 @@ class DesktopTrayService {
   final bool _platformEnabled;
 
   String _tooltip;
+  String? _mcpMenuLabel;
   bool _initialized = false;
   bool _visible = false;
   Future<void>? _initFuture;
@@ -133,6 +137,7 @@ class DesktopTrayService {
   Future<void> Function()? onShowWindow;
   Future<void> Function()? onNewNote;
   Future<void> Function()? onQuickCapture;
+  Future<void> Function()? onToggleMcp;
   Future<void> Function()? onExit;
 
   /// 是否已完成初始化。
@@ -153,11 +158,13 @@ class DesktopTrayService {
     Future<void> Function()? onShowWindow,
     Future<void> Function()? onNewNote,
     Future<void> Function()? onQuickCapture,
+    Future<void> Function()? onToggleMcp,
     Future<void> Function()? onExit,
   }) {
     this.onShowWindow = onShowWindow;
     this.onNewNote = onNewNote;
     this.onQuickCapture = onQuickCapture;
+    this.onToggleMcp = onToggleMcp;
     this.onExit = onExit;
   }
 
@@ -233,6 +240,15 @@ class DesktopTrayService {
     await _adapter.setToolTip(_tooltip);
   }
 
+  /// 更新托盘菜单中的 MCP 服务状态项。
+  Future<void> updateMcpStatus({required bool running, int? port}) async {
+    _mcpMenuLabel = running ? 'MCP: 运行中 (:${port ?? ''})' : 'MCP: 已停止（点击启动）';
+    if (!_initialized) {
+      return;
+    }
+    await _rebuildContextMenu();
+  }
+
   /// 释放托盘：移除监听并销毁托盘图标。
   Future<void> dispose() async {
     final inFlight = _initFuture;
@@ -255,7 +271,7 @@ class DesktopTrayService {
   // ── 内部 ────────────────────────────────────────────────────────────────
 
   Future<void> _rebuildContextMenu() async {
-    await _adapter.setContextMenu(<DesktopTrayMenuItem>[
+    final items = <DesktopTrayMenuItem>[
       const DesktopTrayMenuItem(
         action: DesktopTrayAction.showWindow,
         label: '显示主窗口',
@@ -269,11 +285,24 @@ class DesktopTrayService {
         label: '快速速记',
         separatorAfter: true,
       ),
+    ];
+    final mcpLabel = _mcpMenuLabel;
+    if (mcpLabel != null) {
+      items.add(
+        DesktopTrayMenuItem(
+          action: DesktopTrayAction.toggleMcp,
+          label: mcpLabel,
+          separatorAfter: true,
+        ),
+      );
+    }
+    items.add(
       const DesktopTrayMenuItem(
         action: DesktopTrayAction.exit,
         label: '退出',
       ),
-    ]);
+    );
+    await _adapter.setContextMenu(items);
   }
 
   Future<void> _invoke(DesktopTrayAction action) async {
@@ -284,6 +313,8 @@ class DesktopTrayService {
         await _runCallback(onNewNote);
       case DesktopTrayAction.quickCapture:
         await _runCallback(onQuickCapture);
+      case DesktopTrayAction.toggleMcp:
+        await _runCallback(onToggleMcp);
       case DesktopTrayAction.exit:
         await _runCallback(onExit);
     }

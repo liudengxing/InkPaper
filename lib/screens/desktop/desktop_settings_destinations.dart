@@ -12,6 +12,7 @@ import 'package:inkpaper/screens/home_tag_filter_screen.dart';
 import 'package:inkpaper/screens/import_export_main_screen.dart';
 import 'package:inkpaper/screens/laboratory_screen.dart';
 import 'package:inkpaper/screens/local_backup_restore_screen.dart';
+import 'package:inkpaper/screens/mcp_settings_screen.dart';
 import 'package:inkpaper/screens/memos_import_screen.dart';
 import 'package:inkpaper/screens/notion_settings_screen.dart';
 import 'package:inkpaper/screens/obsidian_import_screen.dart';
@@ -201,6 +202,8 @@ Widget buildDesktopSettingsDestination(String location) {
       return const NotionSettingsScreen();
     case '/settings/weread-sync':
       return const WeReadSyncScreen();
+    case '/settings/mcp':
+      return const McpSettingsScreen();
     case '/settings/security':
       return const SecuritySettingsScreen();
     case '/feedback':

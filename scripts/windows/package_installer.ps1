@@ -202,6 +202,44 @@ try {
         throw "缺少 Release 数据目录：$dataDir"
     }
 
+    # ---- 1.5 确保 MCP stdio 桥接器与配套 SKILL.md 随包分发 ------------------
+    # CI（release.yml / windows-desktop.yml）直接跑 `flutter build windows --release`
+    # 后进入本脚本，若 Release 目录尚未包含 inkpaper-mcp.exe，在此自动补编译。
+    $mcpBridgeSrc = Join-Path $root 'tool\inkpaper_mcp_bridge.dart'
+    $mcpBridgeExe = Join-Path $releaseDir 'inkpaper-mcp.exe'
+    if (Test-Path -LiteralPath $mcpBridgeSrc -PathType Leaf) {
+        if (-not (Test-Path -LiteralPath $mcpBridgeExe -PathType Leaf)) {
+            $dartCmd = Get-Command dart -ErrorAction SilentlyContinue
+            if ($null -eq $dartCmd) {
+                throw '未找到 dart 命令，无法编译 inkpaper-mcp.exe。'
+            }
+            $dartExe = if (-not [string]::IsNullOrWhiteSpace($dartCmd.Source)) { $dartCmd.Source } else { $dartCmd.Path }
+            Write-Host ''
+            Write-Host '==> 编译 MCP stdio 桥接器 (inkpaper-mcp.exe)' -ForegroundColor Cyan
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $mcpLines = @(& $dartExe 'compile' 'exe' $mcpBridgeSrc '-o' $mcpBridgeExe 2>&1 | ForEach-Object { "$_" })
+                $mcpCode = $LASTEXITCODE
+            }
+            finally {
+                $ErrorActionPreference = $prevPref
+            }
+            foreach ($line in $mcpLines) { Write-Host $line }
+            if ($mcpCode -ne 0 -or -not (Test-Path -LiteralPath $mcpBridgeExe -PathType Leaf)) {
+                throw "编译 inkpaper-mcp.exe 失败（exit $mcpCode）。"
+            }
+        }
+    }
+    $mcpSkillSrc = Join-Path $root 'skills\inkpaper\SKILL.md'
+    if (Test-Path -LiteralPath $mcpSkillSrc -PathType Leaf) {
+        $mcpSkillDestDir = Join-Path $releaseDir 'skills\inkpaper'
+        if (-not (Test-Path -LiteralPath $mcpSkillDestDir)) {
+            New-Item -ItemType Directory -Path $mcpSkillDestDir -Force | Out-Null
+        }
+        Copy-Item -LiteralPath $mcpSkillSrc -Destination (Join-Path $mcpSkillDestDir 'SKILL.md') -Force
+    }
+
     if (-not (Test-Path -LiteralPath $outDir)) {
         New-Item -ItemType Directory -Path $outDir -Force | Out-Null
     }

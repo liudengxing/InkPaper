@@ -31,6 +31,8 @@ import 'package:inkpaper/screens/desktop/state/desktop_search_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_tag_index_controller.dart';
 import 'package:inkpaper/screens/desktop/state/desktop_workspace_controller.dart';
 import 'package:inkpaper/services/database_service.dart';
+import 'package:inkpaper/services/mcp/mcp_controller.dart';
+import 'package:inkpaper/services/mcp/mcp_note_handlers.dart';
 import 'package:inkpaper/services/sync/webdav_v2_client.dart';
 import 'package:inkpaper/services/webdav_auto_sync_scheduler.dart';
 import 'package:inkpaper/services/webdav_folder_sync.dart';
@@ -161,6 +163,7 @@ class _DesktopShellState extends State<DesktopShell>
       onMinimizeToTray: _minimizeToTray,
       onExit: _exitApplication,
     );
+    McpController.instance.activeContextProvider = _provideMcpActiveContext;
     _initDesktopServices();
     unawaited(_layout.load());
     WidgetsBinding.instance
@@ -223,6 +226,10 @@ class _DesktopShellState extends State<DesktopShell>
     DesktopWindowService.instance.configureCloseHandlers(
       flushSave: () async {},
     );
+    if (McpController.instance.activeContextProvider ==
+        _provideMcpActiveContext) {
+      McpController.instance.activeContextProvider = null;
+    }
     _workspace.setFlushEditorCallback(null);
     _provider?.removeListener(_onProviderChanged);
     _layout.removeListener(_onLayoutChanged);
@@ -564,6 +571,7 @@ class _DesktopShellState extends State<DesktopShell>
       onShowWindow: _showMainWindow,
       onNewNote: _trayNewNote,
       onQuickCapture: _quickCapture,
+      onToggleMcp: _toggleMcpFromTray,
       onExit: _exitFromTray,
     );
     DesktopHotkeyService.instance.configureCallbacks(
@@ -606,10 +614,46 @@ class _DesktopShellState extends State<DesktopShell>
     }
   }
 
+  Future<McpActiveContext?> _provideMcpActiveContext() async {
+    if (!mounted) {
+      return null;
+    }
+    final selectedId = _workspace.selectedNoteId;
+    final activeTagFilter = _workspace.activeTag;
+    final viewMode = _workspace.view.name;
+    Note? activeNote;
+    if (selectedId != null && selectedId.isNotEmpty) {
+      final provider = context.read<AppProvider>();
+      for (final note in provider.notes) {
+        if (note.id == selectedId) {
+          activeNote = note;
+          break;
+        }
+      }
+      activeNote ??= await DatabaseService().getNoteById(selectedId);
+    }
+    if (activeNote == null &&
+        (activeTagFilter == null || activeTagFilter.isEmpty)) {
+      return null;
+    }
+    return McpActiveContext(
+      noteId: activeNote?.id,
+      content: activeNote?.content,
+      tags: activeNote?.tags ?? const <String>[],
+      activeTagFilter: activeTagFilter,
+      viewMode: viewMode,
+    );
+  }
+
   /// 退出收尾：释放托盘图标 / 全局热键 / 语音 / 通知等资源
   /// （编辑器落盘已由 `DesktopWindowService` 带超时执行）。
   Future<void> _exitApplication() async {
     unawaited(DesktopSpeechService.instance.dispose());
+    try {
+      await McpController.instance.shutdown();
+    } on Object catch (error) {
+      Log.custom('McpServer').warning('MCP 服务停止失败: $error');
+    }
     try {
       await DesktopTrayService.instance.dispose();
     } on Object catch (error) {
@@ -632,6 +676,19 @@ class _DesktopShellState extends State<DesktopShell>
       await DesktopAutostartService.instance.dispose();
     } on Object catch (error) {
       Log.custom('DesktopAutostart').warning('自启服务释放失败: $error');
+    }
+  }
+
+  /// 从托盘菜单快速启停本地 MCP 服务。
+  Future<void> _toggleMcpFromTray() async {
+    final controller = McpController.instance;
+    final nextEnabled = !controller.isRunning;
+    try {
+      await controller.updateConfig(
+        controller.config.copyWith(enabled: nextEnabled),
+      );
+    } on Object catch (error) {
+      Log.custom('McpServer').warning('托盘切换 MCP 状态失败: $error');
     }
   }
 

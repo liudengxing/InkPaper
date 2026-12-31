@@ -3078,6 +3078,227 @@ class AppLocalizationsSimple {
         'annualLetterExcludeWeReadSubtitle',
         fallback: '默认不纳入从实验室「微信读书同步」导入的划线、想法与档案',
       );
+
+  // ===== MCP 服务 =====
+  String get mcpService => _t('mcpService', fallback: 'MCP 服务');
+  String get mcpServiceSubtitle => _t(
+        'mcpServiceSubtitle',
+        fallback: '在本机提供 MCP 接口，让外部 AI 检索笔记、认知地图与六视角洞察',
+      );
+  String get mcpDesktopIntro => _t(
+        'mcpDesktopIntro',
+        fallback:
+            '在本机 127.0.0.1 启动 MCP 服务，供 Cursor、Claude Desktop、Antigravity 等外部 AI 客户端安全访问你的笔记与认知地图。',
+      );
+  String get mcpDesktopOnlyNotice => _t(
+        'mcpDesktopOnlyNotice',
+        fallback: 'MCP 本地服务仅支持 Windows 桌面端；手机端通过 WebDAV 同步与桌面端共享笔记',
+      );
+  String get mcpSectionService => _t('mcpSectionService', fallback: '服务');
+  String get mcpEnableService => _t('mcpEnableService', fallback: '启用 MCP 服务');
+  String get mcpEnableServiceSubtitle => _t(
+        'mcpEnableServiceSubtitle',
+        fallback: '仅监听本机回环地址，不会向局域网或公网开放',
+      );
+  String get mcpUnsupportedPlatform => _t(
+        'mcpUnsupportedPlatform',
+        fallback: '当前平台不支持启动本地 MCP 服务',
+      );
+  String get mcpCurrentStatus => _t('mcpCurrentStatus', fallback: '当前状态');
+  String get mcpStatusRunning => _t('mcpStatusRunning', fallback: '运行中');
+  String get mcpStatusStopped => _t('mcpStatusStopped', fallback: '已停止');
+  String get mcpStatusNotStarted => _t('mcpStatusNotStarted', fallback: '未启动');
+  String mcpStatusEndpointTapToCopy(String url) => _t(
+        'mcpStatusEndpointTapToCopy',
+        fallback: '$url（点击复制）',
+      ).replaceAll('{url}', url);
+  String get mcpCopiedEndpoint => _t('mcpCopiedEndpoint', fallback: '已复制服务地址');
+  String get mcpAutoStart => _t('mcpAutoStart', fallback: '随桌面端自动启动');
+  String get mcpAutoStartSubtitle => _t(
+        'mcpAutoStartSubtitle',
+        fallback: '启动 Windows 桌面端时自动拉起已启用的 MCP 服务',
+      );
+  String get mcpListenPort => _t('mcpListenPort', fallback: '本地监听端口');
+  String get mcpListenPortRunningSubtitle => _t(
+        'mcpListenPortRunningSubtitle',
+        fallback: '修改端口后将自动重启服务',
+      );
+  String mcpListenPortStoppedSubtitle(
+    int defaultPort,
+    int minPort,
+    int maxPort,
+  ) =>
+      _t(
+        'mcpListenPortStoppedSubtitle',
+        fallback: '默认 $defaultPort，范围 $minPort–$maxPort',
+      )
+          .replaceAll('{defaultPort}', '$defaultPort')
+          .replaceAll('{minPort}', '$minPort')
+          .replaceAll('{maxPort}', '$maxPort');
+  String get mcpSectionSecurity => _t('mcpSectionSecurity', fallback: '安全与隐私');
+  String get mcpAllowWrite => _t('mcpAllowWrite', fallback: '允许 AI 写入');
+  String get mcpAllowWriteSubtitle => _t(
+        'mcpAllowWriteSubtitle',
+        fallback: '默认只读；开启后支持新建/追加/局部替换/待办勾选与保存洞察报告，修改前自动保存编辑历史快照，不开放删除',
+      );
+  String get mcpNotifyOnWrite =>
+      _t('mcpNotifyOnWrite', fallback: 'AI 写入时发送桌面通知');
+  String get mcpNotifyOnWriteSubtitle => _t(
+        'mcpNotifyOnWriteSubtitle',
+        fallback: '外部 AI 新建、修改笔记或保存洞察报告时弹出桌面通知',
+      );
+  String get mcpRequireUnlocked =>
+      _t('mcpRequireUnlocked', fallback: '启动锁锁定时拒绝访问');
+  String get mcpRequireUnlockedSubtitle => _t(
+        'mcpRequireUnlockedSubtitle',
+        fallback: '当应用处于锁定状态时，拒绝所有 MCP 请求',
+      );
+  String get mcpMaskSensitiveData =>
+      _t('mcpMaskSensitiveData', fallback: '敏感凭据自动脱敏');
+  String get mcpMaskSensitiveDataSubtitle => _t(
+        'mcpMaskSensitiveDataSubtitle',
+        fallback: '返回内容前自动隐藏疑似 API Key、密码与令牌',
+      );
+  String get mcpExcludedTags => _t('mcpExcludedTags', fallback: '排除隐私标签');
+  String get mcpExcludedTagsSubtitle => _t(
+        'mcpExcludedTagsSubtitle',
+        fallback: '带有这些标签的笔记不会暴露给外部 AI 客户端',
+      );
+  String get mcpExcludedTagsNone => _t('mcpExcludedTagsNone', fallback: '无');
+  String mcpExcludedTagsMore(String preview, int count) => _t(
+        'mcpExcludedTagsMore',
+        fallback: '$preview 等 $count 个',
+      ).replaceAll('{preview}', preview).replaceAll('{count}', '$count');
+  String get mcpBearerToken =>
+      _t('mcpBearerToken', fallback: '访问令牌（Bearer Token）');
+  String get mcpBearerTokenSubtitle => _t(
+        'mcpBearerTokenSubtitle',
+        fallback: '点击可复制或重新生成令牌',
+      );
+  String get mcpTokenNotGenerated =>
+      _t('mcpTokenNotGenerated', fallback: '未生成');
+  String get mcpSectionClients =>
+      _t('mcpSectionClients', fallback: '接入外部 AI 客户端');
+  String get mcpCopyHttpConfig =>
+      _t('mcpCopyHttpConfig', fallback: '复制 Streamable HTTP 配置 JSON');
+  String get mcpCopyHttpConfigSubtitle => _t(
+        'mcpCopyHttpConfigSubtitle',
+        fallback: '适用于 Cursor、Antigravity 等原生支持 HTTP MCP 的客户端',
+      );
+  String get mcpCopiedHttpConfig =>
+      _t('mcpCopiedHttpConfig', fallback: '已复制 Streamable HTTP 配置 JSON');
+  String get mcpCopyStdioConfig =>
+      _t('mcpCopyStdioConfig', fallback: '复制 stdio 桥接配置 JSON');
+  String get mcpCopyStdioConfigSubtitle => _t(
+        'mcpCopyStdioConfigSubtitle',
+        fallback: '适用于 Claude Desktop 等仅支持 stdio 的客户端',
+      );
+  String get mcpCopiedStdioConfig =>
+      _t('mcpCopiedStdioConfig', fallback: '已复制 stdio 桥接配置 JSON');
+  String get mcpCopySkill => _t('mcpCopySkill', fallback: '一键复制配套 SKILL.md');
+  String get mcpCopySkillSubtitle => _t(
+        'mcpCopySkillSubtitle',
+        fallback: '复制配套技能说明，方便导入 Claude Code / Cursor / Antigravity',
+      );
+  String get mcpCopiedSkill => _t('mcpCopiedSkill', fallback: '已复制 SKILL.md');
+  String mcpCopiedSkillWithPath(String path) => _t(
+        'mcpCopiedSkillWithPath',
+        fallback: '已复制 SKILL.md（文件位置：$path）',
+      ).replaceAll('{path}', path);
+  String get mcpSectionAuditLog => _t('mcpSectionAuditLog', fallback: '最近调用记录');
+  String mcpAuditLogCount(int count) => _t(
+        'mcpAuditLogCount',
+        fallback: '最近 $count 条',
+      ).replaceAll('{count}', '$count');
+  String get mcpAuditLogEmpty => _t('mcpAuditLogEmpty', fallback: '暂无调用记录');
+  String get mcpAuditLogEmptySubtitle => _t(
+        'mcpAuditLogEmptySubtitle',
+        fallback: '外部客户端访问 MCP 工具后，最近的调用日志会显示在这里',
+      );
+  String get mcpClearAuditLog => _t('mcpClearAuditLog', fallback: '清空日志');
+  String get mcpAuditLogCleared =>
+      _t('mcpAuditLogCleared', fallback: '已清空 MCP 调用日志');
+  String mcpOperationFailed(String error) => _t(
+        'mcpOperationFailed',
+        fallback: '操作失败：$error',
+      ).replaceAll('{error}', error);
+  String mcpPortFieldLabel(int minPort, int maxPort) => _t(
+        'mcpPortFieldLabel',
+        fallback: '端口号（$minPort–$maxPort）',
+      ).replaceAll('{minPort}', '$minPort').replaceAll('{maxPort}', '$maxPort');
+  String mcpPortInvalid(int minPort, int maxPort) => _t(
+        'mcpPortInvalid',
+        fallback: '请输入 $minPort 到 $maxPort 之间的整数',
+      ).replaceAll('{minPort}', '$minPort').replaceAll('{maxPort}', '$maxPort');
+  String mcpPortUpdated(int port) => _t(
+        'mcpPortUpdated',
+        fallback: '监听端口已更新为 $port',
+      ).replaceAll('{port}', '$port');
+  String get mcpExcludedTagsHint => _t(
+        'mcpExcludedTagsHint',
+        fallback: '使用逗号或换行分隔标签名，可不带 # 号',
+      );
+  String get mcpExcludedTagsPlaceholder => _t(
+        'mcpExcludedTagsPlaceholder',
+        fallback: '例如：私密, 密码, 账单',
+      );
+  String get mcpExcludedTagsCleared =>
+      _t('mcpExcludedTagsCleared', fallback: '已清空排除标签');
+  String mcpExcludedTagsUpdated(int count) => _t(
+        'mcpExcludedTagsUpdated',
+        fallback: '已更新排除标签（$count 个）',
+      ).replaceAll('{count}', '$count');
+  String get mcpTokenShow => _t('mcpTokenShow', fallback: '显示令牌');
+  String get mcpTokenHide => _t('mcpTokenHide', fallback: '隐藏令牌');
+  String get mcpTokenCopy => _t('mcpTokenCopy', fallback: '复制 Token');
+  String get mcpTokenCopied =>
+      _t('mcpTokenCopied', fallback: '已复制 Bearer Token');
+  String get mcpTokenRegenerate =>
+      _t('mcpTokenRegenerate', fallback: '重新生成 Token');
+  String get mcpTokenRegenerateTitle =>
+      _t('mcpTokenRegenerateTitle', fallback: '重新生成访问令牌');
+  String get mcpTokenRegenerateMessage => _t(
+        'mcpTokenRegenerateMessage',
+        fallback: '重新生成后，旧令牌将立即失效，已连接的外部 AI 客户端需要更新配置才能继续访问。确定继续吗？',
+      );
+  String get mcpTokenRegenerated =>
+      _t('mcpTokenRegenerated', fallback: '已重新生成 Bearer Token');
+  String mcpTokenRegenerateFailed(String error) => _t(
+        'mcpTokenRegenerateFailed',
+        fallback: '重新生成失败：$error',
+      ).replaceAll('{error}', error);
+  String get mcpTestConnection => _t('mcpTestConnection', fallback: '测试连接');
+  String get mcpTestConnectionSubtitle => _t(
+        'mcpTestConnectionSubtitle',
+        fallback: '检查本地 /health 与 tools/list 接口连通性',
+      );
+  String get mcpIncludedTags => _t('mcpIncludedTags', fallback: '仅允许指定标签（白名单）');
+  String get mcpIncludedTagsEmpty => _t(
+        'mcpIncludedTagsEmpty',
+        fallback: '未启用（允许全部非排除标签）',
+      );
+  String get mcpIncludedTagsHint => _t(
+        'mcpIncludedTagsHint',
+        fallback: '使用逗号或换行分隔标签名，留空表示不启用白名单',
+      );
+  String get mcpAutoWriteClaude =>
+      _t('mcpAutoWriteClaude', fallback: '一键写入 Claude Desktop 配置');
+  String get mcpAutoWriteCursor =>
+      _t('mcpAutoWriteCursor', fallback: '一键写入 Cursor 配置');
+  String mcpClientConfigured(String path) => _t(
+        'mcpClientConfigured',
+        fallback: '已配置 · $path',
+      ).replaceAll('{path}', path);
+  String mcpClientNotConfigured(String path) => _t(
+        'mcpClientNotConfigured',
+        fallback: '未配置 · $path',
+      ).replaceAll('{path}', path);
+  String mcpClientPreviewTitle(String client) => _t(
+        'mcpClientPreviewTitle',
+        fallback: '预览 $client 配置',
+      ).replaceAll('{client}', client);
+  String get mcpClientConfirmWrite =>
+      _t('mcpClientConfirmWrite', fallback: '写入配置');
 }
 
 class _AppLocalizationsDelegate

@@ -59,6 +59,13 @@ class LaboratoryScreen extends StatelessWidget {
               onTap: () => context.pushNamed('cognitiveMap'),
             ),
             SettingsRow(
+              glyph: SettingsGlyph.server,
+              title: l10n?.mcpService ?? 'MCP 服务',
+              subtitle: l10n?.mcpServiceSubtitle ??
+                  '在本机提供 MCP 接口，让外部 AI 检索笔记、认知地图与六视角洞察',
+              onTap: () => pushSettingsDestination(context, '/settings/mcp'),
+            ),
+            SettingsRow(
               glyph: SettingsGlyph.split,
               title: l10n?.noteCardSplit ?? '拆成卡片',
               subtitle:

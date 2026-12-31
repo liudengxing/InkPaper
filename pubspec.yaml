@@ -73,7 +73,7 @@ dependencies:
   flutter_secure_storage: ^8.1.0
 
   # 启动锁的指纹解锁（Android BiometricPrompt）
-  local_auth: ^3.0.3
+  local_auth: ^3.0.4
   
   # 保存图片到相册
   image_gallery_saver_plus: ^4.0.1

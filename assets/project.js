@@ -1,1 +1,1 @@
-window.INKPAPER_PROJECT = {"stars": 19, "version": "1.1.157", "apk": "https://github.com/liudengxing/InkPaper/releases/download/v1.1.157/InkPaper-v1.1.157-android.apk", "size": 115329706};
+window.INKPAPER_PROJECT = {"stars": 28, "version": "1.2.0", "apk": "https://github.com/liudengxing/InkPaper/releases/download/v1.2.0/InkPaper-v1.2.0-android.apk", "size": 30476322};

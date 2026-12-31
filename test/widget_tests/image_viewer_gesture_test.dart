@@ -19,9 +19,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 
 const List<String> _paths = <String>[
-  'resource:assets/images/logo.png',
-  'resource:assets/images/logo.png',
-  'resource:assets/images/logo.png',
+  'resource:assets/images/logo.webp',
+  'resource:assets/images/logo.webp',
+  'resource:assets/images/logo.webp',
 ];
 
 /// 等图片解码完成 —— 图片没了定位尺寸，手势层根本不会构建。

@@ -103,6 +103,34 @@ class LivePhotoUtils {
     }
   }
 
+  /// 带正负结果的内存缓存版本，供列表卡片与图片网格滚动渲染使用。
+  ///
+  /// 绝大多数图片是普通静图，缓存 `false` 可避免每次卡片复用重进视口都在 UI
+  /// 主线程触发同步 `existsSync()`；动图写入/补抽/清理均会经 [markLiveVideo]
+  /// 或 [invalidateCache] 同步更新该表。
+  static bool hasLiveVideoCached(String imagePath) {
+    if (imagePath.startsWith('http://') ||
+        imagePath.startsWith('https://') ||
+        imagePath.startsWith('content://')) {
+      return false;
+    }
+    try {
+      final videoPath = videoPathFor(imagePath);
+      final cached = _hasLiveCache[videoPath];
+      if (cached != null) {
+        return cached;
+      }
+      final exists = File(videoPath).existsSync();
+      if (_hasLiveCache.length >= _maxHasLiveCacheEntries) {
+        _hasLiveCache.clear();
+      }
+      _hasLiveCache[videoPath] = exists;
+      return exists;
+    } on Object {
+      return false;
+    }
+  }
+
   /// 保证图片旁边的动图片段已经落在本地，返回是否拿到了动图。
   ///
   /// 修复 Container 格式之前导入的动图只有静图、没有 `<图>.live.mp4`，

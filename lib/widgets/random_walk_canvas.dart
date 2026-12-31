@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'dart:typed_data';
+import 'dart:ui' show PointMode;
 
 import 'package:flutter/material.dart';
 import 'package:inkpaper/l10n/app_localizations_simple.dart';
@@ -473,17 +475,46 @@ class _PaperPainter extends CustomPainter {
   final Color paper;
   final Color dot;
 
+  static Size? _cachedSize;
+  static Float32List? _cachedPoints;
+
+  static Float32List _pointsFor(Size size) {
+    if (_cachedSize == size && _cachedPoints != null) {
+      return _cachedPoints!;
+    }
+    const step = 20.0;
+    const start = 12.0;
+    final cols = size.width <= start ? 0 : ((size.width - start) / step).ceil();
+    final rows =
+        size.height <= start ? 0 : ((size.height - start) / step).ceil();
+    final coords = Float32List(cols * rows * 2);
+    var offset = 0;
+    for (var cx = 0; cx < cols; cx++) {
+      final x = start + cx * step;
+      for (var cy = 0; cy < rows; cy++) {
+        coords[offset++] = x;
+        coords[offset++] = start + cy * step;
+      }
+    }
+    _cachedSize = size;
+    _cachedPoints = coords;
+    return coords;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     if (paper.a > 0) {
       canvas.drawRect(Offset.zero & size, Paint()..color = paper);
     }
-    final brush = Paint()..color = dot;
-    for (var x = 12.0; x < size.width; x += 20) {
-      for (var y = 12.0; y < size.height; y += 20) {
-        canvas.drawCircle(Offset(x, y), 0.8, brush);
-      }
+    final coords = _pointsFor(size);
+    if (coords.isEmpty) {
+      return;
     }
+    final brush = Paint()
+      ..color = dot
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawRawPoints(PointMode.points, coords, brush);
   }
 
   @override

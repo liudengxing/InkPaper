@@ -34,21 +34,21 @@ class _TagsScreenState extends State<TagsScreen>
   late AnimationController _animationController;
   bool _expandAll = false; // 🌳 是否展开所有子分类
   bool _isSearching = false; // 🔍 是否正在搜索
-  bool _didRequestTagRefresh = false;
+  // 全局仅在首次进入标签页时触发一次全量标签修正，避免每次切进标签页都重扫。
+  static bool _didRequestTagRefreshOnce = false;
 
-  // 全量查库：标签树/计数不能只看内存里的分页列表，
-  // 没滑到的笔记不在 appProvider.notes 里。
-  List<Note>? _allNotes;
+  // 全量查库（仅读轻量 tags 投影，不常驻全库 Note 正文/附件/关系）
+  List<List<String>>? _allNoteTags;
   Timer? _reloadDebounce;
   bool _reloading = false;
   bool _dirty = false;
   int _lastNotesRevision = -1;
   AppProvider? _listenedProvider;
 
-  // 缓存派生出的归一化标签列表与标签树，避免重复遍历全量笔记。
-  List<Note>? _cachedTagsSource;
+  // 缓存派生出的归一化标签列表与标签树，避免重复遍历全量标签。
+  Object? _cachedTagsSource;
   List<String> _cachedNormalizedTags = const <String>[];
-  List<Note>? _cachedTreeSource;
+  Object? _cachedTreeSource;
   String? _cachedTreeQuery;
   List<TagNode> _cachedTagNodes = const <TagNode>[];
 
@@ -65,9 +65,8 @@ class _TagsScreenState extends State<TagsScreen>
       }
       unawaited(_reloadAllNotes());
 
-      // 只在首次进入时触发一次标签刷新，避免每次切换到标签页都做全量扫描导致卡顿
-      if (!_didRequestTagRefresh) {
-        _didRequestTagRefresh = true;
+      if (!_didRequestTagRefreshOnce) {
+        _didRequestTagRefreshOnce = true;
         final appProvider = Provider.of<AppProvider>(context, listen: false);
         unawaited(
           appProvider.refreshAllNoteTagsWithDatabase().then((_) {
@@ -104,7 +103,7 @@ class _TagsScreenState extends State<TagsScreen>
   void _onProviderChanged() {
     // 只有底层笔记数据版本真正前进时才重查全库，过滤掉同步进度/分页等无关 UI 通知。
     if (DatabaseService.notesRevision == _lastNotesRevision &&
-        _allNotes != null) {
+        _allNoteTags != null) {
       return;
     }
     _reloadDebounce ??= Timer(const Duration(milliseconds: 250), () {
@@ -121,12 +120,13 @@ class _TagsScreenState extends State<TagsScreen>
     _reloading = true;
     try {
       final revision = DatabaseService.notesRevision;
-      final all = await context.read<AppProvider>().getAllVisibleNotes();
+      final tagLists =
+          await context.read<AppProvider>().getAllVisibleNoteTagLists();
       if (!mounted) {
         return;
       }
       _lastNotesRevision = revision;
-      setState(() => _allNotes = all);
+      setState(() => _allNoteTags = tagLists);
     } finally {
       _reloading = false;
       if (_dirty && mounted) {
@@ -183,8 +183,11 @@ class _TagsScreenState extends State<TagsScreen>
         isDarkMode ? AppTheme.primaryLightColor : AppTheme.primaryColor;
 
     final appProvider = context.read<AppProvider>();
-    // 全量查完用库里的；首帧还没查完先用内存分页列表，避免闪空
-    final tags = _visibleNormalizedTags(_allNotes ?? appProvider.notes);
+    // 全量查完用库里的轻量 tags 投影；首帧还没查完先用内存分页列表，避免闪空
+    final tags = _visibleNormalizedTags(
+      tagLists: _allNoteTags,
+      fallbackNotes: appProvider.notes,
+    );
 
     // 只构建当前断点对应的布局，避免 ResponsiveLayout 同时构建三端子树导致标签树重复算 3 遍。
     return switch (ResponsiveUtils.getScreenType(context)) {
@@ -908,13 +911,18 @@ class _TagsScreenState extends State<TagsScreen>
     );
   }
 
-  List<String> _visibleNormalizedTags(List<Note> notes) {
-    if (identical(_cachedTagsSource, notes)) {
+  List<String> _visibleNormalizedTags({
+    required List<List<String>>? tagLists,
+    required List<Note> fallbackNotes,
+  }) {
+    final Object source = tagLists ?? fallbackNotes;
+    if (identical(_cachedTagsSource, source)) {
       return _cachedNormalizedTags;
     }
     final tags = <String>{};
-    for (final note in notes) {
-      for (final tag in note.tags) {
+    final lists = tagLists ?? fallbackNotes.map((note) => note.tags);
+    for (final noteTags in lists) {
+      for (final tag in noteTags) {
         final normalized = normalizeIncomingTagPath(tag);
         if (normalized != null) {
           tags.add(normalized);
@@ -923,7 +931,7 @@ class _TagsScreenState extends State<TagsScreen>
     }
     final sorted = tags.toList()
       ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-    _cachedTagsSource = notes;
+    _cachedTagsSource = source;
     _cachedNormalizedTags = sorted;
     return sorted;
   }
@@ -1195,26 +1203,28 @@ class _TagsScreenState extends State<TagsScreen>
     }
 
     final appProvider = Provider.of<AppProvider>(context, listen: false);
-    // 全量查完用库里的；首帧还没查完先用内存分页列表
-    final notes = _allNotes ?? appProvider.notes;
+    // 全量查完用库里的轻量 tags 投影；首帧还没查完先用内存分页列表
+    final tagLists = _allNoteTags;
+    final Object treeSource = tagLists ?? appProvider.notes;
     final trimmedQuery = _searchQuery.trim();
     final List<TagNode> tagNodes;
-    if (identical(_cachedTreeSource, notes) &&
+    if (identical(_cachedTreeSource, treeSource) &&
         _cachedTreeQuery == trimmedQuery) {
       tagNodes = _cachedTagNodes;
     } else {
+      final rawLists = tagLists ?? appProvider.notes.map((note) => note.tags);
       final validTagSet = validTags.toSet();
       tagNodes = trimmedQuery.isEmpty
-          ? TagNode.buildTreeFromNoteTags(notes.map((note) => note.tags))
+          ? TagNode.buildTreeFromNoteTags(rawLists)
           : TagNode.buildTreeFromNoteTags(
-              notes.map(
-                (note) => note.tags.where((tag) {
+              rawLists.map(
+                (noteTags) => noteTags.where((tag) {
                   final normalized = normalizeIncomingTagPath(tag);
                   return normalized != null && validTagSet.contains(normalized);
                 }),
               ),
             );
-      _cachedTreeSource = notes;
+      _cachedTreeSource = treeSource;
       _cachedTreeQuery = trimmedQuery;
       _cachedTagNodes = tagNodes;
     }

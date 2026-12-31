@@ -98,8 +98,9 @@ class _NoteCardState extends State<NoteCard>
   // Feed cards collapse only the text body. Media is laid out separately.
   static const int _maxLines = 6;
 
-  late AnimationController _controller;
-  late Animation<double> _scaleAnimation;
+  // 懒创建按压缩放控制器：列表滑动经过的卡片从未被按下，不必每张预建 Ticker / AnimationController。
+  AnimationController? _controller;
+  Animation<double>? _scaleAnimation;
   final ValueNotifier<bool> _expandedNotifier = ValueNotifier<bool>(false);
   final GlobalKey _expansionButtonKey = GlobalKey();
   Note? _optimisticNote;
@@ -134,18 +135,41 @@ class _NoteCardState extends State<NoteCard>
         () => LivePhotoBadge.shouldShow(imagePath),
       );
 
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
+  AnimationController _ensurePressController() {
+    final existing = _controller;
+    if (existing != null) {
+      return existing;
+    }
+    final created = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 150),
     );
-    // 0 → 1 表示「按下程度」。旧值 1 → 0.98 会让两端的缩放差只有 0.0006，
-    // 实际表现是卡片恒定居中缩小 3%，点按时几乎没有反馈。
+    _controller = created;
     _scaleAnimation = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
+      CurvedAnimation(parent: created, curve: Curves.easeInOut),
     );
+    return created;
+  }
+
+  void _handlePressDown() {
+    final hadController = _controller != null;
+    final controller = _ensurePressController();
+    if (!hadController && mounted) {
+      setState(() {});
+    }
+    unawaited(controller.forward());
+  }
+
+  void _handlePressRelease() {
+    final controller = _controller;
+    if (controller != null) {
+      unawaited(controller.reverse());
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
   }
 
   @override
@@ -161,7 +185,7 @@ class _NoteCardState extends State<NoteCard>
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     _expandedNotifier.dispose();
     super.dispose();
   }
@@ -862,21 +886,12 @@ class _NoteCardState extends State<NoteCard>
               ),
             ],
           ),
-          child: AnimatedBuilder(
-            animation: _controller,
-            // 静态子树交给 child。否则按下时的缩放动画会按帧重建整棵卡片
-            // 子树：正文预览、待办 span 切分、图片网格全部重跑一遍。
-            child: _buildCardBody(
-              cardColor: cardColor,
-              cardRadius: cardRadius,
-              cardShadow: cardShadow,
-              borderColor: borderColor,
-              isDarkMode: isDarkMode,
-            ),
-            builder: (context, child) => Transform.scale(
-              scale: 1.0 - (_scaleAnimation.value * 0.03),
-              child: child,
-            ),
+          child: _buildPressableCardBody(
+            cardColor: cardColor,
+            cardRadius: cardRadius,
+            cardShadow: cardShadow,
+            borderColor: borderColor,
+            isDarkMode: isDarkMode,
           ),
         ), // 🔥 Slidable 结束
       ), // 🔥 ClipRRect 结束
@@ -892,6 +907,37 @@ class _NoteCardState extends State<NoteCard>
     context.push('/note/${Uri.encodeComponent(widget.id)}');
   }
 
+  Widget _buildPressableCardBody({
+    required Color cardColor,
+    required BorderRadius cardRadius,
+    required List<BoxShadow>? cardShadow,
+    required Color borderColor,
+    required bool isDarkMode,
+  }) {
+    final cardBody = _buildCardBody(
+      cardColor: cardColor,
+      cardRadius: cardRadius,
+      cardShadow: cardShadow,
+      borderColor: borderColor,
+      isDarkMode: isDarkMode,
+    );
+    final controller = _controller;
+    final scaleAnimation = _scaleAnimation;
+    if (controller == null || scaleAnimation == null) {
+      return cardBody;
+    }
+    return AnimatedBuilder(
+      animation: controller,
+      // 静态子树交给 child。否则按下时的缩放动画会按帧重建整棵卡片
+      // 子树：正文预览、待办 span 切分、图片网格全部重跑一遍。
+      child: cardBody,
+      builder: (context, child) => Transform.scale(
+        scale: 1.0 - (scaleAnimation.value * 0.03),
+        child: child,
+      ),
+    );
+  }
+
   /// 卡片静态内容。
   ///
   /// 从 build 抽出是为了让 `AnimatedBuilder` 通过 `child` 复用：按下缩放的
@@ -904,9 +950,9 @@ class _NoteCardState extends State<NoteCard>
     required bool isDarkMode,
   }) {
     final body = GestureDetector(
-      onTapDown: (_) => _controller.forward(),
-      onTapUp: (_) => _controller.reverse(),
-      onTapCancel: () => _controller.reverse(),
+      onTapDown: (_) => _handlePressDown(),
+      onTapUp: (_) => _handlePressRelease(),
+      onTapCancel: _handlePressRelease,
       onTap: () => _openNote(context),
       onLongPress: _copyNoteContent,
       behavior: HitTestBehavior.translucent,

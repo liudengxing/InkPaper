@@ -6,9 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:inkpaper/screens/image_viewer_screen.dart';
 
 const List<String> _multiple = <String>[
-  'resource:assets/images/logo.png',
-  'resource:assets/images/logo.png',
-  'resource:assets/images/logo.png',
+  'resource:assets/images/logo.webp',
+  'resource:assets/images/logo.webp',
+  'resource:assets/images/logo.webp',
 ];
 
 Future<void> _pump(
@@ -60,7 +60,7 @@ void main() {
   testWidgets('IVA-03 单图不显示页码', (tester) async {
     await _pump(
       tester,
-      const <String>['resource:assets/images/logo.png'],
+      const <String>['resource:assets/images/logo.webp'],
       key: const ValueKey<String>('single'),
     );
 

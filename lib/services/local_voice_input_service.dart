@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -76,6 +77,7 @@ class LocalVoiceInputService {
     String? voiceModelRevision,
     LocalSpeechEngine Function(VoiceEngineConfig config)? engineLoader,
     VoiceVadStore? vadStore,
+    Duration? idleUnloadDelay,
   })  : _modelStore = modelStore ?? VoiceModelStore(),
         _catalogService = catalogService,
         _ownsCatalogService = false,
@@ -84,7 +86,14 @@ class LocalVoiceInputService {
         _voiceModelId = voiceModelId,
         _voiceModelRevision = voiceModelRevision,
         _engineLoader = engineLoader,
-        _vadStore = vadStore ?? VoiceVadStore();
+        _vadStore = vadStore ?? VoiceVadStore(),
+        _idleUnloadDelay = idleUnloadDelay;
+
+  /// 全局复用实例空闲多久后自动卸载 80–160MB ONNX 权重，释放原生 RSS。
+  static const Duration defaultIdleUnloadDelay = Duration(minutes: 3);
+
+  final Duration? _idleUnloadDelay;
+  Timer? _idleUnloadTimer;
 
   final VoiceModelStore _modelStore;
 
@@ -107,7 +116,8 @@ class LocalVoiceInputService {
   static String? _sharedModelId;
 
   /// 获取全局复用的本地语音装配实例：同一模型只加载一次 ONNX 权重，
-  /// 避免每次开关编辑器都重新加载 80~160MB 模型导致点麦卡顿。
+  /// 避免每次开关编辑器都重新加载 80~160MB 模型导致点麦卡顿；空闲超
+  /// [defaultIdleUnloadDelay] 或退后台 / 内存告警时会自动卸载释放内存。
   static LocalVoiceInputService sharedFor(String? voiceModelId) {
     final existing = _sharedInstance;
     if (existing != null && _sharedModelId == voiceModelId) {
@@ -115,9 +125,18 @@ class LocalVoiceInputService {
     }
     existing?.dispose();
     _sharedModelId = voiceModelId;
-    final created = LocalVoiceInputService(voiceModelId: voiceModelId);
+    final created = LocalVoiceInputService(
+      voiceModelId: voiceModelId,
+      idleUnloadDelay: defaultIdleUnloadDelay,
+    );
     _sharedInstance = created;
     return created;
+  }
+
+  /// 退后台或系统内存紧张时释放全局共享实例上处于空闲状态的语音引擎，
+  /// 若当前正在录音或后台转写则跳过，不打断进行中的会话。
+  static void releaseIdleShared() {
+    _sharedInstance?.unloadIdleEngine();
   }
 
   /// 模型切换或卸载后清掉全局缓存，下次按新配置重新加载。
@@ -303,8 +322,45 @@ class LocalVoiceInputService {
       if (identical(_loadingFuture, future)) {
         _loadingFuture = null;
       }
+      if (!_disposed && _engine != null) {
+        _scheduleIdleUnload();
+      }
     });
     return future;
+  }
+
+  /// 若当前引擎无活跃会话且未处于加载中，主动卸载并释放 ONNX 权重。
+  /// 返回 true 表示本次确实卸载了引擎；实例本身保持可用，下次点麦按需重装。
+  bool unloadIdleEngine() {
+    _idleUnloadTimer?.cancel();
+    _idleUnloadTimer = null;
+    final current = _engine;
+    if (_disposed || current == null || _loadingFuture != null) {
+      return false;
+    }
+    final tracker = speechEngineSessionTrackerFor(current);
+    if (tracker.activeSessions > 0) {
+      // 有会话正在跑，等结束后若仍配置了空闲回收再顺延调度。
+      _scheduleIdleUnload();
+      return false;
+    }
+    _engine = null;
+    _engineKey = null;
+    _disposeEngineOnce(current);
+    debugPrint('LocalVoiceInputService: 空闲卸载语音引擎以释放内存');
+    return true;
+  }
+
+  void _scheduleIdleUnload() {
+    final delay = _idleUnloadDelay;
+    if (delay == null || _disposed || _engine == null) {
+      return;
+    }
+    _idleUnloadTimer?.cancel();
+    _idleUnloadTimer = Timer(delay, () {
+      _idleUnloadTimer = null;
+      unloadIdleEngine();
+    });
   }
 
   Future<LocalSpeechEngine?> _ensureEngineImpl() async {
@@ -607,6 +663,8 @@ class LocalVoiceInputService {
 
   void dispose() {
     _disposed = true;
+    _idleUnloadTimer?.cancel();
+    _idleUnloadTimer = null;
     final current = _engine;
     _engine = null;
     _engineKey = null;

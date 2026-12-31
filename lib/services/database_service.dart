@@ -7,6 +7,7 @@ import 'package:inkpaper/models/note_model.dart';
 import 'package:inkpaper/models/sort_order.dart';
 import 'package:inkpaper/models/widget_stat_note.dart';
 import 'package:inkpaper/platform/database_platform.dart';
+import 'package:inkpaper/platform/platform_capabilities.dart';
 import 'package:inkpaper/utils/note_sorting_helper.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
@@ -84,6 +85,62 @@ class DatabaseService {
     }
   }
 
+  /// 通知 SQLite 尽量释放未使用的页缓存内存（退后台 / 系统内存告警时调用）。
+  Future<void> shrinkMemory() async {
+    final db = _database;
+    if (db == null || !db.isOpen) {
+      return;
+    }
+    try {
+      await db.execute('PRAGMA shrink_memory');
+    } on Object {
+      // 忽略不支持的底层实现
+    }
+  }
+
+  /// 侧边栏热力图用的极轻量投影查询：
+  /// 仅读取 `id`、`createdAt` 与 `length(content)`，只在 [todayDatePrefixes]
+  /// 覆盖的日期窗口内附带 `content` 和 `tags`。避免全库反序列化 `Note` /
+  /// `resourceList` / `relations` 与大量历史正文常驻内存。
+  Future<List<Map<String, Object?>>> getHeatmapStatRows({
+    required List<String> todayDatePrefixes,
+  }) async {
+    final db = await database;
+    if (todayDatePrefixes.isEmpty) {
+      return db.rawQuery(
+        'SELECT id, createdAt, length(content) AS contentLen '
+        'FROM $viewActiveNotes',
+      );
+    }
+    final placeholders =
+        List<String>.filled(todayDatePrefixes.length, '?').join(', ');
+    return db.rawQuery(
+      'SELECT id, createdAt, length(content) AS contentLen, '
+      "CASE WHEN substr(createdAt, 1, 10) IN ($placeholders) THEN content ELSE '' END AS todayContent, "
+      "CASE WHEN substr(createdAt, 1, 10) IN ($placeholders) THEN tags ELSE '' END AS todayTags "
+      'FROM $viewActiveNotes',
+      <Object?>[...todayDatePrefixes, ...todayDatePrefixes],
+    );
+  }
+
+  /// 标签页用的极轻量投影查询：仅读 `id` 与非空 `tags`，不读正文/附件/关系/时间。
+  Future<List<({String id, List<String> tags})>> getActiveNoteTagsRows() async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      "SELECT id, tags FROM $viewActiveNotes WHERE tags IS NOT NULL AND tags <> ''",
+    );
+    final result = <({String id, List<String> tags})>[];
+    for (final row in rows) {
+      final id = row['id'] as String?;
+      final rawTags = row['tags'] as String?;
+      if (id == null || rawTags == null || rawTags.isEmpty) {
+        continue;
+      }
+      result.add((id: id, tags: rawTags.split(',')));
+    }
+    return result;
+  }
+
   /// 仅测试用：把单例指向内存库（传 `null` 复位）。
   ///
   /// 引用管理器这类「自己持有 `DatabaseService()`」的服务没法逐方法注入
@@ -125,7 +182,9 @@ class DatabaseService {
         try {
           await db.execute('PRAGMA synchronous = NORMAL');
           await db.execute('PRAGMA temp_store = MEMORY');
-          await db.execute('PRAGMA cache_size = -16000');
+          // 移动端收紧到 8MB 页缓存以控制 RSS，桌面端保留 16MB
+          final cacheKb = PlatformCapabilities.isMobile ? -8000 : -16000;
+          await db.execute('PRAGMA cache_size = $cacheKb');
         } on Object {
           // 忽略不支持的调优参数
         }

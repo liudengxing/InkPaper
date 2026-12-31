@@ -1551,12 +1551,14 @@ class ShareUtils {
     }
   }
 
-  // 简单的图片缓存（避免重复加载）
+  // 简单的图片缓存（避免重复加载；上限 12 覆盖单条 9 图笔记且防止显存膨胀）
   static final Map<String, ui.Image> _imageCache = <String, ui.Image>{};
   static int _cacheSize = 0;
-  static const int _maxCacheSize = 20; // 最多缓存20张图片
+  static const int _maxCacheSize = 12;
+  static const int _shareImageMaxDecodeWidth = 1440;
+  static const int _maxConcurrentLoads = 2;
 
-  // 并发加载多张图片（性能优化）
+  // 限流并发加载多张图片（最多 2 路并发，避免 9 图并发解码造成内存尖峰）
   static Future<List<ui.Image?>> _loadImagesParallel(
     List<String> imagePaths,
     String? baseUrl,
@@ -1566,45 +1568,53 @@ class ShareUtils {
       return [];
     }
 
-    // 创建并发任务
-    final futures = imagePaths.map((imagePath) async {
-      // 检查缓存
-      if (_imageCache.containsKey(imagePath)) {
-        return _imageCache[imagePath];
+    final results = List<ui.Image?>.filled(imagePaths.length, null);
+    var nextIndex = 0;
+
+    Future<void> worker() async {
+      while (nextIndex < imagePaths.length) {
+        final index = nextIndex++;
+        final imagePath = imagePaths[index];
+        final cached = _imageCache[imagePath];
+        if (cached != null) {
+          results[index] = cached;
+          continue;
+        }
+        final image = await _loadImage(imagePath, baseUrl, token);
+        if (image != null) {
+          _addToCache(imagePath, image);
+        }
+        results[index] = image;
       }
+    }
 
-      // 加载图片
-      final image = await _loadImage(imagePath, baseUrl, token);
-
-      // 添加到缓存
-      if (image != null) {
-        _addToCache(imagePath, image);
-      }
-
-      return image;
-    });
-
-    // 等待所有图片加载完成
-    return Future.wait(futures);
+    final workerCount = imagePaths.length < _maxConcurrentLoads
+        ? imagePaths.length
+        : _maxConcurrentLoads;
+    await Future.wait(List.generate(workerCount, (_) => worker()));
+    return results;
   }
 
-  // 添加图片到缓存
+  // 添加图片到缓存（淘汰或覆盖时显式 dispose 原生 GPU 纹理，防止显存泄漏）
   static void _addToCache(String key, ui.Image image) {
-    if (_cacheSize >= _maxCacheSize) {
-      // 简单的缓存清理：移除前5个
-      final keys = _imageCache.keys.take(5).toList();
-      for (final k in keys) {
-        _imageCache.remove(k);
-      }
-      _cacheSize -= 5;
+    final existing = _imageCache.remove(key);
+    if (existing != null && !identical(existing, image)) {
+      existing.dispose();
+    }
+    while (_imageCache.length >= _maxCacheSize) {
+      final oldestKey = _imageCache.keys.first;
+      _imageCache.remove(oldestKey)?.dispose();
     }
 
     _imageCache[key] = image;
-    _cacheSize++;
+    _cacheSize = _imageCache.length;
   }
 
-  /// 清理图片缓存 - 可在内存紧张时调用
+  /// 清理图片缓存并释放原生 GPU 纹理 - 可在分享结束或内存紧张时调用
   static void clearImageCache() {
+    for (final image in _imageCache.values) {
+      image.dispose();
+    }
     _imageCache.clear();
     _cacheSize = 0;
     if (kDebugMode) {
@@ -1887,6 +1897,29 @@ class ShareUtils {
     return placeholderHeight;
   }
 
+  /// 按画布目标宽度降采样解码（不放大小图），避免 12MP–50MP 原图把 GPU 内存撑爆。
+  static Future<ui.Image> _decodeDownsampledImage(
+    Uint8List bytes, {
+    int maxWidth = _shareImageMaxDecodeWidth,
+  }) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    ui.Codec? codec;
+    try {
+      codec = await ui.instantiateImageCodecWithSize(
+        buffer,
+        getTargetSize: (intrinsicWidth, intrinsicHeight) =>
+            intrinsicWidth > maxWidth
+                ? ui.TargetImageSize(width: maxWidth)
+                : const ui.TargetImageSize(),
+      );
+      final frame = await codec.getNextFrame();
+      return frame.image;
+    } finally {
+      codec?.dispose();
+      buffer.dispose();
+    }
+  }
+
   // 加载图片
   static Future<ui.Image?> _loadImage(
     String imagePath,
@@ -1897,7 +1930,9 @@ class ShareUtils {
       // 已缓存到本地的服务端附件：离线也能参与分享图合成
       final cachedAttachment = AttachmentCache.instance.fileFor(imagePath);
       if (cachedAttachment != null) {
-        return await decodeImageFromList(await cachedAttachment.readAsBytes());
+        return await _decodeDownsampledImage(
+          await cachedAttachment.readAsBytes(),
+        );
       }
 
       if (imagePath.startsWith('file://')) {
@@ -1906,7 +1941,7 @@ class ShareUtils {
         final file = File(filePath);
         if (await file.exists()) {
           final bytes = await file.readAsBytes();
-          return await decodeImageFromList(bytes);
+          return await _decodeDownsampledImage(bytes);
         }
       } else if (imagePath.startsWith('http://') ||
           imagePath.startsWith('https://')) {
@@ -1917,7 +1952,7 @@ class ShareUtils {
         }
         final response = await http.get(Uri.parse(imagePath), headers: headers);
         if (response.statusCode == 200) {
-          return await decodeImageFromList(response.bodyBytes);
+          return await _decodeDownsampledImage(response.bodyBytes);
         }
       } else if (MemosResourceService.isServerResourcePath(imagePath)) {
         // 旧版服务器资源路径：账号退役后没有可用的服务器地址与令牌，

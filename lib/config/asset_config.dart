@@ -1,6 +1,6 @@
 class AssetConfig {
   // 本地资源
-  static const String localLogo = 'assets/images/logo.png';
+  static const String localLogo = 'assets/images/logo.webp';
 
   // CDN 资源 URL。默认留空，正式版优先使用包内资源，避免请求占位域名。
   static const String cdnBaseUrl = String.fromEnvironment('ASSET_CDN_BASE_URL');

@@ -12,6 +12,7 @@ class Heatmap extends StatefulWidget {
     this.cellColor,
     this.activeColor = AppTheme.primaryColor,
     this.totalNotes,
+    this.precomputedStats,
   });
   final List<Note> notes;
   final Color? cellColor;
@@ -20,6 +21,10 @@ class Heatmap extends StatefulWidget {
   /// 全库笔记数（数据库 COUNT）。首页是分页加载的，`notes` 可能只有首屏
   /// 的几十条，直接用 `notes.length` 会把「笔记数」显示成 50。
   final int? totalNotes;
+
+  /// 预先从轻量 SQL 投影汇总好的全库统计摘要（可选）。
+  /// 传入且命中当日日期键时，热力图无需遍历全库 `Note` 也不必在内存常驻全量笔记。
+  final HeatmapStatsSummary? precomputedStats;
 
   @override
   State<Heatmap> createState() => _HeatmapState();
@@ -73,24 +78,103 @@ class _StatCardWidget extends StatelessWidget {
       );
 }
 
-class _HeatmapStats {
-  const _HeatmapStats({
+/// 侧边栏热力图用的轻量统计摘要（全库千条笔记仅占数 KB，替代全量 `List<Note>` 常驻内存）。
+class HeatmapStatsSummary {
+  const HeatmapStatsSummary({
     required this.totalWords,
     required this.totalDays,
     required this.todayWords,
     required this.todayNotes,
     required this.todayTags,
     required this.allDailyCounts,
+    this.todayKey = -1,
   });
+
+  /// 从 `DatabaseService.getHeatmapStatRows` 的轻量结果集汇总热力图统计。
+  factory HeatmapStatsSummary.fromStatRows(
+    List<Map<String, Object?>> rows, {
+    required int todayKey,
+    Set<String> excludedIds = const <String>{},
+  }) {
+    var totalWords = 0;
+    var todayWords = 0;
+    var todayNotes = 0;
+    final todayTagSet = <String>{};
+    final allDailyCounts = <int, int>{};
+
+    for (final row in rows) {
+      final id = row['id'] as String?;
+      if (id != null && excludedIds.contains(id)) {
+        continue;
+      }
+      final createdAt = row['createdAt'] as String?;
+      if (createdAt == null || createdAt.isEmpty) {
+        continue;
+      }
+      final dayKey = _parseDayKey(createdAt);
+      if (dayKey == null) {
+        continue;
+      }
+      final contentLen = (row['contentLen'] as num?)?.toInt() ?? 0;
+      totalWords += contentLen;
+      allDailyCounts[dayKey] = (allDailyCounts[dayKey] ?? 0) + 1;
+      if (dayKey == todayKey) {
+        todayNotes++;
+        final todayContent = row['todayContent'] as String? ?? '';
+        if (todayContent.isNotEmpty) {
+          todayWords += _HeatmapState._getActualWordCount(todayContent);
+        }
+        final rawTags = row['todayTags'] as String? ?? '';
+        if (rawTags.isNotEmpty) {
+          todayTagSet.addAll(rawTags.split(','));
+        }
+      }
+    }
+
+    return HeatmapStatsSummary(
+      totalWords: totalWords,
+      totalDays: allDailyCounts.length,
+      todayWords: todayWords,
+      todayNotes: todayNotes,
+      todayTags: todayTagSet.length,
+      allDailyCounts: allDailyCounts,
+      todayKey: todayKey,
+    );
+  }
 
   final int totalWords;
   final int totalDays;
   final int todayWords;
   final int todayNotes;
   final int todayTags;
+  final int todayKey;
 
   /// 全量笔记按整型日期键 `y * 10000 + m * 100 + d` 统计的每日条数。
   final Map<int, int> allDailyCounts;
+
+  static int dayKeyOf(DateTime dt) => dt.year * 10000 + dt.month * 100 + dt.day;
+
+  /// 从 SQLite `createdAt` 字符串提取本地日期键。
+  /// 本地无时区后缀的标准 ISO 字符串直接切年月日，零 `DateTime.parse` 时区查询开销；
+  /// 仅含 `Z` 或显式时区偏移的导入记录走 `DateTime.tryParse(...).toLocal()`。
+  static int? _parseDayKey(String raw) {
+    if (raw.length >= 10) {
+      final hasTz = raw.endsWith('Z') ||
+          raw.endsWith('z') ||
+          (raw.length > 10 &&
+              (raw.indexOf('+', 10) >= 0 || raw.indexOf('-', 10) >= 0));
+      if (!hasTz) {
+        final y = int.tryParse(raw.substring(0, 4));
+        final m = int.tryParse(raw.substring(5, 7));
+        final d = int.tryParse(raw.substring(8, 10));
+        if (y != null && m != null && d != null) {
+          return y * 10000 + m * 100 + d;
+        }
+      }
+    }
+    final parsed = DateTime.tryParse(raw);
+    return parsed == null ? null : dayKeyOf(parsed.toLocal());
+  }
 }
 
 class _HeatmapState extends State<Heatmap> {
@@ -115,7 +199,7 @@ class _HeatmapState extends State<Heatmap> {
   List<Note>? _cachedNotesRef;
   int _cachedNotesLength = -1;
   int _cachedTodayKey = -1;
-  _HeatmapStats? _cachedStats;
+  HeatmapStatsSummary? _cachedStats;
 
   // 获取本地化的日期格式
   DateFormat _getDateFormat(bool isZh) =>
@@ -189,7 +273,13 @@ class _HeatmapState extends State<Heatmap> {
   }
 
   // 单遍扫描汇总所有统计与按日计数，并按 `(notes 引用, 长度, 当日日期键)` 缓存。
-  _HeatmapStats _ensureStats(int todayKey) {
+  // 若外部已传入命中当日的轻量预计算摘要（侧边栏路径），直接 O(1) 复用。
+  HeatmapStatsSummary _ensureStats(int todayKey) {
+    final precomputed = widget.precomputedStats;
+    if (precomputed != null && precomputed.todayKey == todayKey) {
+      return precomputed;
+    }
+
     final notes = widget.notes;
     final cached = _cachedStats;
     if (cached != null &&
@@ -216,13 +306,14 @@ class _HeatmapState extends State<Heatmap> {
       }
     }
 
-    final stats = _HeatmapStats(
+    final stats = HeatmapStatsSummary(
       totalWords: totalWords,
       totalDays: allDailyCounts.length,
       todayWords: todayWords,
       todayNotes: todayNotes,
       todayTags: todayTagSet.length,
       allDailyCounts: allDailyCounts,
+      todayKey: todayKey,
     );
     _cachedNotesRef = notes;
     _cachedNotesLength = notes.length;

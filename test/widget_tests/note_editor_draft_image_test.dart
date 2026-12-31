@@ -230,7 +230,7 @@ void main() {
     });
 
     final picked = File('${sandbox.path}/picked.png');
-    picked.writeAsBytesSync(File('assets/images/logo.png').readAsBytesSync());
+    picked.writeAsBytesSync(File('assets/images/logo.webp').readAsBytesSync());
 
     PathProviderPlatform.instance = _FakePathProvider('${sandbox.path}/docs');
     ImagePickerPlatform.instance = _FakeImagePicker([XFile(picked.path)]);
@@ -265,7 +265,7 @@ void main() {
     });
 
     final picked = File('${sandbox.path}/picked.png');
-    picked.writeAsBytesSync(File('assets/images/logo.png').readAsBytesSync());
+    picked.writeAsBytesSync(File('assets/images/logo.webp').readAsBytesSync());
 
     PathProviderPlatform.instance = _FakePathProvider('${sandbox.path}/docs');
     ImagePickerPlatform.instance = _FakeImagePicker([XFile(picked.path)]);
@@ -298,7 +298,7 @@ void main() {
     });
 
     final picked = File('${sandbox.path}/picked.png');
-    picked.writeAsBytesSync(File('assets/images/logo.png').readAsBytesSync());
+    picked.writeAsBytesSync(File('assets/images/logo.webp').readAsBytesSync());
 
     PathProviderPlatform.instance = _FakePathProvider('${sandbox.path}/docs');
     ImagePickerPlatform.instance = _FakeImagePicker([XFile(picked.path)]);
@@ -345,7 +345,7 @@ void main() {
     });
 
     final picked = File('${sandbox.path}/picked.png');
-    picked.writeAsBytesSync(File('assets/images/logo.png').readAsBytesSync());
+    picked.writeAsBytesSync(File('assets/images/logo.webp').readAsBytesSync());
 
     PathProviderPlatform.instance = _FakePathProvider('${sandbox.path}/docs');
     ImagePickerPlatform.instance = _FakeImagePicker([XFile(picked.path)]);

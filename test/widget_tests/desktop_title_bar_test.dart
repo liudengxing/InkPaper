@@ -91,7 +91,7 @@ void main() {
         }
         final provider = widget.image;
         return provider is AssetImage &&
-            provider.assetName == 'assets/images/logo.png';
+            provider.assetName == 'assets/images/logo.webp';
       });
       expect(logoImage, findsOneWidget);
     });

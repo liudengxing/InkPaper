@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:inkpaper/services/voice_model_store.dart';
@@ -1071,11 +1072,7 @@ class VoiceModelDownloader {
       if (await part.length() != d.sizeBytes) {
         return const VoiceModelInstallResult.validationFailed('模型包大小不匹配');
       }
-      final bytes = await part.readAsBytes();
-      if (cancelled()) {
-        return const VoiceModelInstallResult.cancelled();
-      }
-      final result = await _installArchiveBytes(d, bytes, task: task);
+      final result = await _installArchiveFromFile(d, part, task: task);
       if (result.isInstalled) {
         try {
           if (await part.exists()) {
@@ -1106,14 +1103,7 @@ class VoiceModelDownloader {
       if (await file.length() != d.sizeBytes) {
         return const VoiceModelInstallResult.validationFailed('模型包大小不匹配');
       }
-      final List<int> bytes;
-      try {
-        bytes = await file.readAsBytes();
-      } on Object catch (e) {
-        debugPrint('VoiceModelDownloader: 读取导入文件失败 $e');
-        return VoiceModelInstallResult.installFailed(e.toString());
-      }
-      return await _installArchiveBytes(d, bytes);
+      return await _installArchiveFromFile(d, file);
     } on Object catch (e) {
       // 文件系统 / 路径解析等异常统一收敛为安装失败结果，绝不向 Flutter 冒泡。
       debugPrint('VoiceModelDownloader: 本地导入失败 $e');
@@ -1130,7 +1120,7 @@ class VoiceModelDownloader {
   }
 
   /// 模型族必需文件核对（修复 06）。
-  bool _hasRequiredRuntimeFiles(
+  static bool _hasRequiredRuntimeFiles(
     String recognizerFamily,
     Set<String> names,
   ) {
@@ -1147,7 +1137,85 @@ class VoiceModelDownloader {
         lower.contains('tokens.txt');
   }
 
-  /// 解包 + 校验 + 可用性验证 + 安装（下载与本地导入共用）。
+  /// 从本地压缩包文件流式校验 + 后台 Isolate 解包 + 原子安装（下载与本地导入共用）。
+  ///
+  /// 避免将 160–228 MB 的 tar.bz2 一次性读入主线程内存导致 OOM 或主线程 ANR。
+  Future<VoiceModelInstallResult> _installArchiveFromFile(
+    VoiceModelDescriptor d,
+    File archiveFile, {
+    VoiceModelDownloadTask? task,
+  }) async {
+    bool cancelled() => task?.isCancelled ?? false;
+    if (cancelled()) {
+      return const VoiceModelInstallResult.cancelled();
+    }
+    if (!isSafeVoicePathSegment(d.modelId) ||
+        !isSafeVoicePathSegment(d.revision)) {
+      debugPrint('VoiceModelDownloader: 非法模型路径段 ${d.modelId}/${d.revision}');
+      return const VoiceModelInstallResult.validationFailed('非法模型路径');
+    }
+
+    Directory? stagingDir;
+    try {
+      final dir = await _store.modelDir(d.modelId, d.revision);
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      final legacyStagingType =
+          await FileSystemEntity.type('${dir.path}.staging');
+      if (legacyStagingType != FileSystemEntityType.notFound &&
+          legacyStagingType != FileSystemEntityType.directory) {
+        throw FileSystemException('staging 路径被占用', '${dir.path}.staging');
+      }
+      final staging = _newStagingDirectory(dir);
+      stagingDir = staging;
+      await staging.create(recursive: true);
+
+      final extracted = await _runVoiceArchiveExtractInIsolate(
+        archivePath: archiveFile.path,
+        stagingPath: staging.path,
+        expectedSizeBytes: d.sizeBytes,
+        expectedSha256: d.sha256.toLowerCase(),
+        recognizerFamily: d.recognizerFamily,
+        runtimeFiles: runtimeFiles,
+      );
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      if (extracted.validationError != null) {
+        return VoiceModelInstallResult.validationFailed(
+          extracted.validationError,
+        );
+      }
+      if (extracted.installError != null) {
+        return VoiceModelInstallResult.installFailed(extracted.installError);
+      }
+      return await _finalizeAndPublishStaging(
+        d: d,
+        dir: dir,
+        staging: staging,
+        entries: extracted.entries!,
+        task: task,
+      );
+    } on Object catch (e) {
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      debugPrint('VoiceModelDownloader: 安装失败（可能空间不足）$e');
+      return VoiceModelInstallResult.installFailed(e.toString());
+    } finally {
+      final staging = stagingDir;
+      if (staging != null) {
+        try {
+          if (await staging.exists()) {
+            await staging.delete(recursive: true);
+          }
+        } on Object catch (_) {}
+      }
+    }
+  }
+
+  /// 解包 + 校验 + 可用性验证 + 安装（直接传入内存字节的调用方使用）。
   Future<String?> installArchiveBytes(
     VoiceModelDescriptor d,
     List<int> bytes,
@@ -1223,9 +1291,6 @@ class VoiceModelDownloader {
       return const VoiceModelInstallResult.validationFailed('模型包缺少必需文件');
     }
 
-    // 先写到临时目录，全部成功后再搬进模型目录（原子切换）。
-    // modelDir 解析、空间不足、写入失败等全部统一收敛：
-    // 清掉 staging、保留旧模型不动，返回失败结果（不抛）。
     Directory? stagingDir;
     try {
       if (cancelled()) {
@@ -1235,15 +1300,12 @@ class VoiceModelDownloader {
       if (cancelled()) {
         return const VoiceModelInstallResult.cancelled();
       }
-      // 兼容旧版固定 staging 路径被普通文件占住的情况（写盘失败模拟/遗留
-      // 占位文件）：直接按安装失败处理，不触碰用户已有模型。
       final legacyStagingType =
           await FileSystemEntity.type('${dir.path}.staging');
       if (legacyStagingType != FileSystemEntityType.notFound &&
           legacyStagingType != FileSystemEntityType.directory) {
         throw FileSystemException('staging 路径被占用', '${dir.path}.staging');
       }
-      // 每次安装使用独立 staging 目录，避免不同下载器实例互相覆盖或误删。
       final staging = _newStagingDirectory(dir);
       stagingDir = staging;
       await staging.create(recursive: true);
@@ -1268,127 +1330,13 @@ class VoiceModelDownloader {
         return const VoiceModelInstallResult.cancelled();
       }
 
-      // manifest.json 必须最后写（VoiceModelStore.isInstalled 靠它判定）。
-      await File(p.join(staging.path, 'manifest.json'))
-          .writeAsString(_manifestJson(entries));
-      if (cancelled()) {
-        return const VoiceModelInstallResult.cancelled();
-      }
-
-      // 发布前校验 staging 自身摘要。
-      final stagingValid = await _store.verifyDirectory(staging.path);
-      if (cancelled()) {
-        return const VoiceModelInstallResult.cancelled();
-      }
-      if (!stagingValid) {
-        debugPrint('VoiceModelDownloader: staging 摘要校验失败');
-        return const VoiceModelInstallResult.validationFailed('staging 摘要校验失败');
-      }
-
-      // 发布前做加载 + 解码自检（修复 06）：不通过就不替换旧版本。
-      final verifier = candidateVerifier;
-      if (verifier != null) {
-        String? why;
-        try {
-          why = await verifier(d, staging.path);
-        } on Object catch (e) {
-          why = '候选模型验证异常：$e';
-        }
-        if (cancelled()) {
-          debugPrint('VoiceModelDownloader: 候选验证期间任务已取消');
-          return const VoiceModelInstallResult.cancelled();
-        }
-        if (why != null) {
-          debugPrint('VoiceModelDownloader: 候选模型验证失败：$why');
-          return VoiceModelInstallResult.validationFailed(why);
-        }
-      }
-      if (cancelled()) {
-        return const VoiceModelInstallResult.cancelled();
-      }
-
-      // 跨实例按模型目标路径协调发布：先清掉上次崩溃遗留的备份（不触碰当前
-      // 可用目录），再进入同步提交临界区。每个下载器实例各自持有独立
-      // staging，finally 只清理自己的目录。
-      final backup = Directory('${dir.path}.old');
-      final preCommitResult =
-          await _withPublishLock<VoiceModelInstallResult?>(dir.path, () async {
-        if (cancelled()) {
-          return const VoiceModelInstallResult.cancelled();
-        }
-        await _store.recoverModelDirectory(d.modelId, d.revision);
-        if (await backup.exists()) {
-          await backup.delete(recursive: true);
-        }
-        if (cancelled()) {
-          return const VoiceModelInstallResult.cancelled();
-        }
-
-        // 提交临界区（全部同步文件操作，Dart 单线程事件循环里任务取消无法
-        // 插入其中，避免「检查取消后、替换目录前」的竞态）。
-        // 提交点：staging 成功 rename 为正式目录。
-        // 提交点之前任何失败/取消都回滚旧目录；提交点之后才删除旧备份。
-        var movedOld = false;
-        var published = false;
-        try {
-          dir.parent.createSync(recursive: true);
-          final hadOld = dir.existsSync();
-          if (hadOld) {
-            _renameSyncWithRetry(dir, backup.path);
-            movedOld = true;
-          }
-          if (cancelled()) {
-            // 取消仍发生在正式发布前：同步回滚旧目录，旧模型保持可用。
-            if (movedOld && backup.existsSync()) {
-              _renameSyncWithRetry(backup, dir.path);
-              movedOld = false;
-            }
-            return const VoiceModelInstallResult.cancelled();
-          }
-          _renameSyncWithRetry(staging, dir.path);
-          published = true;
-        } on Object {
-          // 正式发布失败：把旧模型换回来，避免两头落空。
-          if (movedOld && !published && backup.existsSync()) {
-            try {
-              if (dir.existsSync()) {
-                dir.deleteSync(recursive: true);
-              }
-              _renameSyncWithRetry(backup, dir.path);
-              movedOld = false;
-            } on Object catch (rollbackError) {
-              debugPrint('VoiceModelDownloader: 回滚旧模型失败 $rollbackError');
-            }
-          }
-          rethrow;
-        }
-
-        // 与同路径发布串行，避免后完成的索引写入覆盖更新的安装描述符。
-        try {
-          await _store.recordInstalled(d);
-        } on Object catch (e) {
-          debugPrint('VoiceModelDownloader: 写安装索引失败（不影响本次安装）$e');
-        }
-        // 已过提交点：新模型已就位。清理旧备份失败不影响安装结果。
-        if (await backup.exists()) {
-          try {
-            await backup.delete(recursive: true);
-          } on Object catch (e) {
-            debugPrint('VoiceModelDownloader: 清理旧模型备份失败 $e');
-          }
-        }
-        return null;
-      });
-      if (preCommitResult != null) {
-        return preCommitResult;
-      }
-      if (task != null) {
-        _unregisterGlobalTask(d.key, task);
-        if (identical(_activeTasks[d.key], task)) {
-          _activeTasks.remove(d.key);
-        }
-      }
-      return VoiceModelInstallResult.installed(dir.path);
+      return await _finalizeAndPublishStaging(
+        d: d,
+        dir: dir,
+        staging: staging,
+        entries: entries,
+        task: task,
+      );
     } on Object catch (e) {
       if (cancelled()) {
         return const VoiceModelInstallResult.cancelled();
@@ -1396,7 +1344,6 @@ class VoiceModelDownloader {
       debugPrint('VoiceModelDownloader: 安装失败（可能空间不足）$e');
       return VoiceModelInstallResult.installFailed(e.toString());
     } finally {
-      // 验证失败/异常/取消分支也要清掉 staging，旧模型保持不动。
       final staging = stagingDir;
       if (staging != null) {
         try {
@@ -1406,6 +1353,139 @@ class VoiceModelDownloader {
         } on Object catch (_) {}
       }
     }
+  }
+
+  /// 写 manifest → 校验 staging → 候选模型自检 → 原子切换发布。
+  Future<VoiceModelInstallResult> _finalizeAndPublishStaging({
+    required VoiceModelDescriptor d,
+    required Directory dir,
+    required Directory staging,
+    required List<Map<String, dynamic>> entries,
+    VoiceModelDownloadTask? task,
+  }) async {
+    bool cancelled() => task?.isCancelled ?? false;
+
+    // manifest.json 必须最后写（VoiceModelStore.isInstalled 靠它判定）。
+    await File(p.join(staging.path, 'manifest.json'))
+        .writeAsString(_manifestJson(entries));
+    if (cancelled()) {
+      return const VoiceModelInstallResult.cancelled();
+    }
+
+    // 发布前校验 staging 自身摘要。
+    final stagingValid = await _store.verifyDirectory(staging.path);
+    if (cancelled()) {
+      return const VoiceModelInstallResult.cancelled();
+    }
+    if (!stagingValid) {
+      debugPrint('VoiceModelDownloader: staging 摘要校验失败');
+      return const VoiceModelInstallResult.validationFailed('staging 摘要校验失败');
+    }
+
+    // 发布前做加载 + 解码自检（修复 06）：不通过就不替换旧版本。
+    final verifier = candidateVerifier;
+    if (verifier != null) {
+      String? why;
+      try {
+        why = await verifier(d, staging.path);
+      } on Object catch (e) {
+        why = '候选模型验证异常：$e';
+      }
+      if (cancelled()) {
+        debugPrint('VoiceModelDownloader: 候选验证期间任务已取消');
+        return const VoiceModelInstallResult.cancelled();
+      }
+      if (why != null) {
+        debugPrint('VoiceModelDownloader: 候选模型验证失败：$why');
+        return VoiceModelInstallResult.validationFailed(why);
+      }
+    }
+    if (cancelled()) {
+      return const VoiceModelInstallResult.cancelled();
+    }
+
+    // 跨实例按模型目标路径协调发布：先清掉上次崩溃遗留的备份（不触碰当前
+    // 可用目录），再进入同步提交临界区。每个下载器实例各自持有独立
+    // staging，finally 只清理自己的目录。
+    final backup = Directory('${dir.path}.old');
+    final preCommitResult =
+        await _withPublishLock<VoiceModelInstallResult?>(dir.path, () async {
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+      await _store.recoverModelDirectory(d.modelId, d.revision);
+      if (await backup.exists()) {
+        await backup.delete(recursive: true);
+      }
+      if (cancelled()) {
+        return const VoiceModelInstallResult.cancelled();
+      }
+
+      // 提交临界区（全部同步文件操作，Dart 单线程事件循环里任务取消无法
+      // 插入其中，避免「检查取消后、替换目录前」的竞态）。
+      // 提交点：staging 成功 rename 为正式目录。
+      // 提交点之前任何失败/取消都回滚旧目录；提交点之后才删除旧备份。
+      var movedOld = false;
+      var published = false;
+      try {
+        dir.parent.createSync(recursive: true);
+        final hadOld = dir.existsSync();
+        if (hadOld) {
+          _renameSyncWithRetry(dir, backup.path);
+          movedOld = true;
+        }
+        if (cancelled()) {
+          // 取消仍发生在正式发布前：同步回滚旧目录，旧模型保持可用。
+          if (movedOld && backup.existsSync()) {
+            _renameSyncWithRetry(backup, dir.path);
+            movedOld = false;
+          }
+          return const VoiceModelInstallResult.cancelled();
+        }
+        _renameSyncWithRetry(staging, dir.path);
+        published = true;
+      } on Object {
+        // 正式发布失败：把旧模型换回来，避免两头落空。
+        if (movedOld && !published && backup.existsSync()) {
+          try {
+            if (dir.existsSync()) {
+              dir.deleteSync(recursive: true);
+            }
+            _renameSyncWithRetry(backup, dir.path);
+            movedOld = false;
+          } on Object catch (rollbackError) {
+            debugPrint('VoiceModelDownloader: 回滚旧模型失败 $rollbackError');
+          }
+        }
+        rethrow;
+      }
+
+      // 与同路径发布串行，避免后完成的索引写入覆盖更新的安装描述符。
+      try {
+        await _store.recordInstalled(d);
+      } on Object catch (e) {
+        debugPrint('VoiceModelDownloader: 写安装索引失败（不影响本次安装）$e');
+      }
+      // 已过提交点：新模型已就位。清理旧备份失败不影响安装结果。
+      if (await backup.exists()) {
+        try {
+          await backup.delete(recursive: true);
+        } on Object catch (e) {
+          debugPrint('VoiceModelDownloader: 清理旧模型备份失败 $e');
+        }
+      }
+      return null;
+    });
+    if (preCommitResult != null) {
+      return preCommitResult;
+    }
+    if (task != null) {
+      _unregisterGlobalTask(d.key, task);
+      if (identical(_activeTasks[d.key], task)) {
+        _activeTasks.remove(d.key);
+      }
+    }
+    return VoiceModelInstallResult.installed(dir.path);
   }
 
   String _manifestJson(List<Map<String, dynamic>> entries) {
@@ -1701,5 +1781,177 @@ class VoiceModelDownloader {
     } on Object catch (e) {
       debugPrint('VoiceModelDownloader: 清理下载残片失败 $e');
     }
+  }
+}
+
+typedef _VoiceArchiveExtractOutcome = ({
+  String? validationError,
+  String? installError,
+  List<Map<String, dynamic>>? entries,
+});
+
+/// 顶层包装：确保传给 `Isolate.run` 的闭包只捕获纯原始参数，不隐式捕获外部
+/// 方法栈上的 `this` 或 `VoiceModelDownloadTask`（含不可跨 Isolate 传递的 Completer）。
+Future<_VoiceArchiveExtractOutcome> _runVoiceArchiveExtractInIsolate({
+  required String archivePath,
+  required String stagingPath,
+  required int expectedSizeBytes,
+  required String expectedSha256,
+  required String recognizerFamily,
+  required Set<String> runtimeFiles,
+}) =>
+    Isolate.run(
+      () => _extractVoiceArchiveFileInIsolate(
+        archivePath: archivePath,
+        stagingPath: stagingPath,
+        expectedSizeBytes: expectedSizeBytes,
+        expectedSha256: expectedSha256,
+        recognizerFamily: recognizerFamily,
+        runtimeFiles: runtimeFiles,
+      ),
+    );
+
+/// 在独立后台 Isolate 中流式校验 SHA-256 并解压 tar.bz2 到 [stagingPath]。
+///
+/// 避免 160–228 MB 模型包在主线程同步 `readAsBytes()` / BZip2 / Tar 全内存解压
+/// 导致的 500–900 MB OOM 峰值与 15–40 秒 UI 卡死（ANR）。
+Future<_VoiceArchiveExtractOutcome> _extractVoiceArchiveFileInIsolate({
+  required String archivePath,
+  required String stagingPath,
+  required int expectedSizeBytes,
+  required String expectedSha256,
+  required String recognizerFamily,
+  required Set<String> runtimeFiles,
+}) async {
+  final archiveFile = File(archivePath);
+  final tmpTarPath = p.join(stagingPath, '.extract.tar.tmp');
+  try {
+    final size = await archiveFile.length();
+    if (size != expectedSizeBytes) {
+      return (
+        validationError: '模型包大小或摘要不匹配',
+        installError: null,
+        entries: null,
+      );
+    }
+    final digest = await sha256.bind(archiveFile.openRead()).first;
+    if (digest.toString() != expectedSha256) {
+      return (
+        validationError: '模型包大小或摘要不匹配',
+        installError: null,
+        entries: null,
+      );
+    }
+
+    // 1. 流式 BZip2 解压到临时 .tar 文件，不在堆上保留数百 MB 的 tar 字节数组。
+    try {
+      final bz2Input = InputFileStream(archivePath);
+      final tarOutput = OutputFileStream(tmpTarPath);
+      try {
+        BZip2Decoder().decodeBuffer(bz2Input, output: tarOutput);
+      } finally {
+        await tarOutput.close();
+        await bz2Input.close();
+      }
+    } on Object catch (e) {
+      return (
+        validationError: '模型包解压失败：$e',
+        installError: null,
+        entries: null,
+      );
+    }
+
+    // 2. 流式遍历 .tar 条目，按白名单过滤后逐文件写盘并流式算摘要。
+    final tarInput = InputFileStream(tmpTarPath);
+    try {
+      final Archive archive;
+      try {
+        archive = TarDecoder().decodeBuffer(tarInput);
+      } on Object catch (e) {
+        return (
+          validationError: '模型包解压失败：$e',
+          installError: null,
+          entries: null,
+        );
+      }
+
+      final picked = <ArchiveFile>[];
+      final pickedNames = <String>{};
+      for (final f in archive.files) {
+        if (!f.isFile) {
+          continue;
+        }
+        final base = p.posix.basename(f.name);
+        if (!runtimeFiles.contains(base)) {
+          continue;
+        }
+        if (f.name.contains('..') || f.name.startsWith('/')) {
+          return (
+            validationError: '模型包路径非法',
+            installError: null,
+            entries: null,
+          );
+        }
+        picked.add(f);
+        pickedNames.add(base);
+      }
+      if (picked.isEmpty) {
+        return (
+          validationError: '模型包没有可用文件',
+          installError: null,
+          entries: null,
+        );
+      }
+      if (!VoiceModelDownloader._hasRequiredRuntimeFiles(
+        recognizerFamily,
+        pickedNames,
+      )) {
+        return (
+          validationError: '模型包缺少必需文件',
+          installError: null,
+          entries: null,
+        );
+      }
+
+      final entries = <Map<String, dynamic>>[];
+      for (final f in picked) {
+        final name = p.posix.basename(f.name);
+        final outPath = p.join(stagingPath, name);
+        final outStream = OutputFileStream(outPath);
+        try {
+          f.writeContent(outStream);
+        } finally {
+          await outStream.close();
+        }
+        final outFile = File(outPath);
+        final fileBytes = await outFile.length();
+        final fileDigest = await sha256.bind(outFile.openRead()).first;
+        entries.add(<String, dynamic>{
+          'name': name,
+          'bytes': fileBytes,
+          'sha256': fileDigest.toString(),
+        });
+      }
+      return (
+        validationError: null,
+        installError: null,
+        entries: entries,
+      );
+    } finally {
+      await tarInput.close();
+    }
+  } on Object catch (e) {
+    return (
+      validationError: null,
+      installError: e.toString(),
+      entries: null,
+    );
+  } finally {
+    try {
+      final tmpTar = File(tmpTarPath);
+      if (await tmpTar.exists()) {
+        await tmpTar.delete();
+      }
+    } on Object catch (_) {}
   }
 }

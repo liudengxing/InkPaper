@@ -75,13 +75,19 @@ abstract class BaseStatsWidgetProvider : BaseInkPaperWidgetProvider() {
             WidgetChartStyle.GRID -> drawGrid(counts, todayIndex)
             WidgetChartStyle.BAR -> drawBars(counts, todayIndex)
         }
-        views.setImageViewBitmap(R.id.inkpaper_widget_stats_chart, chart)
-        views.setOnClickPendingIntent(
-            R.id.inkpaper_widget_glass_root,
-            launchAppPendingIntent(context, 60 + layoutRes)
-        )
-        applyGlassBackground(context, views)
-        appWidgetManager.updateAppWidget(appWidgetId, views)
+        try {
+            views.setImageViewBitmap(R.id.inkpaper_widget_stats_chart, chart)
+            views.setOnClickPendingIntent(
+                R.id.inkpaper_widget_glass_root,
+                launchAppPendingIntent(context, 60 + layoutRes)
+            )
+            applyGlassBackground(context, views)
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        } finally {
+            if (!chart.isRecycled) {
+                chart.recycle()
+            }
+        }
     }
 
     /// 格子墙：一周四列（7 天铺成 4+3 两行）；一个月按画布比例反推列数。

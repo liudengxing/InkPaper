@@ -6,10 +6,6 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:go_router/go_router.dart';
 import 'package:inkpaper/config/app_config.dart';
 import 'package:inkpaper/services/reminder_notification_service.dart';
-// latest_10y：只保留未来 10 年需要的时区转换数据，比 latest_all 少约 0.5 MB。
-// 提醒场景不会排到 10 年以后，位置名/偏移规则完全一致。
-import 'package:timezone/data/latest_10y.dart' as tz;
-import 'package:timezone/timezone.dart' as tz;
 
 /// 通知服务 - 使用原生Android AlarmManager实现
 abstract class NotificationAppProviderBridge {
@@ -90,48 +86,6 @@ class NotificationService {
 
     // 🔥 首先清理无效的测试提醒
     await clearInvalidReminders();
-
-    // 初始化时区数据，使用设备本地时区
-    tz.initializeTimeZones();
-
-    // 根据设备UTC偏移量设置正确的时区
-    final offset = DateTime.now().timeZoneOffset;
-    final hours = offset.inHours;
-
-    // 尝试常见时区名称（优先使用地理位置时区）
-    String? locationName;
-    if (hours == 8) {
-      locationName = 'Asia/Shanghai'; // UTC+8
-    } else if (hours == 9) {
-      locationName = 'Asia/Tokyo'; // UTC+9
-    } else if (hours == -5) {
-      locationName = 'America/New_York'; // UTC-5
-    } else if (hours == -8) {
-      locationName = 'America/Los_Angeles'; // UTC-8
-    }
-
-    if (locationName != null) {
-      try {
-        tz.setLocalLocation(tz.getLocation(locationName));
-        debugPrint(
-          '📍 使用时区: $locationName (UTC${hours >= 0 ? '+' : ''}$hours)',
-        );
-      } on Object catch (_) {
-        // Fall through to the Etc/GMT fallback below.
-      }
-    }
-
-    // 备选方案：使用Etc/GMT时区（注意符号是反的！）
-    // GMT+8 实际表示 UTC-8，GMT-8 表示 UTC+8
-    try {
-      final sign = hours >= 0 ? '-' : '+'; // 符号相反！
-      final tzName = 'Etc/GMT$sign${hours.abs()}';
-      tz.setLocalLocation(tz.getLocation(tzName));
-      debugPrint('📍 使用时区: $tzName (UTC${hours >= 0 ? '+' : ''}$hours)');
-    } on Object {
-      // 最后的备选：直接使用Asia/Shanghai
-      tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
-    }
 
     // Android初始化配置
     const androidSettings =
@@ -258,48 +212,6 @@ class NotificationService {
     }
   }
 
-  /// 确保时区正确设置（每次都强制重新初始化，防止热重载和其他问题）
-  void _ensureTimezoneInitialized() {
-    try {
-      // 确保时区数据库已初始化
-      tz.initializeTimeZones();
-
-      final offset = DateTime.now().timeZoneOffset;
-      final hours = offset.inHours;
-
-      // 每次都根据设备偏移量重新设置时区
-      if (hours == 8) {
-        tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
-      } else if (hours == 9) {
-        tz.setLocalLocation(tz.getLocation('Asia/Tokyo'));
-      } else if (hours == -5) {
-        tz.setLocalLocation(tz.getLocation('America/New_York'));
-      } else if (hours == -8) {
-        tz.setLocalLocation(tz.getLocation('America/Los_Angeles'));
-      } else {
-        // 使用 Etc/GMT 时区（注意符号相反！）
-        // GMT+8 实际表示 UTC-8，GMT-8 表示 UTC+8
-        final sign = hours >= 0 ? '-' : '+';
-        final tzName = 'Etc/GMT$sign${hours.abs()}';
-        try {
-          tz.setLocalLocation(tz.getLocation(tzName));
-        } on Object catch (_) {
-          // 最后的fallback
-          tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
-        }
-      }
-
-      // 验证设置结果
-    } on Object {
-      // 尝试使用UTC作为最后的fallback
-      try {
-        tz.setLocalLocation(tz.getLocation('UTC'));
-      } on Object catch (_) {
-        // No further fallback is available.
-      }
-    }
-  }
-
   /// 检查并请求精确闹钟权限
   Future<bool> checkAndRequestExactAlarmPermission() async {
     final androidPlugin = _notifications.resolvePlatformSpecificImplementation<
@@ -339,14 +251,7 @@ class NotificationService {
     _activeTimers[noteId]?.cancel();
     _scheduledReminders.remove(noteId);
 
-    // 🔥 关键：使用系统调度（zonedSchedule）而不是Timer
-    // 这样即使应用在后台或锁屏，系统也会触发通知
-    _ensureTimezoneInitialized();
-
-    // 创建调度时间（使用本地时区）
-    final scheduledDate = tz.TZDateTime.from(reminderTime, tz.local);
-
-    debugPrint('📅 调度时间: $scheduledDate');
+    debugPrint('📅 调度时间: $reminderTime');
 
     try {
       // Android 不要求精确闹钟权限；原生层会在无权限时使用普通闹钟兜底。

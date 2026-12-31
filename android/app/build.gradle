@@ -56,6 +56,8 @@ android {
         manifestPlaceholders = [
             applicationName: "android.app.Application",
         ]
+        // 仅保留应用支持的中英文资源，裁掉 AndroidX / Media3 / Biometric / WorkManager 的其余 ~80 种语言
+        resourceConfigurations += ['zh', 'zh-rCN', 'en']
         // release 只保留真机 ABI：--target-platform 只能过滤 Flutter 自己的
         // libflutter/libapp，插件自带的 .so（dartjni 等）由 Gradle 打包，
         // 必须在 defaultConfig 里用 abiFilters 裁。
@@ -90,6 +92,33 @@ android {
             // Compress native libraries (sherpa-onnx / onnxruntime) inside APK
             // to reduce direct-download size by ~15-20 MB.
             useLegacyPackaging = true
+            // Dart FFI 仅加载 libsherpa-onnx-c-api.so，c-api 不依赖 cxx-api
+            excludes += [
+                '**/libsherpa-onnx-cxx-api.so',
+            ]
+        }
+        resources {
+            excludes += [
+                'META-INF/*.version',
+                'META-INF/**/LICENSE.txt',
+                'META-INF/versions/9/OSGI-INF/MANIFEST.MF',
+                'DebugProbesKt.bin',
+                'kotlin-tooling-metadata.json',
+                'kotlin/*.kotlin_builtins',
+                'kotlin/**/*.kotlin_builtins',
+            ]
+        }
+    }
+
+    // Windows 托盘图标 app_icon.ico 必须留在 pubspec 资产里供 Windows tray_manager 读取，
+    // 但安卓端完全不用；在 copyFlutterAssets* 拷贝进安卓 assets 后直接剔除（避免进 APK/AAB）。
+    tasks.configureEach { task ->
+        if (task.name.startsWith('copyFlutterAssets')) {
+            task.doLast {
+                task.outputs.files.each { dir ->
+                    delete(fileTree(dir: dir, include: ['**/app_icon.ico']))
+                }
+            }
         }
     }
 

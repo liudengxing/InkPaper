@@ -1637,8 +1637,10 @@ class _SidebarState extends State<Sidebar> {
     final currentPath = GoRouterState.of(context).matchedLocation;
     final sidebarConfig = context
         .select<AppProvider, SidebarConfig>((p) => p.appConfig.sidebarConfig);
-    // 统计用全量快照：首页只分页加载首屏 50 条，直接用 p.notes 会把
-    // 「笔记数」显示成 50、字数/天数也只算到那 50 条。
+    // 统计用轻量摘要：优先复用全库 SQL 投影汇总结果（不常驻全量 Note），
+    // 未就绪时再以当前已加载页兜底。
+    final heatmapStats = context
+        .select<AppProvider, HeatmapStatsSummary?>((p) => p.heatmapStatistics);
     final notes =
         context.select<AppProvider, List<Note>>((p) => p.statisticsNotes);
     final totalNotes =
@@ -1696,6 +1698,7 @@ class _SidebarState extends State<Sidebar> {
                 RepaintBoundary(
                   child: Heatmap(
                     notes: notes,
+                    precomputedStats: heatmapStats,
                     totalNotes: totalNotes,
                     // 26 列小方格下 grid 颜色太淡会糊成一片，
                     // 无活动格调深一档保证点阵可读

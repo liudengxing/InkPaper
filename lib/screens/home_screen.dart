@@ -3026,6 +3026,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                     controller: _scrollController, // 🚀 添加滚动控制器
                                     physics:
                                         const AlwaysScrollableScrollPhysics(), // 🎯 确保下拉刷新可用
+                                    // itemBuilder 内已为每张卡片显式包了带 key 的 RepaintBoundary，
+                                    // 关掉列表默认包裹避免每项生成双层冗余合成层。
+                                    addRepaintBoundaries: false,
                                     itemCount:
                                         notes.length + 3, // +1头部 +1加载指示器 +1底部间距
                                     padding: EdgeInsets.zero,

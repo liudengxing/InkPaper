@@ -540,11 +540,12 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
     if (_hasSuccessfullySaved) {
       return;
     }
-    // 内容与打开编辑器时完全一致，就没有暂存的必要（避免制造空草稿）
-    if (!_hasUnsavedChanges) {
+    // 仅编码一次最终内容：同时判断是否有未保存改动，避免重复跑 Markdown 编码。
+    final content = _prepareFinalContent();
+    if ((content.isEmpty && _initialSavedContent.isEmpty) ||
+        content == _initialSavedContent) {
       return;
     }
-    final content = _prepareFinalContent();
     if (content.trim().isEmpty) {
       return;
     }
@@ -907,17 +908,22 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
     // 用 readAsBytes() 兼容 Android content URI（部分 OEM 如 vivo/iQOO 返回的不是文件路径）
     var bytes = await pickedFile.readAsBytes();
 
-    // Live 图（Motion Photo）：照片尾部嵌了一段 MP4。把视频抽出来单独存一份，
-    // 图片本身只保留静态部分 —— 既能让查看器播放动效，又能让图片体积和解码量
-    // 回到普通照片的水平（原图带着几十 MB 的视频会让进详情明显变慢）。
-    final motionPhoto = LivePhotoUtils.extractMotionPhoto(bytes);
+    // Live 图（Motion Photo）仅可能嵌在 JPEG/HEIC/HEIF 照片尾部，PNG/WebP/GIF 跳过整图扫描。
+    final lowerExt = ext.toLowerCase();
+    final mayBeMotionPhoto = lowerExt == '.jpg' ||
+        lowerExt == '.jpeg' ||
+        lowerExt == '.heic' ||
+        lowerExt == '.heif';
+    final motionPhoto =
+        mayBeMotionPhoto ? LivePhotoUtils.extractMotionPhoto(bytes) : null;
     if (motionPhoto != null) {
       try {
         await File(
           LivePhotoUtils.videoPathFor(localImagePath),
         ).writeAsBytes(motionPhoto.videoBytes, flush: true);
         LivePhotoUtils.markLiveVideo(localImagePath, exists: true);
-        bytes = bytes.sublist(0, motionPhoto.imageLength);
+        // 零拷贝切片视图，避免再分配一份完整静态照片字节数组
+        bytes = Uint8List.sublistView(bytes, 0, motionPhoto.imageLength);
       } on Object catch (e) {
         debugPrint('保存 Live 图视频片段失败: $e');
       }
@@ -1029,15 +1035,13 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
         .addSnapshot(noteId: noteId, content: content);
   }
 
-  /// 编辑中的定时快照：只在有未保存改动时落一份。
+  /// 编辑中的定时快照：只在有未保存改动时落一份（仅编码一次正文）。
   void _snapshotMidEdit() {
-    if (!_hasUnsavedChanges) {
+    final content = _prepareFinalContent();
+    if (content.isEmpty || content == _initialSavedContent) {
       return;
     }
-    final content = _prepareFinalContent();
-    if (content.isNotEmpty) {
-      unawaited(_snapshotHistory(content));
-    }
+    unawaited(_snapshotHistory(content));
   }
 
   Future<void> _saveNote() async {
@@ -3117,7 +3121,7 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
         return NetworkImage(uriString);
       } else if (isLegacyRemoteMediaPath(uriString)) {
         // 旧版服务器资源路径已无在线来源，交回调用方的 errorBuilder 兜底。
-        return const AssetImage('assets/images/logo.png');
+        return const AssetImage('assets/images/logo.webp');
       } else if (uriString.startsWith('resource:')) {
         // 资源图片
         final assetPath = uriString.replaceFirst('resource:', '');
@@ -3129,12 +3133,12 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
         } on Object catch (e) {
           debugPrint('Error loading image: $e for $uriString');
           // 默认使用资源图片
-          return const AssetImage('assets/images/logo.png');
+          return const AssetImage('assets/images/logo.webp');
         }
       }
     } on Object catch (e) {
       debugPrint('Error in _getImageProvider: $e');
-      return const AssetImage('assets/images/logo.png');
+      return const AssetImage('assets/images/logo.webp');
     }
   }
 

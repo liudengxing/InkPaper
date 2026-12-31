@@ -32,8 +32,8 @@ class ImageGalleryScreen extends StatefulWidget {
   State<ImageGalleryScreen> createState() => _ImageGalleryScreenState();
 }
 
-/// 一张瓦片：哪条笔记的哪张图。
-typedef _GalleryTileEntry = ({Note note, String imagePath});
+/// 一张瓦片：只保留 noteId 与图片路径，避免在画册页面常驻全库完整 Note 对象。
+typedef _GalleryTileEntry = ({String noteId, String imagePath});
 
 class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
   late Future<List<_GalleryTileEntry>> _tilesFuture = _loadTiles();
@@ -63,7 +63,7 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
     final tiles = <_GalleryTileEntry>[];
     for (final note in sorted) {
       for (final path in MemosContentHelper.extractNoteImagePaths(note)) {
-        tiles.add((note: note, imagePath: path));
+        tiles.add((noteId: note.id, imagePath: path));
       }
     }
     return tiles;
@@ -138,10 +138,10 @@ class _ImageGalleryScreenState extends State<ImageGalleryScreen> {
               itemBuilder: (context, index) {
                 final tile = tiles[index];
                 return _GalleryTile(
-                  key: ValueKey('${tile.note.id}-${tile.imagePath}'),
-                  noteId: tile.note.id,
+                  key: ValueKey('${tile.noteId}-${tile.imagePath}'),
+                  noteId: tile.noteId,
                   imagePath: tile.imagePath,
-                  onTap: () => context.push('/note/${tile.note.id}'),
+                  onTap: () => context.push('/note/${tile.noteId}'),
                 );
               },
             ),
@@ -212,11 +212,8 @@ class _GalleryTile extends StatelessWidget {
 
     if (path.startsWith('file://')) {
       final filePath = localPathFromFileUri(path);
-      // 未生成缩略图时挂后台补齐，下次进入直接命中
+      // lookup 默认 generateOnMiss=true，内部已去重触发后台缩略图生成，无需再次 ensure
       final thumb = ThumbCache.instance.lookup(filePath);
-      if (thumb == null) {
-        unawaited(ThumbCache.instance.ensure(filePath));
-      }
       return Image.file(
         thumb ?? File(filePath),
         key: ValueKey(thumb?.path ?? filePath),

@@ -1,11 +1,7 @@
-# Kotlin 相关规则
--keep class kotlin.Metadata { *; }
+# Kotlin 相关规则（未使用 kotlin-reflect，无需整包保留 kotlin.Metadata）
 -dontwarn kotlin.**
 -keepclassmembers class **$WhenMappings {
     <fields>;
-}
--keepclassmembers class kotlin.Metadata {
-    public <methods>;
 }
 
 # 保留 Parcelable 实现类
@@ -27,18 +23,14 @@
     java.lang.Object readResolve();
 }
 
-# 图片选择器相关规则
--keep class com.luck.picture.lib.** { *; }
-
-# OkHttp 相关规则
+# OkHttp / Tink / Flutter 告警抑制
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn javax.annotation.**
 -keepnames class okhttp3.internal.publicsuffix.PublicSuffixDatabase
-
-# SQLite 相关规则
--keep class org.sqlite.** { *; }
--keep class org.sqlite.database.** { *; }
+-dontwarn com.google.crypto.tink.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn io.flutter.embedding.**
 
 # 保留 native 方法
 -keepclasseswithmembernames class * {
@@ -51,59 +43,27 @@
     public static ** valueOf(java.lang.String);
 }
 
-# 保留 R 文件中的属性
--keepclassmembers class **.R$* {
+# 仅保留本应用 R 字段，避免把所有 AndroidX 库的 R$styleable / R$attr 全部钉进 DEX
+-keepclassmembers class com.didichou.inkpaper.R$* {
     public static <fields>;
 }
 
-# 避免混淆泛型
--keepattributes Signature
-
-# 保留注解
--keepattributes *Annotation*
+# 保留泛型、注解、内部类与异常属性
+-keepattributes Signature,InnerClasses,Exceptions,*Annotation*
 
 # 保留 JavaScript 接口
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Google Play Core 相关规则
--keep class com.google.android.play.core.** { *; }
--dontwarn com.google.android.play.core.**
+# Gson（flutter_local_notifications 内部序列化使用）：
+# 仅保留 TypeToken 与插件模型类，避免整包保留 com.google.gson.**
+-keep class com.google.gson.reflect.TypeToken { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keep class com.dexterous.flutterlocalnotifications.models.** { *; }
+-keep class com.dexterous.flutterlocalnotifications.RuntimeTypeAdapterFactory { *; }
 
-# Google Crypto Tink 相关规则
--dontwarn com.google.crypto.tink.**
--dontwarn com.google.errorprone.annotations.**
--dontwarn io.flutter.embedding.**
-
-# ===== 保留枚举和内部类 =====
--keepclassmembers enum * {
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
-}
--keepattributes InnerClasses
--keepattributes Exceptions
--keepattributes Signature
-
-# ===== 保留Native方法 =====
--keepclasseswithmembernames class * {
-    native <methods>;
-}
-
-# ===== 防止反射被混淆 =====
--keepattributes *Annotation*
-
-# ===== 保留异常类 =====
--keep public class * extends java.lang.Exception
-
-# Gson 混淆规则
--keep class com.google.gson.** { *; }
--keep class com.google.gson.stream.** { *; }
--keepattributes Signature
--keepattributes *Annotation*
--keep class sun.misc.Unsafe { *; }
-
-# 移除日志
+# 移除调试日志
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
@@ -111,4 +71,4 @@
     public static int w(...);
     public static int d(...);
     public static int e(...);
-} 
+}

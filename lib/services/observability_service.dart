@@ -22,8 +22,9 @@ class StructuredLogger {
   StructuredLogger._internal();
   static final StructuredLogger _instance = StructuredLogger._internal();
 
-  // 当前日志级别
-  final LogLevel _minLevel = kDebugMode ? LogLevel.debug : LogLevel.info;
+  // 当前日志级别：Release 下只缓冲 warning 及以上，避免常规 info 日志频繁构造 Map
+  final LogLevel _minLevel = kDebugMode ? LogLevel.debug : LogLevel.warning;
+  static const int _maxBufferEntries = kDebugMode ? 1000 : 200;
 
   // 日志缓存（用于上报）
   final List<Map<String, dynamic>> _logBuffer = [];
@@ -146,14 +147,16 @@ class StructuredLogger {
       if (stackTrace != null) 'stack_trace': stackTrace.toString(),
     };
 
-    // 输出到控制台
-    _printLog(logEntry);
+    // 输出到控制台（仅 Debug 模式执行，避免 Release 模式白做 jsonEncode 与字符串拼接）
+    if (kDebugMode) {
+      _printLog(logEntry);
+    }
 
     // 添加到缓冲区
     _logBuffer.add(logEntry);
 
-    // 保持最近1000条
-    if (_logBuffer.length > 1000) {
+    // 限制内存占用
+    if (_logBuffer.length > _maxBufferEntries) {
       _logBuffer.removeAt(0);
     }
 

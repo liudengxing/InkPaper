@@ -8,6 +8,7 @@ import 'package:inkpaper/services/recording_storage_service.dart';
 
 /// 首页笔记卡片录音列表轻量缓存：避免每帧/每次滚动重复查 SQLite。
 class NoteRecordingsCache {
+  static const int _maxCacheEntries = 300;
   static final Map<String, List<NoteRecording>> _cache =
       <String, List<NoteRecording>>{};
   static final ValueNotifier<int> version = ValueNotifier<int>(0);
@@ -88,6 +89,9 @@ class NoteRecordingsCache {
     try {
       final repo = repository ?? NoteRecordingRepository();
       final list = await repo.listForNote(noteId);
+      if (_cache.length >= _maxCacheEntries && !_cache.containsKey(noteId)) {
+        _cache.remove(_cache.keys.first);
+      }
       _cache[noteId] = list;
       if (_noteIdsWithRecordings != null) {
         if (list.isEmpty) {

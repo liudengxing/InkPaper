@@ -97,7 +97,6 @@ dependencies:
   
   # 通知 - 使用官方推荐版本
   flutter_local_notifications: ^17.2.3
-  timezone: ^0.9.4
   
   # 录音（本地离线语音识别引擎）
   record: ^6.1.2

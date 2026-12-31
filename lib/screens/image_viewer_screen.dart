@@ -286,12 +286,12 @@ class _ImageViewerScreenState extends State<ImageViewerScreen> {
         return AssetImage(uriString.replaceFirst('resource:', ''));
       }
 
-      return const AssetImage('assets/images/logo.png');
+      return const AssetImage('assets/images/logo.webp');
     } on Object catch (e) {
       if (kDebugMode) {
         debugPrint('ImageViewer: provider error: $e');
       }
-      return const AssetImage('assets/images/logo.png');
+      return const AssetImage('assets/images/logo.webp');
     }
   }
 

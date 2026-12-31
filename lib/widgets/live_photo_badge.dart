@@ -13,9 +13,9 @@ class LivePhotoBadge extends StatelessWidget {
 
   final bool compact;
 
-  /// 一张图是否该打这个角标。
+  /// 一张图是否该打这个角标（走正负缓存，避免列表滚动时主线程反复 stat 静图）。
   static bool shouldShow(String imagePath) =>
-      LivePhotoUtils.hasLiveVideo(imagePath);
+      LivePhotoUtils.hasLiveVideoCached(imagePath);
 
   @override
   Widget build(BuildContext context) {

@@ -49,6 +49,7 @@ import 'package:inkpaper/utils/note_tags_helper.dart' as note_tags;
 import 'package:inkpaper/utils/notes_pagination_helper.dart' as paging;
 import 'package:inkpaper/utils/performance_tracker.dart';
 import 'package:inkpaper/utils/revisioned_future_cache.dart';
+import 'package:inkpaper/widgets/heatmap.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -138,35 +139,58 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   /// 更新数据库总笔记数；总数变化说明笔记有增删，统计快照随之失效。
   void _setTotalNotesCount(int value) {
     if (_notesStore.totalNotesCount != value) {
-      _statisticsNotes = null;
+      _heatmapStats = null;
     }
     _notesStore.totalNotesCount = value;
   }
 
-  /// 侧边栏「活动记录」用的全量笔记快照。
+  /// 侧边栏「活动记录」用的全库统计摘要。
   ///
-  /// 首页是分页加载的（首屏 50 条），直接拿 `notes` 画热力图只会统计到已加载
-  /// 的那一页（表现为「笔记数 50」）。这里单独查一次全库，只在侧边栏可见时
-  /// 触发，不参与首页列表，避免启动时把 600+ 条正文全读进内存。
-  List<Note>? _statisticsNotes;
+  /// 首页是分页加载的（首屏 50 条），这里通过轻量 SQL 投影汇总成极小的
+  /// [HeatmapStatsSummary]（仅占数 KB），不再把全库完整 `Note` 对象常驻内存。
+  HeatmapStatsSummary? _heatmapStats;
   bool _statisticsLoading = false;
 
-  /// 统计用笔记：快照未就绪时退回当前已加载列表（至少不会空白）。
-  List<Note> get statisticsNotes => _statisticsNotes ?? _notesStore.notes;
+  /// 兼容旧调用方的统计用笔记列表（已改为优先使用 [heatmapStatistics]）。
+  List<Note> get statisticsNotes => _notesStore.notes;
 
-  bool get isStatisticsReady => _statisticsNotes != null;
+  /// 预汇总的全库热力图统计摘要（未就绪时为 null，UI 会以当前页笔记兜底）。
+  HeatmapStatsSummary? get heatmapStatistics => _heatmapStats;
 
-  /// 加载全量笔记供统计/热力图使用（幂等）。
+  bool get isStatisticsReady =>
+      _heatmapStats != null &&
+      _heatmapStats!.todayKey == HeatmapStatsSummary.dayKeyOf(DateTime.now());
+
+  static String _isoDatePrefix(DateTime dt) {
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '${dt.year}-$m-$d';
+  }
+
+  /// 加载全库统计摘要供侧边栏热力图使用（幂等）。
   Future<void> ensureStatisticsNotesLoaded() async {
-    if (_statisticsNotes != null || _statisticsLoading) {
+    final now = DateTime.now();
+    final todayKey = HeatmapStatsSummary.dayKeyOf(now);
+    if ((_heatmapStats != null && _heatmapStats!.todayKey == todayKey) ||
+        _statisticsLoading) {
       return;
     }
     _statisticsLoading = true;
     try {
-      final all = _excludePendingDeletedNotes(
-        await _databaseService.getNotes(),
+      final todayDate = DateTime(now.year, now.month, now.day);
+      final datePrefixes = <String>[
+        _isoDatePrefix(todayDate.subtract(const Duration(days: 1))),
+        _isoDatePrefix(todayDate),
+        _isoDatePrefix(todayDate.add(const Duration(days: 1))),
+      ];
+      final rows = await _databaseService.getHeatmapStatRows(
+        todayDatePrefixes: datePrefixes,
       );
-      _statisticsNotes = all;
+      _heatmapStats = HeatmapStatsSummary.fromStatRows(
+        rows,
+        todayKey: todayKey,
+        excludedIds: _notesStore.pendingDeleteIds,
+      );
       notifyUiStateChanged();
     } on Object catch (e) {
       debugPrint('AppProvider: 加载统计数据失败: $e');
@@ -175,9 +199,15 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
     }
   }
 
+  /// 系统内存告警时释放可按需重建的派生缓存（统计快照、探索索引等）。
+  void releaseMemoryCaches() {
+    _heatmapStats = null;
+    _noteDiscoveryIndex.clear();
+  }
+
   /// 笔记内容变化后让统计快照失效（字数/天数/热力图要重算）。
   void _invalidateStatisticsNotes() {
-    _statisticsNotes = null;
+    _heatmapStats = null;
   }
 
   final DatabaseService _databaseService;
@@ -654,6 +684,19 @@ class AppProvider with ChangeNotifier implements NotificationAppProviderBridge {
   /// SQLite 全量读取很快（<10ms），直接查库。
   Future<List<Note>> getAllVisibleNotes() async =>
       _excludePendingDeletedNotes(await _databaseService.getNotes());
+
+  /// 全量读取可见笔记的标签列表（轻量投影，不加载正文/附件/关系，供标签页建树使用）。
+  Future<List<List<String>>> getAllVisibleNoteTagLists() async {
+    final rows = await _databaseService.getActiveNoteTagsRows();
+    final pending = _notesStore.pendingDeleteIds;
+    if (pending.isEmpty) {
+      return rows.map((row) => row.tags).toList(growable: false);
+    }
+    return rows
+        .where((row) => !pending.contains(row.id))
+        .map((row) => row.tags)
+        .toList(growable: false);
+  }
 
   // ── 🕰️ 那年今日（往年同月同日的笔记） ──────────────────────────
 

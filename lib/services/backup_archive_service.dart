@@ -466,8 +466,12 @@ class BackupArchiveService {
 
         // 动图没播放过时旁边还没有 `<图>.live.mp4`（播放才会抽出片段），
         // 但片段就嵌在刚读到的字节里。直接切出来当 sidecar 落包，
-        // 否则备份出来的动图会退化成静态图。
-        if (!isVideo && !LivePhotoUtils.hasLiveVideo(originalPath)) {
+        // 否则备份出来的动图会退化成静态图。仅对 JPEG/HEIC/HEIF 扫描，PNG/WebP/GIF 跳过。
+        final mayBeMotionPhoto =
+            ext == 'jpg' || ext == 'jpeg' || ext == 'heic' || ext == 'heif';
+        if (!isVideo &&
+            mayBeMotionPhoto &&
+            !LivePhotoUtils.hasLiveVideo(originalPath)) {
           final liveBytes =
               LivePhotoUtils.extractMotionPhoto(bytes!)?.videoBytes;
           if (liveBytes != null &&

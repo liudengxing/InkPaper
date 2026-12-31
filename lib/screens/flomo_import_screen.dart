@@ -1284,8 +1284,8 @@ class _FlomoImportScreenState extends State<FlomoImportScreen> {
   }
 
   static Future<String> _digestFile(String filePath) async {
-    final bytes = await File(filePath).readAsBytes();
-    return sha256.convert(bytes).toString();
+    final digest = await sha256.bind(File(filePath).openRead()).first;
+    return digest.toString();
   }
 
   Future<void> _selectHtmlFile() async {
